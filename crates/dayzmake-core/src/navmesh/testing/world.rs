@@ -399,3 +399,41 @@ pub(crate) fn tree_prism(x: f32, z: f32, y: f32) -> Vec<[f32; 3]> {
 pub(crate) fn door_box(x: f32, y: f32) -> Vec<[f32; 3]> {
     cuboid([x, y, 25.0], [x + 1.0, y + 2.5, 25.3])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{door_box, tree_prism};
+
+    /// The smallest and the largest value of each axis.
+    fn bounds(verts: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for v in verts {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(v[axis]);
+                max[axis] = max[axis].max(v[axis]);
+            }
+        }
+        (min, max)
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn tree_prism_is_six_metres_high_and_stands_on_y() {
+        let (min, max) = bounds(&tree_prism(15.0, 25.0, 0.2));
+        assert!(near(min[1], 0.2) && near(max[1], 6.2), "{min:?} {max:?}");
+        assert!(min[0] >= 15.0 - 0.35 - 1e-4 && max[0] <= 15.0 + 0.35 + 1e-4);
+        assert!(min[2] >= 25.0 - 0.35 - 1e-4 && max[2] <= 25.0 + 0.35 + 1e-4);
+    }
+
+    #[test]
+    fn door_box_spans_one_metre_from_x_at_z_25() {
+        let (min, max) = bounds(&door_box(24.0, 10.0));
+        assert!(near(min[0], 24.0) && near(max[0], 25.0), "{min:?} {max:?}");
+        assert!(near(min[1], 10.0) && near(max[1], 12.5));
+        assert!(near(min[2], 25.0) && near(max[2], 25.3));
+    }
+}

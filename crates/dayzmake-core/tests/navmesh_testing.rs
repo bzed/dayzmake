@@ -122,3 +122,28 @@ fn fake_server_survives_a_tile_request_at_the_edge_of_the_coordinate_range() {
     stream.read_exact(&mut head).expect("reply");
     assert_eq!(u32::from_le_bytes([head[4], head[5], head[6], head[7]]), 4);
 }
+
+#[test]
+fn fake_server_trickles_a_tile_frame_byte_by_byte() {
+    let (params, tiles) = synthetic_world();
+    let server = FakeServer::start(params, tiles, Faults::always(Fault::Trickle)).expect("start");
+    {
+        let mut stream = connect(&server);
+        let mut payload = 0i32.to_le_bytes().to_vec();
+        payload.extend_from_slice(&0i32.to_le_bytes());
+        send(&mut stream, 3, &payload);
+        // The header of a tile frame (message 5), then the first trickled byte of the tile.
+        let mut head = [0u8; 9];
+        stream.read_exact(&mut head).expect("reply");
+        let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+        assert!(len > 5, "{len}");
+        assert_eq!(u32::from_le_bytes([head[4], head[5], head[6], head[7]]), 5);
+        // Dropping the stream here ends the trickle with a write error on the server side.
+    }
+    // A new connection still gets the world parameters (message 4).
+    let mut stream = connect(&server);
+    send(&mut stream, 2, &[]);
+    let mut head = [0u8; 8];
+    stream.read_exact(&mut head).expect("reply");
+    assert_eq!(u32::from_le_bytes([head[4], head[5], head[6], head[7]]), 4);
+}
