@@ -40,7 +40,7 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
-### Unreleased (0.4.0)
+### 0.4.0
 
 - Breaking: the feature `image` uses `image` 0.25 (was 0.24). The re-export `dayzmake_core::image` changes with it. Only the image formats of the 0.24 default set are enabled (no AVIF).
 - New feature `navmesh-testing` (off by default; it enables `navmesh`): the module `navmesh::testing` with `FakeServer`, `Fault`, `Faults` and `synthetic_world`. Use it to test programs that call `navmesh::generate::generate` with `Source::Servers`. The frame format stays internal: use the fake server, do not copy its wire code.

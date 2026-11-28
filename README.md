@@ -26,7 +26,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
-### Unreleased
+### 3.2.1
+
+With dayzmake-core 0.4.0.
 
 - `img2paa` and `paa2img` use `image` 0.25. The JPEG decoder is now `zune-jpeg`, and the decoding is not parallel.
   The output for the same JPEG or WebP input can differ from the output of the earlier versions.
@@ -322,7 +324,7 @@ gh release download -R bzed/dayzmake -p '*debian-trixie*' -p 'SHA*' -p 'dayzmake
 ```
 
 On Linux or macOS, run these commands in the folder with the downloaded files. The Linux archive has a name like
-`dayzmake-v3.2.0-debian-trixie-x86_64.tar.gz`:
+`dayzmake-v3.2.1-debian-trixie-x86_64.tar.gz`:
 
 ```
 gpg --import dayzmake-release-key.asc
@@ -359,7 +361,7 @@ $s = @(gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS 2>$null)
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] GOODSIG DF753D99D064EB7E ') -and
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] VALIDSIG 662441B36A5785AD18FB8667DF753D99D064EB7E ') -and
   -not ($s | Select-String -Quiet -Pattern '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ')
-$file = 'dayzmake-v3.2.0-windows-x86_64.zip'
+$file = 'dayzmake-v3.2.1-windows-x86_64.zip'
 $expected = ((Select-String -SimpleMatch $file SHA256SUMS).Line -split '\s+')[0]
 (Get-FileHash -Algorithm SHA256 $file).Hash -eq $expected.ToUpper()
 ```
