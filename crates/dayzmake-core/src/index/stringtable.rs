@@ -89,22 +89,17 @@ impl Stringtable {
     ///
     /// # Errors
     ///
-    /// Returns an error when the file is not CSV the table can use: a quotation mark that is not closed, a cell
-    /// over 64 KiB, more than 64 columns, more than 1 000 000 rows, more than 16 MiB of input, a header whose first
-    /// column is not `Language`, or a row with another number of cells than the header.
+    /// Returns an error when the file is not CSV the table can use: a cell that starts with a quotation mark and
+    /// does not close it, a cell over 64 KiB, more than 64 columns, more than 1 000 000 rows, more than 16 MiB of
+    /// input, a header whose first column is not `Language`, or a row with another number of cells than the header.
     pub fn read_csv<R: Read>(
         mut input: R,
         warnings: &mut dyn WarningSink,
     ) -> Result<Stringtable, Error> {
         let bytes = read_bounded(&mut input)?;
         let body = bytes.strip_prefix(&BOM).unwrap_or(&bytes);
-        #[expect(
-            clippy::naive_bytecount,
-            reason = "one pass over a file of at most MAX_BYTES; the bytecount crate is not a dependency"
-        )]
-        let quotes = body.iter().filter(|byte| **byte == b'"').count();
-        if quotes % 2 != 0 {
-            // the CSV reader always finds a parse, so a quotation mark that is not closed is checked here
+        // the CSV reader always finds a parse, so a quotation mark that does not close its cell is checked here
+        if unclosed_quote(body) {
             return Err(error!("A quotation mark of the stringtable is not closed."));
         }
         let mut reader = csv::ReaderBuilder::new()
@@ -365,6 +360,54 @@ fn normalise_key(key: &str) -> String {
         .strip_prefix('$')
         .unwrap_or(key.trim())
         .to_lowercase()
+}
+
+/// True if a cell that starts with a quotation mark does not end at a quotation mark of its own.
+///
+/// The CSV reader takes a quotation mark in the middle of a cell as a character of the text, and it closes a cell
+/// that is still open at the end of the input. This scan finds the cells that the reader would read differently
+/// from the file: a cell that starts with a quotation mark and does not close there, before its delimiter or the
+/// end of its record. A doubled quotation mark inside such a cell is a quotation mark of the text.
+fn unclosed_quote(body: &[u8]) -> bool {
+    /// Where the scan is in the input.
+    enum At {
+        /// The start of a cell: the start of the input or of a record, or the byte after a delimiter.
+        CellStart,
+        /// Inside a cell that does not start with a quotation mark. A quotation mark here is text.
+        Text,
+        /// Inside a cell that starts with a quotation mark.
+        Quoted,
+        /// After a quotation mark of a cell in quotes: the cell ends here, or the mark is doubled.
+        AfterQuote,
+    }
+
+    let mut at = At::CellStart;
+    for &byte in body {
+        at = match at {
+            At::CellStart => match byte {
+                b'"' => At::Quoted,
+                b',' | b'\r' | b'\n' => At::CellStart,
+                _ => At::Text,
+            },
+            At::Text => match byte {
+                b',' | b'\r' | b'\n' => At::CellStart,
+                _ => At::Text,
+            },
+            At::Quoted => {
+                if byte == b'"' {
+                    At::AfterQuote
+                } else {
+                    At::Quoted
+                }
+            }
+            At::AfterQuote => match byte {
+                b'"' => At::Quoted,
+                b',' | b'\r' | b'\n' => At::CellStart,
+                _ => return true,
+            },
+        };
+    }
+    matches!(at, At::Quoted)
 }
 
 /// At most [`MAX_BYTES`] of `input`.

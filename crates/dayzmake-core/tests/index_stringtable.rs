@@ -105,6 +105,22 @@ fn stringtable_pbo(dir: &Path, name: &str, text: &str) -> (PathBuf, String) {
     (path, name.to_string())
 }
 
+/// A quotation mark in the middle of a cell without quotation marks is a character of the text, not the start
+/// of a cell in quotes.
+#[test]
+fn a_quote_inside_an_unquoted_cell_reads() {
+    let mut warnings = Warnings::new();
+    let csv = "\"Language\",\"original\",\"english\",\"german\"\n\
+               STR_size,12\" pipe,12\" pipe,12\" pipe\n";
+    let table = Stringtable::read_csv(csv.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english", "german"]);
+    assert_eq!(table.lookup("STR_size", "original"), Some("12\" pipe"));
+    assert_eq!(table.lookup("STR_size", "english"), Some("12\" pipe"));
+    assert_eq!(table.lookup("STR_size", "german"), Some("12\" pipe"));
+    assert_eq!(warnings.warnings(), []);
+}
+
 /// A stringtable that cannot be read is an error of its own, and the index build warns and merges the other
 /// files.
 #[test]
