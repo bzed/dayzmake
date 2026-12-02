@@ -146,9 +146,13 @@ fn a_broken_stringtable_is_skipped_with_a_warning() {
         error.to_string().contains("cell"),
         "the error names the cell limit: {error}"
     );
-    // more cells than the header
+    // more cells than the header: the row reads, and the extra cells are ignored
     let extra = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A\",\"B\",\"C\"\n";
-    assert!(Stringtable::read_csv(extra.as_bytes(), &mut warnings).is_err());
+    let mut extra_warnings = Warnings::new();
+    let table = Stringtable::read_csv(extra.as_bytes(), &mut extra_warnings)
+        .expect("a row with more cells than the header reads");
+    assert_eq!(table.lookup("STR_a", "english"), Some("B"));
+    assert_eq!(extra_warnings.warnings().len(), 1);
     assert_eq!(warnings.warnings(), []);
 
     // the index build of a source: the good PBO is merged, the broken one is a warning
@@ -296,6 +300,32 @@ fn a_short_row_reads_with_empty_languages() {
     assert_eq!(table.lookup("STR_short", "german"), Some("Short"));
     assert_eq!(table.lookup("STR_house", "german"), Some("Haus"));
     assert_eq!(table.len(), 2);
+}
+
+/// A row with more cells than the header reads: the cells after the columns of the header are ignored, and one
+/// warning for each file names the first such row.
+#[test]
+fn a_row_with_more_cells_than_the_header_reads() {
+    let text = "\"Language\",\"original\",\"english\"\n\
+                \"STR_a\",\"A orig\",\"A\",\n\
+                \"STR_b\",\"B orig\",\"B\",\"x\",\"y\"\n";
+    let mut warnings = Warnings::new();
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    assert_eq!(table.lookup("STR_b", "original"), Some("B orig"));
+    assert_eq!(table.lookup("STR_b", "english"), Some("B"));
+    assert_eq!(table.len(), 2);
+    let raised = warnings.warnings();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    let first = raised.first().expect("the warning");
+    assert_eq!(first.name, Some("api-stringtable-row"));
+    assert!(
+        first.message.contains("row 1"),
+        "the warning names the first such row: {first:?}"
+    );
 }
 
 /// An empty header cell is a column without a language: the languages after it keep the column of their own

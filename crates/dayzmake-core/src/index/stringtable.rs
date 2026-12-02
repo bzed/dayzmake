@@ -25,7 +25,7 @@ const MAX_BYTES: usize = 16 << 20;
 /// Most bytes of one cell (64 KiB).
 const MAX_CELL: usize = 64 << 10;
 
-/// Most columns of a table, the key column included.
+/// Most columns of the header of a table, the key column included.
 const MAX_COLUMNS: usize = 64;
 
 /// Most rows of a table, the header not included.
@@ -87,12 +87,15 @@ impl Stringtable {
     /// accepted. A row without a key is skipped with a warning, and so is a key that appears more than once (the
     /// last row then wins).
     ///
+    /// A row with more cells than the header is not an error. The reader raises one `api-stringtable-row` warning
+    /// for the file, names the first such row, and ignores the cells after the columns of the header. Mods write a
+    /// trailing comma and commas in a text that is not in quotes.
+    ///
     /// # Errors
     ///
     /// Returns an error when the file is not CSV the table can use: a cell that starts with a quotation mark and
     /// is still open at the end of the file, a cell over 64 KiB, more than 64 columns, more than 1 000 000 rows,
-    /// more than 16 MiB of input, a header whose first column is not `Language`, or a row with more cells than the
-    /// header.
+    /// more than 16 MiB of input, or a header whose first column is not `Language`.
     pub fn read_csv<R: Read>(
         mut input: R,
         warnings: &mut dyn WarningSink,
@@ -105,7 +108,7 @@ impl Stringtable {
         }
         let mut reader = csv::ReaderBuilder::new()
             .has_headers(false)
-            // a short row is fine (its missing languages are empty); a long one is checked below
+            // a short row is fine (its missing languages are empty), and so is a long one (warned below)
             .flexible(true)
             .from_reader(body);
         let mut record = csv::ByteRecord::new();
@@ -118,15 +121,21 @@ impl Stringtable {
         let header_cells = record.len();
         let width = columns.len();
         let mut rows = 0usize;
+        let mut warned_long_row = false;
         while reader.read_byte_record(&mut record)? {
             rows = rows.saturating_add(1);
             if rows > MAX_ROWS {
                 return Err(error!("The stringtable has more than {MAX_ROWS} rows."));
             }
-            if record.len() > header_cells {
-                return Err(error!(
-                    "Row {rows} of the stringtable has {} cells; the header has {header_cells}.",
-                    record.len()
+            // a long row reads: a trailing comma and a comma in a text without quotes are common in mods
+            if record.len() > header_cells && !warned_long_row {
+                warned_long_row = true;
+                warnings.warn(Warning::new(
+                    Some("api-stringtable-row"),
+                    format!(
+                        "row {rows} of the stringtable has {} cells; the header has {header_cells}, so the cells after its columns are ignored",
+                        record.len()
+                    ),
                 ));
             }
             if let Some(cell) = record.iter().find(|cell| cell.len() > MAX_CELL) {
