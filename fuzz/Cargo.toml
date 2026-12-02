@@ -11,7 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 dayzmake = { path = ".." }
-dayzmake-core = { path = "../crates/dayzmake-core" }
+dayzmake-core = { path = "../crates/dayzmake-core", features = ["index"] }
 
 [workspace]
 
@@ -95,6 +95,13 @@ bench = false
 [[bin]]
 name = "navmesh_nm"
 path = "fuzz_targets/navmesh_nm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stringtable_read"
+path = "fuzz_targets/stringtable_read.rs"
 test = false
 doc = false
 bench = false

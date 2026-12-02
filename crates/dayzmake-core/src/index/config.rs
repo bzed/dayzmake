@@ -1247,6 +1247,56 @@ pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error>
     Ok(out)
 }
 
+/// The `stringtable.csv` entries of the PBOs of a source, in load order.
+///
+/// `pbos` are the PBO files of the source, in load order, as `(file, name relative to the source,
+/// `/`-separated)`; `source` is the name the index uses for the source. The result is one `(PBO, entry name)`
+/// pair per `stringtable.csv` entry, in the order of `pbos` and then in the order of the entries inside a PBO.
+///
+/// Only the header block of each PBO is read, so this is cheap for PBOs of any size. A PBO that cannot be read is
+/// skipped with a warning.
+pub fn stringtable_files(
+    source: &str,
+    pbos: &[(PathBuf, String)],
+    warnings: &mut dyn WarningSink,
+) -> Vec<(PboRef, String)> {
+    let mut out: Vec<(PboRef, String)> = Vec::new();
+    for (path, rel) in pbos {
+        let shown = printable(&path.display().to_string());
+        let unreadable = |warnings: &mut dyn WarningSink, why: String| {
+            warnings.warn(
+                Warning::new(
+                    Some("api-bad-stringtable"),
+                    format!("cannot read the stringtable of the PBO: {why}"),
+                )
+                .in_file(shown.clone()),
+            );
+        };
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) => {
+                unreadable(warnings, e.to_string());
+                continue;
+            }
+        };
+        match PBO::read_headers(&mut file) {
+            Ok((_, names)) => {
+                let reference = PboRef {
+                    source: source.to_string(),
+                    pbo: rel.clone(),
+                };
+                for name in names {
+                    if super::stringtable::is_stringtable(&name) {
+                        out.push((reference.clone(), name));
+                    }
+                }
+            }
+            Err(e) => unreadable(warnings, e.to_string()),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,375 @@
+//! Stringtables: the `stringtable.csv` of a PBO maps a key such as `$STR_house` to one text per language.
+//!
+//! A table is read from its CSV file ([`Stringtable::read_csv`]), and the tables of a source are merged in load
+//! order ([`Stringtable::merge`]). [`Stringtable::lookup`] answers a key in one language and [`resolve`] turns the
+//! `$STR_` text of a config into the text a player sees.
+//!
+//! All input is untrusted: an unbalanced quotation mark, a file, cell, column or row over a limit is an error, and
+//! the file is then skipped with a warning (see [`read_source`]). The reader takes at most 16 MiB of one file, so
+//! that the record buffer of the CSV reader cannot grow with a hostile input.
+//!
+//! A cell that is not UTF-8 is read as windows-1252, which is what the tools of the game write.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Error, Read};
+use std::path::{Path, PathBuf};
+
+use crate::error::printable;
+use crate::pbo::{PBO, TolerantRead};
+use crate::warning::{Warning, WarningSink};
+
+/// Most bytes of one `stringtable.csv` that [`Stringtable::read_csv`] takes.
+const MAX_BYTES: usize = 16 << 20;
+
+/// Most bytes of one cell (64 KiB).
+const MAX_CELL: usize = 64 << 10;
+
+/// Most columns of a table, the key column included.
+const MAX_COLUMNS: usize = 64;
+
+/// Most rows of a table, the header not included.
+const MAX_ROWS: usize = 1_000_000;
+
+/// The byte order mark of a UTF-8 file.
+const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+/// The language [`Stringtable::lookup`] answers with when the named language has no text.
+const FALLBACK: &str = "english";
+
+/// The language [`Stringtable::lookup`] answers with last.
+const ORIGINAL: &str = "original";
+
+/// The texts of the keys of a stringtable, per language.
+///
+/// The languages are the columns of the header after the key column, in file order. A key is matched without
+/// regard to case and with or without its leading `$`. A table is built with [`Stringtable::read_csv`] and
+/// [`Stringtable::merge`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Stringtable {
+    /// The language names, lowercase, in header order.
+    languages: Vec<String>,
+    /// The key, lowercase and without `$`, with its text per language, in the order of `languages`. An empty
+    /// text is a cell the table does not have.
+    rows: BTreeMap<String, Vec<String>>,
+}
+
+impl Stringtable {
+    /// An empty table without languages.
+    #[must_use]
+    pub fn new() -> Stringtable {
+        Stringtable::default()
+    }
+
+    /// How many keys the table has.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// True if the table has no key.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The languages of the table, lowercase, in the order of the source files.
+    #[must_use]
+    pub fn languages(&self) -> &[String] {
+        &self.languages
+    }
+
+    /// Reads a `stringtable.csv`.
+    ///
+    /// The header is the key column `Language` and one column per language; a row is a key and one cell per
+    /// language. Cells in quotes hold the delimiter and doubled quotes. A byte order mark and CRLF line ends are
+    /// accepted. A row without a key is skipped with a warning, and so is a key that appears more than once (the
+    /// last row then wins).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the file is not CSV the table can use: a quotation mark that is not closed, a cell
+    /// over 64 KiB, more than 64 columns, more than 1 000 000 rows, more than 16 MiB of input, a header whose first
+    /// column is not `Language`, or a row with another number of cells than the header.
+    pub fn read_csv<R: Read>(
+        mut input: R,
+        warnings: &mut dyn WarningSink,
+    ) -> Result<Stringtable, Error> {
+        let bytes = read_bounded(&mut input)?;
+        let body = bytes.strip_prefix(&BOM).unwrap_or(&bytes);
+        #[expect(
+            clippy::naive_bytecount,
+            reason = "one pass over a file of at most MAX_BYTES; the bytecount crate is not a dependency"
+        )]
+        let quotes = body.iter().filter(|byte| **byte == b'"').count();
+        if quotes % 2 != 0 {
+            // the CSV reader always finds a parse, so a quotation mark that is not closed is checked here
+            return Err(error!("A quotation mark of the stringtable is not closed."));
+        }
+        let mut reader = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .flexible(false)
+            .from_reader(body);
+        let mut record = csv::ByteRecord::new();
+        if !reader.read_byte_record(&mut record)? {
+            return Err(error!("The stringtable is empty."));
+        }
+        let mut table = Stringtable::new();
+        table.languages = languages_of(&record)?;
+        let width = table.languages.len();
+        let mut rows = 0usize;
+        while reader.read_byte_record(&mut record)? {
+            rows = rows.saturating_add(1);
+            if rows > MAX_ROWS {
+                return Err(error!("The stringtable has more than {MAX_ROWS} rows."));
+            }
+            if let Some(cell) = record.iter().find(|cell| cell.len() > MAX_CELL) {
+                return Err(error!(
+                    "A cell of the stringtable is longer than {MAX_CELL} bytes ({} bytes).",
+                    cell.len()
+                ));
+            }
+            let Some(cell) = record.get(0) else {
+                continue;
+            };
+            let key = decode(cell);
+            let own = key.trim();
+            if own.is_empty() {
+                warnings.warn(Warning::new(
+                    Some("api-stringtable-row"),
+                    format!("a row of the stringtable without a key is skipped (row {rows})"),
+                ));
+                continue;
+            }
+            let mut texts = Vec::with_capacity(width);
+            for at in 0..width {
+                texts.push(
+                    record
+                        .get(at.saturating_add(1))
+                        .map_or_else(String::new, decode),
+                );
+            }
+            if table.rows.insert(normalise_key(own), texts).is_some() {
+                warnings.warn(Warning::new(
+                    Some("api-stringtable-row"),
+                    format!(
+                        "the key \"{}\" appears more than once in the stringtable; the last row wins",
+                        printable(own)
+                    ),
+                ));
+            }
+        }
+        Ok(table)
+    }
+
+    /// Merges `later` into the table, as the load order does: the text of `later` wins, a text it does not have
+    /// stays, and its languages are added at the end.
+    pub fn merge(&mut self, later: Stringtable) {
+        let mut columns: Vec<usize> = Vec::with_capacity(later.languages.len());
+        for language in &later.languages {
+            let at = if let Some(at) = self.languages.iter().position(|own| own == language) {
+                at
+            } else {
+                self.languages.push(language.clone());
+                self.languages.len().saturating_sub(1)
+            };
+            columns.push(at);
+        }
+        let width = self.languages.len();
+        for (key, texts) in later.rows {
+            let row = self.rows.entry(key).or_default();
+            row.resize(width, String::new());
+            for (at, text) in texts.into_iter().enumerate() {
+                if text.is_empty() {
+                    continue;
+                }
+                if let Some(&column) = columns.get(at)
+                    && let Some(slot) = row.get_mut(column)
+                {
+                    *slot = text;
+                }
+            }
+        }
+    }
+
+    /// The text of `key` in `language`.
+    ///
+    /// The key matches with or without its leading `$`, in any case. A language that the table does not have, or
+    /// whose cell is empty, answers with `english`, then with `original`. The answer is `None` when no language
+    /// has a text.
+    #[must_use]
+    pub fn lookup(&self, key: &str, language: &str) -> Option<&str> {
+        let row = self.rows.get(&normalise_key(key))?;
+        let wanted = language.trim().to_lowercase();
+        for name in [wanted.as_str(), FALLBACK, ORIGINAL] {
+            if let Some(at) = self.languages.iter().position(|own| own == name)
+                && let Some(text) = row.get(at)
+                && !text.is_empty()
+            {
+                return Some(text);
+            }
+        }
+        None
+    }
+}
+
+/// The text a player sees for `text`: the text of `language` when `text` is a key of `table`, otherwise `text`
+/// itself.
+///
+/// A key starts with `$` (`$STR_house`). Any other text, and a key the table does not have, comes back unchanged.
+#[must_use]
+pub fn resolve<'a>(table: &'a Stringtable, text: &'a str, language: &str) -> &'a str {
+    if !text.starts_with('$') {
+        return text;
+    }
+    table.lookup(text, language).unwrap_or(text)
+}
+
+/// The stringtable of a source: its `stringtable.csv` files, merged in the order of `pbos`.
+///
+/// `pbos` are the files of the source in load order, as `(file, name relative to the source, `/`-separated)`, the
+/// same list [`build_source`](crate::index::config::build_source) takes. A file that cannot be read is skipped
+/// with a warning, and the other files are still merged.
+pub fn read_source(pbos: &[(PathBuf, String)], warnings: &mut dyn WarningSink) -> Stringtable {
+    let mut table = Stringtable::new();
+    for (path, _) in pbos {
+        for (entry, data) in entries_with_data(path, warnings) {
+            match Stringtable::read_csv(&data[..], warnings) {
+                Ok(one) => table.merge(one),
+                Err(why) => warnings.warn(
+                    Warning::new(
+                        Some("api-bad-stringtable"),
+                        format!("skipping the stringtable {entry}: {why}"),
+                    )
+                    .in_file(printable(&path.display().to_string())),
+                ),
+            }
+        }
+    }
+    table
+}
+
+/// True if `name` is the name of a stringtable entry (`stringtable.csv`, any case, any folder).
+pub(super) fn is_stringtable(name: &str) -> bool {
+    name.rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|file| file.eq_ignore_ascii_case("stringtable.csv"))
+}
+
+/// The `stringtable.csv` entries of one PBO with their data, in file order.
+fn entries_with_data(path: &Path, warnings: &mut dyn WarningSink) -> Vec<(String, Vec<u8>)> {
+    let shown = printable(&path.display().to_string());
+    let mut out = Vec::new();
+    let Ok(mut file) = File::open(path) else {
+        warnings.warn(
+            Warning::new(
+                Some("api-bad-stringtable"),
+                "cannot read the stringtable: the PBO cannot be opened",
+            )
+            .in_file(shown),
+        );
+        return out;
+    };
+    let selection = PBO::read_entries_tolerant(
+        &mut file,
+        is_stringtable,
+        &TolerantRead::new(u64::try_from(MAX_BYTES).unwrap_or(u64::MAX)),
+    );
+    let selection = match selection {
+        Ok(selection) => selection,
+        Err(why) => {
+            warnings.warn(
+                Warning::new(
+                    Some("api-bad-stringtable"),
+                    format!("cannot read the stringtable: {why}"),
+                )
+                .in_file(shown),
+            );
+            return out;
+        }
+    };
+    for entry in selection.into_entries() {
+        let name = entry.name().to_string();
+        match entry.into_data() {
+            Ok(data) => out.push((name, data)),
+            Err(why) => warnings.warn(
+                Warning::new(
+                    Some("api-bad-stringtable"),
+                    format!("skipping the stringtable {name}: {why}"),
+                )
+                .in_file(shown.clone()),
+            ),
+        }
+    }
+    out
+}
+
+/// The languages of a header record, lowercase and without the key column.
+fn languages_of(record: &csv::ByteRecord) -> Result<Vec<String>, Error> {
+    if record.len() > MAX_COLUMNS {
+        return Err(error!(
+            "The header of the stringtable has {} columns; a table has at most {MAX_COLUMNS}.",
+            record.len()
+        ));
+    }
+    let mut languages = Vec::new();
+    for (at, cell) in record.iter().enumerate() {
+        if cell.len() > MAX_CELL {
+            return Err(error!(
+                "A cell of the header is longer than {MAX_CELL} bytes ({} bytes).",
+                cell.len()
+            ));
+        }
+        let name = decode(cell).trim().to_lowercase();
+        if at == 0 {
+            if name != "language" {
+                return Err(error!(
+                    "The first column of the header is \"{}\", not \"Language\".",
+                    printable(&name)
+                ));
+            }
+        } else if !name.is_empty() {
+            languages.push(name);
+        }
+    }
+    if languages.is_empty() {
+        return Err(error!(
+            "The header of the stringtable has no language column."
+        ));
+    }
+    Ok(languages)
+}
+
+/// The text of a cell: UTF-8, or windows-1252 when it is not UTF-8.
+fn decode(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        text.to_string()
+    } else {
+        let (text, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
+        text.into_owned()
+    }
+}
+
+/// The key as the table stores it: without the leading `$`, lowercase.
+fn normalise_key(key: &str) -> String {
+    key.trim()
+        .strip_prefix('$')
+        .unwrap_or(key.trim())
+        .to_lowercase()
+}
+
+/// At most [`MAX_BYTES`] of `input`.
+fn read_bounded<R: Read>(input: &mut R) -> Result<Vec<u8>, Error> {
+    let limit = u64::try_from(MAX_BYTES)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let mut bytes = Vec::new();
+    input.by_ref().take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_BYTES {
+        return Err(error!(
+            "The stringtable is too large (more than {MAX_BYTES} bytes)."
+        ));
+    }
+    Ok(bytes)
+}

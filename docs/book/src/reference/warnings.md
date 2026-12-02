@@ -59,6 +59,20 @@ dayzmake cannot read a PBO of a mod as a PBO. It skips the PBO.
 In file …/badmod/addons/junk.pbo: warning: skipping unreadable PBO: …/badmod/addons/junk.pbo: failed to fill whole buffer [api-bad-pbo]
 ```
 
+## api-bad-stringtable
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command reads a
+`stringtable.csv` yet.
+
+A `stringtable.csv` of a PBO cannot be read, or the file is not a stringtable that dayzmake can use. dayzmake skips
+that file and merges the other stringtables of the source. These cases make a stringtable unreadable: a quotation
+mark that is not closed, a cell over 64 KiB, a header over 64 columns, more than 1 000 000 rows, more than 16 MiB of
+input, a header whose first column is not `Language`, and a row with another number of cells than the header.
+
+```text
+In file …/badmod/addons/entry.pbo: warning: skipping the stringtable stringtable.csv: A quotation mark of the stringtable is not closed. [api-bad-stringtable]   (the message format; no synthetic file in this manual triggers it)
+```
+
 ## api-cache
 
 Raised by: `api`, `mcp`.
@@ -128,6 +142,18 @@ same is true for `api-config-base-changed` of a change across PBOs.
 
 ```text
 warning: requiredAddons form a cycle between 2 configs ([vanilla] Addons/c1.pbo, [vanilla] Addons/c2.pbo); they and the configs that depend on them load last, in source and path order [api-config-order]
+```
+
+## api-stringtable-row
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command reads a
+`stringtable.csv` yet.
+
+dayzmake skips a row of a `stringtable.csv` that has no key. It also warns when a key appears more than once: the
+last row of that key then wins.
+
+```text
+warning: the key "STR_house" appears more than once in the stringtable; the last row wins [api-stringtable-row]   (the message format; no synthetic file in this manual triggers it)
 ```
 
 ## api-unsafe-entry
