@@ -535,6 +535,8 @@ pub struct Mesh<'a> {
     pub filled_uvs: Option<u32>,
     /// Writes the normals as a filled array: this count and one value for all.
     pub filled_normals: Option<u32>,
+    /// The named properties of the LOD; `None` writes the one property `class` = `house`.
+    pub properties: Option<&'a [(&'a str, &'a str)]>,
 }
 
 /// A UV coordinate as version 56 stores it: an `i16` over the set's range.
@@ -716,10 +718,26 @@ fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize
         o.index_array(vertices);
         o.u32(0); // weights
     }
-    o.u32(1); // one property
-    o.cstr("class");
-    o.cstr("house");
+    named_properties(o, mesh.properties);
     vertex_tables(o, mesh);
+}
+
+/// The named properties of a LOD: the ones `properties` names, or the one property of the standard model.
+fn named_properties(o: &mut Out, properties: Option<&[(&str, &str)]>) {
+    match properties {
+        None => {
+            o.u32(1); // one property
+            o.cstr("class");
+            o.cstr("house");
+        }
+        Some(properties) => {
+            o.u32(u32_of(properties.len()));
+            for (name, value) in properties {
+                o.cstr(name);
+                o.cstr(value);
+            }
+        }
+    }
 }
 
 /// A two-LOD model (resolutions 1 and 10¹³) with the geometry of `lod0` and `lod1`.
@@ -748,5 +766,35 @@ pub fn build_mesh(lod0: &Mesh<'_>, lod1: &Mesh<'_>) -> Vec<u8> {
     o.patch_u32(starts + 4, u32_of(end0));
     o.patch_u32(starts + 8, u32_of(end0));
     o.patch_u32(starts + 12, u32_of(end1));
+    o.0
+}
+
+/// A model whose LODs are the `(resolution, mesh)` pairs given, in that order, without textures and
+/// materials.
+pub fn build_lods(lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
+    let mut o = Out::default();
+    o.bytes(b"ODOL");
+    o.u32(56);
+    o.u32(u32_of(lods.len()));
+    for (resolution, _) in lods {
+        o.f32(*resolution);
+    }
+    model_info(&mut o, Knobs::default());
+    o.u8(1); // has_animations
+    animations(&mut o, lods.len());
+    let table = o.pos();
+    o.zeros(8 * lods.len()); // lod_start, then lod_end
+    o.u8(0);
+    o.u8(0); // use_default
+    let mut starts = Vec::new();
+    for (_, mesh) in lods {
+        starts.push(o.pos());
+        lod_from_mesh(&mut o, mesh, 0, 0);
+    }
+    for (index, start) in starts.iter().enumerate() {
+        o.patch_u32(table + 4 * index, u32_of(*start));
+        let end = starts.get(index + 1).copied().unwrap_or(o.pos());
+        o.patch_u32(table + 4 * lods.len() + 4 * index, u32_of(end));
+    }
     o.0
 }

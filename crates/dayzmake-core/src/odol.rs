@@ -16,6 +16,7 @@
 //!
 //! The layout of the vertex tables is in `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`.
 
+use std::collections::BTreeMap;
 use std::io::{BufReader, Cursor, Error, ErrorKind, Read, Seek, SeekFrom};
 
 use byteorder::{LittleEndian, ReadBytesExt};
@@ -43,6 +44,21 @@ const MAX_VERTICES: u32 = 4_000_000;
 const MAX_TRIANGLES: u32 = 8_000_000;
 /// How much two resolutions may differ and still name the same LOD, relative to the larger one.
 const RESOLUTION_TOLERANCE: f32 = 1.0e-6;
+/// Resolution of the Geometry LOD: the small LOD that the game uses for collision.
+///
+/// The game files store this value a little below 10¹³. Compare resolutions with a relative
+/// tolerance, never with `==`.
+pub const RESOLUTION_GEOMETRY: f32 = 1.0e13;
+/// Resolution of the memory LOD: the LOD that holds the memory points as named selections.
+///
+/// The game files store this value a little below 10¹⁵. Compare resolutions with a relative
+/// tolerance, never with `==`.
+pub const RESOLUTION_MEMORY: f32 = 1.0e15;
+/// Resolution of the Roadway LOD: the surface that a vehicle drives on.
+///
+/// The game files store this value a little below 3·10¹⁵. Compare resolutions with a relative
+/// tolerance, never with `==`.
+pub const RESOLUTION_ROADWAY: f32 = 3.0e15;
 /// One unit of a packed normal.
 const NORMAL_UNIT: f32 = 1.0 / 511.0;
 
@@ -424,6 +440,12 @@ fn same_resolution(a: f32, b: f32) -> bool {
     (a - b).abs() <= scale * RESOLUTION_TOLERANCE
 }
 
+/// Whether `resolution` is `lowest` or more. The files store 10¹³ as 9.99…·10¹², so a value a little below
+/// `lowest` counts too.
+fn at_least(resolution: f32, lowest: f32) -> bool {
+    resolution >= lowest || same_resolution(resolution, lowest)
+}
+
 impl Odol {
     /// Reads a model, with the listing only.
     ///
@@ -535,6 +557,91 @@ impl Odol {
             (budget, limit),
         )?;
         Ok(model)
+    }
+
+    /// The memory points of the model: the named selections of the memory LOD, with the position of each
+    /// vertex of the selection.
+    ///
+    /// The names are lower-cased and the list is sorted by name. The points are in model space.
+    ///
+    /// The list is empty in two cases: the model has no memory LOD, or the mesh of the memory LOD is not
+    /// read. The mesh is read only when [`MeshLods`] of the [`ReadOptions`] asks for resolution
+    /// [`RESOLUTION_MEMORY`] or for [`MeshLods::All`].
+    #[must_use]
+    pub fn memory_points(&self) -> Vec<(String, Vec<[f32; 3]>)> {
+        let Some(mesh) = self.lod_mesh(RESOLUTION_MEMORY) else {
+            return Vec::new();
+        };
+        let position = |index: &u32| {
+            mesh.positions
+                .get(usize::try_from(*index).unwrap_or(usize::MAX))
+                .copied()
+        };
+        let mut points: Vec<(String, Vec<[f32; 3]>)> = mesh
+            .selections
+            .iter()
+            .map(|selection| {
+                // The reader rejects a selection that names a missing vertex, so nothing is dropped here.
+                (
+                    selection.name.to_ascii_lowercase(),
+                    selection.vertices.iter().filter_map(position).collect(),
+                )
+            })
+            .collect();
+        points.sort_by(|a, b| a.0.cmp(&b.0));
+        points
+    }
+
+    /// The mesh of the Geometry LOD (resolution [`RESOLUTION_GEOMETRY`]), if the model has that LOD and its
+    /// mesh is read.
+    ///
+    /// The mesh is read only when [`MeshLods`] of the [`ReadOptions`] asks for that resolution or for
+    /// [`MeshLods::All`].
+    #[must_use]
+    pub fn geometry(&self) -> Option<&OdolMesh> {
+        self.lod_mesh(RESOLUTION_GEOMETRY)
+    }
+
+    /// The mesh of the Roadway LOD (resolution [`RESOLUTION_ROADWAY`]), if the model has that LOD and its
+    /// mesh is read.
+    ///
+    /// The mesh is read only when [`MeshLods`] of the [`ReadOptions`] asks for that resolution or for
+    /// [`MeshLods::All`].
+    #[must_use]
+    pub fn roadway(&self) -> Option<&OdolMesh> {
+        self.lod_mesh(RESOLUTION_ROADWAY)
+    }
+
+    /// The named properties of the geometry-type LODs: those with a resolution of
+    /// [`RESOLUTION_GEOMETRY`] or more, in the order of the LODs.
+    ///
+    /// The first LOD that sets a property gives its value. The list is sorted by name.
+    ///
+    /// The properties are part of the listing, so no mesh is needed.
+    #[must_use]
+    pub fn geometry_properties(&self) -> Vec<(String, String)> {
+        let mut properties: BTreeMap<&str, &str> = BTreeMap::new();
+        for lod in self
+            .lods
+            .iter()
+            .filter(|lod| at_least(lod.resolution, RESOLUTION_GEOMETRY))
+        {
+            for (name, value) in &lod.properties {
+                properties.entry(name.as_str()).or_insert(value.as_str());
+            }
+        }
+        properties
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    }
+
+    /// The mesh of the first LOD with the resolution `wanted`, if its mesh is read.
+    fn lod_mesh(&self, wanted: f32) -> Option<&OdolMesh> {
+        self.lods
+            .iter()
+            .find(|lod| same_resolution(lod.resolution, wanted))
+            .and_then(|lod| lod.mesh.as_ref())
     }
 }
 

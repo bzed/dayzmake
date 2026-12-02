@@ -12,8 +12,10 @@ mod odol_builder;
 
 use std::io::Cursor;
 
-use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
-use odol_builder::{Mesh, build_mesh};
+use dayzmake_core::odol::{
+    MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_MEMORY, RESOLUTION_ROADWAY, ReadOptions,
+};
+use odol_builder::{Mesh, build_lods, build_mesh};
 
 /// The options that decode the mesh of every LOD.
 fn all_meshes() -> ReadOptions {
@@ -378,4 +380,175 @@ fn a_filled_array_of_the_vertex_count_reads() {
     let mesh = model.lods[0].mesh.as_ref().expect("the mesh reads");
     assert_eq!(mesh.normals.len(), 4);
     assert_eq!(mesh.uvs.len(), 4);
+}
+
+/// The resolution of the memory LOD as the game files store it (10¹⁵, a little less).
+const STORED_MEMORY: f32 = 999_999_986_991_104.0;
+/// The resolution of the Geometry LOD as the game files store it (10¹³, a little less).
+const STORED_GEOMETRY: f32 = 9_999_999_827_968.0;
+/// The resolution of the Roadway LOD as the game files store it (3·10¹⁵, a little less).
+const STORED_ROADWAY: f32 = 2_999_999_983_755_264.0;
+
+#[test]
+fn memory_points_are_named_and_sorted() {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+    ];
+    // the file stores the names out of order and in mixed case
+    let selections: [(&str, &[u16]); 3] = [
+        ("Wheel_Back", &[3]),
+        ("Axis", &[0]),
+        ("Wheel_Front", &[1, 2]),
+    ];
+    let memory = Mesh {
+        positions: &positions,
+        selections: &selections,
+        ..Mesh::default()
+    };
+    let bytes = build_lods(&[(1.0, Mesh::default()), (STORED_MEMORY, memory)]);
+    let model = read_all(&bytes);
+    let points = model.memory_points();
+    let names: Vec<&str> = points.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["axis", "wheel_back", "wheel_front"]);
+    // the points are the positions of the vertices of each selection, in file order
+    let expected: [&[[f32; 3]]; 3] = [&positions[0..1], &positions[3..4], &positions[1..3]];
+    for ((_, got), want) in points.iter().zip(expected) {
+        assert_eq!(got.len(), want.len());
+        for (got, want) in got.iter().zip(want) {
+            for axis in 0..3 {
+                assert!(near(got[axis], want[axis]), "{got:?} for {want:?}");
+            }
+        }
+    }
+
+    // the constant names the memory LOD too
+    let bytes = build_lods(&[(RESOLUTION_MEMORY, memory)]);
+    assert_eq!(read_all(&bytes).memory_points().len(), 3);
+    // a model without a memory LOD has no points
+    let bytes = build_lods(&[(1.0, Mesh::default())]);
+    assert_eq!(read_all(&bytes).memory_points(), Vec::new());
+    // and the listing alone decodes no mesh, so it has no points either
+    let bytes = build_lods(&[(STORED_MEMORY, memory)]);
+    let listing = Odol::read(&mut Cursor::new(&bytes)).unwrap();
+    assert_eq!(listing.memory_points(), Vec::new());
+}
+
+#[test]
+fn geometry_is_the_1e13_lod_only() {
+    let geometry_positions = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]];
+    let memory_positions = [[5.0, 0.0, 0.0]];
+    let roadway_positions = [[7.0, 0.0, 0.0], [8.0, 0.0, 0.0]];
+    let bytes = build_lods(&[
+        (1.0, Mesh::default()),
+        (
+            STORED_GEOMETRY,
+            Mesh {
+                positions: &geometry_positions,
+                faces: &[&[0, 1, 2]],
+                ..Mesh::default()
+            },
+        ),
+        (
+            STORED_MEMORY,
+            Mesh {
+                positions: &memory_positions,
+                ..Mesh::default()
+            },
+        ),
+        (
+            STORED_ROADWAY,
+            Mesh {
+                positions: &roadway_positions,
+                ..Mesh::default()
+            },
+        ),
+    ]);
+    let model = read_all(&bytes);
+    let geometry = model.geometry().expect("the Geometry LOD");
+    assert_eq!(geometry.positions.len(), 3);
+    assert!(near(geometry.positions[1][0], 2.0));
+    assert_eq!(geometry.triangles, vec![[0, 1, 2]]);
+    let roadway = model.roadway().expect("the Roadway LOD");
+    assert_eq!(roadway.positions.len(), 2);
+    assert!(near(roadway.positions[1][0], 8.0));
+
+    // the listing decodes no mesh, so there is no LOD to return
+    let listing = Odol::read(&mut Cursor::new(&bytes)).unwrap();
+    assert!(listing.geometry().is_none());
+    assert!(listing.roadway().is_none());
+
+    // the constants name the LODs that the files store a little below them
+    let exact = build_lods(&[
+        (
+            RESOLUTION_GEOMETRY,
+            Mesh {
+                positions: &geometry_positions,
+                ..Mesh::default()
+            },
+        ),
+        (
+            RESOLUTION_ROADWAY,
+            Mesh {
+                positions: &roadway_positions,
+                ..Mesh::default()
+            },
+        ),
+    ]);
+    let model = read_all(&exact);
+    assert_eq!(
+        model.geometry().expect("the Geometry LOD").positions.len(),
+        3
+    );
+    assert_eq!(model.roadway().expect("the Roadway LOD").positions.len(), 2);
+
+    // a model without these LODs has none
+    let bytes = build_lods(&[(1.0, Mesh::default())]);
+    let model = read_all(&bytes);
+    assert!(model.geometry().is_none());
+    assert!(model.roadway().is_none());
+}
+
+#[test]
+fn first_property_wins() {
+    let geometry: [(&str, &str); 2] = [("class", "house"), ("lod", "geometry")];
+    let memory: [(&str, &str); 2] = [("class", "road"), ("type", "bridge")];
+    let visual: [(&str, &str); 1] = [("visual", "yes")];
+    let bytes = build_lods(&[
+        (
+            1.0,
+            Mesh {
+                properties: Some(&visual),
+                ..Mesh::default()
+            },
+        ),
+        (
+            STORED_GEOMETRY,
+            Mesh {
+                properties: Some(&geometry),
+                ..Mesh::default()
+            },
+        ),
+        (
+            STORED_MEMORY,
+            Mesh {
+                properties: Some(&memory),
+                ..Mesh::default()
+            },
+        ),
+    ]);
+    // the properties come from the listing: no mesh is needed
+    let model = Odol::read(&mut Cursor::new(&bytes)).unwrap();
+    let found = model.geometry_properties();
+    let properties: Vec<(&str, &str)> = found
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    // `class` keeps the value of the first LOD that sets it; the keys are sorted
+    assert_eq!(
+        properties,
+        [("class", "house"), ("lod", "geometry"), ("type", "bridge")]
+    );
 }
