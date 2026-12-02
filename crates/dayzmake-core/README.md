@@ -18,7 +18,7 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
-| `index` | no | the `index` module: the config index of an install and of mods, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
+| `index` | no | the `index` module: the config index of an install and of mods, the stringtables, the models of an install, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, P3D and PAA.

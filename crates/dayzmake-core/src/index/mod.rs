@@ -10,6 +10,7 @@
 //! - [`mods`](crate::index::mods): the mods a user selected, and the mods an install has.
 //! - [`steam`](crate::index::steam): the DayZ install and the workshop folder in the Steam libraries.
 //! - [`stringtable`](crate::index::stringtable): the texts of the `$STR_` keys per language.
+//! - [`models`](crate::index::models): the models of an install or of a mod, and the bytes of one model.
 //! - [`cache`](crate::index::cache): one JSON file per index, rebuilt when an input file changes.
 //!
 //! All input is untrusted: PBO bytes, `.vdf` and `.acf` files, config classes, stringtable cells and directory
@@ -18,6 +19,7 @@
 
 pub mod cache;
 pub mod config;
+pub mod models;
 pub mod mods;
 pub mod steam;
 pub mod stringtable;

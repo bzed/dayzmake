@@ -60,6 +60,17 @@ pub struct PboRef {
     pub pbo: String,
 }
 
+impl PboRef {
+    /// The reference to the PBO `pbo` (`/`-separated, relative to the folder of the source) of `source`.
+    #[must_use]
+    pub fn new(source: impl Into<String>, pbo: impl Into<String>) -> Self {
+        PboRef {
+            source: source.into(),
+            pbo: pbo.into(),
+        }
+    }
+}
+
 /// The key of the JSON object that holds an infinite float in [`Prop::value`].
 pub const NONFINITE: &str = "nonfinite";
 
