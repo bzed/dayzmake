@@ -2,14 +2,21 @@
 //!
 //! [`Odol::read`](crate::odol::Odol::read) reads what a listing needs: the model-level properties, the skeleton, the animation
 //! classes and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
-//! properties. It doesn't decode geometry. Every count and size in the file is checked against the bytes
-//! left and against a limit before it is used, and a LOD that fails to parse is reported with its index and
-//! file offset.
+//! properties. [`Odol::read_with`] also decodes the meshes the caller asks for:
+//! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices of the
+//! named selections. Every count and size in the file is checked against the bytes left and against a limit
+//! before it is used, and a LOD that fails to parse is reported with its index and file offset.
+//!
+//! A mesh that fails to decode does not fail the model: that LOD keeps its listing, its `mesh` is
+//! [`None`] and its `mesh_error` says why.
 //!
 //! The reader seeks a lot and reads small values, so it reads the header part through its own buffer and the bytes
 //! of each LOD into memory in one piece (at most 256 MiB per LOD), then parses them from there. Pass a
 //! [`std::fs::File`] directly; a [`std::io::BufReader`] around it is not needed.
+//!
+//! The layout of the vertex tables is in `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`.
 
+use std::collections::BTreeMap;
 use std::io::{BufReader, Cursor, Error, ErrorKind, Read, Seek, SeekFrom};
 
 use byteorder::{LittleEndian, ReadBytesExt};
@@ -31,6 +38,29 @@ const COMPRESSION_THRESHOLD: usize = 1024;
 const MAX_TOTAL_ARRAY_BYTES: u64 = 256 * 1024 * 1024;
 /// Most bytes of one LOD that are read into memory.
 const MAX_LOD_BYTES: u64 = 256 * 1024 * 1024;
+/// Most vertices of one LOD.
+const MAX_VERTICES: u32 = 4_000_000;
+/// Most triangles of one LOD.
+const MAX_TRIANGLES: u32 = 8_000_000;
+/// How much two resolutions may differ and still name the same LOD, relative to the larger one.
+const RESOLUTION_TOLERANCE: f32 = 1.0e-6;
+/// Resolution of the Geometry LOD: the small LOD that the game uses for collision.
+///
+/// The game files store this value a little below 10¹³. Compare resolutions with a relative
+/// tolerance, never with `==`.
+pub const RESOLUTION_GEOMETRY: f32 = 1.0e13;
+/// Resolution of the memory LOD: the LOD that holds the memory points as named selections.
+///
+/// The game files store this value a little below 10¹⁵. Compare resolutions with a relative
+/// tolerance, never with `==`.
+pub const RESOLUTION_MEMORY: f32 = 1.0e15;
+/// Resolution of the Roadway LOD: the surface that a vehicle drives on.
+///
+/// The game files store this value a little below 3·10¹⁵. Compare resolutions with a relative
+/// tolerance, never with `==`.
+pub const RESOLUTION_ROADWAY: f32 = 3.0e15;
+/// One unit of a packed normal.
+const NORMAL_UNIT: f32 = 1.0 / 511.0;
 
 /// A binarized model: the model-level facts and the LODs.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +121,11 @@ pub struct OdolLod {
     pub selections: Vec<String>,
     /// LOD properties as (name, value) pairs.
     pub properties: Vec<(String, String)>,
+    /// The decoded mesh, if the `meshes` of the [`ReadOptions`] asked for it and it decodes.
+    pub mesh: Option<OdolMesh>,
+    /// Why the mesh does not decode, if it was asked for and failed; [`None`] if it was not asked for
+    /// or it decodes. The listing is complete in this case.
+    pub mesh_error: Option<String>,
 }
 
 /// A material of a LOD.
@@ -101,6 +136,100 @@ pub struct OdolMaterial {
     pub name: String,
     /// Texture paths of the stages, empty entries left out.
     pub textures: Vec<String>,
+}
+
+/// Which LOD meshes a reader decodes.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub enum MeshLods {
+    /// No mesh: the reader stops after the LOD listing.
+    #[default]
+    None,
+    /// The mesh of every LOD.
+    All,
+    /// The meshes of the LODs whose resolution is one of these values.
+    Resolutions(Vec<f32>),
+}
+
+/// The options of [`Odol::read_with`].
+///
+/// The default reads the listing and no mesh.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ReadOptions {
+    /// Which LOD meshes to decode.
+    pub meshes: MeshLods,
+}
+
+impl ReadOptions {
+    /// The default options: the listing, no mesh.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options with `meshes` set.
+    #[must_use]
+    pub fn meshes(mut self, meshes: MeshLods) -> Self {
+        self.meshes = meshes;
+        self
+    }
+}
+
+/// The decoded mesh of a LOD.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct OdolMesh {
+    /// Vertices, in file order, in model space.
+    pub positions: Vec<[f32; 3]>,
+    /// The normal of each vertex; empty if the LOD has none.
+    pub normals: Vec<[f32; 3]>,
+    /// The UV coordinate of each vertex in UV set 0; empty if the LOD has none.
+    pub uvs: Vec<[f32; 2]>,
+    /// The faces as triangles: a quad `a b c d` is the triangles `a b c` and `a c d`, in file order.
+    pub triangles: Vec<[u32; 3]>,
+    /// The sections, in file order; their triangle ranges count triangles after the split.
+    pub sections: Vec<OdolSection>,
+    /// The proxies, in file order.
+    pub proxies: Vec<OdolProxy>,
+    /// The named selections, in file order.
+    pub selections: Vec<OdolSelection>,
+}
+
+/// A section of a LOD: triangles that share a texture and a material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OdolSection {
+    /// Index of the first triangle in the `triangles` of the [`OdolMesh`].
+    pub first_triangle: u32,
+    /// Number of triangles of the section.
+    pub triangle_count: u32,
+    /// Index into the `textures` of the [`OdolLod`]; [`None`] if the section names no texture.
+    pub texture: Option<u32>,
+    /// Index into the `materials` of the [`OdolLod`]; [`None`] for an embedded material.
+    pub material: Option<u32>,
+}
+
+/// A proxy of a LOD: another model that the game places here.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct OdolProxy {
+    /// Path of the proxy model.
+    pub model: String,
+    /// The rows of the 3×4 matrix that places the proxy, in model space.
+    pub transform: [[f32; 4]; 3],
+    /// Index of the named selection that the proxy belongs to; [`u32::MAX`] if it has none.
+    pub selection: u32,
+}
+
+/// A named selection of a LOD.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OdolSelection {
+    /// Name of the selection, as the file stores it.
+    pub name: String,
+    /// The vertices of the selection, as indices into the `positions` of the [`OdolMesh`], in file order.
+    pub vertices: Vec<u32>,
 }
 
 impl OdolLod {
@@ -178,6 +307,18 @@ impl<R: Read + Seek> Rd<'_, R> {
 
     fn u8(&mut self) -> Result<u8, Error> {
         self.r.read_u8()
+    }
+
+    fn u16(&mut self) -> Result<u16, Error> {
+        self.r.read_u16::<LittleEndian>()
+    }
+
+    fn i16(&mut self) -> Result<i16, Error> {
+        self.r.read_i16::<LittleEndian>()
+    }
+
+    fn i32(&mut self) -> Result<i32, Error> {
+        self.r.read_i32::<LittleEndian>()
     }
 
     fn u32(&mut self) -> Result<u32, Error> {
@@ -268,10 +409,45 @@ impl<R: Read + Seek> Rd<'_, R> {
         let count = usize::try_from(self.u32()?).map_err(|_| error!("count too large"))?;
         self.array(count, size).map(drop)
     }
+
+    /// A count of the elements of an array that may be stored compressed. Only `max` is checked: the
+    /// bytes of a compressed array are fewer than its count times the element size.
+    fn array_count(&mut self, what: &str, max: u32) -> Result<usize, Error> {
+        let n = self.u32()?;
+        if n > max {
+            return Err(error!("too many {what}: {n}"));
+        }
+        usize::try_from(n).map_err(|_| error!("too many {what}: {n}"))
+    }
+}
+
+/// A condensed array whose values are not needed: a count, a "filled" flag, and then one element for
+/// all of them or the array itself.
+fn skip_condensed<R: Read + Seek>(rd: &mut Rd<'_, R>, size: usize) -> Result<(), Error> {
+    let count = rd.array_count("condensed values", MAX_VERTICES)?;
+    if rd.u8()? != 0 {
+        rd.skip(u64::try_from(size).map_err(|_| error!("too many bytes"))?)?;
+    } else {
+        rd.array(count, size)?;
+    }
+    Ok(())
+}
+
+/// Whether two LOD resolutions name the same LOD. The files store 10¹³ as 9.99…·10¹², so they are
+/// compared with a relative tolerance and never with `==`.
+fn same_resolution(a: f32, b: f32) -> bool {
+    let scale = a.abs().max(b.abs());
+    (a - b).abs() <= scale * RESOLUTION_TOLERANCE
+}
+
+/// Whether `resolution` is `lowest` or more. The files store 10¹³ as 9.99…·10¹², so a value a little below
+/// `lowest` counts too.
+fn at_least(resolution: f32, lowest: f32) -> bool {
+    resolution >= lowest || same_resolution(resolution, lowest)
 }
 
 impl Odol {
-    /// Reads a model.
+    /// Reads a model, with the listing only.
     ///
     /// # Errors
     /// Fails for a file that is not ODOL, for a version other than 56, for truncated or corrupt data
@@ -280,8 +456,28 @@ impl Odol {
         Self::read_with_limit(input, MAX_TOTAL_ARRAY_BYTES)
     }
 
+    /// Reads a model with the options given, for example the meshes of some LODs.
+    ///
+    /// A LOD whose mesh fails to decode keeps its listing: its `mesh` is [`None`] and its `mesh_error`
+    /// says why.
+    ///
+    /// # Errors
+    /// The same errors as [`Odol::read`]. A mesh that does not decode is not one of them.
+    pub fn read_with<R: Read + Seek>(input: &mut R, options: &ReadOptions) -> Result<Odol, Error> {
+        Self::read_with_options_limit(input, options, MAX_TOTAL_ARRAY_BYTES)
+    }
+
     /// [`Odol::read`] with the total of decompressed array bytes limited to `limit` (a test makes it small).
     fn read_with_limit<R: Read + Seek>(input: &mut R, limit: u64) -> Result<Odol, Error> {
+        Self::read_with_options_limit(input, &ReadOptions::default(), limit)
+    }
+
+    /// [`Odol::read_with`] with the total of decompressed array bytes limited to `limit`.
+    fn read_with_options_limit<R: Read + Seek>(
+        input: &mut R,
+        options: &ReadOptions,
+        limit: u64,
+    ) -> Result<Odol, Error> {
         let len = input.seek(SeekFrom::End(0))?;
         input.seek(SeekFrom::Start(0))?;
         // the header part is read through a buffer; each LOD is read into memory in one piece
@@ -339,25 +535,123 @@ impl Odol {
         // The LOD data is read in one piece each, without read-ahead: back to the plain input.
         let budget = rd.budget;
         let input = buffered.0.into_inner();
+        let wanted: Vec<bool> = resolutions
+            .iter()
+            .map(|resolution| match &options.meshes {
+                MeshLods::None => false,
+                MeshLods::All => true,
+                MeshLods::Resolutions(wanted) => wanted
+                    .iter()
+                    .any(|value| same_resolution(*resolution, *value)),
+            })
+            .collect();
         model.lods = read_lods(
             input,
             &LodTable {
                 starts: &starts,
                 ends: &ends,
                 resolutions: &resolutions,
+                wanted: &wanted,
             },
             len,
             (budget, limit),
         )?;
         Ok(model)
     }
+
+    /// The memory points of the model: the named selections of the memory LOD, with the position of each
+    /// vertex of the selection.
+    ///
+    /// The names are lower-cased and the list is sorted by name. The points are in model space.
+    ///
+    /// The list is empty in two cases: the model has no memory LOD, or the mesh of the memory LOD is not
+    /// read. The mesh is read only when [`MeshLods`] of the [`ReadOptions`] asks for resolution
+    /// [`RESOLUTION_MEMORY`] or for [`MeshLods::All`].
+    #[must_use]
+    pub fn memory_points(&self) -> Vec<(String, Vec<[f32; 3]>)> {
+        let Some(mesh) = self.lod_mesh(RESOLUTION_MEMORY) else {
+            return Vec::new();
+        };
+        let position = |index: &u32| {
+            mesh.positions
+                .get(usize::try_from(*index).unwrap_or(usize::MAX))
+                .copied()
+        };
+        let mut points: Vec<(String, Vec<[f32; 3]>)> = mesh
+            .selections
+            .iter()
+            .map(|selection| {
+                // The reader rejects a selection that names a missing vertex, so nothing is dropped here.
+                (
+                    selection.name.to_ascii_lowercase(),
+                    selection.vertices.iter().filter_map(position).collect(),
+                )
+            })
+            .collect();
+        points.sort_by(|a, b| a.0.cmp(&b.0));
+        points
+    }
+
+    /// The mesh of the Geometry LOD (resolution [`RESOLUTION_GEOMETRY`]), if the model has that LOD and its
+    /// mesh is read.
+    ///
+    /// The mesh is read only when [`MeshLods`] of the [`ReadOptions`] asks for that resolution or for
+    /// [`MeshLods::All`].
+    #[must_use]
+    pub fn geometry(&self) -> Option<&OdolMesh> {
+        self.lod_mesh(RESOLUTION_GEOMETRY)
+    }
+
+    /// The mesh of the Roadway LOD (resolution [`RESOLUTION_ROADWAY`]), if the model has that LOD and its
+    /// mesh is read.
+    ///
+    /// The mesh is read only when [`MeshLods`] of the [`ReadOptions`] asks for that resolution or for
+    /// [`MeshLods::All`].
+    #[must_use]
+    pub fn roadway(&self) -> Option<&OdolMesh> {
+        self.lod_mesh(RESOLUTION_ROADWAY)
+    }
+
+    /// The named properties of the geometry-type LODs: those with a resolution of
+    /// [`RESOLUTION_GEOMETRY`] or more, in the order of the LODs.
+    ///
+    /// The first LOD that sets a property gives its value. The list is sorted by name.
+    ///
+    /// The properties are part of the listing, so no mesh is needed.
+    #[must_use]
+    pub fn geometry_properties(&self) -> Vec<(String, String)> {
+        let mut properties: BTreeMap<&str, &str> = BTreeMap::new();
+        for lod in self
+            .lods
+            .iter()
+            .filter(|lod| at_least(lod.resolution, RESOLUTION_GEOMETRY))
+        {
+            for (name, value) in &lod.properties {
+                properties.entry(name.as_str()).or_insert(value.as_str());
+            }
+        }
+        properties
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    }
+
+    /// The mesh of the first LOD with the resolution `wanted`, if its mesh is read.
+    fn lod_mesh(&self, wanted: f32) -> Option<&OdolMesh> {
+        self.lods
+            .iter()
+            .find(|lod| same_resolution(lod.resolution, wanted))
+            .and_then(|lod| lod.mesh.as_ref())
+    }
 }
 
-/// The offsets, end offsets and resolutions of the LODs, as the header lists them.
+/// The offsets, end offsets and resolutions of the LODs, as the header lists them, and which of them
+/// need a mesh.
 struct LodTable<'a> {
     starts: &'a [u32],
     ends: &'a [u32],
     resolutions: &'a [f32],
+    wanted: &'a [bool],
 }
 
 /// Reads the LODs of a file of `len` bytes, each from its offset, and returns them in header order.
@@ -368,6 +662,7 @@ fn read_lods<R: Read + Seek>(
     (mut budget, limit): (u64, u64),
 ) -> Result<Vec<OdolLod>, Error> {
     let (starts, ends, resolutions) = (table.starts, table.ends, table.resolutions);
+    let wanted = table.wanted;
     let lod_count = starts.len();
     // Parse the LODs in file order and let none reach into the data of the one before it: LODs that
     // share or overlap data would make a small file cost as much work as a big one.
@@ -422,7 +717,8 @@ fn read_lods<R: Read + Seek>(
             limit,
         };
         let resolution = resolutions.get(index).copied().unwrap_or(0.0);
-        let lod = read_lod(&mut lod_rd, resolution).prepend_error(&context)?;
+        let want_mesh = wanted.get(index).copied().unwrap_or(false);
+        let lod = read_lod(&mut lod_rd, resolution, want_mesh).prepend_error(&context)?;
         budget = lod_rd.budget;
         previous_end = start
             .checked_add(lod_rd.pos()?)
@@ -516,13 +812,23 @@ fn animations<R: Read + Seek>(
     Ok(())
 }
 
-fn read_lod<R: Read + Seek>(rd: &mut Rd<'_, R>, resolution: f32) -> Result<OdolLod, Error> {
-    let proxy_count = rd.count("proxies", MAX_ITEMS, 1 + 48 + 16)?;
-    let mut proxies = Vec::with_capacity(proxy_count);
-    for _ in 0..proxy_count {
-        proxies.push(rd.cstr()?);
-        rd.skip(48 + 16)?;
-    }
+/// What the listing pass collects for the mesh of a LOD.
+#[derive(Default)]
+struct Drawing {
+    proxies: Vec<OdolProxy>,
+    sections: Vec<OdolSection>,
+    selections: Vec<(String, Vec<u16>)>,
+    triangles: Vec<[u32; 3]>,
+}
+
+fn read_lod<R: Read + Seek>(
+    rd: &mut Rd<'_, R>,
+    resolution: f32,
+    want_mesh: bool,
+) -> Result<OdolLod, Error> {
+    let mut drawing = Drawing::default();
+    let (proxies, proxy_list) = read_proxies(rd, want_mesh)?;
+    drawing.proxies = proxy_list;
     let items = rd.count("items", u32::MAX, 4)?;
     rd.skip_items(items, 4, "items")?;
     let links = rd.count("bone links", MAX_ITEMS * 16, 4)?;
@@ -533,74 +839,30 @@ fn read_lod<R: Read + Seek>(rd: &mut Rd<'_, R>, resolution: f32) -> Result<OdolL
     let vertex_count = rd.u32()?;
     // face area, hints, bounding box, center, radius
     rd.skip(4 + 8 + 36 + 4)?;
-    let texture_count = rd.count("textures", MAX_ITEMS, 1)?;
-    let mut textures = Vec::with_capacity(texture_count);
-    for _ in 0..texture_count {
-        textures.push(rd.cstr()?);
-    }
-    let material_count = rd.count("materials", MAX_ITEMS, 8)?;
-    let mut materials = Vec::with_capacity(material_count);
-    for _ in 0..material_count {
-        materials.push(read_material(rd)?);
-    }
+    let textures = read_textures(rd)?;
+    let materials = read_materials(rd)?;
     rd.skip_array(2)?; // edges
     rd.skip_array(2)?;
     let face_count = rd.u32()?;
     let face_bytes = rd.u32()?;
     rd.skip(2)?;
+    if face_count > MAX_TRIANGLES {
+        return Err(error!("too many faces: {face_count}"));
+    }
     if u64::from(face_count) > rd.left()? / 7 {
         return Err(error!(
             "{face_count} faces don't fit into the rest of the file"
         ));
     }
-    // Each face is a u8 vertex count (3 or 4) and that many u16 indices. The declared size counts every
-    // face as the vertex count plus one u16 each.
-    let mut declared = 0u64;
-    for _ in 0..face_count {
-        let n = rd.u8()?;
-        if n != 3 && n != 4 {
-            return Err(error!("a face with {n} vertices"));
-        }
-        rd.skip(u64::from(n) * 2)?;
-        declared += u64::from(n) * 2 + 2;
-    }
-    if declared != u64::from(face_bytes) {
-        return Err(error!(
-            "the faces take {declared} bytes, {face_bytes} declared"
-        ));
-    }
-
-    let sections = rd.count("sections", MAX_ITEMS, 34)?;
-    for _ in 0..sections {
-        rd.skip(26)?;
-        let material_index = rd.u32()?;
-        if material_index == u32::MAX {
-            rd.cstr()?;
-        }
-        let stages = rd.count("section stages", MAX_ITEMS, 4)?;
-        rd.skip_items(stages, 4, "section stages")?;
-    }
-    let selection_count = rd.count("selections", MAX_ITEMS, 22)?;
-    let mut selections = Vec::with_capacity(selection_count);
-    for _ in 0..selection_count {
-        selections.push(rd.cstr()?);
-        rd.skip_array(2)?; // faces
-        rd.skip(4 + 1)?; // zero, is_sectional
-        rd.skip_array(4)?; // sections
-        rd.skip_array(2)?; // vertices
-        rd.skip_array(1)?; // weights
-    }
-    let property_count = rd.count("properties", MAX_ITEMS, 2)?;
-    let mut properties = Vec::with_capacity(property_count);
-    for _ in 0..property_count {
-        let name = rd.cstr()?;
-        let value = rd.cstr()?;
-        properties.push((name, value));
-    }
+    let (face_starts, triangle_starts) =
+        read_faces(rd, face_count, face_bytes, want_mesh, &mut drawing)?;
+    let sections = read_sections(rd)?;
+    let selections = read_selections(rd, want_mesh, &mut drawing)?;
+    let properties = read_properties(rd)?;
     if rd.pos()? > rd.len {
         return Err(error!("the LOD reads past its end offset"));
     }
-    Ok(OdolLod {
+    let mut lod = OdolLod {
         resolution,
         vertex_count,
         face_count,
@@ -609,7 +871,425 @@ fn read_lod<R: Read + Seek>(rd: &mut Rd<'_, R>, resolution: f32) -> Result<OdolL
         proxies,
         selections,
         properties,
+        mesh: None,
+        mesh_error: None,
+    };
+    if want_mesh {
+        drawing.sections = section_ranges(
+            &sections,
+            &face_starts,
+            &triangle_starts,
+            drawing.triangles.len(),
+        );
+        match read_mesh(rd, drawing) {
+            Ok(mesh) => lod.mesh = Some(mesh),
+            Err(e) => lod.mesh_error = Some(e.to_string()),
+        }
+    }
+    Ok(lod)
+}
+
+/// The proxies of a LOD: the model paths of the listing, and the proxies of the mesh.
+fn read_proxies<R: Read + Seek>(
+    rd: &mut Rd<'_, R>,
+    want_mesh: bool,
+) -> Result<(Vec<String>, Vec<OdolProxy>), Error> {
+    let proxy_count = rd.count("proxies", MAX_ITEMS, 1 + 48 + 16)?;
+    let mut models = Vec::with_capacity(proxy_count);
+    let mut proxies = Vec::new();
+    for _ in 0..proxy_count {
+        let model = rd.cstr()?;
+        // the orientation of the proxy, then its position
+        let mut matrix = [0.0f32; 12];
+        for value in &mut matrix {
+            *value = rd.f32()?;
+        }
+        rd.skip(4)?; // sequence id
+        let selection = rd.i32()?;
+        rd.skip(8)?; // bone, section
+        if want_mesh {
+            proxies.push(OdolProxy {
+                model: model.clone(),
+                transform: matrix_rows(matrix),
+                selection: u32::try_from(selection).unwrap_or(u32::MAX),
+            });
+        }
+        models.push(model);
+    }
+    Ok((models, proxies))
+}
+
+/// The texture paths of a LOD.
+fn read_textures<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<String>, Error> {
+    let texture_count = rd.count("textures", MAX_ITEMS, 1)?;
+    let mut textures = Vec::with_capacity(texture_count);
+    for _ in 0..texture_count {
+        textures.push(rd.cstr()?);
+    }
+    Ok(textures)
+}
+
+/// The materials of a LOD.
+fn read_materials<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<OdolMaterial>, Error> {
+    let material_count = rd.count("materials", MAX_ITEMS, 8)?;
+    let mut materials = Vec::with_capacity(material_count);
+    for _ in 0..material_count {
+        materials.push(read_material(rd)?);
+    }
+    Ok(materials)
+}
+
+/// The faces of a LOD, kept as triangles in `drawing` if `want_mesh`. Returns the offset of each face
+/// and the index of its first triangle, in the units of the face block.
+fn read_faces<R: Read + Seek>(
+    rd: &mut Rd<'_, R>,
+    face_count: u32,
+    face_bytes: u32,
+    want_mesh: bool,
+    drawing: &mut Drawing,
+) -> Result<(Vec<u32>, Vec<u32>), Error> {
+    // Each face is a u8 vertex count (3 or 4) and that many u16 indices. The declared size counts every
+    // face as a u16 vertex count plus one u16 each; the sections count faces in the same units.
+    let mut declared = 0u64;
+    let mut face_starts: Vec<u32> = Vec::new();
+    let mut triangle_starts: Vec<u32> = Vec::new();
+    for _ in 0..face_count {
+        let n = rd.u8()?;
+        if n != 3 && n != 4 {
+            return Err(error!("a face with {n} vertices"));
+        }
+        if want_mesh {
+            let mut corners = [0u16; 4];
+            for slot in corners.iter_mut().take(usize::from(n)) {
+                *slot = rd.u16()?;
+            }
+            let first = u32::try_from(drawing.triangles.len()).unwrap_or(u32::MAX);
+            if first.saturating_add(2) > MAX_TRIANGLES {
+                return Err(error!("the LOD has more than {MAX_TRIANGLES} triangles"));
+            }
+            face_starts.push(u32::try_from(declared).unwrap_or(u32::MAX));
+            triangle_starts.push(first);
+            let corner = |at: usize| u32::from(corners.get(at).copied().unwrap_or(0));
+            drawing.triangles.push([corner(0), corner(1), corner(2)]);
+            if n == 4 {
+                drawing.triangles.push([corner(0), corner(2), corner(3)]);
+            }
+        } else {
+            rd.skip(u64::from(n) * 2)?;
+        }
+        declared += u64::from(n) * 2 + 2;
+    }
+    if declared != u64::from(face_bytes) {
+        return Err(error!(
+            "the faces take {declared} bytes, {face_bytes} declared"
+        ));
+    }
+    Ok((face_starts, triangle_starts))
+}
+
+/// The sections of a LOD: the range of their faces, their texture index and their material index.
+fn read_sections<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<(u32, u32, i16, u32)>, Error> {
+    let section_count = rd.count("sections", MAX_ITEMS, 34)?;
+    let mut sections = Vec::with_capacity(section_count);
+    for _ in 0..section_count {
+        let face_start = rd.u32()?;
+        let face_end = rd.u32()?;
+        rd.skip(12)?; // minimum bone, bone count, point user value
+        let texture = rd.i16()?;
+        rd.skip(4)?; // face flags
+        let material = rd.u32()?;
+        if material == u32::MAX {
+            rd.cstr()?; // the path of an embedded material
+        }
+        let stages = rd.count("section stages", MAX_ITEMS, 4)?;
+        rd.skip_items(stages, 4, "section stages")?;
+        sections.push((face_start, face_end, texture, material));
+    }
+    Ok(sections)
+}
+
+/// The named selections of a LOD: the names of the listing, and the vertices of the mesh if `want_mesh`.
+fn read_selections<R: Read + Seek>(
+    rd: &mut Rd<'_, R>,
+    want_mesh: bool,
+    drawing: &mut Drawing,
+) -> Result<Vec<String>, Error> {
+    let selection_count = rd.count("selections", MAX_ITEMS, 22)?;
+    let mut names = Vec::with_capacity(selection_count);
+    for _ in 0..selection_count {
+        let name = rd.cstr()?;
+        rd.skip_array(2)?; // faces
+        rd.skip(4 + 1)?; // zero, is_sectional
+        rd.skip_array(4)?; // sections
+        if want_mesh {
+            let count = rd.array_count("selection vertices", MAX_VERTICES)?;
+            let bytes = rd.array(count, 2)?;
+            let vertices: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect();
+            drawing.selections.push((name.clone(), vertices));
+        } else {
+            rd.skip_array(2)?;
+        }
+        rd.skip_array(1)?; // weights
+        names.push(name);
+    }
+    Ok(names)
+}
+
+/// The named properties of a LOD.
+fn read_properties<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<(String, String)>, Error> {
+    let property_count = rd.count("properties", MAX_ITEMS, 2)?;
+    let mut properties = Vec::with_capacity(property_count);
+    for _ in 0..property_count {
+        let name = rd.cstr()?;
+        let value = rd.cstr()?;
+        properties.push((name, value));
+    }
+    Ok(properties)
+}
+
+/// The sections with the triangles they cover. `face_start` and `face_end` count faces in the units of
+/// the face block, where a face is a `u16` corner count plus its indices.
+fn section_ranges(
+    sections: &[(u32, u32, i16, u32)],
+    face_starts: &[u32],
+    triangle_starts: &[u32],
+    triangles: usize,
+) -> Vec<OdolSection> {
+    let total = u32::try_from(triangles).unwrap_or(u32::MAX);
+    let at = |index: usize| triangle_starts.get(index).copied().unwrap_or(total);
+    sections
+        .iter()
+        .map(|(face_start, face_end, texture, material)| {
+            let first = face_starts.partition_point(|start| start < face_start);
+            let last = face_starts.partition_point(|start| start < face_end);
+            let first_triangle = at(first);
+            OdolSection {
+                first_triangle,
+                triangle_count: at(last).saturating_sub(first_triangle),
+                texture: u32::try_from(*texture).ok(),
+                material: (*material != u32::MAX).then_some(*material),
+            }
+        })
+        .collect()
+}
+
+/// The rows of a 3×4 matrix from the 12 values of the format: three orientation values and a position
+/// per row.
+fn matrix_rows(values: [f32; 12]) -> [[f32; 4]; 3] {
+    let at = |index: usize| values.get(index).copied().unwrap_or(0.0);
+    [
+        [at(0), at(1), at(2), at(9)],
+        [at(3), at(4), at(5), at(10)],
+        [at(6), at(7), at(8), at(11)],
+    ]
+}
+
+/// Reads what follows the named properties, and assembles the mesh from it and from what the listing
+/// pass collected: the key frames, the clip flags, the UV sets and the two vertex tables.
+fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<OdolMesh, Error> {
+    // key frames: a time and a position for every bone
+    let frames = rd.count("frames", MAX_ITEMS, 8)?;
+    for _ in 0..frames {
+        rd.skip(4)?; // time
+        let bones = rd.array_count("key frame bones", MAX_VERTICES)?;
+        rd.skip_items(bones, 12, "key frame bones")?;
+    }
+    // icon color, selected color, special, the bone-ref flag and the size of the rest
+    rd.skip(12 + 1 + 4)?;
+    skip_condensed(rd, 4)?; // clip flags
+    let uvs = read_uv_set(rd)?;
+    let uv_sets = rd.u32()?;
+    if uv_sets > MAX_ITEMS {
+        return Err(error!("too many UV sets: {uv_sets}"));
+    }
+    for _ in 1..uv_sets {
+        read_uv_set(rd)?; // the other sets are not needed
+    }
+    let count = rd.array_count("vertices", MAX_VERTICES)?;
+    let positions: Vec<[f32; 3]> = rd
+        .array(count, 12)?
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(decode_position)
+        .collect();
+    let normals = read_normals(rd)?.expand(positions.len(), "normals")?;
+    let uvs = uvs.expand(positions.len(), "UV coordinates")?;
+
+    // The faces name vertices; a LOD without vertices has no faces to map.
+    let mut triangles = drawing.triangles;
+    let mut sections = drawing.sections;
+    if positions.is_empty() {
+        triangles.clear();
+        for section in &mut sections {
+            section.first_triangle = 0;
+            section.triangle_count = 0;
+        }
+    } else {
+        for triangle in &triangles {
+            for index in triangle {
+                if usize::try_from(*index).unwrap_or(usize::MAX) >= positions.len() {
+                    return Err(error!(
+                        "a face names vertex {index}, but the LOD has {} vertices",
+                        positions.len()
+                    ));
+                }
+            }
+        }
+    }
+    for proxy in &drawing.proxies {
+        if !proxy
+            .transform
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+        {
+            return Err(error!(
+                "the proxy {:?} has a transform with a value that is not finite",
+                proxy.model
+            ));
+        }
+    }
+    let mut selections = Vec::with_capacity(drawing.selections.len());
+    for (name, indices) in drawing.selections {
+        let mut vertices = Vec::with_capacity(indices.len());
+        for index in indices {
+            if usize::from(index) >= positions.len() {
+                return Err(error!(
+                    "the selection {name:?} names vertex {index}, but the LOD has {} vertices",
+                    positions.len()
+                ));
+            }
+            vertices.push(u32::from(index));
+        }
+        selections.push(OdolSelection { name, vertices });
+    }
+    Ok(OdolMesh {
+        positions,
+        normals,
+        uvs,
+        triangles,
+        sections,
+        proxies: drawing.proxies,
+        selections,
     })
+}
+
+/// A position of a vertex table.
+fn decode_position(vertex: &[u8; 12]) -> [f32; 3] {
+    let axis = |index: usize| {
+        vertex
+            .get(index * 4..index * 4 + 4)
+            .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+            .map_or(0.0, f32::from_le_bytes)
+    };
+    [axis(0), axis(1), axis(2)]
+}
+
+/// The normals of a LOD: a condensed array of three signed 10-bit values per normal, each 1/511 of a
+/// unit long.
+fn read_normals<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<PerVertex<[f32; 3]>, Error> {
+    let count = rd.array_count("normals", MAX_VERTICES)?;
+    let filled = rd.u8()? != 0;
+    let bytes = rd.array(if filled { 1 } else { count }, 4)?;
+    let normals: Vec<[f32; 3]> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|packed| decode_normal(*packed))
+        .collect();
+    Ok(PerVertex::of(normals, filled, count))
+}
+
+/// A packed normal: three signed 10-bit values, low bits first.
+fn decode_normal(packed: [u8; 4]) -> [f32; 3] {
+    let raw = i32::from_le_bytes(packed);
+    let axis = |shift: u32| {
+        let value = (raw >> shift) & 1023;
+        let signed = if value > 511 { value - 1024 } else { value };
+        f32::from(i16::try_from(signed).unwrap_or(0)) * NORMAL_UNIT
+    };
+    [axis(0), axis(10), axis(20)]
+}
+
+/// UV set 0 of a LOD: the range of the coordinates, then one `i16` pair per vertex, or one pair for all
+/// of them.
+fn read_uv_set<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<PerVertex<[f32; 2]>, Error> {
+    let min_u = rd.f32()?;
+    let min_v = rd.f32()?;
+    let max_u = rd.f32()?;
+    let max_v = rd.f32()?;
+    let count = rd.array_count("UV coordinates", MAX_VERTICES)?;
+    let filled = rd.u8()? != 0;
+    let bytes = rd.array(if filled { 1 } else { count }, 4)?;
+    let uvs: Vec<[f32; 2]> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|pair| {
+            let axis = |index: usize| {
+                pair.get(index * 2..index * 2 + 2)
+                    .and_then(|bytes| <[u8; 2]>::try_from(bytes).ok())
+                    .map_or(0, i16::from_le_bytes)
+            };
+            [
+                spread_uv(axis(0), min_u, max_u),
+                spread_uv(axis(1), min_v, max_v),
+            ]
+        })
+        .collect();
+    Ok(PerVertex::of(uvs, filled, count))
+}
+
+/// A per-vertex array as the file stores it. A filled array holds one value for `count` vertices; it is
+/// expanded only after the positions are read and the count is checked against them, so a count from the
+/// file never sizes an allocation by itself.
+enum PerVertex<T> {
+    /// One value for each vertex, read from the file.
+    Values(Vec<T>),
+    /// One value for `count` vertices.
+    Filled(T, usize),
+}
+
+impl<T: Copy + Default> PerVertex<T> {
+    fn of(values: Vec<T>, filled: bool, count: usize) -> Self {
+        if filled {
+            PerVertex::Filled(values.first().copied().unwrap_or_default(), count)
+        } else {
+            PerVertex::Values(values)
+        }
+    }
+
+    /// The values for `vertices` vertices. An empty array stays empty; any other length than the vertex count
+    /// is an error.
+    fn expand(self, vertices: usize, what: &str) -> Result<Vec<T>, Error> {
+        let count = match &self {
+            PerVertex::Values(values) => values.len(),
+            PerVertex::Filled(_, count) => *count,
+        };
+        if count != 0 && count != vertices {
+            return Err(error!("the LOD has {count} {what} for {vertices} vertices"));
+        }
+        Ok(match self {
+            PerVertex::Values(values) => values,
+            PerVertex::Filled(one, count) => vec![one; count],
+        })
+    }
+}
+
+/// A discretized coordinate: an `i16` spread over the range of its UV set.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the value lies between the two f32 bounds of the set, so no precision is lost"
+)]
+fn spread_uv(raw: i16, min: f32, max: f32) -> f32 {
+    let step = (f64::from(raw) + 32_767.0) / 65_534.0;
+    step.mul_add(f64::from(max) - f64::from(min), f64::from(min)) as f32
 }
 
 /// The only material version the game's models use.

@@ -41,6 +41,24 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
+### 0.6.0
+
+- `odol::Odol::read_with` decodes the meshes of the LODs that `ReadOptions::meshes` asks for (`MeshLods::None`,
+  `All` or `Resolutions`). `Odol::read` is the same as `read_with` with the default options, and it reads no mesh.
+  `OdolLod::mesh` is an `OdolMesh`: positions, normals, UV set 0, triangles, sections (`OdolSection`), proxies with
+  their 3×4 transform (`OdolProxy`) and the vertices of the named selections (`OdolSelection`). A quad becomes two
+  triangles. A LOD whose mesh cannot be decoded keeps its listing: its `mesh` is `None` and `mesh_error` gives the
+  reason. A proxy transform with a value that is not finite is such an error. Limits: 4,000,000 vertices and
+  8,000,000 triangles for each LOD. All 32,367 LODs of the DayZ 1.30 server install decode.
+- `Odol::memory_points`, `Odol::geometry`, `Odol::roadway` and `Odol::geometry_properties`, with the constants
+  `RESOLUTION_GEOMETRY`, `RESOLUTION_MEMORY` and `RESOLUTION_ROADWAY`. The accessors compare resolutions with a
+  relative tolerance, because the files store 1e13 as 9.999999827968e12.
+- New module `rvmat`: `Rvmat::read` reads the stages of a text or rapified `.rvmat` (`RvmatStage`: name, texture
+  and `uvSource`), and `procedural_colour` reads `#(argb,W,H,M)color(r,g,b,a)`. An `#include` is an error, and a
+  material over 1 MiB is an error.
+- `Paa::mipmap` gives one mipmap as `MipmapData` (width, height and bytes) with the LZO or LZSS compression undone:
+  DXT blocks for DXT formats, packed pixels for the other formats. It does not need the feature `image`.
+
 ### 0.5.0
 
 - New feature `index` (off by default; it adds the dependencies `serde`, `serde_json` and `csv`): the module `index`.

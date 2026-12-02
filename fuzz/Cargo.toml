@@ -107,6 +107,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rvmat_read"
+path = "fuzz_targets/rvmat_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "navmesh_capture_index"
 path = "fuzz_targets/navmesh_capture_index.rs"
 test = false

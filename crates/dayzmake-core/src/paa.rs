@@ -150,49 +150,42 @@ fn read_mipmap<I: Read>(
     size: usize,
     budget: usize,
 ) -> Result<(Mipmap, usize), Error> {
+    let lzo = (w & 0x8000) != 0;
+    // bit 15 of the width is the LZO flag, not a dimension
+    let (width, height) = (w & 0x7FFF, h);
     // the size field is not trusted for preallocation
     let mut mip_data = Vec::new();
     input.take(size as u64).read_to_end(&mut mip_data)?;
     if mip_data.len() != size {
         return Err(error!("Truncated PAA mipmap."));
     }
-    if is_packed16(compression) {
-        if (w & 0x8000) != 0 {
+    // the space the mipmap takes once it is decoded, which is what the budget counts; both decoders
+    // check the size against the dimensions and the format before they allocate
+    let decoded = if is_packed16(compression) {
+        if lzo {
             return Err(error!(
                 "LZO compression is only supported for DXT formats, not '{compression}'"
             ));
         }
-        let len = unpack16(&mip_data, (w, h), budget)?.len();
-        Ok((
-            Mipmap {
-                data: mip_data,
-                lzo: false,
-            },
-            len,
-        ))
-    } else if (w & 0x8000) != 0 {
-        let decompressed = decompress_mipmap(compression, &mip_data, w, h, budget)?.len();
-        Ok((
-            Mipmap {
-                data: mip_data,
-                lzo: true,
-            },
-            decompressed,
-        ))
+        unpack16(&mip_data, (width, height), budget)?.len()
+    } else if lzo {
+        decompress_mipmap(compression, &mip_data, width, height, budget)?.len()
     } else if size > budget {
-        Err(error!(
+        return Err(error!(
             "PAA mipmaps are too large: more than {MAX_PAA_TOTAL} bytes in total."
-        ))
+        ));
     } else {
-        let len = mip_data.len();
-        Ok((
-            Mipmap {
-                data: mip_data,
-                lzo: false,
-            },
-            len,
-        ))
-    }
+        mip_data.len()
+    };
+    Ok((
+        Mipmap {
+            data: mip_data,
+            lzo,
+            width,
+            height,
+        },
+        decoded,
+    ))
 }
 
 /// The size of an uncompressed mipmap of a DXT texture, `None` for other formats.
@@ -247,11 +240,39 @@ impl PaaFormat {
     }
 }
 
-/// One mipmap: its stored bytes and whether they are an LZO stream.
+/// The size an uncompressed mipmap of a format has at the given dimensions, `None` if the format
+/// has no fixed size (the paletted format).
+fn mipmap_size(compression: &str, width: u16, height: u16) -> Option<usize> {
+    let (width, height) = (usize::from(width), usize::from(height));
+    match compression {
+        // four bytes for each pixel
+        "RGBA" => width.checked_mul(height)?.checked_mul(4),
+        _ => raw_mipmap_size(compression, width, height),
+    }
+}
+
+/// One mipmap: its stored bytes, whether they are an LZO stream, and its dimensions.
 #[derive(Debug)]
 struct Mipmap {
     data: Vec<u8>,
     lzo: bool,
+    width: u16,
+    height: u16,
+}
+
+/// The raw data of one mipmap of a [`Paa`] texture.
+///
+/// The bytes are decoded: the LZO and the LZSS compression are undone. A DXT format gives its DXT
+/// blocks, a 16-bit format gives its packed pixels and `RGBA` gives its pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MipmapData {
+    /// Width in pixels.
+    pub width: u16,
+    /// Height in pixels.
+    pub height: u16,
+    /// The decoded bytes, held to the dimensions and the format.
+    pub bytes: Vec<u8>,
 }
 
 /// A PAA texture.
@@ -322,6 +343,60 @@ impl Paa {
     #[must_use]
     pub fn mipmap_count(&self) -> usize {
         self.mipmaps.len()
+    }
+
+    /// The raw data of the mipmap at `index`, with its compression undone.
+    ///
+    /// Index 0 is the largest mipmap. A DXT format gives the DXT blocks of the mipmap, a 16-bit
+    /// format gives its packed pixels and `RGBA` gives its pixels. This method needs no feature.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the texture has no mipmap at `index`, or if the stored bytes do not
+    /// hold the size that the dimensions and the format need.
+    pub fn mipmap(&self, index: usize) -> Result<MipmapData, Error> {
+        let mipmap = self.mipmaps.get(index).ok_or_else(|| {
+            error!(
+                "PAA has no mipmap {index}: it has {} mipmaps.",
+                self.mipmaps.len()
+            )
+        })?;
+        let (width, height) = (mipmap.width, mipmap.height);
+        let expected = mipmap_size(&self.compression, width, height);
+        if is_packed16(&self.compression) {
+            // the LZSS stream is undone and its checksum is checked
+            let bytes = unpack16(&mipmap.data, (width, height), MAX_PAA_TOTAL)?;
+            return Ok(MipmapData {
+                width,
+                height,
+                bytes,
+            });
+        }
+        let bytes = if mipmap.lzo {
+            // the decoder checks the size against the dimensions and the format before it allocates
+            decompress_mipmap(
+                &self.compression,
+                &mipmap.data,
+                width,
+                height,
+                MAX_PAA_TOTAL,
+            )?
+        } else {
+            // the copy is the allocation, so check the stored bytes before it
+            if let Some(expected) = expected.filter(|&expected| mipmap.data.len() < expected) {
+                return Err(error!(
+                    "PAA mipmap {index} holds {} bytes, but {width} x {height} {} needs {expected}.",
+                    mipmap.data.len(),
+                    self.compression
+                ));
+            }
+            mipmap.data.clone()
+        };
+        Ok(MipmapData {
+            width,
+            height,
+            bytes,
+        })
     }
 
     /// The data of the tagg called `name`, if the file has one.
@@ -616,6 +691,8 @@ impl Paa {
         };
 
         let mut mipmaps = Vec::new();
+        let to_u16 =
+            |dim: u32| u16::try_from(dim).map_err(|_| error!("image too large for PAA: {dim}px"));
         for level in &levels {
             let (w, h) = level.dimensions();
             let data = level.as_raw().clone();
@@ -645,6 +722,8 @@ impl Paa {
             mipmaps.push(Mipmap {
                 data: mipmap,
                 lzo: false,
+                width: to_u16(w)?,
+                height: to_u16(h)?,
             });
         }
 
@@ -652,8 +731,6 @@ impl Paa {
             return Err(error!("no mipmaps were built"));
         };
         let (width, height) = first.dimensions();
-        let to_u16 =
-            |dim: u32| u16::try_from(dim).map_err(|_| error!("image too large for PAA: {dim}px"));
 
         let mut paa = Paa {
             taggs: LinkedHashMap::new(),

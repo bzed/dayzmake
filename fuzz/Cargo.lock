@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "dayzmake-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "byteorder",
  "csv",
