@@ -678,13 +678,13 @@ pub fn grep_lines(
     Ok(out)
 }
 
-/// Steam and DayZ install discovery.
+/// Steam and DayZ install discovery, with the locations this program reads from the environment.
 pub mod steam;
 
-/// The JSON cache of the indexes.
+/// The JSON cache of the indexes, with the cache directory this program reads from the environment.
 pub mod cache;
-/// The config index: classes of every config merged the way the engine merges them.
-pub mod config_index;
+/// The config index of `dayzmake-core`: classes of every config merged the way the engine merges them.
+pub use dayzmake_core::index::config as config_index;
 /// Lookup of one config class in the config index.
 pub mod config_query;
 /// Script sources: the PBOs of the game and of mods.

@@ -13,10 +13,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::io::Error;
 
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Serialize, Serializer};
 
-use super::config_index::{ConfigLayer, ConfigNode, NONFINITE, PboRef};
+use super::config_index::{ConfigLayer, ConfigNode, PboRef, PropValue, display_path};
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 
@@ -192,7 +191,7 @@ pub struct ResolvedProp {
     pub name: String,
     /// The value. An infinite float is the string `"1e999"` / `"-1e999"` in JSON, as JSON has no infinity.
     #[serde(serialize_with = "plain_value")]
-    pub value: Value,
+    pub value: PropValue,
     /// The name of the class the value comes from (the last one that set or extended it).
     pub origin: String,
     /// The path of that class.
@@ -233,19 +232,6 @@ pub struct ConfigAnswer {
     pub pbos: Vec<PboRef>,
     /// Redefinitions that replaced the base class (including with none), in load order.
     pub base_changes: Vec<BaseChangeRef>,
-}
-
-/// The path of `key` with the names as written.
-pub(super) fn display_path(layer: &ConfigLayer, key: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    let mut end = 0usize;
-    for part in key.split('/') {
-        end += part.len();
-        let prefix = key.get(..end).unwrap_or(key);
-        out.push(layer.nodes.get(prefix).map_or(part, |n| n.name.as_str()));
-        end += 1;
-    }
-    out.join("/")
 }
 
 fn class_ref(layer: &ConfigLayer, key: &str) -> ClassRef {
@@ -356,11 +342,11 @@ fn resolve_props(layer: &ConfigLayer, keys: &[String]) -> Vec<ResolvedProp> {
         let origin = class_ref(layer, k);
         for (lower, prop) in &class.props {
             let value = match (props.get(lower.as_str()), &prop.value) {
-                (Some(have), Value::Array(more)) if prop.append => match &have.value {
-                    Value::Array(base) => {
+                (Some(have), PropValue::Array(more)) if prop.append => match &have.value {
+                    PropValue::Array(base) => {
                         let mut all = base.clone();
                         all.extend(more.iter().cloned());
-                        Value::Array(all)
+                        PropValue::Array(all)
                     }
                     _ => prop.value.clone(),
                 },
@@ -493,38 +479,55 @@ pub fn lookup(layer: &ConfigLayer, path: &str) -> Result<ConfigAnswer, Error> {
     })
 }
 
-/// The text of an infinite float (see [`NONFINITE`]) held by `v`.
-fn nonfinite(v: &Value) -> Option<&str> {
-    v.as_object()
-        .filter(|o| o.len() == 1)
-        .and_then(|o| o.get(NONFINITE))
-        .and_then(Value::as_str)
-}
-
-/// `value` for JSON: an infinite float becomes a string.
-fn plain(value: &Value) -> Value {
-    match value {
-        Value::Array(items) => Value::Array(items.iter().map(plain).collect()),
-        other => nonfinite(other).map_or_else(|| other.clone(), |t| Value::String(t.to_string())),
+/// The text of an infinite float: `1e999` or `-1e999`.
+fn infinite_text(value: f64) -> &'static str {
+    if value.is_sign_positive() {
+        "1e999"
+    } else {
+        "-1e999"
     }
 }
 
-fn plain_value<S: serde::Serializer>(value: &Value, serializer: S) -> Result<S::Ok, S::Error> {
-    plain(value).serialize(serializer)
+/// A value as JSON shows it: an infinite float becomes a string, because JSON has no infinity.
+struct Plain<'a>(&'a PropValue);
+
+impl Serialize for Plain<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            PropValue::Number(f) if f.is_infinite() => serializer.serialize_str(infinite_text(*f)),
+            PropValue::Number(f) if f.is_nan() => serializer.serialize_str("NaN"),
+            PropValue::Array(items) => items
+                .iter()
+                .map(Plain)
+                .collect::<Vec<_>>()
+                .serialize(serializer),
+            other => other.serialize(serializer),
+        }
+    }
+}
+
+fn plain_value<S: Serializer>(value: &PropValue, serializer: S) -> Result<S::Ok, S::Error> {
+    Plain(value).serialize(serializer)
 }
 
 /// A value as config text: strings quoted, arrays in braces; long values are cut.
-fn value_text(value: &Value) -> String {
-    fn go(v: &Value, out: &mut String) {
+fn value_text(value: &PropValue) -> String {
+    fn go(v: &PropValue, out: &mut String) {
         match v {
-            Value::String(s) => {
+            PropValue::String(s) => {
                 out.push('"');
                 out.push_str(&s.replace('"', "\"\""));
                 out.push('"');
             }
-            Value::Number(n) => out.push_str(&n.to_string()),
-            inf if nonfinite(inf).is_some() => out.push_str(nonfinite(inf).unwrap_or_default()),
-            Value::Array(items) => {
+            PropValue::Integer(i) => {
+                let _ = write!(out, "{i}"); // writing to a String cannot fail
+            }
+            // A float prints as JSON printed it before: an infinity is the text `1e999`.
+            PropValue::Number(f) => match serde_json::Number::from_f64(*f) {
+                Some(n) => out.push_str(&n.to_string()),
+                None => out.push_str(infinite_text(*f)),
+            },
+            PropValue::Array(items) => {
                 out.push('{');
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
@@ -537,7 +540,7 @@ fn value_text(value: &Value) -> String {
                 }
                 out.push('}');
             }
-            other => out.push_str(&other.to_string()),
+            _ => {}
         }
     }
     let mut text = String::new();

@@ -3,23 +3,14 @@
 //! The index is dayzmake's own format. It is serialized as JSON by the cache (see `INDEX_FORMAT`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use dayzmake_core::index::cache::Cacheable;
+pub use dayzmake_core::index::cache::InputStamp;
+
 /// Version of the index layout. Bump it on every change of the model; the cache treats other values as stale.
 pub const INDEX_FORMAT: u32 = 1;
-
-/// Size and modification time of a file an index was built from.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct InputStamp {
-    /// Path of the input file.
-    pub path: PathBuf,
-    /// Size in bytes.
-    pub size: u64,
-    /// Modification time in nanoseconds since the Unix epoch.
-    pub mtime_ns: u128,
-}
 
 /// A script module: one PBO that holds `1_Core` .. `5_Mission` directories.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -166,6 +157,16 @@ pub struct ApiIndex {
     pub globals: Vec<Member>,
     /// Compile-time defines per PBO prefix.
     pub defines: BTreeMap<String, Vec<String>>,
+}
+
+impl Cacheable for ApiIndex {
+    fn is_current(&self, want: &[InputStamp], tool_version: &str) -> bool {
+        self.format == INDEX_FORMAT && self.version == tool_version && self.inputs == want
+    }
+
+    fn set_inputs(&mut self, inputs: Vec<InputStamp>) {
+        self.inputs = inputs;
+    }
 }
 
 impl ApiIndex {

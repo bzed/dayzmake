@@ -26,6 +26,9 @@ image = ["dep:image"]
 navmesh = ["dep:safe_arch"]
 # `navmesh::testing`: a fake navmesh data server and the synthetic 3x3 world, for tests of programs that call `navmesh::generate`.
 navmesh-testing = ["navmesh"]
+# Indexes of an install and of mods (`index` module): the config index, mod discovery and the Steam lookup,
+# with their JSON cache through `serde`.
+index = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 byteorder = "1.5"
@@ -38,6 +41,8 @@ texpresso = "2.0"
 lzo1x = "0.2.2"
 encoding_rs = "0.8"
 sha1 = { version = "0.11.0", default-features = false }
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 same-file = "1.0.6"
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"], optional = true }
 zeroize = { version = "1.9.1", optional = true }
