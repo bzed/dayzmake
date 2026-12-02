@@ -2,7 +2,7 @@
 //!
 //! [`Odol::read`](crate::odol::Odol::read) reads what a listing needs: the model-level properties, the skeleton, the animation
 //! classes and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
-//! properties. [`Odol::read_with`](crate::odol::Odol::read_with) also decodes the meshes the caller asks for:
+//! properties. [`Odol::read_with`] also decodes the meshes the caller asks for:
 //! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices of the
 //! named selections. Every count and size in the file is checked against the bytes left and against a limit
 //! before it is used, and a LOD that fails to parse is reported with its index and file offset.

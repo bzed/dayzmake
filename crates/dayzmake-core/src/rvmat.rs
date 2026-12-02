@@ -1,9 +1,9 @@
 //! Reading `.rvmat` materials: the stages of a material and the colour of a procedural texture.
 //!
-//! [`Rvmat::read`](crate::rvmat::Rvmat::read) reads a material, in text form or rapified, through the config
+//! [`Rvmat::read`] reads a material, in text form or rapified, through the config
 //! reader. The root entries whose name starts with `Stage` are the stages of the material, in file order.
 //! Each stage gives its `texture` and its `uvSource`.
-//! [`procedural_colour`](crate::rvmat::procedural_colour) gives the colour that a procedural texture such as
+//! [`procedural_colour`] gives the colour that a procedural texture such as
 //! `#(argb,8,8,3)color(0.5,0.5,0.5,1,CO)` names.
 //!
 //! The input is untrusted. The limits of the config readers apply (nesting depth, entry budget, size of the

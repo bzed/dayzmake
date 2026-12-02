@@ -115,7 +115,6 @@ extern crate self as dayzmake_core;
 #[cfg(feature = "navmesh")]
 #[cfg_attr(docsrs, doc(cfg(feature = "navmesh")))]
 pub mod navmesh;
-/// Binarized ODOL v56 model reading.
 pub mod odol;
 /// P3D model reading and inspection.
 pub mod p3d;
@@ -125,7 +124,6 @@ pub mod paa;
 pub mod pbo;
 /// Config preprocessing (macros, includes, conditionals).
 pub mod preprocess;
-/// `.rvmat` material reading: the stages of a material and procedural colours.
 pub mod rvmat;
 /// BI signature (`.bisign`) creation and verification.
 #[cfg(feature = "sign")]
