@@ -131,10 +131,57 @@ Useful for `inspect`: the animation class names and sources.
 | icon_color, selected_color, special | u32 ×3 |
 | vertex_bone_ref_is_simple | bool |
 | size_of_rest | u32 |
-| … | clip flags (condensed array of u32), UV sets, positions, normals, … (not needed; stop here) |
+| clip flags | condensed array of `u32` (element size 4) |
+| UV set 0 | the default set (below); it has no count in front of it |
+| UV set count | u32. *(corrected)* It counts UV set 0 too, so `count - 1` further sets follow; 0 and 1 both mean no further set |
+| UV sets 1 … | `count - 1` UV sets, laid out as UV set 0 |
+| vertex_count | u32, then a compressed array of `vec3` (element size 12): the positions |
+| normals | condensed array of `i32` (element size 4), packed as below |
+| tex coords | `u32 count`, then a compressed array of 8 bytes per entry (two fields packed as a normal) |
+| vertex bone refs | compressed array of 12 bytes per entry (not decoded) |
+| neighbour bone refs | compressed array of 32 bytes per entry (not decoded) |
 
 The reader stops after `property_count`. Every field read has to stay before `lod_end[i]` when `lod_end[i]` is
 inside the file.
+
+*(verified)* The fields after `size_of_rest` were decoded from the 301 models of `structures_residential.pbo`
+of the 1.30 server (1,226 LODs). The count of the position table equals `vertex_count` of its LOD in every
+one of them, and the sections tile the faces of their LOD exactly. The reader decodes the clip flags, UV set
+0, the positions and the normals, and it stops after the normals.
+
+**UV set** (version 45 and later): `f32 min_u`, `f32 min_v`, `f32 max_u`, `f32 max_v`, `u32 count`,
+`bool default_fill`; if `default_fill`, one 4-byte value that every coordinate has, otherwise a compressed
+array of `count × 4` bytes. A coordinate is a pair of `i16`: u and then v. *(corrected)* The order of the
+four values is `min_u, min_v, max_u, max_v`. It holds in all 1,495 sets of the sample. The order
+`min_u, max_u, min_v, max_v` gives a maximum below its minimum in 204 of them. A coordinate is
+`(raw + 32767) / 65534 × (max - min) + min`, so `-32768` gives `min` and `32767` gives `max`. Compute it in
+`f64`: a range of 1e3 and more puts `f32` off by 1e-4. In the sample the decoded coordinates lie inside the
+declared range, and the visual LOD of a building covers `0.002 … 0.986` of its texture.
+
+**Normals**: a condensed array of `i32`, element size 4. The value holds three signed 10-bit fields: x in
+bits 0 to 9, y in 10 to 19, z in 20 to 29. A field above 511 is its value minus 1024, so the range is -512
+to 511, and one unit is 1/511: `511` is `1.0` and `-511` is `-1.0`. *(verified)* The length of the decoded
+normals is 1.000 ± 0.002 over the sample. In its visual LODs, 121,851 of 132,755 faces have a vertex normal
+that points the same way as the face's `(b - a) × (c - a)`; 355 point the other way. The remaining faces are
+degenerate or their corner normal is an average. There is no factor of -1 in front of
+the value.
+
+**Faces and sections**: the face block is a `u32 face_count`, a `u32 face_bytes`, a `u16` that is always
+zero, then per face a `u8` corner count (3 or 4) and that many `u16` vertex indices. `face_bytes` counts
+every face as a `u16` corner count plus its indices, which is one byte more per face than the file holds.
+The `face_start` and `face_end` of a section are offsets in the same units. A section covers the faces
+whose unit offset lies in `[face_start, face_end)`. *(verified)* In the sample every section starts on a
+face boundary, and the sections of a LOD cover its faces once, from the first to the last.
+
+**Proxies**: `cstr model`, then 12 `f32` (a 3×3 orientation row by row, then the position), then four
+`i32`: sequence id, named selection index, bone index, section index. *(verified)* The named selection
+index is 0 or more in the sample, never -1.
+
+**Section**: `u32 face_start`, `u32 face_end`, `u32 min_bone`, `u32 bone_count`, `u32 point_user_value`,
+`i16 texture_index`, `u32 face_flags`, `i32 material_index`; if `material_index` is -1, a `cstr` with the
+path of an embedded material follows. *(verified)* In the engine LODs of the game files that path is empty.
+Then `u32 stage_count` and `stage_count × f32` follow. *(verified)* `texture_index` is -1 or below the
+texture count of the LOD, and `material_index` is -1 or below its material count.
 
 *(verified)* The fields after the properties are laid out as written: the frames (`u32 frame_count`, each `f32 time`,
 `u32 n`, `n × vec3`), `3 × u32`, `bool`, `u32 size_of_rest`. The end of that `u32` minus 4 plus `size_of_rest` is

@@ -14,7 +14,7 @@ use dayzmake_core::navmesh::detour::{NavMesh, NavMeshSet, TileData};
 use dayzmake_core::navmesh::islands::filter_islands;
 #[cfg(feature = "navmesh")]
 use dayzmake_core::navmesh::wire::{TileInput, WorldParams};
-use dayzmake_core::odol::Odol;
+use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
 use dayzmake_core::p3d::P3D;
 use dayzmake_core::paa::Paa;
 use dayzmake_core::pbo::PBO;
@@ -159,8 +159,10 @@ fn stringtable_read_seeds() -> io::Result<()> {
 
 #[test]
 fn odol_read_seeds() -> io::Result<()> {
+    let meshes = ReadOptions::new().meshes(MeshLods::All);
     for data in seeds("odol_read")? {
         let _ = Odol::read(&mut Cursor::new(&data));
+        let _ = Odol::read_with(&mut Cursor::new(&data), &meshes);
     }
     Ok(())
 }

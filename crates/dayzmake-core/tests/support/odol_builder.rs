@@ -4,10 +4,17 @@
 //! textures, a material with one stage, a section, a named selection and a property. The second LOD holds a
 //! named selection whose index arrays are big enough (1200 bytes) to be stored LZO compressed.
 //! A few knobs let a test corrupt one thing at a time.
+//!
+//! [`build_mesh`] writes another model: two LODs whose vertex tables, faces, sections, proxies and named
+//! selections are the values a test gives it, so that a test can check what the reader decodes.
 
 #![expect(
     clippy::similar_names,
     reason = "test helper building a small model from constants"
+)]
+#![allow(
+    dead_code,
+    reason = "shared by several test crates; not all of them use every helper"
 )]
 
 /// A size or offset of the small synthetic model as `u32`; the model is far below the limit.
@@ -503,4 +510,227 @@ fn build_repeated(knobs: Knobs, n: usize) -> (Vec<u8>, usize) {
         o.patch_u32(starts + 4 * n + 4 * i, eof);
     }
     (o.0, first)
+}
+
+/// The geometry of one LOD of [`build_mesh`]: the values a test writes, and reads back.
+#[derive(Clone, Copy, Default)]
+pub struct Mesh<'a> {
+    /// Positions, in file order.
+    pub positions: &'a [[f32; 3]],
+    /// Normals, one per position.
+    pub normals: &'a [[f32; 3]],
+    /// The coordinates of UV set 0, one per position.
+    pub uvs: &'a [[f32; 2]],
+    /// The faces, as vertex indices: 3 or 4 each.
+    pub faces: &'a [&'a [u16]],
+    /// The sections as `(face_start, face_end, texture_index, material_index)`, in the LOD's face units.
+    pub sections: &'a [(u32, u32, i16, i32)],
+    /// The named selections: a name and the vertex indices it holds.
+    pub selections: &'a [(&'a str, &'a [u16])],
+    /// A proxy: its 12 matrix values (orientation, then position) and its named selection index.
+    pub proxy: Option<([f32; 12], i32)>,
+    /// Writes this as the count of the position table instead of the number of positions.
+    pub position_count: Option<u32>,
+}
+
+/// A UV coordinate as version 56 stores it: an `i16` over the set's range.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the value is rounded and clamped into the i16 range first"
+)]
+fn quantize_uv(value: f32, min: f32, max: f32) -> i16 {
+    let range = max - min;
+    let step = if range > 0.0 {
+        (value - min) / range
+    } else {
+        0.0
+    };
+    (step
+        .mul_add(65_534.0, -32_767.0)
+        .round()
+        .clamp(-32_768.0, 32_767.0)) as i16
+}
+
+/// A normal as version 56 stores it: three signed 10-bit values of 1/511 each, low bits first.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the value is rounded and clamped into the 10-bit range first"
+)]
+fn pack_normal(normal: [f32; 3]) -> i32 {
+    let mut packed = 0i32;
+    for (index, channel) in normal.iter().enumerate() {
+        let raw = (channel * 511.0).round().clamp(-512.0, 511.0) as i32;
+        packed |= (raw & 1023) << (10 * index);
+    }
+    packed
+}
+
+/// The smallest and the largest of the u values and of the v values, as the UV set header stores them.
+fn uv_bounds(uvs: &[[f32; 2]]) -> ([f32; 2], [f32; 2]) {
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for uv in uvs {
+        for (axis, value) in uv.iter().enumerate() {
+            min[axis] = min[axis].min(*value);
+            max[axis] = max[axis].max(*value);
+        }
+    }
+    if uvs.is_empty() {
+        return ([0.0; 2], [0.0; 2]);
+    }
+    (min, max)
+}
+
+/// Everything after the named properties of a LOD: the key frames, the flags, the clip flags, the
+/// UV sets and the two vertex tables this reader decodes.
+fn vertex_tables(o: &mut Out, mesh: &Mesh<'_>) {
+    o.u32(0); // frame count
+    o.zeros(12); // icon color, selected color, special
+    o.u8(0); // vertex_bone_ref_is_simple
+    o.u32(0); // size of the rest
+    // clip flags: a condensed array, here the same value for every vertex
+    o.u32(u32_of(mesh.positions.len()));
+    o.u8(1); // default fill
+    o.u32(0);
+    // UV set 0
+    let (min, max) = uv_bounds(mesh.uvs);
+    for v in [min[0], min[1], max[0], max[1]] {
+        o.f32(v);
+    }
+    o.u32(u32_of(mesh.uvs.len()));
+    o.u8(0); // no default fill: the coordinates follow
+    let mut raw = Vec::new();
+    for uv in mesh.uvs {
+        raw.extend_from_slice(&quantize_uv(uv[0], min[0], max[0]).to_le_bytes());
+        raw.extend_from_slice(&quantize_uv(uv[1], min[1], max[1]).to_le_bytes());
+    }
+    o.compressed(&raw);
+    o.u32(1); // the default UV set and no other
+    // positions
+    o.u32(mesh.position_count.unwrap_or(u32_of(mesh.positions.len())));
+    let mut raw = Vec::new();
+    for position in mesh.positions {
+        raw.extend_from_slice(&position[0].to_le_bytes());
+        raw.extend_from_slice(&position[1].to_le_bytes());
+        raw.extend_from_slice(&position[2].to_le_bytes());
+    }
+    o.compressed(&raw);
+    // normals: a condensed array of packed values
+    o.u32(u32_of(mesh.normals.len()));
+    o.u8(0); // no default fill
+    let mut raw = Vec::new();
+    for normal in mesh.normals {
+        raw.extend_from_slice(&pack_normal(*normal).to_le_bytes());
+    }
+    o.compressed(&raw);
+}
+
+fn write_faces(o: &mut Out, faces: &[&[u16]]) {
+    o.u32(u32_of(faces.len()));
+    // every face is counted as a u16 corner count plus its indices
+    let units: usize = faces.iter().map(|face| 2 + 2 * face.len()).sum();
+    o.u32(u32_of(units));
+    o.u16(0);
+    for face in faces {
+        o.u8(u8::try_from(face.len()).unwrap_or(u8::MAX));
+        for index in *face {
+            o.u16(*index);
+        }
+    }
+}
+
+/// One LOD of [`build_mesh`], with `textures` texture paths and `materials` materials.
+fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize) {
+    match mesh.proxy {
+        None => o.u32(0),
+        Some((matrix, selection)) => {
+            o.u32(1);
+            o.cstr("\\dz\\proxy\\thing.p3d");
+            for value in matrix {
+                o.f32(value);
+            }
+            o.i32(0); // sequence id
+            o.i32(selection);
+            o.i32(0); // bone
+            o.i32(0); // section
+        }
+    }
+    o.u32(0); // item count
+    o.u32(0); // bone link count
+    common_head(
+        o,
+        mesh.position_count.unwrap_or(u32_of(mesh.positions.len())),
+    );
+    o.u32(u32_of(textures));
+    for texture in ["\\dz\\tex_a_co.paa", "\\dz\\tex_b_co.paa"]
+        .iter()
+        .take(textures)
+    {
+        o.cstr(texture);
+    }
+    o.u32(u32_of(materials));
+    if materials > 0 {
+        material(o, Knobs::default());
+    }
+    o.index_array(&[]); // edges
+    o.index_array(&[]);
+    write_faces(o, mesh.faces);
+    o.u32(u32_of(mesh.sections.len()));
+    for (face_start, face_end, texture, material_index) in mesh.sections {
+        o.u32(*face_start);
+        o.u32(*face_end);
+        o.u32(0); // minimum bone
+        o.u32(0); // bone count
+        o.u32(0); // point user value
+        o.u16(u16::try_from(*texture).unwrap_or(u16::MAX));
+        o.u32(0); // face flags
+        o.i32(*material_index);
+        if *material_index == -1 {
+            o.cstr(""); // the embedded material of an engine LOD
+        }
+        o.u32(0); // stage areas
+    }
+    o.u32(u32_of(mesh.selections.len()));
+    for (name, vertices) in mesh.selections {
+        o.cstr(name);
+        o.index_array(&[]); // faces
+        o.u32(0);
+        o.u8(0); // is sectional
+        o.index_array(&[]); // sections
+        o.index_array(vertices);
+        o.u32(0); // weights
+    }
+    o.u32(1); // one property
+    o.cstr("class");
+    o.cstr("house");
+    vertex_tables(o, mesh);
+}
+
+/// A two-LOD model (resolutions 1 and 10¹³) with the geometry of `lod0` and `lod1`.
+///
+/// The first LOD has two textures and one material, so a section can name them; the second has none.
+pub fn build_mesh(lod0: &Mesh<'_>, lod1: &Mesh<'_>) -> Vec<u8> {
+    let mut o = Out::default();
+    o.bytes(b"ODOL");
+    o.u32(56);
+    o.u32(2);
+    o.f32(1.0);
+    o.f32(1.0e13);
+    model_info(&mut o, Knobs::default());
+    o.u8(1); // has_animations
+    animations(&mut o, 2);
+    let starts = o.pos();
+    o.zeros(16); // lod_start x2, lod_end x2
+    o.u8(1);
+    o.u8(1); // use_default
+    let start0 = o.pos();
+    lod_from_mesh(&mut o, lod0, 2, 1);
+    let end0 = o.pos();
+    lod_from_mesh(&mut o, lod1, 0, 0);
+    let end1 = o.pos();
+    o.patch_u32(starts, u32_of(start0));
+    o.patch_u32(starts + 4, u32_of(end0));
+    o.patch_u32(starts + 8, u32_of(end0));
+    o.patch_u32(starts + 12, u32_of(end1));
+    o.0
 }
