@@ -83,9 +83,10 @@ impl Stringtable {
     /// Reads a `stringtable.csv`.
     ///
     /// The header is the key column `Language` and one column per language; a row is a key and one cell per
-    /// language. Cells in quotes hold the delimiter and doubled quotes. A byte order mark and CRLF line ends are
-    /// accepted. A row without a key is skipped with a warning, and so is a key that appears more than once (the
-    /// last row then wins).
+    /// language. The header line selects the delimiter: a tab when the line has no comma outside quotation marks
+    /// and has a tab, otherwise a comma. Cells in quotes hold the delimiter and doubled quotes. A byte order mark
+    /// and CRLF line ends are accepted. A row without a key is skipped with a warning, and so is a key that appears
+    /// more than once (the last row then wins).
     ///
     /// A row with more cells than the header is not an error. The reader raises one `api-stringtable-row` warning
     /// for the file, names the first such row, and ignores the cells after the columns of the header. Mods write a
@@ -103,13 +104,15 @@ impl Stringtable {
         let bytes = read_bounded(&mut input)?;
         let body = bytes.strip_prefix(&BOM).unwrap_or(&bytes);
         // the CSV reader always finds a parse, so a quotation mark that does not close its cell is checked here
-        if unclosed_quote(body) {
+        let delimiter = delimiter_of(header_line(body));
+        if unclosed_quote(body, delimiter) {
             return Err(error!("A quotation mark of the stringtable is not closed."));
         }
         let mut reader = csv::ReaderBuilder::new()
             .has_headers(false)
             // a short row is fine (its missing languages are empty), and so is a long one (warned below)
             .flexible(true)
+            .delimiter(delimiter)
             .from_reader(body);
         let mut record = csv::ByteRecord::new();
         if !reader.read_byte_record(&mut record)? {
@@ -372,13 +375,45 @@ fn normalise_key(key: &str) -> String {
         .to_lowercase()
 }
 
+/// The first line of `body`: the bytes before the first `\r` or `\n`.
+fn header_line(body: &[u8]) -> &[u8] {
+    body.split(|&byte| byte == b'\r' || byte == b'\n')
+        .next()
+        .unwrap_or_default()
+}
+
+/// The delimiter that `header` selects: a tab when the line has no comma outside quotation marks and has a tab,
+/// otherwise a comma.
+///
+/// Some mods write a `stringtable.csv` with tabs between the cells. The header of a comma file always has a comma
+/// outside quotation marks, so a tab in a text of such a file does not select the tab.
+fn delimiter_of(header: &[u8]) -> u8 {
+    let mut quoted = false;
+    let mut has_tab = false;
+    for &byte in header {
+        match byte {
+            b'"' => quoted = !quoted,
+            b'\t' => has_tab = true,
+            b',' if !quoted => return b',',
+            _ => {}
+        }
+    }
+    if has_tab { b'\t' } else { b',' }
+}
+
+/// True if `byte` ends a cell of a file with `delimiter`: the delimiter or the end of a line.
+fn ends_cell(byte: u8, delimiter: u8) -> bool {
+    byte == delimiter || byte == b'\r' || byte == b'\n'
+}
+
 /// True if a cell that starts with a quotation mark is still open at the end of the input.
 ///
-/// The scan follows the rules of the CSV reader: a quotation mark in the middle of an unquoted cell is a character
-/// of the text, a doubled quotation mark inside a quoted cell is a quotation mark of the text, and text after the
-/// closing quotation mark of a cell belongs to that cell (mods write cells such as `""Text"`). The CSV reader
-/// closes a cell that is still open at the end of the input without an error, so only that case is found here.
-fn unclosed_quote(body: &[u8]) -> bool {
+/// The scan follows the rules of the CSV reader of a file with `delimiter`: a quotation mark in the middle of an
+/// unquoted cell is a character of the text, a doubled quotation mark inside a quoted cell is a quotation mark of
+/// the text, and text after the closing quotation mark of a cell belongs to that cell (mods write cells such as
+/// `""Text"`). The CSV reader closes a cell that is still open at the end of the input without an error, so only
+/// that case is found here.
+fn unclosed_quote(body: &[u8], delimiter: u8) -> bool {
     /// Where the scan is in the input.
     enum At {
         /// The start of a cell: the start of the input or of a record, or the byte after a delimiter.
@@ -394,13 +429,15 @@ fn unclosed_quote(body: &[u8]) -> bool {
     let mut at = At::CellStart;
     for &byte in body {
         at = match at {
-            At::CellStart => match byte {
+            // the start of a cell, and a quotation mark after the closing one of a cell: the mark is doubled, or
+            // text follows it and belongs to the cell
+            At::CellStart | At::AfterQuote => match byte {
                 b'"' => At::Quoted,
-                b',' | b'\r' | b'\n' => At::CellStart,
+                b if ends_cell(b, delimiter) => At::CellStart,
                 _ => At::Text,
             },
             At::Text => match byte {
-                b',' | b'\r' | b'\n' => At::CellStart,
+                b if ends_cell(b, delimiter) => At::CellStart,
                 _ => At::Text,
             },
             At::Quoted => {
@@ -410,12 +447,6 @@ fn unclosed_quote(body: &[u8]) -> bool {
                     At::Quoted
                 }
             }
-            At::AfterQuote => match byte {
-                b'"' => At::Quoted,
-                b',' | b'\r' | b'\n' => At::CellStart,
-                // text after the closing quotation mark: the reader adds it to the cell
-                _ => At::Text,
-            },
         };
     }
     matches!(at, At::Quoted)

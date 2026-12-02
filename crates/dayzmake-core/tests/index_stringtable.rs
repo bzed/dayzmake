@@ -328,6 +328,30 @@ fn a_row_with_more_cells_than_the_header_reads() {
     );
 }
 
+/// A file whose cells are separated by tabs reads: the header line selects the delimiter. A comma file whose texts
+/// contain tabs keeps the comma.
+#[test]
+fn a_tab_separated_stringtable_reads() {
+    let mut warnings = Warnings::new();
+    let text = "language\toriginal\tenglish\nSTR_a\tA orig\tA\n";
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    assert_eq!(warnings.warnings(), []);
+
+    // a tab in a text of a comma file is a character of the text
+    let text = "\"Language\",\"original\",\"english\"\n\
+                \"STR_a\",\"A\torig\",\"A\twith\ttabs\"\n";
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A\torig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A\twith\ttabs"));
+    assert_eq!(warnings.warnings(), []);
+}
+
 /// An empty header cell is a column without a language: the languages after it keep the column of their own
 /// header cell.
 #[test]
