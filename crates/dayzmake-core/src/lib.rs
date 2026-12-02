@@ -9,6 +9,7 @@
 //! - [`p3d`]: MLOD model reading and inspection (ODOL is only detected there).
 //! - [`odol`]: binarized ODOL v56 models, read for what a listing needs (LODs, textures, materials, proxies).
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
+//! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
 //! - `sign`: BI keys and `.bisign` signatures (feature `sign`).
 //! - `navmesh`: DayZ navmesh generation: data-server client, tile builder and `.nm` reader and writer (feature `navmesh`).
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton.
@@ -124,6 +125,8 @@ pub mod paa;
 pub mod pbo;
 /// Config preprocessing (macros, includes, conditionals).
 pub mod preprocess;
+/// `.rvmat` material reading: the stages of a material and procedural colours.
+pub mod rvmat;
 /// BI signature (`.bisign`) creation and verification.
 #[cfg(feature = "sign")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sign")))]

@@ -18,6 +18,7 @@ use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
 use dayzmake_core::p3d::P3D;
 use dayzmake_core::paa::Paa;
 use dayzmake_core::pbo::PBO;
+use dayzmake_core::rvmat::{Rvmat, procedural_colour};
 #[cfg(feature = "sign")]
 use dayzmake_core::sign::{BIPrivateKey, BIPublicKey, BISign};
 use dayzmake_core::warning::Warnings;
@@ -163,6 +164,21 @@ fn odol_read_seeds() -> io::Result<()> {
     for data in seeds("odol_read")? {
         let _ = Odol::read(&mut Cursor::new(&data));
         let _ = Odol::read_with(&mut Cursor::new(&data), &meshes);
+    }
+    Ok(())
+}
+
+#[test]
+fn rvmat_read_seeds() -> io::Result<()> {
+    for data in seeds("rvmat_read")? {
+        // the same calls as the fuzz target `rvmat_read`
+        let Ok(rvmat) = Rvmat::read(&mut Cursor::new(&data)) else {
+            continue;
+        };
+        for stage in &rvmat.stages {
+            let _ = procedural_colour(&stage.texture);
+            let _ = procedural_colour(&stage.uv_source);
+        }
     }
     Ok(())
 }
