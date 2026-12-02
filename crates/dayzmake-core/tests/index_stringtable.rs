@@ -105,13 +105,30 @@ fn stringtable_pbo(dir: &Path, name: &str, text: &str) -> (PathBuf, String) {
     (path, name.to_string())
 }
 
+/// A quotation mark in the middle of a cell without quotation marks is a character of the text, not the start
+/// of a cell in quotes.
+#[test]
+fn a_quote_inside_an_unquoted_cell_reads() {
+    let mut warnings = Warnings::new();
+    let csv = "\"Language\",\"original\",\"english\",\"german\"\n\
+               STR_size,12\" pipe,12\" pipe,12\" pipe\n";
+    let table = Stringtable::read_csv(csv.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english", "german"]);
+    assert_eq!(table.lookup("STR_size", "original"), Some("12\" pipe"));
+    assert_eq!(table.lookup("STR_size", "english"), Some("12\" pipe"));
+    assert_eq!(table.lookup("STR_size", "german"), Some("12\" pipe"));
+    assert_eq!(warnings.warnings(), []);
+}
+
 /// A stringtable that cannot be read is an error of its own, and the index build warns and merges the other
 /// files.
 #[test]
 fn a_broken_stringtable_is_skipped_with_a_warning() {
     let mut warnings = Warnings::new();
     // a quotation mark that is not closed
-    let unbalanced = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A,\"B\"\n";
+    // a quoted cell that is still open at the end of the file
+    let unbalanced = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A,B\n";
     let error = Stringtable::read_csv(unbalanced.as_bytes(), &mut warnings)
         .expect_err("the quotation mark is not closed");
     assert!(
@@ -129,9 +146,13 @@ fn a_broken_stringtable_is_skipped_with_a_warning() {
         error.to_string().contains("cell"),
         "the error names the cell limit: {error}"
     );
-    // more cells than the header
+    // more cells than the header: the row reads, and the extra cells are ignored
     let extra = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A\",\"B\",\"C\"\n";
-    assert!(Stringtable::read_csv(extra.as_bytes(), &mut warnings).is_err());
+    let mut extra_warnings = Warnings::new();
+    let table = Stringtable::read_csv(extra.as_bytes(), &mut extra_warnings)
+        .expect("a row with more cells than the header reads");
+    assert_eq!(table.lookup("STR_a", "english"), Some("B"));
+    assert_eq!(extra_warnings.warnings().len(), 1);
     assert_eq!(warnings.warnings(), []);
 
     // the index build of a source: the good PBO is merged, the broken one is a warning
@@ -279,4 +300,82 @@ fn a_short_row_reads_with_empty_languages() {
     assert_eq!(table.lookup("STR_short", "german"), Some("Short"));
     assert_eq!(table.lookup("STR_house", "german"), Some("Haus"));
     assert_eq!(table.len(), 2);
+}
+
+/// A row with more cells than the header reads: the cells after the columns of the header are ignored, and one
+/// warning for each file names the first such row.
+#[test]
+fn a_row_with_more_cells_than_the_header_reads() {
+    let text = "\"Language\",\"original\",\"english\"\n\
+                \"STR_a\",\"A orig\",\"A\",\n\
+                \"STR_b\",\"B orig\",\"B\",\"x\",\"y\"\n";
+    let mut warnings = Warnings::new();
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    assert_eq!(table.lookup("STR_b", "original"), Some("B orig"));
+    assert_eq!(table.lookup("STR_b", "english"), Some("B"));
+    assert_eq!(table.len(), 2);
+    let raised = warnings.warnings();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    let first = raised.first().expect("the warning");
+    assert_eq!(first.name, Some("api-stringtable-row"));
+    assert!(
+        first.message.contains("row 1"),
+        "the warning names the first such row: {first:?}"
+    );
+}
+
+/// A file whose cells are separated by tabs reads: the header line selects the delimiter. A comma file whose texts
+/// contain tabs keeps the comma.
+#[test]
+fn a_tab_separated_stringtable_reads() {
+    let mut warnings = Warnings::new();
+    let text = "language\toriginal\tenglish\nSTR_a\tA orig\tA\n";
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    assert_eq!(warnings.warnings(), []);
+
+    // a tab in a text of a comma file is a character of the text
+    let text = "\"Language\",\"original\",\"english\"\n\
+                \"STR_a\",\"A\torig\",\"A\twith\ttabs\"\n";
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A\torig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A\twith\ttabs"));
+    assert_eq!(warnings.warnings(), []);
+}
+
+/// An empty header cell is a column without a language: the languages after it keep the column of their own
+/// header cell.
+#[test]
+fn an_empty_header_cell_does_not_shift_the_languages() {
+    let mut warnings = Warnings::new();
+    let text = "\"Language\",\"original\",\"\",\"english\"\n\
+                \"STR_a\",\"A orig\",\"x\",\"A\"\n";
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    assert_eq!(warnings.warnings(), []);
+}
+
+/// A cell that starts with a doubled quotation mark and has text after it reads, as a mod on the workshop writes it:
+/// only a quoted cell that is still open at the end of the file is an error.
+#[test]
+fn text_after_a_closing_quotation_mark_reads() {
+    let text = "\"Language\",\"original\",\"english\",\"german\"\n\
+                \"STR_logout\",\"Logout\",\"Logout\",\"\"Anmeldung ist hier gesperrt.\"\n";
+    let mut warnings = Warnings::new();
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+    assert_eq!(table.lookup("STR_logout", "english"), Some("Logout"));
+    let german = table.lookup("STR_logout", "german").expect("a german text");
+    assert!(german.starts_with("Anmeldung"), "{german}");
 }

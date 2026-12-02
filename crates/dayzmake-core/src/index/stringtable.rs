@@ -25,7 +25,7 @@ const MAX_BYTES: usize = 16 << 20;
 /// Most bytes of one cell (64 KiB).
 const MAX_CELL: usize = 64 << 10;
 
-/// Most columns of a table, the key column included.
+/// Most columns of the header of a table, the key column included.
 const MAX_COLUMNS: usize = 64;
 
 /// Most rows of a table, the header not included.
@@ -83,53 +83,62 @@ impl Stringtable {
     /// Reads a `stringtable.csv`.
     ///
     /// The header is the key column `Language` and one column per language; a row is a key and one cell per
-    /// language. Cells in quotes hold the delimiter and doubled quotes. A byte order mark and CRLF line ends are
-    /// accepted. A row without a key is skipped with a warning, and so is a key that appears more than once (the
-    /// last row then wins).
+    /// language. The header line selects the delimiter: a tab when the line has no comma outside quotation marks
+    /// and has a tab, otherwise a comma. Cells in quotes hold the delimiter and doubled quotes. A byte order mark
+    /// and CRLF line ends are accepted. A row without a key is skipped with a warning, and so is a key that appears
+    /// more than once (the last row then wins).
+    ///
+    /// A row with more cells than the header is not an error. The reader raises one `api-stringtable-row` warning
+    /// for the file, names the first such row, and ignores the cells after the columns of the header. Mods write a
+    /// trailing comma and commas in a text that is not in quotes.
     ///
     /// # Errors
     ///
-    /// Returns an error when the file is not CSV the table can use: a quotation mark that is not closed, a cell
-    /// over 64 KiB, more than 64 columns, more than 1 000 000 rows, more than 16 MiB of input, a header whose first
-    /// column is not `Language`, or a row with another number of cells than the header.
+    /// Returns an error when the file is not CSV the table can use: a cell that starts with a quotation mark and
+    /// is still open at the end of the file, a cell over 64 KiB, more than 64 columns, more than 1 000 000 rows,
+    /// more than 16 MiB of input, or a header whose first column is not `Language`.
     pub fn read_csv<R: Read>(
         mut input: R,
         warnings: &mut dyn WarningSink,
     ) -> Result<Stringtable, Error> {
         let bytes = read_bounded(&mut input)?;
         let body = bytes.strip_prefix(&BOM).unwrap_or(&bytes);
-        #[expect(
-            clippy::naive_bytecount,
-            reason = "one pass over a file of at most MAX_BYTES; the bytecount crate is not a dependency"
-        )]
-        let quotes = body.iter().filter(|byte| **byte == b'"').count();
-        if quotes % 2 != 0 {
-            // the CSV reader always finds a parse, so a quotation mark that is not closed is checked here
+        // the CSV reader always finds a parse, so a quotation mark that does not close its cell is checked here
+        let delimiter = delimiter_of(header_line(body));
+        if unclosed_quote(body, delimiter) {
             return Err(error!("A quotation mark of the stringtable is not closed."));
         }
         let mut reader = csv::ReaderBuilder::new()
             .has_headers(false)
-            // a short row is fine (its missing languages are empty); a long one is checked below
+            // a short row is fine (its missing languages are empty), and so is a long one (warned below)
             .flexible(true)
+            .delimiter(delimiter)
             .from_reader(body);
         let mut record = csv::ByteRecord::new();
         if !reader.read_byte_record(&mut record)? {
             return Err(error!("The stringtable is empty."));
         }
+        let columns = languages_of(&record)?;
         let mut table = Stringtable::new();
-        table.languages = languages_of(&record)?;
+        table.languages = columns.iter().map(|(name, _)| name.clone()).collect();
         let header_cells = record.len();
-        let width = table.languages.len();
+        let width = columns.len();
         let mut rows = 0usize;
+        let mut warned_long_row = false;
         while reader.read_byte_record(&mut record)? {
             rows = rows.saturating_add(1);
             if rows > MAX_ROWS {
                 return Err(error!("The stringtable has more than {MAX_ROWS} rows."));
             }
-            if record.len() > header_cells {
-                return Err(error!(
-                    "Row {rows} of the stringtable has {} cells; the header has {header_cells}.",
-                    record.len()
+            // a long row reads: a trailing comma and a comma in a text without quotes are common in mods
+            if record.len() > header_cells && !warned_long_row {
+                warned_long_row = true;
+                warnings.warn(Warning::new(
+                    Some("api-stringtable-row"),
+                    format!(
+                        "row {rows} of the stringtable has {} cells; the header has {header_cells}, so the cells after its columns are ignored",
+                        record.len()
+                    ),
                 ));
             }
             if let Some(cell) = record.iter().find(|cell| cell.len() > MAX_CELL) {
@@ -151,12 +160,8 @@ impl Stringtable {
                 continue;
             }
             let mut texts = Vec::with_capacity(width);
-            for at in 0..width {
-                texts.push(
-                    record
-                        .get(at.saturating_add(1))
-                        .map_or_else(String::new, decode),
-                );
+            for (_, column) in &columns {
+                texts.push(record.get(*column).map_or_else(String::new, decode));
             }
             if table.rows.insert(normalise_key(own), texts).is_some() {
                 warnings.warn(Warning::new(
@@ -313,8 +318,11 @@ fn entries_with_data(path: &Path, warnings: &mut dyn WarningSink) -> Vec<(String
     out
 }
 
-/// The languages of a header record, lowercase and without the key column.
-fn languages_of(record: &csv::ByteRecord) -> Result<Vec<String>, Error> {
+/// The languages of a header record with their column, lowercase and without the key column.
+///
+/// A header cell without a name is a column without a language, and the other languages keep the column of
+/// their own header cell.
+fn languages_of(record: &csv::ByteRecord) -> Result<Vec<(String, usize)>, Error> {
     if record.len() > MAX_COLUMNS {
         return Err(error!(
             "The header of the stringtable has {} columns; a table has at most {MAX_COLUMNS}.",
@@ -338,7 +346,7 @@ fn languages_of(record: &csv::ByteRecord) -> Result<Vec<String>, Error> {
                 ));
             }
         } else if !name.is_empty() {
-            languages.push(name);
+            languages.push((name, at));
         }
     }
     if languages.is_empty() {
@@ -365,6 +373,83 @@ fn normalise_key(key: &str) -> String {
         .strip_prefix('$')
         .unwrap_or(key.trim())
         .to_lowercase()
+}
+
+/// The first line of `body`: the bytes before the first `\r` or `\n`.
+fn header_line(body: &[u8]) -> &[u8] {
+    body.split(|&byte| byte == b'\r' || byte == b'\n')
+        .next()
+        .unwrap_or_default()
+}
+
+/// The delimiter that `header` selects: a tab when the line has no comma outside quotation marks and has a tab,
+/// otherwise a comma.
+///
+/// Some mods write a `stringtable.csv` with tabs between the cells. The header of a comma file always has a comma
+/// outside quotation marks, so a tab in a text of such a file does not select the tab.
+fn delimiter_of(header: &[u8]) -> u8 {
+    let mut quoted = false;
+    let mut has_tab = false;
+    for &byte in header {
+        match byte {
+            b'"' => quoted = !quoted,
+            b'\t' => has_tab = true,
+            b',' if !quoted => return b',',
+            _ => {}
+        }
+    }
+    if has_tab { b'\t' } else { b',' }
+}
+
+/// True if `byte` ends a cell of a file with `delimiter`: the delimiter or the end of a line.
+fn ends_cell(byte: u8, delimiter: u8) -> bool {
+    byte == delimiter || byte == b'\r' || byte == b'\n'
+}
+
+/// True if a cell that starts with a quotation mark is still open at the end of the input.
+///
+/// The scan follows the rules of the CSV reader of a file with `delimiter`: a quotation mark in the middle of an
+/// unquoted cell is a character of the text, a doubled quotation mark inside a quoted cell is a quotation mark of
+/// the text, and text after the closing quotation mark of a cell belongs to that cell (mods write cells such as
+/// `""Text"`). The CSV reader closes a cell that is still open at the end of the input without an error, so only
+/// that case is found here.
+fn unclosed_quote(body: &[u8], delimiter: u8) -> bool {
+    /// Where the scan is in the input.
+    enum At {
+        /// The start of a cell: the start of the input or of a record, or the byte after a delimiter.
+        CellStart,
+        /// Inside a cell that does not start with a quotation mark. A quotation mark here is text.
+        Text,
+        /// Inside a cell that starts with a quotation mark.
+        Quoted,
+        /// After a quotation mark of a cell in quotes: the cell ends here, the mark is doubled, or text follows.
+        AfterQuote,
+    }
+
+    let mut at = At::CellStart;
+    for &byte in body {
+        at = match at {
+            // the start of a cell, and a quotation mark after the closing one of a cell: the mark is doubled, or
+            // text follows it and belongs to the cell
+            At::CellStart | At::AfterQuote => match byte {
+                b'"' => At::Quoted,
+                b if ends_cell(b, delimiter) => At::CellStart,
+                _ => At::Text,
+            },
+            At::Text => match byte {
+                b if ends_cell(b, delimiter) => At::CellStart,
+                _ => At::Text,
+            },
+            At::Quoted => {
+                if byte == b'"' {
+                    At::AfterQuote
+                } else {
+                    At::Quoted
+                }
+            }
+        };
+    }
+    matches!(at, At::Quoted)
 }
 
 /// At most [`MAX_BYTES`] of `input`.

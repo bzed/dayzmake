@@ -166,8 +166,13 @@ Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake
 dayzmake skips a row of a `stringtable.csv` that has no key. It also warns when a key appears more than once: the
 last row of that key then wins.
 
+A row with more cells than the header is not an error. dayzmake warns one time for each file, names the first such
+row, and ignores the cells after the columns of the header. Mods write a trailing comma, and commas in a text that
+is not in quotes.
+
 ```text
 warning: the key "STR_house" appears more than once in the stringtable; the last row wins [api-stringtable-row]   (the message format; no synthetic file in this manual triggers it)
+warning: row 4 of the stringtable has 16 cells; the header has 15, so the cells after its columns are ignored [api-stringtable-row]   (the message format; no synthetic file in this manual triggers it)
 ```
 
 ## api-unsafe-entry
