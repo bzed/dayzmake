@@ -35,3 +35,33 @@ issues #138 and #139.
   of the input is an error (for example with `csv_core::Reader` state, or by counting only the quotation marks that open
   a field at its first byte and their closing partners). Run → PASS; fuzz `stringtable_read` 60 s.
 - [ ] **Step 3: Commit** `fix: a quotation mark inside an unquoted stringtable cell reads (#139)`.
+
+### Task 3: a row with more cells than the header reads (#140)
+
+Found by reading the stringtables of 463 installed workshop mods: 9 mods lose all strings because one row has more
+cells than the header (a trailing comma, or unquoted commas in a text). This replaces the rule of the first plan that
+such a row is an error.
+
+**Files:** Modify `crates/dayzmake-core/src/index/stringtable.rs`, `docs/book/src/reference/warnings.md` (section
+`api-stringtable-row`); Test `crates/dayzmake-core/tests/index_stringtable.rs`
+
+- [ ] **Step 1:** test `a_row_with_more_cells_than_the_header_reads`: header with 2 languages, one row with a trailing
+  comma and one with two extra cells → the table reads, the texts of the languages are right, and exactly one
+  `api-stringtable-row` warning names the first such row. Change the "more cells than the header" case of
+  `a_broken_stringtable_is_skipped_with_a_warning` to expect this. Run → FAIL.
+- [ ] **Step 2:** ignore the cells after the header's columns; warn once for each file. Keep the 64-column and the cell
+  limits as errors. Update the `read_csv` rustdoc and the warning section in the book. Run → PASS.
+- [ ] **Step 3: Commit** `fix: a stringtable row with more cells than the header reads (#140)`.
+
+### Task 4: a tab-separated stringtable reads (#141)
+
+Found in the same scan: 6 mods ship a `stringtable.csv` with tabs between the cells.
+
+**Files:** Modify `crates/dayzmake-core/src/index/stringtable.rs`; Test `crates/dayzmake-core/tests/index_stringtable.rs`;
+seed `fuzz/corpus/stringtable_read/tabs.csv`
+
+- [ ] **Step 1:** test `a_tab_separated_stringtable_reads`: `language\toriginal\tenglish\nSTR_a\tA orig\tA\n` →
+  `lookup("STR_a", "english") == Some("A")`; a comma file whose texts contain tabs still reads with commas. Run → FAIL.
+- [ ] **Step 2:** choose the delimiter from the header line: tab if the line has no comma outside quotation marks and has
+  a tab, else comma. The quotation-mark scan uses the same delimiter. Run → PASS; add the seed; fuzz 60 s.
+- [ ] **Step 3: Commit** `fix: a tab-separated stringtable reads (#141)`.
