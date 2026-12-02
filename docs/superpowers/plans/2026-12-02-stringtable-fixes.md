@@ -65,3 +65,13 @@ seed `fuzz/corpus/stringtable_read/tabs.csv`
 - [ ] **Step 2:** choose the delimiter from the header line: tab if the line has no comma outside quotation marks and has
   a tab, else comma. The quotation-mark scan uses the same delimiter. Run → PASS; add the seed; fuzz 60 s.
 - [ ] **Step 3: Commit** `fix: a tab-separated stringtable reads (#141)`.
+
+### Task 5 (queued, not in the first PR): a row of only delimiters does not grow the record (#142)
+
+**Files:** Modify `crates/dayzmake-core/src/index/stringtable.rs`; Test `crates/dayzmake-core/tests/index_stringtable.rs`
+
+- [ ] **Step 1:** test `a_row_of_only_delimiters_is_an_error`: a header with 2 languages and a row of 2 000 000 commas
+  → `Err` naming the cell limit; run the RED test under a memory cap (`systemd-run --user --scope -p MemoryMax=…`).
+- [ ] **Step 2:** count the cells of each row outside quotation marks before the CSV reader reads it (the
+  `unclosed_quote` scan with the delimiter), and reject a row with more than 1024 cells. Run → PASS; fuzz 60 s.
+- [ ] **Step 3: Commit** `fix: a stringtable row of only delimiters is an error, not a large record (#142)`.
