@@ -80,8 +80,10 @@ fn paa_read_seeds() -> io::Result<()> {
         if let Ok(paa) = Paa::read(&mut Cursor::new(&data)) {
             #[cfg(feature = "image")]
             let _ = paa.to_dynamic_image();
-            #[cfg(not(feature = "image"))]
-            let _ = paa;
+            // one index past the last one covers the error of an index that is not there
+            for index in 0..=paa.mipmap_count() {
+                let _ = paa.mipmap(index);
+            }
         }
     }
     Ok(())

@@ -62,6 +62,9 @@ criterion = "0.5.1"
 rand_chacha = "0.10.0"
 rand_core = "0.10.1"
 num-bigint = { version = "0.5.1", default-features = false }
+# The tests of the readers compress and encode input with the same crates the readers use.
+lzo1x = "0.2.2"
+texpresso = "2.0"
 
 [[bench]]
 name = "preprocess"
