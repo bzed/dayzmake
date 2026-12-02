@@ -99,8 +99,6 @@ pub(crate) mod eval;
 pub mod extract;
 /// File identity (the same file under different spellings).
 pub mod fileid;
-/// Indexes of an installed game and of its mods: the config index, mod discovery and the Steam lookup
-/// (feature `index`).
 #[cfg(feature = "index")]
 #[cfg_attr(docsrs, doc(cfg(feature = "index")))]
 pub mod index;
