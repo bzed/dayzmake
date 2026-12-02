@@ -90,8 +90,9 @@ impl Stringtable {
     /// # Errors
     ///
     /// Returns an error when the file is not CSV the table can use: a cell that starts with a quotation mark and
-    /// does not close it, a cell over 64 KiB, more than 64 columns, more than 1 000 000 rows, more than 16 MiB of
-    /// input, a header whose first column is not `Language`, or a row with another number of cells than the header.
+    /// is still open at the end of the file, a cell over 64 KiB, more than 64 columns, more than 1 000 000 rows,
+    /// more than 16 MiB of input, a header whose first column is not `Language`, or a row with more cells than the
+    /// header.
     pub fn read_csv<R: Read>(
         mut input: R,
         warnings: &mut dyn WarningSink,
@@ -362,12 +363,12 @@ fn normalise_key(key: &str) -> String {
         .to_lowercase()
 }
 
-/// True if a cell that starts with a quotation mark does not end at a quotation mark of its own.
+/// True if a cell that starts with a quotation mark is still open at the end of the input.
 ///
-/// The CSV reader takes a quotation mark in the middle of a cell as a character of the text, and it closes a cell
-/// that is still open at the end of the input. This scan finds the cells that the reader would read differently
-/// from the file: a cell that starts with a quotation mark and does not close there, before its delimiter or the
-/// end of its record. A doubled quotation mark inside such a cell is a quotation mark of the text.
+/// The scan follows the rules of the CSV reader: a quotation mark in the middle of an unquoted cell is a character
+/// of the text, a doubled quotation mark inside a quoted cell is a quotation mark of the text, and text after the
+/// closing quotation mark of a cell belongs to that cell (mods write cells such as `""Text"`). The CSV reader
+/// closes a cell that is still open at the end of the input without an error, so only that case is found here.
 fn unclosed_quote(body: &[u8]) -> bool {
     /// Where the scan is in the input.
     enum At {
@@ -377,7 +378,7 @@ fn unclosed_quote(body: &[u8]) -> bool {
         Text,
         /// Inside a cell that starts with a quotation mark.
         Quoted,
-        /// After a quotation mark of a cell in quotes: the cell ends here, or the mark is doubled.
+        /// After a quotation mark of a cell in quotes: the cell ends here, the mark is doubled, or text follows.
         AfterQuote,
     }
 
@@ -403,7 +404,8 @@ fn unclosed_quote(body: &[u8]) -> bool {
             At::AfterQuote => match byte {
                 b'"' => At::Quoted,
                 b',' | b'\r' | b'\n' => At::CellStart,
-                _ => return true,
+                // text after the closing quotation mark: the reader adds it to the cell
+                _ => At::Text,
             },
         };
     }

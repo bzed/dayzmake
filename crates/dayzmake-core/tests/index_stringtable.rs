@@ -127,7 +127,8 @@ fn a_quote_inside_an_unquoted_cell_reads() {
 fn a_broken_stringtable_is_skipped_with_a_warning() {
     let mut warnings = Warnings::new();
     // a quotation mark that is not closed
-    let unbalanced = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A,\"B\"\n";
+    // a quoted cell that is still open at the end of the file
+    let unbalanced = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A,B\n";
     let error = Stringtable::read_csv(unbalanced.as_bytes(), &mut warnings)
         .expect_err("the quotation mark is not closed");
     assert!(
@@ -310,4 +311,17 @@ fn an_empty_header_cell_does_not_shift_the_languages() {
     assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
     assert_eq!(table.lookup("STR_a", "english"), Some("A"));
     assert_eq!(warnings.warnings(), []);
+}
+
+/// A cell that starts with a doubled quotation mark and has text after it reads, as a mod on the workshop writes it:
+/// only a quoted cell that is still open at the end of the file is an error.
+#[test]
+fn text_after_a_closing_quotation_mark_reads() {
+    let text = "\"Language\",\"original\",\"english\",\"german\"\n\
+                \"STR_logout\",\"Logout\",\"Logout\",\"\"Anmeldung ist hier gesperrt.\"\n";
+    let mut warnings = Warnings::new();
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+    assert_eq!(table.lookup("STR_logout", "english"), Some("Logout"));
+    let german = table.lookup("STR_logout", "german").expect("a german text");
+    assert!(german.starts_with("Anmeldung"), "{german}");
 }
