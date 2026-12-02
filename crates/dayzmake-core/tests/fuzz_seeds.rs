@@ -137,6 +137,26 @@ fn sign_verify_seeds() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "index")]
+#[test]
+fn stringtable_read_seeds() -> io::Result<()> {
+    use dayzmake_core::index::stringtable::{Stringtable, resolve};
+    for data in seeds("stringtable_read")? {
+        let mut warnings = Warnings::new();
+        // the same calls as the fuzz target `stringtable_read`
+        let Ok(table) = Stringtable::read_csv(&data[..], &mut warnings) else {
+            continue;
+        };
+        for language in table.languages() {
+            let _ = table.lookup("$STR_a", language);
+            let _ = resolve(&table, "$STR_a", language);
+        }
+        let mut merged = table.clone();
+        merged.merge(table);
+    }
+    Ok(())
+}
+
 #[test]
 fn odol_read_seeds() -> io::Result<()> {
     for data in seeds("odol_read")? {

@@ -756,11 +756,11 @@ fn index_roundtrips_through_json() {
         prefix: "DZ\\scripts".into(),
         pbo: "dta/scripts.pbo".into(),
     });
-    idx.inputs.push(InputStamp {
-        path: "/x/scripts.pbo".into(),
-        size: 7,
-        mtime_ns: 1_700_000_000_123_456_789,
-    });
+    idx.inputs.push(InputStamp::new(
+        "/x/scripts.pbo".into(),
+        7,
+        1_700_000_000_123_456_789,
+    ));
     idx.defines.insert("CF".into(), vec!["CF_FIXTURE".into()]);
     let json = serde_json::to_string(&idx).expect("serialize");
     let back: ApiIndex = serde_json::from_str(&json).expect("deserialize");

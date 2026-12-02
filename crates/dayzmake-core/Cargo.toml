@@ -1,6 +1,6 @@
 [package]
 name = "dayzmake-core"
-version = "0.4.0"
+version = "0.5.0"
 description = "Readers and writers for DayZ file formats: PBO, rapified config, P3D, PAA, BI keys and signatures, and navmesh generation"
 license.workspace = true
 authors.workspace = true
@@ -26,6 +26,9 @@ image = ["dep:image"]
 navmesh = ["dep:safe_arch"]
 # `navmesh::testing`: a fake navmesh data server and the synthetic 3x3 world, for tests of programs that call `navmesh::generate`.
 navmesh-testing = ["navmesh"]
+# Indexes of an install and of mods (`index` module): the config index, mod discovery, the Steam lookup and the
+# stringtables, with their JSON cache through `serde` and the CSV reader `csv`.
+index = ["dep:serde", "dep:serde_json", "dep:csv"]
 
 [dependencies]
 byteorder = "1.5"
@@ -38,10 +41,14 @@ texpresso = "2.0"
 lzo1x = "0.2.2"
 encoding_rs = "0.8"
 sha1 = { version = "0.11.0", default-features = false }
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
 same-file = "1.0.6"
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"], optional = true }
 zeroize = { version = "1.9.1", optional = true }
 lzokay-native = { version = "0.2.1", default-features = false, features = ["decompress"] }
+# Bound-checked CSV reader for `stringtable.csv` (see `index::stringtable`).
+csv = { version = "1.4.0", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"

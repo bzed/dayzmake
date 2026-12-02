@@ -51,12 +51,26 @@ warning: skipping mod <name>: <reason> [api-bad-mod]   (the message format)
 
 ## api-bad-pbo
 
-Raised by: `api` (also `api grep`), `mcp`.
+Raised by: `api` (also `api grep`), `mcp`, and the model index of `dayzmake-core` (feature `index`).
 
 dayzmake cannot read a PBO of a mod as a PBO. It skips the PBO.
 
 ```text
 In file …/badmod/addons/junk.pbo: warning: skipping unreadable PBO: …/badmod/addons/junk.pbo: failed to fill whole buffer [api-bad-pbo]
+```
+
+## api-bad-stringtable
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command reads a
+`stringtable.csv` yet.
+
+A `stringtable.csv` of a PBO cannot be read, or the file is not a stringtable that dayzmake can use. dayzmake skips
+that file and merges the other stringtables of the source. These cases make a stringtable unreadable: a quotation
+mark that is not closed, a cell over 64 KiB, a header over 64 columns, more than 1 000 000 rows, more than 16 MiB of
+input, a header whose first column is not `Language`, and a row with another number of cells than the header.
+
+```text
+In file …/badmod/addons/entry.pbo: warning: skipping the stringtable stringtable.csv: A quotation mark of the stringtable is not closed. [api-bad-stringtable]   (the message format; no synthetic file in this manual triggers it)
 ```
 
 ## api-cache
@@ -130,6 +144,32 @@ same is true for `api-config-base-changed` of a change across PBOs.
 warning: requiredAddons form a cycle between 2 configs ([vanilla] Addons/c1.pbo, [vanilla] Addons/c2.pbo); they and the configs that depend on them load last, in source and path order [api-config-order]
 ```
 
+## api-models-capped
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the models of an
+install yet.
+
+dayzmake does not list every model. The index stops in these cases: the number of models reaches `max_entries` of
+the options (2 000 000 with the default options), the walk reaches 100 000 folders or 100 000 PBOs, or dayzmake
+cannot list a folder. The index does not have the models past the limit, and it does not have the models in a folder
+that dayzmake cannot list.
+
+```text
+warning: the model index stops at 2 models of 3; the rest is not listed [api-models-capped]   (the message format; no synthetic file in this manual triggers it)
+```
+
+## api-stringtable-row
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command reads a
+`stringtable.csv` yet.
+
+dayzmake skips a row of a `stringtable.csv` that has no key. It also warns when a key appears more than once: the
+last row of that key then wins.
+
+```text
+warning: the key "STR_house" appears more than once in the stringtable; the last row wins [api-stringtable-row]   (the message format; no synthetic file in this manual triggers it)
+```
+
 ## api-unsafe-entry
 
 Raised by: `api`, `mcp`.
@@ -138,6 +178,19 @@ A script entry of a PBO has a name that cannot be a path (`..` components, a dri
 
 ```text
 In file …/badmod/addons/entry.pbo: warning: skipping unsafe entry name "..\x\a.c" [api-unsafe-entry]
+```
+
+## api-unsafe-model
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the models of an
+install yet.
+
+The path of a model does not name a file inside a folder: it has a `..` component, it is an absolute path, it has a
+drive letter, it is a Windows device name, or it has a control character. The prefix of the PBO is part of the path.
+dayzmake skips the model and lists the other models. It never builds a file system path from PBO content.
+
+```text
+In file …/badmod/addons/unsafe.pbo: warning: skipping unsafe model paths (1 of them; first: "x\..\x.p3d") [api-unsafe-model]   (the message format; no synthetic file in this manual triggers it)
 ```
 
 ## api-unsafe-prefix

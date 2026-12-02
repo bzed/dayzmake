@@ -18,6 +18,7 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
+| `index` | no | the `index` module: the config index of an install and of mods, the stringtables, the models of an install, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, P3D and PAA.
@@ -39,6 +40,28 @@ zlib notice. They also say that they were ported to Rust, that they were altered
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
+
+### 0.5.0
+
+- New feature `index` (off by default; it adds the dependencies `serde`, `serde_json` and `csv`): the module `index`.
+  It holds the config index, the mod discovery and the Steam lookup that the `dayzmake api` commands used before, so
+  that other programs can use them too. The CLI and MCP output do not change.
+  - `index::config`: the config index of an install and of mods (`build_source`, `merge_sources`,
+    `vanilla_config_pbos`), with `ConfigSource`, `ConfigLayer`, `ConfigNode`, `Prop` and `PboRef`. A property value is
+    a `PropValue` (`String`, `Integer`, `Number`, `Array`), not a `serde_json::Value`. The cache JSON does not change
+    (`CONFIG_FORMAT` stays 3). `stringtable_files` lists the `stringtable.csv` entries of a source in load order.
+  - `index::mods`: the mod selection and discovery (`parse_mods`, `resolve_mod`, `installed_mods`,
+    `match_installed`, `installed_source`).
+  - `index::steam`: the Steam lookup (`steam_roots`, `libraries`, `find_app`, `find_game`, `workshop_dir`). The
+    library reads no environment variable: `SteamOptions` gives the Steam root, the home folder and other roots.
+  - `index::cache`: the JSON cache (`cached`, `stamps`, `InputStamp`). `CacheOptions` gives the cache folder and the
+    version of the tool.
+  - `index::stringtable`: `Stringtable::read_csv`, `merge`, `lookup` and `resolve`, and `read_source` for all
+    stringtables of a source. A file that cannot be read is a warning (`api-bad-stringtable`), and the other files
+    are merged. Limits: 16 MiB for each file, 64 KiB for each cell, 64 columns and 1,000,000 rows.
+  - `index::models`: `models` lists the `.p3d` entries of the PBOs in the `addons` folders below a root, and
+    `read_entry` reads one of them. Only the PBO headers are read. An unsafe entry name is skipped
+    (`api-unsafe-model`), and `ModelIndexOptions::max_entries` limits the list (`api-models-capped`).
 
 ### 0.4.0
 

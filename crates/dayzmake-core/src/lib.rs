@@ -37,6 +37,7 @@
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
+//! - `index`: the `index` module, the config index and the mod and Steam lookup of an install.
 //!
 //! # Licence
 //!
@@ -98,6 +99,9 @@ pub(crate) mod eval;
 pub mod extract;
 /// File identity (the same file under different spellings).
 pub mod fileid;
+#[cfg(feature = "index")]
+#[cfg_attr(docsrs, doc(cfg(feature = "index")))]
+pub mod index;
 /// I/O helpers for the binary formats.
 pub(crate) mod io;
 /// Bohemia's LZSS compression.

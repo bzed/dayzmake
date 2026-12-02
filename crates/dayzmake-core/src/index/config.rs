@@ -1,11 +1,11 @@
 //! The config index: the classes of every `config.bin` and `config.cpp` of the game and of mods, merged the way
 //! the engine merges them.
 //!
-//! One [`ConfigSource`](crate::api::config_index::ConfigSource) is built per source (vanilla, each mod) and cached
-//! as JSON; it holds one [`ConfigLayer`](crate::api::config_index::ConfigLayer) per config PBO. The layers of all
-//! selected sources are merged in load order at query time. All input is untrusted: PBO bytes are read through the bounded PBO and config readers,
-//! nothing is allocated from a length field, nesting and the number of classes and properties are limited, and no
-//! file system path is built from config content.
+//! One [`ConfigSource`] is built per source (vanilla, each mod) and cached as JSON; it holds one
+//! [`ConfigLayer`] per config PBO. The layers of all selected sources are merged in load order at query time.
+//! All input is untrusted: PBO bytes are read through the bounded PBO and config readers, nothing is allocated
+//! from a length field, nesting and the number of classes and properties are limited, and no file system path
+//! is built from config content.
 //!
 //! # Merge rules
 //!
@@ -21,21 +21,18 @@ use std::fs::File;
 use std::io::{Cursor, Error};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Number, Value};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::cache::Cacheable;
-use super::config_query::display_path;
-use super::model::InputStamp;
-use super::source::child_ignore_case;
-use dayzmake_core::config::{
+use super::cache::{Cacheable, InputStamp};
+use super::mods::child_ignore_case;
+use crate::config::{
     Config, ConfigArray, ConfigArrayElement, ConfigClass, ConfigEntry, is_rapified,
 };
-use dayzmake_core::error;
-use dayzmake_core::error::printable;
-use dayzmake_core::pbo::{EntryFilter, PBO, SelectedEntry, TolerantRead};
-use dayzmake_core::preprocess::{IncludeFolders, MemoryIncludes};
-use dayzmake_core::warning::{Warning, WarningSink, Warnings};
+use crate::error::printable;
+use crate::pbo::{EntryFilter, PBO, SelectedEntry, TolerantRead};
+use crate::preprocess::{IncludeFolders, MemoryIncludes};
+use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Version of the config index layout. Bump it on every change of the model; the cache treats other values as
 /// stale.
@@ -55,6 +52,7 @@ const MAX_VALUE_DEPTH: u32 = 32;
 
 /// A PBO that defines or modifies classes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PboRef {
     /// The index the PBO belongs to: `vanilla` or the mod name.
     pub source: String,
@@ -62,13 +60,99 @@ pub struct PboRef {
     pub pbo: String,
 }
 
+impl PboRef {
+    /// The reference to the PBO `pbo` (`/`-separated, relative to the folder of the source) of `source`.
+    #[must_use]
+    pub fn new(source: impl Into<String>, pbo: impl Into<String>) -> Self {
+        PboRef {
+            source: source.into(),
+            pbo: pbo.into(),
+        }
+    }
+}
+
+/// The key of the JSON object that holds an infinite float in [`Prop::value`].
+pub const NONFINITE: &str = "nonfinite";
+
+/// The text an infinite float is written as in [`NONFINITE`]: `1e999` or `-1e999`.
+fn nonfinite_text(value: f64) -> &'static str {
+    if value.is_sign_positive() {
+        "1e999"
+    } else {
+        "-1e999"
+    }
+}
+
+/// The value of a property: a string, an integer, a float or an array of those.
+///
+/// The JSON form is the form of the cache file: a string is a JSON string, an integer a JSON integer, a finite
+/// float a JSON float and an array a JSON array. An infinite float is the object `{"nonfinite": "1e999"}`, so
+/// that it stays apart from a string that reads the same; a NaN is the string `NaN`, because JSON has no NaN.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum PropValue {
+    /// A string, quoted in the config.
+    String(String),
+    /// A whole number, as written in the config.
+    Integer(i64),
+    /// A float. An infinite value is written as the object `{"nonfinite": "1e999"}`; a NaN as the string `NaN`.
+    Number(f64),
+    /// An array of values, in file order.
+    Array(Vec<PropValue>),
+}
+
+impl Serialize for PropValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            PropValue::String(s) => serializer.serialize_str(s),
+            PropValue::Integer(i) => serializer.serialize_i64(*i),
+            PropValue::Number(f) if f.is_finite() => serializer.serialize_f64(*f),
+            PropValue::Number(f) if f.is_nan() => serializer.serialize_str("NaN"),
+            PropValue::Number(f) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry(NONFINITE, nonfinite_text(*f))?;
+                map.end()
+            }
+            PropValue::Array(items) => items.serialize(serializer),
+        }
+    }
+}
+
+/// The JSON form of a [`PropValue`] the cache is read through.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawValue {
+    String(String),
+    Integer(i64),
+    Number(f64),
+    Array(Vec<PropValue>),
+    NonFinite { nonfinite: String },
+}
+
+impl<'de> Deserialize<'de> for PropValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match RawValue::deserialize(deserializer)? {
+            RawValue::String(s) => PropValue::String(s),
+            RawValue::Integer(i) => PropValue::Integer(i),
+            RawValue::Number(f) => PropValue::Number(f),
+            RawValue::Array(items) => PropValue::Array(items),
+            RawValue::NonFinite { nonfinite } => match nonfinite.as_str() {
+                "1e999" => PropValue::Number(f64::INFINITY),
+                "-1e999" => PropValue::Number(f64::NEG_INFINITY),
+                other => PropValue::String(other.to_string()),
+            },
+        })
+    }
+}
+
 /// A property of a class.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Prop {
     /// The name as first written.
     pub name: String,
     /// The value: a string, a number or an array of those.
-    pub value: Value,
+    pub value: PropValue,
     /// An array that was only extended (`+=`) in this layer, with nothing to extend yet: it is appended to the
     /// array of the earlier layer or of the base class.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -77,6 +161,7 @@ pub struct Prop {
 
 /// A class of the merged config.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ConfigNode {
     /// The name as first written.
     pub name: String,
@@ -103,6 +188,7 @@ pub struct ConfigNode {
 /// A redefinition that gave a class another base class (or none): the engine takes the base of the last
 /// definition, so a mod that writes `class X {..}` without `: Base` cuts X off from its base.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BaseChange {
     /// The base before, `None` for no base.
     pub from: Option<String>,
@@ -114,6 +200,7 @@ pub struct BaseChange {
 
 /// The classes of one source, or of all selected sources merged.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ConfigLayer {
     /// Layout version, [`CONFIG_FORMAT`].
     pub format: u32,
@@ -140,6 +227,7 @@ pub struct ConfigLayer {
 
 /// The addons a config PBO provides (`CfgPatches` classes) and requires (`requiredAddons`), in lowercase.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Patches {
     /// The `CfgPatches` class names.
     pub provides: Vec<String>,
@@ -149,6 +237,7 @@ pub struct Patches {
 
 /// The classes of one config PBO.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ConfigPart {
     /// The PBO file relative to its install or mod directory, `/`-separated.
     pub pbo: String,
@@ -161,6 +250,7 @@ pub struct ConfigPart {
 /// The config PBOs of one source (the game or a mod), each as a layer of its own so that the PBOs of all sources
 /// can be merged in one global order. This is what the cache stores.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ConfigSource {
     /// Layout version, [`CONFIG_FORMAT`].
     pub format: u32,
@@ -195,7 +285,9 @@ impl ConfigSource {
 }
 
 impl Cacheable for ConfigSource {
-    fn is_current(&self, want: &[InputStamp]) -> bool {
+    /// The layout and the builder of a config source are this crate's, so this crate's version decides;
+    /// `_tool_version` is the caller's and has no say.
+    fn is_current(&self, want: &[InputStamp], _tool_version: &str) -> bool {
         self.format == CONFIG_FORMAT
             && self.version == env!("CARGO_PKG_VERSION")
             && self.inputs == want
@@ -362,7 +454,7 @@ impl ConfigLayer {
         &mut self,
         key: &str,
         name: &str,
-        value: Value,
+        value: PropValue,
         append: bool,
     ) -> Result<(), LimitHit> {
         let lower = name.to_ascii_lowercase();
@@ -374,7 +466,9 @@ impl ConfigLayer {
             return Ok(());
         }
         if let Some(prop) = node.props.get_mut(&lower) {
-            if append && let (Value::Array(have), Value::Array(more)) = (&mut prop.value, &value) {
+            if append
+                && let (PropValue::Array(have), PropValue::Array(more)) = (&mut prop.value, &value)
+            {
                 have.extend(more.iter().cloned());
             } else {
                 prop.value = value;
@@ -464,6 +558,20 @@ impl ConfigLayer {
     }
 }
 
+/// The path of `key` with the names as written, `/`-separated.
+#[must_use]
+pub fn display_path(layer: &ConfigLayer, key: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut end = 0usize;
+    for part in key.split('/') {
+        end += part.len();
+        let prefix = key.get(..end).unwrap_or(key);
+        out.push(layer.nodes.get(prefix).map_or(part, |n| n.name.as_str()));
+        end += 1;
+    }
+    out.join("/")
+}
+
 /// The key of the child `name` of the class at `scope` (`""` for the top level), or `None` for a name that
 /// cannot be a path segment.
 fn child_key(scope: &str, name: &str) -> Option<String> {
@@ -478,45 +586,39 @@ fn child_key(scope: &str, name: &str) -> Option<String> {
     })
 }
 
-/// The key of the object that holds an infinite float in [`Prop::value`].
-pub const NONFINITE: &str = "nonfinite";
-
 /// A float as the shortest number that reads back as the same `f32`.
-fn float_value(f: f32) -> Value {
+fn float_value(f: f32) -> PropValue {
     if f.is_finite()
         && let Ok(d) = f.to_string().parse::<f64>()
-        && let Some(n) = Number::from_f64(d)
     {
-        return Value::Number(n);
+        return PropValue::Number(d);
     }
     // An infinity is kept apart from a string that reads the same: `{"nonfinite": "1e999"}` (derapify's text).
-    // The query shows it as `1e999` in the text output and as the string `"1e999"` in JSON. NaN has no literal and
-    // stays the string `NaN`.
+    // A query shows it as `1e999` in the text output and as the string `"1e999"` in JSON. NaN has no literal
+    // and stays the string `NaN`.
     if f.is_infinite() {
-        let text = if f.is_sign_positive() {
-            "1e999"
+        return PropValue::Number(if f.is_sign_positive() {
+            f64::INFINITY
         } else {
-            "-1e999"
-        };
-        return serde_json::json!({ NONFINITE: text });
+            f64::NEG_INFINITY
+        });
     }
-    Value::String(f.to_string())
+    PropValue::String(f.to_string())
 }
 
-fn array_value(array: &ConfigArray, depth: u32) -> Value {
+fn array_value(array: &ConfigArray, depth: u32) -> PropValue {
     if depth >= MAX_VALUE_DEPTH {
-        return Value::String("{...}".to_string());
+        return PropValue::String("{...}".to_string());
     }
-    Value::Array(
+    PropValue::Array(
         array
             .elements()
             .iter()
             .map(|e| match e {
-                ConfigArrayElement::StringElement(s) => Value::String(s.clone()),
+                ConfigArrayElement::StringElement(s) => PropValue::String(s.clone()),
                 ConfigArrayElement::FloatElement(f) => float_value(*f),
-                ConfigArrayElement::IntElement(i) => Value::from(*i),
+                ConfigArrayElement::IntElement(i) => PropValue::Integer(i64::from(*i)),
                 ConfigArrayElement::ArrayElement(a) => array_value(a, depth + 1),
-                _ => Value::Null,
             })
             .collect(),
     )
@@ -574,18 +676,17 @@ fn apply_class(
                 layer.set_prop(scope, name, array_value(a, 0), a.is_expansion())?;
             }
             ConfigEntry::StringEntry(s) => {
-                layer.set_prop(scope, name, Value::String(s.clone()), false)?;
+                layer.set_prop(scope, name, PropValue::String(s.clone()), false)?;
             }
             ConfigEntry::FloatEntry(f) => {
                 layer.set_prop(scope, name, float_value(*f), false)?;
             }
             ConfigEntry::IntEntry(i) => {
-                layer.set_prop(scope, name, Value::from(*i), false)?;
+                layer.set_prop(scope, name, PropValue::Integer(i64::from(*i)), false)?;
             }
             ConfigEntry::Int64Entry(i) => {
-                layer.set_prop(scope, name, Value::from(*i), false)?;
+                layer.set_prop(scope, name, PropValue::Integer(*i), false)?;
             }
-            _ => {}
         }
     }
     Ok(())
@@ -1157,6 +1258,56 @@ pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error>
     Ok(out)
 }
 
+/// The `stringtable.csv` entries of the PBOs of a source, in load order.
+///
+/// `pbos` are the PBO files of the source, in load order, as `(file, name relative to the source,
+/// `/`-separated)`; `source` is the name the index uses for the source. The result is one `(PBO, entry name)`
+/// pair per `stringtable.csv` entry, in the order of `pbos` and then in the order of the entries inside a PBO.
+///
+/// Only the header block of each PBO is read, so this is cheap for PBOs of any size. A PBO that cannot be read is
+/// skipped with a warning.
+pub fn stringtable_files(
+    source: &str,
+    pbos: &[(PathBuf, String)],
+    warnings: &mut dyn WarningSink,
+) -> Vec<(PboRef, String)> {
+    let mut out: Vec<(PboRef, String)> = Vec::new();
+    for (path, rel) in pbos {
+        let shown = printable(&path.display().to_string());
+        let unreadable = |warnings: &mut dyn WarningSink, why: String| {
+            warnings.warn(
+                Warning::new(
+                    Some("api-bad-stringtable"),
+                    format!("cannot read the stringtable of the PBO: {why}"),
+                )
+                .in_file(shown.clone()),
+            );
+        };
+        let mut file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) => {
+                unreadable(warnings, e.to_string());
+                continue;
+            }
+        };
+        match PBO::read_headers(&mut file) {
+            Ok((_, names)) => {
+                let reference = PboRef {
+                    source: source.to_string(),
+                    pbo: rel.clone(),
+                };
+                for name in names {
+                    if super::stringtable::is_stringtable(&name) {
+                        out.push((reference.clone(), name));
+                    }
+                }
+            }
+            Err(e) => unreadable(warnings, e.to_string()),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1328,6 +1479,38 @@ mod tests {
                 .any(|w| w.name == Some("api-config-base-changed")),
             "{:?}",
             warnings.warnings()
+        );
+    }
+
+    /// The JSON form of a value is the form of the cache file, which must not change: `CONFIG_FORMAT` stays 3.
+    #[test]
+    fn a_value_keeps_the_json_form_of_the_cache() {
+        let json = |v: &PropValue| serde_json::to_string(v).unwrap();
+        assert_eq!(json(&PropValue::Integer(2)), "2");
+        assert_eq!(json(&PropValue::String("a\"b".to_string())), r#""a\"b""#);
+        // a float keeps its fraction, the way serde_json printed it before
+        assert_eq!(json(&PropValue::Number(0.5)), "0.5");
+        assert_eq!(json(&PropValue::Number(1.0)), "1.0");
+        assert_eq!(
+            json(&PropValue::Number(f64::INFINITY)),
+            r#"{"nonfinite":"1e999"}"#
+        );
+        assert_eq!(
+            json(&PropValue::Number(f64::NEG_INFINITY)),
+            r#"{"nonfinite":"-1e999"}"#
+        );
+        let array = PropValue::Array(vec![
+            PropValue::String("a".to_string()),
+            PropValue::Integer(-1),
+            PropValue::Number(f64::NEG_INFINITY),
+        ]);
+        assert_eq!(json(&array), r#"["a",-1,{"nonfinite":"-1e999"}]"#);
+        let back: PropValue = serde_json::from_str(&json(&array)).unwrap();
+        assert_eq!(back, array);
+        // a NaN has no literal and stays the string
+        assert_eq!(
+            serde_json::from_str::<PropValue>("\"NaN\"").unwrap(),
+            PropValue::String("NaN".to_string())
         );
     }
 }
