@@ -109,7 +109,8 @@ impl Stringtable {
         }
         let mut reader = csv::ReaderBuilder::new()
             .has_headers(false)
-            .flexible(false)
+            // a short row is fine (its missing languages are empty); a long one is checked below
+            .flexible(true)
             .from_reader(body);
         let mut record = csv::ByteRecord::new();
         if !reader.read_byte_record(&mut record)? {
@@ -117,12 +118,19 @@ impl Stringtable {
         }
         let mut table = Stringtable::new();
         table.languages = languages_of(&record)?;
+        let header_cells = record.len();
         let width = table.languages.len();
         let mut rows = 0usize;
         while reader.read_byte_record(&mut record)? {
             rows = rows.saturating_add(1);
             if rows > MAX_ROWS {
                 return Err(error!("The stringtable has more than {MAX_ROWS} rows."));
+            }
+            if record.len() > header_cells {
+                return Err(error!(
+                    "Row {rows} of the stringtable has {} cells; the header has {header_cells}.",
+                    record.len()
+                ));
             }
             if let Some(cell) = record.iter().find(|cell| cell.len() > MAX_CELL) {
                 return Err(error!(

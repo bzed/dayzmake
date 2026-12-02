@@ -111,8 +111,13 @@ fn stringtable_pbo(dir: &Path, name: &str, text: &str) -> (PathBuf, String) {
 fn a_broken_stringtable_is_skipped_with_a_warning() {
     let mut warnings = Warnings::new();
     // a quotation mark that is not closed
-    let unbalanced = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A\"\n";
-    assert!(Stringtable::read_csv(unbalanced.as_bytes(), &mut warnings).is_err());
+    let unbalanced = "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A,\"B\"\n";
+    let error = Stringtable::read_csv(unbalanced.as_bytes(), &mut warnings)
+        .expect_err("the quotation mark is not closed");
+    assert!(
+        error.to_string().contains("quotation mark"),
+        "the error names the quotation mark: {error}"
+    );
     // a cell over the cell limit
     let huge = format!(
         "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A\",\"{}\"\n",
@@ -260,4 +265,18 @@ fn the_limits_are_enforced() {
         "the error names the size limit: {error}"
     );
     assert_eq!(warnings.warnings(), []);
+}
+
+/// A row with fewer cells than the header reads: the missing languages are empty and fall back to `english`.
+#[test]
+fn a_short_row_reads_with_empty_languages() {
+    let text = "\"Language\",\"original\",\"english\",\"german\"\n\
+                \"STR_short\",\"Kurz orig\",\"Short\"\n\
+                \"STR_house\",\"Haus orig\",\"House\",\"Haus\"\n";
+    let mut warnings = Warnings::new();
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(table.lookup("STR_short", "german"), Some("Short"));
+    assert_eq!(table.lookup("STR_house", "german"), Some("Haus"));
+    assert_eq!(table.len(), 2);
 }
