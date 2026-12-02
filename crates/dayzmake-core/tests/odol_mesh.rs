@@ -336,3 +336,46 @@ fn the_geometry_lod_mesh_is_read() {
     // LOD 1 has no texture, so a section names none
     assert_eq!(mesh.sections[0].texture, None);
 }
+
+#[test]
+fn a_filled_array_longer_than_the_positions_is_a_mesh_error() {
+    // one 4-byte value announced for 3 000 000 vertices: the reader must not allocate for the count
+    for (filled_uvs, filled_normals, what) in [
+        (Some(3_000_000), None, "UV"),
+        (None, Some(3_000_000), "normals"),
+    ] {
+        let bytes = build_mesh(
+            &Mesh {
+                positions: &POSITIONS,
+                normals: &[[0.0, 1.0, 0.0]; 4],
+                uvs: &[[0.0, 0.0]; 4],
+                filled_uvs,
+                filled_normals,
+                ..Mesh::default()
+            },
+            &Mesh::default(),
+        );
+        let model = read_all(&bytes);
+        let lod = &model.lods[0];
+        assert!(lod.mesh.is_none(), "{what}: the mesh is refused");
+        let reason = lod.mesh_error.as_deref().expect("a reason");
+        assert!(reason.contains(what), "{what}: {reason}");
+    }
+}
+
+#[test]
+fn a_filled_array_of_the_vertex_count_reads() {
+    let bytes = build_mesh(
+        &Mesh {
+            positions: &POSITIONS,
+            filled_uvs: Some(4),
+            filled_normals: Some(4),
+            ..Mesh::default()
+        },
+        &Mesh::default(),
+    );
+    let model = read_all(&bytes);
+    let mesh = model.lods[0].mesh.as_ref().expect("the mesh reads");
+    assert_eq!(mesh.normals.len(), 4);
+    assert_eq!(mesh.uvs.len(), 4);
+}

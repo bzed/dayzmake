@@ -531,6 +531,10 @@ pub struct Mesh<'a> {
     pub proxy: Option<([f32; 12], i32)>,
     /// Writes this as the count of the position table instead of the number of positions.
     pub position_count: Option<u32>,
+    /// Writes UV set 0 as a filled array: this count and one value for all.
+    pub filled_uvs: Option<u32>,
+    /// Writes the normals as a filled array: this count and one value for all.
+    pub filled_normals: Option<u32>,
 }
 
 /// A UV coordinate as version 56 stores it: an `i16` over the set's range.
@@ -597,14 +601,20 @@ fn vertex_tables(o: &mut Out, mesh: &Mesh<'_>) {
     for v in [min[0], min[1], max[0], max[1]] {
         o.f32(v);
     }
-    o.u32(u32_of(mesh.uvs.len()));
-    o.u8(0); // no default fill: the coordinates follow
-    let mut raw = Vec::new();
-    for uv in mesh.uvs {
-        raw.extend_from_slice(&quantize_uv(uv[0], min[0], max[0]).to_le_bytes());
-        raw.extend_from_slice(&quantize_uv(uv[1], min[1], max[1]).to_le_bytes());
+    if let Some(count) = mesh.filled_uvs {
+        o.u32(count);
+        o.u8(1); // default fill: one value for all
+        o.u32(0);
+    } else {
+        o.u32(u32_of(mesh.uvs.len()));
+        o.u8(0); // no default fill: the coordinates follow
+        let mut raw = Vec::new();
+        for uv in mesh.uvs {
+            raw.extend_from_slice(&quantize_uv(uv[0], min[0], max[0]).to_le_bytes());
+            raw.extend_from_slice(&quantize_uv(uv[1], min[1], max[1]).to_le_bytes());
+        }
+        o.compressed(&raw);
     }
-    o.compressed(&raw);
     o.u32(1); // the default UV set and no other
     // positions
     o.u32(mesh.position_count.unwrap_or(u32_of(mesh.positions.len())));
@@ -616,6 +626,12 @@ fn vertex_tables(o: &mut Out, mesh: &Mesh<'_>) {
     }
     o.compressed(&raw);
     // normals: a condensed array of packed values
+    if let Some(count) = mesh.filled_normals {
+        o.u32(count);
+        o.u8(1); // default fill: one value for all
+        o.u32(0);
+        return;
+    }
     o.u32(u32_of(mesh.normals.len()));
     o.u8(0); // no default fill
     let mut raw = Vec::new();

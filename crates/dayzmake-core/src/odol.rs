@@ -1011,7 +1011,8 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
         .iter()
         .map(decode_position)
         .collect();
-    let normals = read_normals(rd)?;
+    let normals = read_normals(rd)?.expand(positions.len(), "normals")?;
+    let uvs = uvs.expand(positions.len(), "UV coordinates")?;
 
     // The faces name vertices; a LOD without vertices has no faces to map.
     let mut triangles = drawing.triangles;
@@ -1085,7 +1086,7 @@ fn decode_position(vertex: &[u8; 12]) -> [f32; 3] {
 
 /// The normals of a LOD: a condensed array of three signed 10-bit values per normal, each 1/511 of a
 /// unit long.
-fn read_normals<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<[f32; 3]>, Error> {
+fn read_normals<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<PerVertex<[f32; 3]>, Error> {
     let count = rd.array_count("normals", MAX_VERTICES)?;
     let filled = rd.u8()? != 0;
     let bytes = rd.array(if filled { 1 } else { count }, 4)?;
@@ -1095,11 +1096,7 @@ fn read_normals<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<[f32; 3]>, Err
         .iter()
         .map(|packed| decode_normal(*packed))
         .collect();
-    if !filled {
-        return Ok(normals);
-    }
-    let one = normals.first().copied().unwrap_or([0.0; 3]);
-    Ok(vec![one; count])
+    Ok(PerVertex::of(normals, filled, count))
 }
 
 /// A packed normal: three signed 10-bit values, low bits first.
@@ -1115,7 +1112,7 @@ fn decode_normal(packed: [u8; 4]) -> [f32; 3] {
 
 /// UV set 0 of a LOD: the range of the coordinates, then one `i16` pair per vertex, or one pair for all
 /// of them.
-fn read_uv_set<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<[f32; 2]>, Error> {
+fn read_uv_set<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<PerVertex<[f32; 2]>, Error> {
     let min_u = rd.f32()?;
     let min_v = rd.f32()?;
     let max_u = rd.f32()?;
@@ -1139,11 +1136,43 @@ fn read_uv_set<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<Vec<[f32; 2]>, Erro
             ]
         })
         .collect();
-    if !filled {
-        return Ok(uvs);
+    Ok(PerVertex::of(uvs, filled, count))
+}
+
+/// A per-vertex array as the file stores it. A filled array holds one value for `count` vertices; it is
+/// expanded only after the positions are read and the count is checked against them, so a count from the
+/// file never sizes an allocation by itself.
+enum PerVertex<T> {
+    /// One value for each vertex, read from the file.
+    Values(Vec<T>),
+    /// One value for `count` vertices.
+    Filled(T, usize),
+}
+
+impl<T: Copy + Default> PerVertex<T> {
+    fn of(values: Vec<T>, filled: bool, count: usize) -> Self {
+        if filled {
+            PerVertex::Filled(values.first().copied().unwrap_or_default(), count)
+        } else {
+            PerVertex::Values(values)
+        }
     }
-    let one = uvs.first().copied().unwrap_or([0.0; 2]);
-    Ok(vec![one; count])
+
+    /// The values for `vertices` vertices. An empty array stays empty; any other length than the vertex count
+    /// is an error.
+    fn expand(self, vertices: usize, what: &str) -> Result<Vec<T>, Error> {
+        let count = match &self {
+            PerVertex::Values(values) => values.len(),
+            PerVertex::Filled(_, count) => *count,
+        };
+        if count != 0 && count != vertices {
+            return Err(error!("the LOD has {count} {what} for {vertices} vertices"));
+        }
+        Ok(match self {
+            PerVertex::Values(values) => values,
+            PerVertex::Filled(one, count) => vec![one; count],
+        })
+    }
 }
 
 /// A discretized coordinate: an `i16` spread over the range of its UV set.
