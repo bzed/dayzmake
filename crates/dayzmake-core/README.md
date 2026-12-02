@@ -41,6 +41,28 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
+### 0.5.0
+
+- New feature `index` (off by default; it adds the dependencies `serde`, `serde_json` and `csv`): the module `index`.
+  It holds the config index, the mod discovery and the Steam lookup that the `dayzmake api` commands used before, so
+  that other programs can use them too. The CLI and MCP output do not change.
+  - `index::config`: the config index of an install and of mods (`build_source`, `merge_sources`,
+    `vanilla_config_pbos`), with `ConfigSource`, `ConfigLayer`, `ConfigNode`, `Prop` and `PboRef`. A property value is
+    a `PropValue` (`String`, `Integer`, `Number`, `Array`), not a `serde_json::Value`. The cache JSON does not change
+    (`CONFIG_FORMAT` stays 3). `stringtable_files` lists the `stringtable.csv` entries of a source in load order.
+  - `index::mods`: the mod selection and discovery (`parse_mods`, `resolve_mod`, `installed_mods`,
+    `match_installed`, `installed_source`).
+  - `index::steam`: the Steam lookup (`steam_roots`, `libraries`, `find_app`, `find_game`, `workshop_dir`). The
+    library reads no environment variable: `SteamOptions` gives the Steam root, the home folder and other roots.
+  - `index::cache`: the JSON cache (`cached`, `stamps`, `InputStamp`). `CacheOptions` gives the cache folder and the
+    version of the tool.
+  - `index::stringtable`: `Stringtable::read_csv`, `merge`, `lookup` and `resolve`, and `read_source` for all
+    stringtables of a source. A file that cannot be read is a warning (`api-bad-stringtable`), and the other files
+    are merged. Limits: 16 MiB for each file, 64 KiB for each cell, 64 columns and 1,000,000 rows.
+  - `index::models`: `models` lists the `.p3d` entries of the PBOs in the `addons` folders below a root, and
+    `read_entry` reads one of them. Only the PBO headers are read. An unsafe entry name is skipped
+    (`api-unsafe-model`), and `ModelIndexOptions::max_entries` limits the list (`api-models-capped`).
+
 ### 0.4.0
 
 - Breaking: the feature `image` uses `image` 0.25 (was 0.24). The re-export `dayzmake_core::image` changes with it. Only the image formats of the 0.24 default set are enabled (no AVIF).
