@@ -280,3 +280,18 @@ fn a_short_row_reads_with_empty_languages() {
     assert_eq!(table.lookup("STR_house", "german"), Some("Haus"));
     assert_eq!(table.len(), 2);
 }
+
+/// An empty header cell is a column without a language: the languages after it keep the column of their own
+/// header cell.
+#[test]
+fn an_empty_header_cell_does_not_shift_the_languages() {
+    let mut warnings = Warnings::new();
+    let text = "\"Language\",\"original\",\"\",\"english\"\n\
+                \"STR_a\",\"A orig\",\"x\",\"A\"\n";
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(languages(&table), ["original", "english"]);
+    assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    assert_eq!(warnings.warnings(), []);
+}

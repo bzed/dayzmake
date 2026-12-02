@@ -116,10 +116,11 @@ impl Stringtable {
         if !reader.read_byte_record(&mut record)? {
             return Err(error!("The stringtable is empty."));
         }
+        let columns = languages_of(&record)?;
         let mut table = Stringtable::new();
-        table.languages = languages_of(&record)?;
+        table.languages = columns.iter().map(|(name, _)| name.clone()).collect();
         let header_cells = record.len();
-        let width = table.languages.len();
+        let width = columns.len();
         let mut rows = 0usize;
         while reader.read_byte_record(&mut record)? {
             rows = rows.saturating_add(1);
@@ -151,12 +152,8 @@ impl Stringtable {
                 continue;
             }
             let mut texts = Vec::with_capacity(width);
-            for at in 0..width {
-                texts.push(
-                    record
-                        .get(at.saturating_add(1))
-                        .map_or_else(String::new, decode),
-                );
+            for (_, column) in &columns {
+                texts.push(record.get(*column).map_or_else(String::new, decode));
             }
             if table.rows.insert(normalise_key(own), texts).is_some() {
                 warnings.warn(Warning::new(
@@ -313,8 +310,11 @@ fn entries_with_data(path: &Path, warnings: &mut dyn WarningSink) -> Vec<(String
     out
 }
 
-/// The languages of a header record, lowercase and without the key column.
-fn languages_of(record: &csv::ByteRecord) -> Result<Vec<String>, Error> {
+/// The languages of a header record with their column, lowercase and without the key column.
+///
+/// A header cell without a name is a column without a language, and the other languages keep the column of
+/// their own header cell.
+fn languages_of(record: &csv::ByteRecord) -> Result<Vec<(String, usize)>, Error> {
     if record.len() > MAX_COLUMNS {
         return Err(error!(
             "The header of the stringtable has {} columns; a table has at most {MAX_COLUMNS}.",
@@ -338,7 +338,7 @@ fn languages_of(record: &csv::ByteRecord) -> Result<Vec<String>, Error> {
                 ));
             }
         } else if !name.is_empty() {
-            languages.push(name);
+            languages.push((name, at));
         }
     }
     if languages.is_empty() {
