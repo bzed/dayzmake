@@ -28,6 +28,9 @@ const MAX_CELL: usize = 64 << 10;
 /// Most columns of the header of a table, the key column included.
 const MAX_COLUMNS: usize = 64;
 
+/// Most cells of one row, the key cell included.
+const MAX_ROW_CELLS: usize = 1024;
+
 /// Most rows of a table, the header not included.
 const MAX_ROWS: usize = 1_000_000;
 
@@ -88,26 +91,26 @@ impl Stringtable {
     /// and CRLF line ends are accepted. A row without a key is skipped with a warning, and so is a key that appears
     /// more than once (the last row then wins).
     ///
-    /// A row with more cells than the header is not an error. The reader raises one `api-stringtable-row` warning
-    /// for the file, names the first such row, and ignores the cells after the columns of the header. Mods write a
-    /// trailing comma and commas in a text that is not in quotes.
+    /// A row has at most 1 024 cells, the key cell included. A row with more cells than the header is not an
+    /// error. The reader raises one `api-stringtable-row` warning for the file, names the first such row, and
+    /// ignores the cells after the columns of the header. Mods write a trailing comma and commas in a text that is
+    /// not in quotes.
     ///
     /// # Errors
     ///
     /// Returns an error when the file is not CSV the table can use: a cell that starts with a quotation mark and
     /// is still open at the end of the file, a cell over 64 KiB, more than 64 columns, more than 1 000 000 rows,
-    /// more than 16 MiB of input, or a header whose first column is not `Language`.
+    /// more than 1 024 cells of a row, more than 16 MiB of input, or a header whose first column is not `Language`.
     pub fn read_csv<R: Read>(
         mut input: R,
         warnings: &mut dyn WarningSink,
     ) -> Result<Stringtable, Error> {
         let bytes = read_bounded(&mut input)?;
         let body = bytes.strip_prefix(&BOM).unwrap_or(&bytes);
-        // the CSV reader always finds a parse, so a quotation mark that does not close its cell is checked here
+        // the CSV reader always finds a parse, so a quotation mark that does not close its cell and a row over the
+        // cell limit are checked here, before the reader stores a record
         let delimiter = delimiter_of(header_line(body));
-        if unclosed_quote(body, delimiter) {
-            return Err(error!("A quotation mark of the stringtable is not closed."));
-        }
+        check_records(body, delimiter)?;
         let mut reader = csv::ReaderBuilder::new()
             .has_headers(false)
             // a short row is fine (its missing languages are empty), and so is a long one (warned below)
@@ -406,14 +409,22 @@ fn ends_cell(byte: u8, delimiter: u8) -> bool {
     byte == delimiter || byte == b'\r' || byte == b'\n'
 }
 
-/// True if a cell that starts with a quotation mark is still open at the end of the input.
+/// Checks the limits of the input that the CSV reader does not report: an open cell in quotes, and a record over
+/// the cell limit.
 ///
 /// The scan follows the rules of the CSV reader of a file with `delimiter`: a quotation mark in the middle of an
 /// unquoted cell is a character of the text, a doubled quotation mark inside a quoted cell is a quotation mark of
 /// the text, and text after the closing quotation mark of a cell belongs to that cell (mods write cells such as
-/// `""Text"`). The CSV reader closes a cell that is still open at the end of the input without an error, so only
-/// that case is found here.
-fn unclosed_quote(body: &[u8], delimiter: u8) -> bool {
+/// `""Text"`). A newline inside a quoted cell does not end the record.
+///
+/// The CSV reader closes a cell that is still open at the end of the input without an error, and it stores one
+/// `usize` for each cell of a record, so both checks run before it reads a record.
+///
+/// # Errors
+///
+/// Returns an error for a cell that starts with a quotation mark and is still open at the end of the input, and for
+/// a record with more than [`MAX_ROW_CELLS`] cells.
+fn check_records(body: &[u8], delimiter: u8) -> Result<(), Error> {
     /// Where the scan is in the input.
     enum At {
         /// The start of a cell: the start of the input or of a record, or the byte after a delimiter.
@@ -427,7 +438,10 @@ fn unclosed_quote(body: &[u8], delimiter: u8) -> bool {
     }
 
     let mut at = At::CellStart;
+    // the first cell of the first record
+    let mut cells = 1usize;
     for &byte in body {
+        let in_quotes = matches!(at, At::Quoted);
         at = match at {
             // the start of a cell, and a quotation mark after the closing one of a cell: the mark is doubled, or
             // text follows it and belongs to the cell
@@ -448,8 +462,26 @@ fn unclosed_quote(body: &[u8], delimiter: u8) -> bool {
                 }
             }
         };
+        // a delimiter and a newline of a cell in quotes are characters of its text
+        if in_quotes {
+            continue;
+        }
+        if byte == delimiter {
+            cells = cells.saturating_add(1);
+            if cells > MAX_ROW_CELLS {
+                return Err(error!(
+                    "A row of the stringtable has more than {MAX_ROW_CELLS} cells."
+                ));
+            }
+        } else if byte == b'\r' || byte == b'\n' {
+            // the record ends here
+            cells = 1;
+        }
     }
-    matches!(at, At::Quoted)
+    if matches!(at, At::Quoted) {
+        return Err(error!("A quotation mark of the stringtable is not closed."));
+    }
+    Ok(())
 }
 
 /// At most [`MAX_BYTES`] of `input`.

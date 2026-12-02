@@ -328,6 +328,65 @@ fn a_row_with_more_cells_than_the_header_reads() {
     );
 }
 
+/// A row of only delimiters is an error, not a record of a few million cells: each cell costs a `usize` of the CSV
+/// reader, so a row grows about 8 bytes for each byte of the input.
+#[test]
+fn a_row_of_only_delimiters_is_an_error() {
+    let mut warnings = Warnings::new();
+    let mut text = String::from("\"Language\",\"original\",\"english\"\n");
+    text.push_str(&",".repeat(2_000_000));
+    text.push('\n');
+    let error = Stringtable::read_csv(text.as_bytes(), &mut warnings)
+        .expect_err("a row of only delimiters is an error");
+
+    assert!(
+        error.to_string().contains("1024"),
+        "the error names the cell limit: {error}"
+    );
+    assert_eq!(warnings.warnings(), []);
+}
+
+/// Commas inside a cell in quotes are not cells: a cell of 2000 commas reads.
+#[test]
+fn commas_inside_quotes_are_not_cells() {
+    let mut warnings = Warnings::new();
+    let inside = ",".repeat(2000);
+    let text = format!("\"Language\",\"original\",\"english\"\n\"STR_a\",\"{inside}\",\"A\"\n");
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(table.lookup("STR_a", "original"), Some(inside.as_str()));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    assert_eq!(warnings.warnings(), []);
+}
+
+/// A row with the most cells a row may have reads, and one cell more is an error.
+#[test]
+fn a_row_of_1024_cells_reads() {
+    let mut warnings = Warnings::new();
+    let text = format!(
+        "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A orig\",\"A\"{}\n",
+        ",\"x\"".repeat(1021)
+    );
+    let table = Stringtable::read_csv(text.as_bytes(), &mut warnings).expect("the table reads");
+
+    assert_eq!(table.lookup("STR_a", "original"), Some("A orig"));
+    assert_eq!(table.lookup("STR_a", "english"), Some("A"));
+    let raised = warnings.warnings();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+
+    // one cell more than the limit
+    let text = format!(
+        "\"Language\",\"original\",\"english\"\n\"STR_a\",\"A orig\",\"A\"{}\n",
+        ",\"x\"".repeat(1022)
+    );
+    let error = Stringtable::read_csv(text.as_bytes(), &mut warnings)
+        .expect_err("1025 cells of a row are too many");
+    assert!(
+        error.to_string().contains("1024"),
+        "the error names the cell limit: {error}"
+    );
+}
+
 /// A file whose cells are separated by tabs reads: the header line selects the delimiter. A comma file whose texts
 /// contain tabs keeps the comma.
 #[test]
