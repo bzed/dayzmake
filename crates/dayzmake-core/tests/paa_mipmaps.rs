@@ -106,7 +106,10 @@ fn a_stream_cut_in_the_middle_is_an_error() {
 fn an_lzo_mipmap_with_bytes_after_the_end_marker_is_an_error() {
     let blocks = vec![0x5a_u8; DXT1_256_RAW];
     let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
-    assert!(stream.ends_with(&[0x11, 0x00, 0x00]), "the reference stream ends with the marker");
+    assert!(
+        stream.ends_with(&[0x11, 0x00, 0x00]),
+        "the reference stream ends with the marker"
+    );
     stream.push(0x00);
     let error = read_lzo_dxt1(stream).expect_err("trailing bytes must not read");
     assert!(error.to_string().contains("LZO"), "{error}");
