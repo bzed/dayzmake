@@ -43,6 +43,89 @@ fn lzo_compressed_mipmaps_come_back_uncompressed() {
     assert_eq!(mipmap.bytes, blocks);
 }
 
+/// Reads a 256 x 256 DXT1 texture whose only mipmap is the given LZO stream.
+fn read_lzo_dxt1(stream: Vec<u8>) -> Result<Paa, std::io::Error> {
+    Paa::read(&mut Cursor::new(&paa_bytes(
+        0xff01,
+        &[(256, 256, true, stream)],
+    )))
+}
+
+/// 256 x 256 DXT1 is 32768 bytes of blocks.
+const DXT1_256_RAW: usize = 256 * 256 / 2;
+
+/// A stream that decodes to fewer bytes than the mipmap needs is an error.
+#[test]
+fn a_short_lzo_mipmap_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW - 8];
+    let stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    let error = read_lzo_dxt1(stream).expect_err("a short stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// A stream that decodes to more bytes than the mipmap needs is an error.
+#[test]
+fn a_long_lzo_mipmap_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW + 8];
+    let stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    let error = read_lzo_dxt1(stream).expect_err("a long stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// A stream with its end cut off is an error.
+#[test]
+fn a_truncated_lzo_stream_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    stream.truncate(stream.len() - 3);
+    let error = read_lzo_dxt1(stream).expect_err("a truncated stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// A stream cut in the middle is an LZO error. The blocks compress badly, so the half stream is
+/// still long enough to pass the size-plausibility check and reaches the decoder.
+#[test]
+fn a_stream_cut_in_the_middle_is_an_error() {
+    use rand_chacha::ChaCha20Rng;
+    use rand_core::{Rng, SeedableRng};
+    let mut rng = ChaCha20Rng::seed_from_u64(7);
+    let mut blocks = vec![0u8; DXT1_256_RAW];
+    rng.fill_bytes(&mut blocks);
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    stream.truncate(stream.len() / 2);
+    assert!(
+        stream.len() * 256 > DXT1_256_RAW,
+        "the stream must pass the size check"
+    );
+    let error = read_lzo_dxt1(stream).expect_err("a cut stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// Bytes after the LZO end marker make the mipmap invalid, as the game and `lzo1x` treat it.
+#[test]
+fn an_lzo_mipmap_with_bytes_after_the_end_marker_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    assert!(
+        stream.ends_with(&[0x11, 0x00, 0x00]),
+        "the reference stream ends with the marker"
+    );
+    stream.push(0x00);
+    let error = read_lzo_dxt1(stream).expect_err("trailing bytes must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// A stream that ends with `13 00 00` instead of the end marker is an error.
+#[test]
+fn an_lzo_mipmap_with_a_wrong_end_marker_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    let n = stream.len();
+    stream[n - 3] = 0x13;
+    let error = read_lzo_dxt1(stream).expect_err("a wrong marker must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
 /// A 16-bit format gives its packed pixels, from a file BI's `ImageToPAA.exe` made.
 #[test]
 fn a_16_bit_mipmap_gives_its_packed_pixels() {

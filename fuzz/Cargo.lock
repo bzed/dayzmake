@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "dayzmake"
-version = "3.2.2"
+version = "3.2.3"
 dependencies = [
  "colored",
  "dayzmake-core",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "dayzmake-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "byteorder",
  "csv",
@@ -254,11 +254,11 @@ dependencies = [
  "getrandom",
  "image",
  "linked-hash-map",
- "lzo1x",
  "lzokay-native",
  "peg",
  "regex",
  "rsa",
+ "rust-lzo1x",
  "safe_arch",
  "same-file",
  "serde",
@@ -276,6 +276,7 @@ dependencies = [
  "dayzmake",
  "dayzmake-core",
  "libfuzzer-sys",
+ "rust-lzo1x",
 ]
 
 [[package]]
@@ -512,15 +513,6 @@ name = "linked-hash-map"
 version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0717cef1bc8b636c6e1c1bbdefc09e6322da8a9321966e8928ef80d20f7f770f"
-
-[[package]]
-name = "lzo1x"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8138859503d536f7a33a44032e1681e4a67266de388a6961ad7e3efdfe969ea"
-dependencies = [
- "cfg-if",
-]
 
 [[package]]
 name = "lzokay-native"
@@ -773,6 +765,12 @@ dependencies = [
  "signature",
  "zeroize",
 ]
+
+[[package]]
+name = "rust-lzo1x"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fd08cac3694f478b11379ad5e198d839827d6f0d8fa3b5c3a593e95cf6e8522"
 
 [[package]]
 name = "rustversion"

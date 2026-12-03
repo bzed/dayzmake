@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "dayzmake"
-version = "3.2.2"
+version = "3.2.3"
 dependencies = [
  "colored",
  "dayzmake-core",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "dayzmake-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "byteorder",
  "criterion",
@@ -396,6 +396,7 @@ dependencies = [
  "rand_core",
  "regex",
  "rsa",
+ "rust-lzo1x",
  "safe_arch",
  "same-file",
  "serde",
@@ -1088,6 +1089,12 @@ dependencies = [
  "signature",
  "zeroize",
 ]
+
+[[package]]
+name = "rust-lzo1x"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fd08cac3694f478b11379ad5e198d839827d6f0d8fa3b5c3a593e95cf6e8522"
 
 [[package]]
 name = "rustix"

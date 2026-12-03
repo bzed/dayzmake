@@ -25,7 +25,6 @@ use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 #[cfg(feature = "image")]
 use image::{DynamicImage, ImageBuffer, Rgba};
 use linked_hash_map::LinkedHashMap;
-use lzo1x;
 use texpresso::Format;
 
 use crate::error::printable;
@@ -100,9 +99,20 @@ fn decompress_mipmap(
             "PAA mipmaps are too large: more than {MAX_PAA_TOTAL} bytes in total."
         ));
     }
-    let mut decompressed_data = vec![0; decompressed_size];
-    lzo1x::decompress(mip_data, &mut decompressed_data)
-        .map_err(|e| error!("Failed to decompress LZO-compressed mipmap: {:?}", e))?;
+    let decompressed_data = rust_lzo1x::decompress(mip_data, decompressed_size)
+        .map_err(|e| error!("Failed to decompress LZO-compressed mipmap: {e}"))?;
+    if decompressed_data.len() != decompressed_size {
+        return Err(error!(
+            "Failed to decompress LZO-compressed mipmap: got {} bytes, expected {decompressed_size}.",
+            decompressed_data.len()
+        ));
+    }
+    // The decoder stops at the first end marker and ignores later bytes; the game rejects them.
+    if !mip_data.ends_with(&[0x11, 0x00, 0x00]) {
+        return Err(error!(
+            "LZO-compressed mipmap does not end with the end marker."
+        ));
+    }
     Ok(decompressed_data)
 }
 
@@ -760,12 +770,14 @@ impl Paa {
         let compression = self.compression.clone();
         for mipmap in &mut self.mipmaps {
             let raw = raw_mipmap_size(&compression, width, height);
-            if let Some(raw) =
-                raw.filter(|&raw| width > 128 && !mipmap.lzo && mipmap.data.len() == raw)
-            {
+            // A mipmap above `MAX_PAA_TOTAL` stays raw: the reader never accepts more, and the compressor
+            // truncates positions above 4 GiB.
+            if let Some(raw) = raw.filter(|&raw| {
+                width > 128 && !mipmap.lzo && mipmap.data.len() == raw && raw <= MAX_PAA_TOTAL
+            }) {
                 // The stream already ends with the LZO end marker (11 00 00); a byte after it makes
                 // the game reject the mipmap.
-                let compressed = lzo1x::compress(&mipmap.data, lzo1x::CompressLevel::default());
+                let compressed = rust_lzo1x::compress(&mipmap.data);
                 if compressed.len() < raw {
                     mipmap.data = compressed;
                     mipmap.lzo = true;

@@ -32,6 +32,9 @@ The [API documentation](https://docs.rs/dayzmake-core) shows the entry points an
 GPL-2.0-or-later, from armake2 (KoffeinFlummi). Projects under AGPL or GPLv3 can link it. The licence of other
 projects must be compatible with GPL-2.0-or-later.
 
+All normal dependencies are compatible with GPL-3.0 and AGPL-3.0. The GPL-2.0-only crate `lzo1x` is a
+dev-dependency for tests only. `make no-gpl2-only` checks this.
+
 ### Third-party code
 
 The `navmesh` module contains Rust ports of [Recast and Detour](https://github.com/recastnavigation/recastnavigation)
@@ -40,6 +43,16 @@ zlib notice. They also say that they were ported to Rust, that they were altered
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
+
+### 0.6.1
+
+- PAA LZO compression and decompression use `rust-lzo1x` (MIT). The crate has no GPL-2.0-only dependency; `lzo1x`
+  is a dev-dependency for tests only.
+- The LZO reader rejects a stream whose output is not the expected size.
+- `Paa` keeps a mipmap larger than the size limit uncompressed.
+- The LZO reader rejects bytes after the LZO end marker (as before with `lzo1x`).
+- LZO mipmaps are about 7 % larger than with `lzo1x` (measured on DayZ textures). The output stays deterministic.
+  An independent LZO1X decoder (`lzo1x`) reads it.
 
 ### 0.6.0
 

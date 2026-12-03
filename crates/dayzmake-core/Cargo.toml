@@ -1,6 +1,6 @@
 [package]
 name = "dayzmake-core"
-version = "0.6.0"
+version = "0.6.1"
 description = "Readers and writers for DayZ file formats: PBO, rapified config, P3D, PAA, BI keys and signatures, and navmesh generation"
 license.workspace = true
 authors.workspace = true
@@ -38,7 +38,8 @@ regex = "1.10"
 peg = "0.8"
 image = { version = "0.25", optional = true, default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 texpresso = "2.0"
-lzo1x = "0.2.2"
+# MIT LZO1X compressor and decoder for PAA mipmaps; renamed because its library is also called `lzo1x`.
+rust_lzo1x = { package = "rust-lzo1x", version = "0.4.0" }
 encoding_rs = "0.8"
 sha1 = { version = "0.11.0", default-features = false }
 serde = { version = "1.0", features = ["derive"], optional = true }
@@ -63,6 +64,7 @@ rand_chacha = "0.10.0"
 rand_core = "0.10.1"
 num-bigint = { version = "0.5.1", default-features = false }
 # The tests of the readers compress and encode input with the same crates the readers use.
+# `lzo1x` is the independent LZO reference (GPL-2.0-only, tests only; see `make no-gpl2-only`).
 lzo1x = "0.2.2"
 texpresso = "2.0"
 

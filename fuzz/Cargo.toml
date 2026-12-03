@@ -12,6 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 dayzmake = { path = ".." }
 dayzmake-core = { path = "../crates/dayzmake-core", features = ["index"] }
+rust_lzo1x = { package = "rust-lzo1x", version = "0.4.0" }
 
 [workspace]
 
@@ -32,6 +33,13 @@ bench = false
 [[bin]]
 name = "paa_read"
 path = "fuzz_targets/paa_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "paa_lzo_roundtrip"
+path = "fuzz_targets/paa_lzo_roundtrip.rs"
 test = false
 doc = false
 bench = false

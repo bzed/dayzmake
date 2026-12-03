@@ -10,7 +10,7 @@ FUZZ_TIME ?= 10
 # cargo-fuzz binaries from prebuilt releases default to a musl target, where sanitizers do not work.
 FUZZ_HOST = $(shell rustc +nightly -vV | sed -n "s/^host: //p")
 
-.PHONY: fmt fmt-check lint doc deny test fuzz cover coverage-check miri features docsrs book package-check check
+.PHONY: fmt fmt-check lint doc deny no-gpl2-only test fuzz cover coverage-check miri features docsrs book package-check check
 
 fmt:
 	$(CARGO) fmt --all
@@ -26,6 +26,25 @@ doc:
 
 deny:
 	$(CARGO) deny check
+
+# lzo1x is GPL-2.0-only. It may serve tests, but no normal or build dependency may reach it, on any target.
+# `cargo tree -i` exits 0 and prints the path when it finds the package. Without a normal path it exits 0 and
+# prints "nothing to print" (package only in dev-dependencies) or fails with "did not match" (not in the graph).
+# Any other result, for example a cargo error, fails the gate.
+no-gpl2-only:
+	@set -u; \
+	for pkg in dayzmake-core dayzmake; do \
+	  rc=0; out=$$($(CARGO) tree -p $$pkg --all-features --target all -e normal,build -i lzo1x $(LOCKED) 2>&1) || rc=$$?; \
+	  if [ $$rc -eq 0 ] && echo "$$out" | grep -q 'nothing to print'; then \
+	    echo "ok: $$pkg has no normal or build dependency on lzo1x"; \
+	  elif [ $$rc -ne 0 ] && echo "$$out" | grep -qE 'did not match any packages'; then \
+	    echo "ok: $$pkg has no normal or build dependency on lzo1x"; \
+	  elif [ $$rc -eq 0 ]; then \
+	    echo "error: $$pkg depends on GPL-2.0-only lzo1x outside tests:"; echo "$$out"; exit 1; \
+	  else \
+	    echo "error: cargo tree failed for $$pkg:"; echo "$$out"; exit 1; \
+	  fi; \
+	done
 
 test:
 	$(CARGO) test --workspace --all-targets $(LOCKED)
@@ -91,4 +110,4 @@ package-check:
 	$(CARGO) clean -p dayzmake-core --profile dev
 	$(CARGO) package --workspace $(LOCKED) --allow-dirty
 
-check: fmt-check lint doc deny test features docsrs book package-check fuzz coverage-check
+check: fmt-check lint doc deny no-gpl2-only test features docsrs book package-check fuzz coverage-check
