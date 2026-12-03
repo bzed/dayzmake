@@ -11,8 +11,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 dayzmake = { path = ".." }
-rust_lzo1x = { package = "rust-lzo1x", version = "0.4.0" }
 dayzmake-core = { path = "../crates/dayzmake-core", features = ["index"] }
+rust_lzo1x = { package = "rust-lzo1x", version = "0.4.0" }
 
 [workspace]
 

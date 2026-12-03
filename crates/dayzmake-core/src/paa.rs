@@ -764,7 +764,8 @@ impl Paa {
         let compression = self.compression.clone();
         for mipmap in &mut self.mipmaps {
             let raw = raw_mipmap_size(&compression, width, height);
-            // A mipmap above `MAX_PAA_TOTAL` stays raw: the compressor truncates positions above 4 GiB.
+            // A mipmap above `MAX_PAA_TOTAL` stays raw: the reader never accepts more, and the compressor
+            // truncates positions above 4 GiB.
             if let Some(raw) = raw.filter(|&raw| {
                 width > 128 && !mipmap.lzo && mipmap.data.len() == raw && raw <= MAX_PAA_TOTAL
             }) {

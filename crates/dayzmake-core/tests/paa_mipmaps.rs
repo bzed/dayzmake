@@ -82,14 +82,23 @@ fn a_truncated_lzo_stream_is_an_error() {
     assert!(error.to_string().contains("LZO"), "{error}");
 }
 
-/// A stream cut in the middle is an error.
+/// A stream cut in the middle is an LZO error. The blocks compress badly, so the half stream is
+/// still long enough to pass the size-plausibility check and reaches the decoder.
 #[test]
 fn a_stream_cut_in_the_middle_is_an_error() {
-    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    use rand_chacha::ChaCha20Rng;
+    use rand_core::{Rng, SeedableRng};
+    let mut rng = ChaCha20Rng::seed_from_u64(7);
+    let mut blocks = vec![0u8; DXT1_256_RAW];
+    rng.fill_bytes(&mut blocks);
     let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
     stream.truncate(stream.len() / 2);
-    // the reader may refuse the size claim or the stream itself; either is an error
-    assert!(read_lzo_dxt1(stream).is_err());
+    assert!(
+        stream.len() * 256 > DXT1_256_RAW,
+        "the stream must pass the size check"
+    );
+    let error = read_lzo_dxt1(stream).expect_err("a cut stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
 }
 
 /// A 16-bit format gives its packed pixels, from a file BI's `ImageToPAA.exe` made.

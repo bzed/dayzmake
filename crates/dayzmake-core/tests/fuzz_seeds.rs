@@ -307,6 +307,7 @@ fn paa_lzo_roundtrip_seeds() -> io::Result<()> {
         let compressed = rust_lzo1x::compress(&data);
         let back = rust_lzo1x::decompress(&compressed, data.len());
         assert_eq!(back.as_deref().ok(), Some(&data[..]));
+        // the result does not matter: arbitrary bytes are rarely a stream; only a panic is a failure
         let _ = rust_lzo1x::decompress(&data, data.len());
         if !data.is_empty() && data.len() % 8 == 0 && data.len() <= 0x7fff {
             let width = u16::try_from(data.len() / 2).expect("at most 0x7fff");
