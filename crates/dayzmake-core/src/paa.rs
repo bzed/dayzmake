@@ -100,9 +100,14 @@ fn decompress_mipmap(
             "PAA mipmaps are too large: more than {MAX_PAA_TOTAL} bytes in total."
         ));
     }
-    let mut decompressed_data = vec![0; decompressed_size];
-    lzo1x::decompress(mip_data, &mut decompressed_data)
+    let decompressed_data = rust_lzo1x::decompress(mip_data, decompressed_size)
         .map_err(|e| error!("Failed to decompress LZO-compressed mipmap: {:?}", e))?;
+    if decompressed_data.len() != decompressed_size {
+        return Err(error!(
+            "Failed to decompress LZO-compressed mipmap: got {} bytes, expected {decompressed_size}.",
+            decompressed_data.len()
+        ));
+    }
     Ok(decompressed_data)
 }
 

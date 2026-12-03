@@ -43,6 +43,45 @@ fn lzo_compressed_mipmaps_come_back_uncompressed() {
     assert_eq!(mipmap.bytes, blocks);
 }
 
+/// Reads a 256 x 256 DXT1 texture whose only mipmap is the given LZO stream.
+fn read_lzo_dxt1(stream: Vec<u8>) -> Result<Paa, std::io::Error> {
+    Paa::read(&mut Cursor::new(&paa_bytes(
+        0xff01,
+        &[(256, 256, true, stream)],
+    )))
+}
+
+/// 256 x 256 DXT1 is 32768 bytes of blocks.
+const DXT1_256_RAW: usize = 256 * 256 / 2;
+
+/// A stream that decodes to fewer bytes than the mipmap needs is an error.
+#[test]
+fn a_short_lzo_mipmap_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW - 8];
+    let stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    let error = read_lzo_dxt1(stream).expect_err("a short stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// A stream that decodes to more bytes than the mipmap needs is an error.
+#[test]
+fn a_long_lzo_mipmap_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW + 8];
+    let stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    let error = read_lzo_dxt1(stream).expect_err("a long stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// A stream with its end cut off is an error.
+#[test]
+fn a_truncated_lzo_stream_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    stream.truncate(stream.len() - 3);
+    let error = read_lzo_dxt1(stream).expect_err("a truncated stream must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
 /// A 16-bit format gives its packed pixels, from a file BI's `ImageToPAA.exe` made.
 #[test]
 fn a_16_bit_mipmap_gives_its_packed_pixels() {
