@@ -61,8 +61,22 @@ blocks), `rust-lzo`/`minilzo-rs`/`lzo-sys` (GPL or C).
 
 **Files:** none in the repository; the result goes into the commit message of Task 2.
 
-- [ ] **Step 1: Read the controller's review** (pasted here by the controller when it finished; if this step has no
-  text, do the review from scratch).
+- [ ] **Step 1: Read the controller's review** (2026-12-03, verdict PASS WITH NOTES):
+  - Security: `#![forbid(unsafe_code)]` (`src/lib.rs:91`), no build script, no dependencies with default features;
+    the decoder uses `get(..)` and checked arithmetic, rejects distances beyond the output and `max_out` overruns,
+    caps its first allocation at `max_out.min(1 MiB)`; the compressor indexes directly but in bounds by construction,
+    one unreachable `unreachable!` (`compress.rs:225`), `(pos + 1) as u32` truncates only above 4 GiB
+    (`compress.rs:148`, `179`). RustSec: no advisories (local db 2026-12-03).
+  - Interop: 10 283 round trips (sizes 0..300 000, runs, distances around 16 384 and 49 151, DXT1/DXT5 128..2048 px
+    and mip chains) decode with `lzo1x` 0.2.2 and `lzokay-native` 0.2.1; every stream ends with exactly `11 00 00`;
+    deterministic; `lzo1x`/`lzokay` streams decode with `rust-lzo1x`; 400 000 seeded corruptions: no panic, no hang.
+  - Notes: (a) ratio on synthetic DXT data is worse: DXT1 ≈ 104 % of raw (so `lzo_compress` keeps most DXT1 mipmaps
+    raw), DXT5 ≈ 99.5 %; `lzo1x` level 3 ≈ 94 %, `lzokay` ≈ 84–89 %. Real textures may differ — measure on 2–3 real
+    PAAs from the install in a manual check and put the numbers in the commit message. (b) The decoder accepts bytes
+    after the end marker and the markers `13 00 00`/`17 00 00`, so it is no validator: the end-marker tests decode
+    with `lzo1x` (dev-dependency). (c) One maintainer, crate 3.5 months old (earlier name `am-lzo1x`), no MSRV
+    declared (builds on 1.99). (d) Speed ≈ 250 MB/s compress, ≈ 850 MB/s decompress: enough.
+  - Add a size guard in the wrapper: mipmaps above `MAX_PAA_TOTAL` are never passed to `compress` (concern 4 GiB).
 - [ ] **Step 2: Check it against the source** (`~/.cargo/registry/src/*/rust-lzo1x-0.4.0/src/{lib,compress}.rs`):
   `#![forbid(unsafe_code)]`, no `unwrap`/indexing panics on hostile streams, `max_out` bounds every allocation, no
   `build.rs`, default features pull no dependencies (`cargo tree -p rust-lzo1x`), MIT in `LICENSE` and `Cargo.toml`,
@@ -115,7 +129,8 @@ blocks), `rust-lzo`/`minilzo-rs`/`lzo-sys` (GPL or C).
     seeded pseudo-random blocks mixed with runs (fixed seed, `rand_chacha`); after `lzo_compress`, every mipmap with
     `lzo == true` decodes with `lzo1x::decompress` into exactly the raw size, equal to the original bytes.
   - `lzo_stream_ends_with_the_end_marker`: for the same textures, each compressed mipmap ends with `[0x11, 0, 0]`,
-    and `rust_lzo1x::decompress` of the stream without its last byte is an error (no bytes after the marker).
+    and `lzo1x::decompress` of the stream with one byte appended is an error, while the stream itself decodes (the
+    `rust-lzo1x` decoder accepts trailing bytes, so it cannot be the oracle here).
   - `lzo_compress_is_deterministic`: two runs on clones give equal `Paa::write` output.
   - `lzo_compress_uses_no_gpl2_only_code`: a compile-time pin is not possible; instead assert that the stream
     differs from `lzo1x::compress(.., CompressLevel::default())` for the 512×512 case **or** is shorter than the raw
