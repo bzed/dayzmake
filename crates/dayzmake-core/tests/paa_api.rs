@@ -650,7 +650,7 @@ fn lzo_compress_is_deterministic() {
 }
 
 #[test]
-fn lzo_compress_uses_no_gpl2_only_code() {
+fn lzo_compress_output_is_not_the_lzo1x_stream() {
     let (file, originals) = lzo_paa_file(0xff01, 512, 8, 1);
     let mut paa = read_raw(&file);
     paa.lzo_compress().expect("compresses");

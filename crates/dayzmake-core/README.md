@@ -49,9 +49,10 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 - PAA LZO compression and decompression use `rust-lzo1x` (MIT). The crate has no GPL-2.0-only dependency; `lzo1x`
   is a dev-dependency for tests only.
 - The LZO reader rejects a stream whose output is not the expected size.
-- The LZO reader rejects bytes after the LZO end marker (as before with `lzo1x`).
 - `Paa` keeps a mipmap larger than the size limit uncompressed.
-- The LZO output is smaller (512x512 DXT1: 68276 bytes, before 70415) and still deterministic.
+- The LZO reader rejects bytes after the LZO end marker (as before with `lzo1x`).
+- LZO mipmaps are about 7 % larger than with `lzo1x` (measured on DayZ textures). The output stays deterministic.
+  An independent LZO1X decoder (`lzo1x`) reads it.
 
 ### 0.6.0
 
