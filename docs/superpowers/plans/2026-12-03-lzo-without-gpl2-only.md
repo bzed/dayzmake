@@ -189,3 +189,15 @@ root crate's dependency on it), `Cargo.lock`, `fuzz/Cargo.lock`, `README.md`, `c
 - [ ] **Step 4 (after publishing, Náves side):** in Náves, `cargo update -p dayzmake-core` to 0.6.1 and
   `make deny` passes without a `lzo1x` exception; the in-game check of the terrain PAAs (readable LZO mipmaps, no
   flat tile colours, `AGENTS.md` of Náves) covers the new compressor's output.
+
+### Follow-up (issue #146): reject every byte after the first LZO end marker
+
+Found in the final review. The reader checks only that an LZO mipmap ends with `11 00 00`, because
+`rust_lzo1x::decompress` does not report the input it used. A stream with a second `11 00 00` after the first
+marker still reads.
+
+- [ ] **Step 1:** Test `an_lzo_mipmap_with_two_end_markers_is_an_error` in `crates/dayzmake-core/tests/paa_mipmaps.rs`
+  (valid stream + `11 00 00` → `Err` containing "LZO"). Expected: FAIL.
+- [ ] **Step 2:** Ask `rust-lzo1x` upstream for a decode function that returns the consumed input length (or
+  rejects trailing input). When it is released, require `consumed == mip_data.len()` in `paa.rs`.
+- [ ] **Step 3:** Commit `fix: PAA reader rejects every byte after the LZO end marker`.
