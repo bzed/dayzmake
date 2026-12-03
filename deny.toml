@@ -13,7 +13,8 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# GPL-2.0-only is incompatible with most of what we link; only lzo1x (GPL-2.0, checked) may use it.
+# GPL-2.0-only is incompatible with most of what we link. lzo1x is a dev-dependency only (reference decoder
+# in tests); it must not be a normal dependency, see `make no-gpl2-only`.
 [[licenses.exceptions]]
 name = "lzo1x"
 allow = ["GPL-2.0"]

@@ -32,6 +32,9 @@ The [API documentation](https://docs.rs/dayzmake-core) shows the entry points an
 GPL-2.0-or-later, from armake2 (KoffeinFlummi). Projects under AGPL or GPLv3 can link it. The licence of other
 projects must be compatible with GPL-2.0-or-later.
 
+All normal dependencies are compatible with GPL-3.0 and AGPL-3.0. The GPL-2.0-only crate `lzo1x` is a
+dev-dependency for tests only. `make no-gpl2-only` checks this.
+
 ### Third-party code
 
 The `navmesh` module contains Rust ports of [Recast and Detour](https://github.com/recastnavigation/recastnavigation)

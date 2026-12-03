@@ -36,6 +36,8 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
       - name: cargo deny
         run: cargo deny check
+      - name: No GPL-2.0-only dependency
+        run: make no-gpl2-only
       - name: Feature combinations
         run: |
           cargo clippy -p dayzmake-core --no-default-features --lib --locked -- -D warnings

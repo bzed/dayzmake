@@ -38,7 +38,6 @@ regex = "1.10"
 peg = "0.8"
 image = { version = "0.25", optional = true, default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 texpresso = "2.0"
-lzo1x = "0.2.2"
 # MIT decoder for LZO mipmaps; renamed because its library is also called `lzo1x`.
 rust_lzo1x = { package = "rust-lzo1x", version = "0.4.0" }
 encoding_rs = "0.8"
