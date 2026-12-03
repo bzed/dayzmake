@@ -100,11 +100,17 @@ fn decompress_mipmap(
         ));
     }
     let decompressed_data = rust_lzo1x::decompress(mip_data, decompressed_size)
-        .map_err(|e| error!("Failed to decompress LZO-compressed mipmap: {:?}", e))?;
+        .map_err(|e| error!("Failed to decompress LZO-compressed mipmap: {e}"))?;
     if decompressed_data.len() != decompressed_size {
         return Err(error!(
             "Failed to decompress LZO-compressed mipmap: got {} bytes, expected {decompressed_size}.",
             decompressed_data.len()
+        ));
+    }
+    // The decoder stops at the first end marker and ignores later bytes; the game rejects them.
+    if !mip_data.ends_with(&[0x11, 0x00, 0x00]) {
+        return Err(error!(
+            "LZO-compressed mipmap does not end with the end marker."
         ));
     }
     Ok(decompressed_data)

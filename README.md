@@ -33,6 +33,7 @@ With dayzmake-core 0.6.1.
 - `dayzmake` has no dependency under GPL-2.0-only any more. The PAA reader and the PAA writer use `rust-lzo1x` (MIT)
   for LZO mipmaps. The writer output is smaller: a 512x512 DXT1 mipmap of 131072 bytes is now 68276 bytes (before:
   70415), and a 256x256 DXT5 mipmap of 65536 bytes is now 35442 bytes (before: 36505). Other PAA tools read it.
+  The reader rejects bytes after the LZO end marker (as before with `lzo1x`).
   `make no-gpl2-only` checks that `lzo1x` stays a test dependency.
 
 ### 3.2.2

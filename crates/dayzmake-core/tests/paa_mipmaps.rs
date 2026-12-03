@@ -101,6 +101,28 @@ fn a_stream_cut_in_the_middle_is_an_error() {
     assert!(error.to_string().contains("LZO"), "{error}");
 }
 
+/// Bytes after the LZO end marker make the mipmap invalid, as the game and `lzo1x` treat it.
+#[test]
+fn an_lzo_mipmap_with_bytes_after_the_end_marker_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    assert!(stream.ends_with(&[0x11, 0x00, 0x00]), "the reference stream ends with the marker");
+    stream.push(0x00);
+    let error = read_lzo_dxt1(stream).expect_err("trailing bytes must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
+/// A stream that ends with `13 00 00` instead of the end marker is an error.
+#[test]
+fn an_lzo_mipmap_with_a_wrong_end_marker_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    let n = stream.len();
+    stream[n - 3] = 0x13;
+    let error = read_lzo_dxt1(stream).expect_err("a wrong marker must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
 /// A 16-bit format gives its packed pixels, from a file BI's `ImageToPAA.exe` made.
 #[test]
 fn a_16_bit_mipmap_gives_its_packed_pixels() {
