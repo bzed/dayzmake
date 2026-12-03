@@ -300,3 +300,28 @@ fn navmesh_capture_index_seeds() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn paa_lzo_roundtrip_seeds() -> io::Result<()> {
+    for data in seeds("paa_lzo_roundtrip")? {
+        let compressed = rust_lzo1x::compress(&data);
+        let back = rust_lzo1x::decompress(&compressed, data.len());
+        assert_eq!(back.as_deref().ok(), Some(&data[..]));
+        let _ = rust_lzo1x::decompress(&data, data.len());
+        if !data.is_empty() && data.len() % 8 == 0 && data.len() <= 0x7fff {
+            let width = u16::try_from(data.len() / 2).expect("at most 0x7fff");
+            let mut file = Vec::new();
+            file.extend(0xff01_u16.to_le_bytes());
+            file.extend(0_u16.to_le_bytes());
+            file.extend((width | 0x8000).to_le_bytes());
+            file.extend(4_u16.to_le_bytes());
+            let size = u32::try_from(compressed.len()).expect("small");
+            file.extend(&size.to_le_bytes()[..3]);
+            file.extend(&compressed);
+            file.extend([0_u8; 6]);
+            let paa = Paa::read(&mut Cursor::new(&file)).expect("the wrapped mipmap reads");
+            assert_eq!(paa.mipmap(0).expect("mipmap 0").bytes, data);
+        }
+    }
+    Ok(())
+}

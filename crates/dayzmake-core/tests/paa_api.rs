@@ -503,3 +503,166 @@ fn from_dynamic_image_takes_an_image_0_25_decoded_png() {
     let paa = Paa::from_dynamic_image(&img, PaaFormat::Dxt1).expect("paa");
     assert_eq!((paa.width(), paa.height()), (8, 8));
 }
+
+// ---- LZO compression of the mipmaps ----
+
+/// Seeded blocks: random runs and repeated runs, so the data both compresses and has literals.
+#[expect(clippy::expect_used, reason = "test helper")]
+fn textured_blocks(len: usize, seed: u64) -> Vec<u8> {
+    use rand_chacha::ChaCha20Rng;
+    use rand_core::{Rng, SeedableRng};
+    let mut rng = ChaCha20Rng::seed_from_u64(seed);
+    let mut data = Vec::with_capacity(len);
+    while data.len() < len {
+        let run = usize::try_from(rng.next_u32() % 200).expect("small") + 1;
+        let run = run.min(len - data.len());
+        if rng.next_u32() % 2 == 0 {
+            let mut random = vec![0u8; run];
+            rng.fill_bytes(&mut random);
+            data.extend(random);
+        } else {
+            let byte = u8::try_from(rng.next_u32() % 256).expect("a byte");
+            data.extend(std::iter::repeat_n(byte, run));
+        }
+    }
+    data
+}
+
+/// A raw PAA file (no tagg, no palette) with the mipmaps of a `size` x `size` texture, 512 down to 128.
+#[expect(clippy::expect_used, reason = "test helper")]
+fn lzo_paa_file(magic: u16, size: u16, block_bytes: usize, seed: u64) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut bytes = Vec::new();
+    bytes.extend(magic.to_le_bytes());
+    bytes.extend(0u16.to_le_bytes());
+    let mut originals = Vec::new();
+    let mut edge = size;
+    while edge >= 128 {
+        let raw = usize::from(edge / 4) * usize::from(edge / 4) * block_bytes;
+        let data = textured_blocks(raw, seed + u64::from(edge));
+        bytes.extend(edge.to_le_bytes());
+        bytes.extend(edge.to_le_bytes());
+        let len = u32::try_from(raw).expect("small");
+        bytes.extend(&len.to_le_bytes()[..3]);
+        bytes.extend(&data);
+        originals.push(data);
+        edge /= 2;
+    }
+    bytes.extend([0u8; 6]);
+    (bytes, originals)
+}
+
+/// The two test textures as files: 512 x 512 DXT1 and 256 x 256 DXT5.
+fn lzo_files() -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
+    vec![
+        lzo_paa_file(0xff01, 512, 8, 1),
+        lzo_paa_file(0xff05, 256, 16, 2),
+    ]
+}
+
+/// Decodes with the GPL reference crate into a buffer of `len` bytes.
+fn reference_decode(stream: &[u8], len: usize) -> Result<Vec<u8>, lzo1x::DecompressError> {
+    let mut out = vec![0u8; len];
+    lzo1x::decompress(stream, &mut out)?;
+    Ok(out)
+}
+
+#[expect(clippy::expect_used, reason = "test helper")]
+fn read_raw(file: &[u8]) -> Paa {
+    Paa::read(&mut Cursor::new(file)).expect("the raw texture reads")
+}
+
+/// The stored mipmaps of a written file without taggs or palette: flag, stored bytes.
+#[expect(clippy::expect_used, reason = "test helper")]
+fn stored_mipmaps(paa: &Paa) -> Vec<(bool, Vec<u8>)> {
+    let bytes = to_bytes(paa);
+    // magic, the offset tagg (8 name + 4 size + 64 offsets) and the palette size
+    let mut pos = 2 + 8 + 4 + 64 + 2;
+    let mut out = Vec::new();
+    loop {
+        let &[w0, w1] = bytes.get(pos..pos + 2).expect("a width") else {
+            unreachable!("the slice has 2 bytes");
+        };
+        let width = u16::from_le_bytes([w0, w1]);
+        if width == 0 {
+            break;
+        }
+        let &[_, _, s0, s1, s2] = bytes.get(pos + 2..pos + 7).expect("a header") else {
+            unreachable!("the slice has 5 bytes");
+        };
+        let size = usize::from(s0) | usize::from(s1) << 8 | usize::from(s2) << 16;
+        pos += 7;
+        out.push((
+            width & 0x8000 != 0,
+            bytes.get(pos..pos + size).expect("in range").to_vec(),
+        ));
+        pos += size;
+    }
+    out
+}
+
+#[test]
+fn lzo_compressed_mipmaps_decode_with_the_reference_decoder() {
+    for (file, originals) in lzo_files() {
+        let mut paa = read_raw(&file);
+        paa.lzo_compress().expect("compresses");
+        let stored = stored_mipmaps(&paa);
+        assert_eq!(stored.len(), originals.len());
+        let mut compressed_seen = false;
+        for ((lzo, data), original) in stored.iter().zip(&originals) {
+            if *lzo {
+                compressed_seen = true;
+                let back = reference_decode(data, original.len()).expect("the stream decodes");
+                assert_eq!(&back, original);
+            } else {
+                assert_eq!(data, original);
+            }
+        }
+        assert!(compressed_seen, "the texture must have a compressed mipmap");
+    }
+}
+
+#[test]
+fn lzo_stream_ends_with_the_end_marker() {
+    for (file, originals) in lzo_files() {
+        let mut paa = read_raw(&file);
+        paa.lzo_compress().expect("compresses");
+        for ((lzo, data), original) in stored_mipmaps(&paa).iter().zip(&originals) {
+            if !*lzo {
+                continue;
+            }
+            assert!(data.ends_with(&[0x11, 0, 0]));
+            assert!(reference_decode(data, original.len()).is_ok());
+            let mut longer = data.clone();
+            longer.push(0);
+            assert!(reference_decode(&longer, original.len()).is_err());
+        }
+    }
+}
+
+#[test]
+fn lzo_compress_is_deterministic() {
+    for (file, _) in lzo_files() {
+        let (mut first, mut second) = (read_raw(&file), read_raw(&file));
+        first.lzo_compress().expect("compresses");
+        second.lzo_compress().expect("compresses");
+        assert_eq!(to_bytes(&first), to_bytes(&second));
+    }
+}
+
+#[test]
+fn lzo_compress_uses_no_gpl2_only_code() {
+    let (file, originals) = lzo_paa_file(0xff01, 512, 8, 1);
+    let mut paa = read_raw(&file);
+    paa.lzo_compress().expect("compresses");
+    let stored = stored_mipmaps(&paa);
+    let (lzo, data) = stored.first().expect("mipmap 0");
+    assert!(*lzo);
+    let reference = lzo1x::compress(
+        originals.first().expect("original 0"),
+        lzo1x::CompressLevel::default(),
+    );
+    assert!(
+        data != &reference,
+        "the stream still comes from the GPL crate"
+    );
+}

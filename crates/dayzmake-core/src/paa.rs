@@ -25,7 +25,6 @@ use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 #[cfg(feature = "image")]
 use image::{DynamicImage, ImageBuffer, Rgba};
 use linked_hash_map::LinkedHashMap;
-use lzo1x;
 use texpresso::Format;
 
 use crate::error::printable;
@@ -765,12 +764,13 @@ impl Paa {
         let compression = self.compression.clone();
         for mipmap in &mut self.mipmaps {
             let raw = raw_mipmap_size(&compression, width, height);
-            if let Some(raw) =
-                raw.filter(|&raw| width > 128 && !mipmap.lzo && mipmap.data.len() == raw)
-            {
+            // A mipmap above `MAX_PAA_TOTAL` stays raw: the compressor truncates positions above 4 GiB.
+            if let Some(raw) = raw.filter(|&raw| {
+                width > 128 && !mipmap.lzo && mipmap.data.len() == raw && raw <= MAX_PAA_TOTAL
+            }) {
                 // The stream already ends with the LZO end marker (11 00 00); a byte after it makes
                 // the game reject the mipmap.
-                let compressed = lzo1x::compress(&mipmap.data, lzo1x::CompressLevel::default());
+                let compressed = rust_lzo1x::compress(&mipmap.data);
                 if compressed.len() < raw {
                     mipmap.data = compressed;
                     mipmap.lzo = true;

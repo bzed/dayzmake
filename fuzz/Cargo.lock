@@ -277,6 +277,7 @@ dependencies = [
  "dayzmake",
  "dayzmake-core",
  "libfuzzer-sys",
+ "rust-lzo1x",
 ]
 
 [[package]]
