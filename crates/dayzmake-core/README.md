@@ -43,6 +43,16 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ### 0.6.0
 
+0.5.0 was not published; 0.6.0 contains its changes (see 0.5.0 below).
+
+- Stringtables (`index::stringtable`), after a check with the stringtables of 463 workshop mods:
+  - An empty language name in the header does not move the later columns.
+  - A quotation mark inside a cell without quotation marks reads, and so does text after the closing quotation
+    mark of a cell. Only a quoted cell that is still open at the end of the file is an error.
+  - A row with more cells than the header reads. The extra cells are ignored, and one `api-stringtable-row`
+    warning names the first such row of a file.
+  - A `stringtable.csv` with tabs between the cells reads.
+  - A row with more than 1,024 cells is an error, which the reader finds before it stores the row.
 - `odol::Odol::read_with` decodes the meshes of the LODs that `ReadOptions::meshes` asks for (`MeshLods::None`,
   `All` or `Resolutions`). `Odol::read` is the same as `read_with` with the default options, and it reads no mesh.
   `OdolLod::mesh` is an `OdolMesh`: positions, normals, UV set 0, triangles, sections (`OdolSection`), proxies with

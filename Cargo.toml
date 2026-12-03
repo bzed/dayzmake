@@ -30,7 +30,7 @@ float_cmp = "deny"
 
 [package]
 name = "dayzmake"
-version = "3.2.1"
+version = "3.2.2"
 description = "DayZ modding tools: PBO, config, models, PAA, signing, script API index and navmesh generation"
 license.workspace = true
 keywords = ["dayz", "pbo", "paa", "modding", "bohemia"]
