@@ -208,7 +208,7 @@ Run `make check`. It must pass, because CI runs the same steps:
 | docs.rs | `make docsrs` | `cargo +nightly doc -p dayzmake-core --all-features` with `--cfg docsrs` and warnings as errors; skipped without nightly |
 | book | `make book` | `mdbook build docs/book` into the target dir; skipped without `mdbook`. `tests/book_sources.rs` (in `make test`) fails when a command, option, MCP tool or warning has no page in `docs/book/src/reference/` |
 | packaging | `make package-check` | `cargo package --workspace`; CI runs it without `--allow-dirty` |
-| GPL-2.0-only | `make no-gpl2-only` | fails when a normal or build dependency of `dayzmake-core` or `dayzmake` reaches `lzo1x` |
+| GPL-2.0-only | `make no-gpl2-only` | fails when a normal or build dependency of `dayzmake-core` or `dayzmake` reaches `lzo1x` on any target |
 | tests | `make test` | all targets plus doctests; includes the fuzz seeds |
 | fuzzing | `make fuzz` | `cargo +nightly fuzz`, 10 s per target (`FUZZ_TIME=60` for longer) |
 | coverage | `make coverage-check` | `cargo llvm-cov`; total coverage must stay at or above 70 % |
