@@ -6,6 +6,8 @@
 //! and an image.
 //!
 //! All sizes have a limit: at most 16 384 pixels on a side, 16 mipmaps and 256 MiB of mipmap data in total.
+//! An LZO mipmap ends with the 3-byte end marker `11 00 00`. A mipmap with bytes after the end marker is an
+//! error.
 //!
 //! Format (as used by DayZ / Arma 3, verified against engine-loaded files):
 //!
@@ -26,7 +28,7 @@
 //! The mipmaps of the 16-bit formats (`0x4444`, `0x1555`, `0x8080`) are an LZSS stream of
 //! `width * height * 2` bytes followed by a 4-byte checksum, the signed sum of the output bytes.
 
-use std::io::{Error, Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Error, Read, Seek, SeekFrom, Write};
 
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 #[cfg(feature = "image")]
@@ -74,7 +76,8 @@ fn read_tagg_data<I: Read>(input: &mut I, name: &str) -> Result<Vec<u8>, Error> 
 }
 
 /// Decompresses an LZO mipmap. The decompressed size is the format's usual compressed (block)
-/// size for the mipmap dimensions.
+/// size for the mipmap dimensions. The stream must end with its end marker, and no byte may follow
+/// the marker.
 fn decompress_mipmap(
     compression: &str,
     mip_data: &[u8],
@@ -106,18 +109,24 @@ fn decompress_mipmap(
             "PAA mipmaps are too large: more than {MAX_PAA_TOTAL} bytes in total."
         ));
     }
-    let decompressed_data = rust_lzo1x::decompress(mip_data, decompressed_size)
+    // The decoder reads byte by byte and stops right after the end marker, so its position shows
+    // whether bytes follow it. The game rejects a mipmap with bytes after the end marker.
+    let mut stream = Cursor::new(mip_data);
+    let decompressed_data = lzokay_native::decompress_bounded(&mut stream, decompressed_size)
         .map_err(|e| error!("Failed to decompress LZO-compressed mipmap: {e}"))?;
+    let consumed = stream.position();
+    let stored = u64::try_from(mip_data.len())
+        .map_err(|_| error!("PAA mipmap is too large: {} bytes.", mip_data.len()))?;
+    if consumed != stored {
+        return Err(error!(
+            "LZO-compressed mipmap has {} bytes after the end marker.",
+            stored.saturating_sub(consumed)
+        ));
+    }
     if decompressed_data.len() != decompressed_size {
         return Err(error!(
             "Failed to decompress LZO-compressed mipmap: got {} bytes, expected {decompressed_size}.",
             decompressed_data.len()
-        ));
-    }
-    // The decoder stops at the first end marker and ignores later bytes; the game rejects them.
-    if !mip_data.ends_with(&[0x11, 0x00, 0x00]) {
-        return Err(error!(
-            "LZO-compressed mipmap does not end with the end marker."
         ));
     }
     Ok(decompressed_data)

@@ -104,9 +104,15 @@ These points are easy to get wrong:
 
 ## 2. Check the connection with `probe`
 
-The data server opens port 36533 about 25 seconds after the start. A connection that you make while the world is
-loading can be reset (`Connection reset by peer`). Run `probe` until it answers. Do not connect as soon as the port
-appears.
+The data server opens port 36533 about 25 seconds after the start. The port flaps while the world loads: it opens,
+answers one request, and then refuses or resets the next connection for about 10 seconds.
+
+`probe` and the request for the world parameters at the start of `generate` retry a connection that the server
+refuses, resets, closes or breaks. For each step they make five attempts in all, with waits of 1, 2, 3 and 4 seconds,
+and they fail only after the last attempt. A name that does not resolve, a timeout and a malformed answer are not retried.
+
+One successful `probe` right after the start does not mean that the server is ready. Run `probe` again after a few
+seconds, and start `generate` when it answers twice.
 
 `dayzmake navmesh probe` connects, asks for the world parameters and prints them. If it works, the data server is
 up. Check that the world is the world that you expect (the size and the tile grid):
@@ -130,8 +136,10 @@ When the server does not run, the error tells you what to do:
 
 ```text
 $ dayzmake navmesh probe --server 127.0.0.1:9
-error: cannot connect to 127.0.0.1:9: Connection refused (os error 111); start DayZDiag_x64.exe with -server -startNavmeshDataServer
+error: cannot connect to 127.0.0.1:9: Connection refused (os error 111); start DayZDiag_x64.exe with -server -startNavmeshDataServer (after 5 attempts)
 ```
+
+The command waits 10 seconds in all before it reports this error.
 
 ## 3. Generate
 

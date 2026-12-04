@@ -259,10 +259,14 @@ fn write_tile(t: &TileInput, out: &mut dyn Write) -> Result<(), Error> {
 
 /// `dayzmake navmesh probe`: asks the data server for the world parameters (and one tile) and prints them.
 ///
+/// A connection that the server refuses, resets or closes is tried again with the default retry policy
+/// (five attempts for each step, 1, 2, 3 and 4 s apart).
+///
 /// # Errors
 ///
-/// Returns an error if the server cannot be reached (the message names `host:port` and how to start the
-/// data server), answers badly, or an argument is invalid.
+/// Returns an error if the server cannot be reached (the message names `host:port`, how to start the
+/// data server and, after several attempts, how many it made), answers badly, or an argument is
+/// invalid.
 pub fn cmd_navmesh_probe(
     server: Option<&str>,
     tile: Option<&str>,

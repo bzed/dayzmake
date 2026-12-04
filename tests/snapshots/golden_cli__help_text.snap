@@ -105,6 +105,7 @@ Options:
     --lines <a-b>               api src: print lines a to b of each file, with line numbers.
     --json                      api, navmesh probe, navmesh info: print JSON instead of text.
     --server <host>             navmesh: data server, host or host:port (port 36533 by default, host 127.0.0.1).
+                                A refused or reset connection is retried five times, 1, 2, 3 and 4 s apart.
                                 generate: repeatable; each server gets its own connection.
     --tile <x,z>                navmesh probe: also fetch tile x,z and summarise it.
     --capture <dzgeo>           navmesh generate: read the tiles from a capture file instead of a server.

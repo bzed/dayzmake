@@ -1,9 +1,11 @@
 //! The packing and unpacking options of the PBO API.
 mod support;
 
+use std::cell::Cell;
 use std::fs;
-use std::io::Cursor;
-use std::path::Path;
+use std::io::{self, Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use dayzmake_core::pbo::{PBO, PackOptions, TolerantRead, UnpackOptions, unpack};
 #[cfg(feature = "sign")]
@@ -954,6 +956,121 @@ fn unpack_conflict_check_only_covers_the_selected_entries() {
         fs::read_to_string(tmp.path().join("b.p3d")).unwrap(),
         "mine"
     );
+}
+
+/// A reader over `bytes` that records, when it starts to read the byte at `watch`, whether `first`
+/// already exists on disk.
+struct Watching<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    watch: usize,
+    first: PathBuf,
+    seen: Rc<Cell<Option<bool>>>,
+}
+
+impl Read for Watching<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.watch && self.seen.get().is_none() {
+            self.seen.set(Some(self.first.exists()));
+        }
+        let rest = self.bytes.get(self.pos..).unwrap_or_default();
+        let n = rest.len().min(buf.len());
+        if let (Some(target), Some(source)) = (buf.get_mut(..n), rest.get(..n)) {
+            target.copy_from_slice(source);
+        }
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+/// #148: the peak memory of `unpack` is bounded by the largest entry, not by the archive, so the
+/// first entry is written before the data of the second one is read.
+#[test]
+fn unpack_writes_an_entry_before_it_reads_the_next_one() {
+    let bytes = support::raw_pbo(&[("a.txt", b"first"), ("b.txt", b"second")], &[]);
+    // the entry data is the block before the separator byte and the 20 byte checksum
+    let data_start = bytes.len() - 1 - 20 - 6 - 6;
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("out");
+    let seen = Rc::new(Cell::new(None));
+    let mut reader = Watching {
+        bytes: &bytes,
+        pos: 0,
+        watch: data_start + 6,
+        first: target.join("a.txt"),
+        seen: Rc::clone(&seen),
+    };
+    unpack(
+        &mut reader,
+        &target,
+        &UnpackOptions::default(),
+        &mut Warnings::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        seen.get(),
+        Some(true),
+        "the first entry was not written before the second entry was read"
+    );
+    assert_eq!(fs::read_to_string(target.join("a.txt")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(target.join("b.txt")).unwrap(), "second");
+}
+
+/// The archive stores all headers first and then the entry data in header order. Two headers with the
+/// same name are one entry whose data is the last one's, as in `PBO::read`.
+#[test]
+fn unpack_writes_the_data_of_the_last_header_of_a_repeated_name() {
+    let bytes = support::raw_pbo(&[("a.txt", b"first"), ("a.txt", b"second")], &[]);
+    assert_eq!(read(&bytes).file_data("a.txt").unwrap().unwrap(), b"second");
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("out");
+    let mut warnings = Warnings::new();
+    unpack(
+        &mut Cursor::new(&bytes),
+        &target,
+        &UnpackOptions::default(),
+        &mut warnings,
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(target.join("a.txt")).unwrap(), "second");
+    assert_eq!(warnings.warnings().len(), 0, "{:?}", warnings.warnings());
+}
+
+#[test]
+fn unpack_decompresses_a_compressed_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("out");
+    unpack(
+        &mut Cursor::new(with_compressed_entry()),
+        &target,
+        &UnpackOptions::default(),
+        &mut Warnings::new(),
+    )
+    .unwrap();
+    assert_eq!(fs::read(target.join("a.txt")).unwrap(), b"plain");
+    assert_eq!(fs::read(target.join("b.txt")).unwrap(), SECOND);
+}
+
+/// A truncated archive is an error, as it is for `PBO::read`. The entries before the cut stay, and so
+/// does the part of the truncated entry that was written before the input ended.
+#[test]
+fn unpack_fails_when_the_archive_ends_inside_an_entry() {
+    let bytes = support::raw_pbo(&[("a.txt", b"first"), ("b.txt", b"second")], &[]);
+    let cut = bytes.len() - 1 - 20 - 3;
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("out");
+    let err = unpack(
+        &mut Cursor::new(bytes.get(..cut).unwrap()),
+        &target,
+        &UnpackOptions::default(),
+        &mut Warnings::new(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("truncated"), "{err}");
+    assert!(err.contains("b.txt"), "{err}");
+    assert_eq!(fs::read_to_string(target.join("a.txt")).unwrap(), "first");
+    assert_eq!(fs::read(target.join("b.txt")).unwrap(), b"sec");
 }
 
 #[test]

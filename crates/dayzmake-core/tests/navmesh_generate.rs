@@ -221,6 +221,28 @@ fn probe_returns_world_params() {
 }
 
 #[test]
+fn probe_against_a_closed_port_retries_and_names_the_attempts() {
+    // A port that nobody listens on: every connect is refused.
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        l.local_addr().expect("addr").port()
+    };
+    let host = Host::parse(&format!("127.0.0.1:{port}")).expect("host");
+    let mut policy = quick_retry();
+    policy.delay_unit = Duration::from_millis(1);
+    // Windows answers a connect to a closed local port with "refused" only after about 2 s; a shorter
+    // connect timeout ends in a timeout, which is not retried.
+    policy.connect_timeout = Duration::from_secs(10);
+    let text = probe(&host, &policy).expect_err("refused").to_string();
+    assert!(text.contains(&format!("127.0.0.1:{port}")), "{text}");
+    assert!(
+        text.contains("start DayZDiag_x64.exe with -server -startNavmeshDataServer"),
+        "{text}"
+    );
+    assert!(text.contains("after 2 attempts"), "{text}");
+}
+
+#[test]
 fn threads_do_not_change_output() {
     let (params, tiles) = synthetic_world();
     let a = FakeServer::start(params.clone(), tiles.clone(), Faults::none())

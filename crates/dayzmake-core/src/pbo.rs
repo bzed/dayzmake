@@ -6,6 +6,14 @@
 //! write its entries to a folder. [`PackOptions`] selects what a build does; [`UnpackOptions`] selects what an
 //! unpack does.
 //!
+//! [`unpack`] does not build a [`PBO`]. It reads the header block and then the entries one at a time, in the
+//! order of the archive, so the memory it needs is the size of the largest entry, not the size of the archive.
+//! Use it for an archive of any size. [`PBO::read`] holds all entry data in memory: use it for a small archive,
+//! or use [`PBO::read_entries`] to read only the entries you need.
+//!
+//! An input that ends before the data of an entry is an error. [`unpack`] then keeps the files that it wrote
+//! before the input ended and returns the error; [`PBO::read`] returns the error and no archive.
+//!
 //! An entry name is untrusted. [`PBO::insert_entry`] rejects an absolute path, a drive letter, a `..` component
 //! and an empty name, and it stores `/` as `\`. A name read from a file stays as it is. Call
 //! [`safe_relative_path`] before you join such a name to an output folder. [`unpack`] uses it and skips an unsafe
@@ -14,7 +22,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{File, create_dir_all, read_dir};
-use std::io::{BufReader, Cursor, Error, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Cursor, Error, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
@@ -1743,11 +1751,15 @@ pub(crate) fn prefix_relative(prefix: Option<&str>) -> Result<Option<PathBuf>, E
 
 /// The folder a PBO is unpacked into: `output`, or with `use_prefix` `<output>/<prefix>`. An empty
 /// prefix (or one of only separators) means no prefix.
-fn unpack_base(pbo: &PBO, output: &Path, use_prefix: bool) -> Result<PathBuf, Error> {
+fn unpack_base(
+    extensions: &LinkedHashMap<String, String>,
+    output: &Path,
+    use_prefix: bool,
+) -> Result<PathBuf, Error> {
     if !use_prefix {
         return Ok(output.to_path_buf());
     }
-    let prefix = pbo.header_extensions.get("prefix").map(String::as_str);
+    let prefix = extensions.get("prefix").map(String::as_str);
     match prefix_relative(prefix)? {
         None => Ok(output.to_path_buf()),
         Some(relative) => {
@@ -1814,18 +1826,29 @@ impl EntryFilter {
     }
 }
 
-/// Fails when a selected file of `pbo` (or `$PBOPREFIX$`) already exists below `base`. Runs before anything
+/// The names of the planned entries that the filter selects, in the order of the plan.
+fn planned_names<'a>(
+    headers: &'a [PBOHeader],
+    plan: &'a [PlannedEntry],
+) -> impl Iterator<Item = &'a str> + 'a {
+    plan.iter()
+        .filter(|entry| entry.selected)
+        .filter_map(move |entry| headers.get(entry.header))
+        .map(|header| header.filename.as_str())
+}
+
+/// Fails when a selected file of a PBO (or `$PBOPREFIX$`) already exists below `base`. Runs before anything
 /// is written, so a conflict leaves the target untouched.
-fn check_unpack_conflicts(pbo: &PBO, base: &Path, filter: &EntryFilter) -> Result<(), Error> {
-    let prefix = (!pbo.header_extensions.is_empty()).then_some("$PBOPREFIX$");
+fn check_unpack_conflicts(
+    header_extensions: &LinkedHashMap<String, String>,
+    headers: &[PBOHeader],
+    plan: &[PlannedEntry],
+    base: &Path,
+) -> Result<(), Error> {
+    let prefix = (!header_extensions.is_empty()).then_some("$PBOPREFIX$");
     let first = prefix
         .into_iter()
-        .chain(
-            pbo.files
-                .keys()
-                .map(String::as_str)
-                .filter(|name| filter.matches(name)),
-        )
+        .chain(planned_names(headers, plan))
         .find(|name| {
             unpack_relative(name).is_some_and(|(relative, _)| {
                 !crosses_symlink(base, &relative) && base.join(relative).exists()
@@ -1841,6 +1864,185 @@ fn check_unpack_conflicts(pbo: &PBO, base: &Path, filter: &EntryFilter) -> Resul
     }
 }
 
+/// One entry that [`unpack`] writes or leaves out, in the order of the first header with its name.
+struct PlannedEntry {
+    /// The index of the header that holds the data of the entry: the last header with this name, which is
+    /// the one [`PBO::file_data`] returns.
+    header: usize,
+    /// The entry passes the [`EntryFilter`]. An entry that fails it gives no output and no warning.
+    selected: bool,
+}
+
+/// The plan of an unpack: the entries to write, and for each header of the archive the planned entry whose
+/// data starts at its position.
+///
+/// A PBO stores all header blocks first and then the entry data in header order, so a reader that knows the
+/// headers can walk the entries one at a time. Two headers with the same name are one entry with the data of
+/// the last of them, like [`PBO::read`]; the earlier ones are not planned.
+fn plan_unpack(
+    headers: &[PBOHeader],
+    filter: &EntryFilter,
+) -> (Vec<PlannedEntry>, Vec<Option<usize>>) {
+    let mut plan: Vec<PlannedEntry> = Vec::new();
+    let mut slot: HashMap<&str, usize> = HashMap::new();
+    for (i, header) in headers.iter().enumerate() {
+        if let Some(planned) = slot.get(header.filename.as_str()).copied() {
+            if let Some(entry) = plan.get_mut(planned) {
+                entry.header = i;
+            }
+        } else {
+            slot.insert(header.filename.as_str(), plan.len());
+            plan.push(PlannedEntry {
+                header: i,
+                selected: filter.matches(&header.filename),
+            });
+        }
+    }
+    let mut at: Vec<Option<usize>> = vec![None; headers.len()];
+    for (planned, entry) in plan.iter().enumerate() {
+        if let Some(position) = at.get_mut(entry.header) {
+            *position = Some(planned);
+        }
+    }
+    (plan, at)
+}
+
+/// The error for an entry whose data the input does not hold in full.
+fn truncated_entry(name: &str, got: u64, size: u64) -> Error {
+    error!(
+        "PBO entry \"{}\" is truncated ({got} of {size} bytes).",
+        printable(name)
+    )
+}
+
+/// Reads and discards the data of an entry; returns how many bytes the input held.
+fn discard_entry<I: Read>(input: &mut I, size: u64) -> Result<u64, Error> {
+    io::copy(&mut input.take(size), &mut io::sink())
+}
+
+/// Counts the bytes read through it, so the walk knows how much of an entry's data it consumed.
+struct CountingReader<'a, I> {
+    inner: &'a mut I,
+    read: u64,
+}
+
+impl<I: Read> Read for CountingReader<'_, I> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read = self
+            .read
+            .saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        Ok(n)
+    }
+}
+
+/// Writes the data of one entry to `path`. A stored entry goes straight from `input` to the file; a
+/// compressed one is read whole (its declared sizes bound it) and decompressed first.
+///
+/// # Errors
+///
+/// Returns an error when the data cannot be read, decompressed or written. An input that ends before the
+/// data of the entry is short, and the caller compares the bytes consumed with the declared size.
+fn write_entry<I: Read>(
+    input: &mut I,
+    header: &PBOHeader,
+    base: &Path,
+    path: &Path,
+) -> Result<(), Error> {
+    let make_file = || {
+        create_dir_all(path.parent().unwrap_or(base))
+            .prepend_error("Failed to create output folder:")
+            .and_then(|()| File::create(path).prepend_error("Failed to open output file:"))
+    };
+    if header.packing_method != PACKING_COMPRESSED {
+        let mut file = make_file()?;
+        io::copy(&mut input.take(u64::from(header.data_size)), &mut file)
+            .prepend_error("Failed to write output file:")?;
+        return Ok(());
+    }
+    let mut stored: Vec<u8> = Vec::new();
+    let got = input
+        .take(u64::from(header.data_size))
+        .read_to_end(&mut stored)?;
+    if got != header.data_size as usize {
+        return Err(truncated_entry(
+            &header.filename,
+            u64::try_from(got).unwrap_or(u64::MAX),
+            u64::from(header.data_size),
+        ));
+    }
+    let data = lzss_decompress(&stored, header.original_size as usize).prepend_error(format!(
+        "Failed to decompress \"{}\":",
+        printable(&header.filename)
+    ))?;
+    let mut file = make_file()?;
+    file.write_all(&data)
+        .prepend_error("Failed to write output file:")
+}
+
+/// The file that [`unpack`] writes one entry to.
+struct Dest {
+    /// The path below the base folder, as the entry name gave it.
+    relative: PathBuf,
+    /// The full path of the file.
+    path: PathBuf,
+    /// The lower-case relative path, for the duplicate check.
+    key: String,
+    /// Leading separators were stripped from the entry name.
+    stripped: bool,
+}
+
+/// Decides whether [`unpack`] writes an entry, and where. `None` comes with a warning about the reason to
+/// skip the entry. No data is read.
+fn unpack_target(
+    header: &PBOHeader,
+    base: &Path,
+    written: &HashSet<String>,
+    warnings: &mut dyn WarningSink,
+) -> Option<Dest> {
+    let name = header.filename.as_str();
+    if header.raw_filename.is_some() {
+        warnings.warn(Warning::new(
+            Some("non-utf8-filename"),
+            format!("Entry name {name:?} is not valid UTF-8; extracting it as windows-1252."),
+        ));
+    }
+    let Some((relative, stripped)) = unpack_relative(name) else {
+        warnings.warn(Warning::new(
+            Some("unsafe-path"),
+            format!("Skipping \"{}\": unsafe path.", printable(name)),
+        ));
+        return None;
+    };
+    let key = relative.to_string_lossy().to_lowercase();
+    if written.contains(&key) {
+        warnings.warn(Warning::new(
+            Some("duplicate-entry"),
+            format!(
+                "Skipping \"{}\": an entry with the same path was already extracted.",
+                printable(name)
+            ),
+        ));
+        return None;
+    }
+    if crosses_symlink(base, &relative) {
+        warnings.warn(Warning::new(
+            Some("unsafe-path"),
+            format!(
+                "Skipping \"{}\": the target path goes through a symlink.",
+                printable(name)
+            ),
+        ));
+        return None;
+    }
+    Some(Dest {
+        path: base.join(&relative),
+        relative,
+        key,
+        stripped,
+    })
+}
+
 /// Unpacks a PBO into the target folder.
 ///
 /// Entry names and the prefix come from the (untrusted) PBO: entries whose name does not map to a
@@ -1850,12 +2052,20 @@ fn check_unpack_conflicts(pbo: &PBO, base: &Path, filter: &EntryFilter) -> Resul
 /// the files are extracted into `<target>/<prefix>/`; an empty prefix means no prefix. `options.only` and
 /// `options.exclude` select the entries to write (`$PBOPREFIX$` is always written).
 ///
+/// The unpack streams: it reads the header block and then the entries one at a time, in the order of the
+/// archive, so the peak memory is bounded by the largest entry and not by the size of the archive (which
+/// can be a gigabyte). A stored entry is copied from the input to its file; a compressed entry is
+/// decompressed on its own. An entry that this run does not write is read and discarded.
+///
 /// # Errors
 ///
 /// Returns an error if the PBO cannot be read, the prefix is unsafe with `use_prefix`, or, without
 /// `options.force`, a selected file of the PBO (or `$PBOPREFIX$`) already exists in the target. That
 /// check covers the selected entries plus `$PBOPREFIX$` and runs before anything is written, so a
 /// conflict leaves the target untouched.
+///
+/// An input that ends before the data of an entry is an error too. The files that this run wrote before
+/// the input ended stay, and so does the part of the truncated entry that was written.
 pub fn unpack<I: Read>(
     input: &mut I,
     target: &Path,
@@ -1870,89 +2080,82 @@ pub fn unpack<I: Read>(
     } = *options;
     let filter = EntryFilter::new(only.clone(), exclude.clone());
     let output = target;
-    let pbo = PBO::read(input).prepend_error("Failed to read PBO:")?;
+    let HeaderBlock {
+        extensions: header_extensions,
+        headers,
+        ..
+    } = read_header_block(input).prepend_error("Failed to read PBO:")?;
 
-    let base = unpack_base(&pbo, output, use_prefix)?;
+    let base = unpack_base(&header_extensions, output, use_prefix)?;
+    let (plan, at) = plan_unpack(&headers, &filter);
 
     if !force {
-        check_unpack_conflicts(&pbo, &base, &filter)?;
+        check_unpack_conflicts(&header_extensions, &headers, &plan, &base)?;
     }
 
     create_dir_all(&base).prepend_error("Failed to create output folder:")?;
 
-    if !pbo.header_extensions.is_empty() {
-        write_prefix_file(&pbo.header_extensions, &base, warnings)?;
+    if !header_extensions.is_empty() {
+        write_prefix_file(&header_extensions, &base, warnings)?;
     }
 
     let mut written: HashSet<String> = HashSet::new();
-    for file_name in pbo.files.keys() {
-        if !filter.matches(file_name) {
-            continue;
-        }
-        if pbo.raw_names.contains_key(file_name) {
-            warnings.warn(Warning::new(
-                Some("non-utf8-filename"),
-                format!(
-                    "Entry name {file_name:?} is not valid UTF-8; extracting it as windows-1252."
-                ),
-            ));
-        }
-        let Some((relative, stripped)) = unpack_relative(file_name) else {
-            warnings.warn(Warning::new(
-                Some("unsafe-path"),
-                format!("Skipping \"{}\": unsafe path.", printable(file_name)),
-            ));
-            continue;
+    for (i, header) in headers.iter().enumerate() {
+        let file_name = header.filename.as_str();
+        let size = u64::from(header.data_size);
+        let selected = at
+            .get(i)
+            .copied()
+            .flatten()
+            .and_then(|planned| plan.get(planned))
+            .is_some_and(|entry| entry.selected);
+        // the checks that need no data: an entry that one of them skips is not written, and its data is
+        // discarded below like the data of an unselected entry
+        let to_write = if selected {
+            unpack_target(header, &base, &written, warnings)
+        } else {
+            None
         };
-        let key = relative.to_string_lossy().to_lowercase();
-        if written.contains(&key) {
-            warnings.warn(Warning::new(
-                Some("duplicate-entry"),
-                format!(
-                    "Skipping \"{}\": an entry with the same path was already extracted.",
-                    printable(file_name)
-                ),
-            ));
-            continue;
-        }
-        if crosses_symlink(&base, &relative) {
-            warnings.warn(Warning::new(
-                Some("unsafe-path"),
-                format!(
-                    "Skipping \"{}\": the target path goes through a symlink.",
-                    printable(file_name)
-                ),
-            ));
-            continue;
-        }
-        let data = match pbo.file_data(file_name) {
-            Ok(Some(data)) => data,
-            Ok(None) => continue,
-            Err(e) => {
-                warnings.warn(Warning::new(
-                    None,
-                    format!("Skipping \"{}\": {e}", printable(file_name)),
-                ));
-                continue;
+
+        // write the entry or discard its data: the walk stays at the position of the next entry
+        let Some(dest) = to_write else {
+            let got = discard_entry(input, size).prepend_error("Failed to read PBO:")?;
+            if got != size {
+                return Err(truncated_entry(file_name, got, size))
+                    .prepend_error("Failed to read PBO:");
             }
+            continue;
         };
-        if stripped {
-            warn_leading_separator(file_name, &relative, warnings);
+        let (result, consumed) = {
+            let mut counter = CountingReader {
+                inner: &mut *input,
+                read: 0,
+            };
+            let result = write_entry(&mut counter, header, &base, &dest.path);
+            (result, counter.read)
+        };
+        let rest = size.saturating_sub(consumed);
+        let drained = discard_entry(input, rest).prepend_error("Failed to read PBO:")?;
+        if consumed.saturating_add(drained) != size {
+            return Err(truncated_entry(
+                file_name,
+                consumed.saturating_add(drained),
+                size,
+            ))
+            .prepend_error("Failed to read PBO:");
         }
-        let path = base.join(&relative);
-        written.insert(key);
-        let written_ok = create_dir_all(path.parent().unwrap_or(&base))
-            .prepend_error("Failed to create output folder:")
-            .and_then(|()| File::create(&path).prepend_error("Failed to open output file:"))
-            .and_then(|mut file| {
-                file.write_all(&data)
-                    .prepend_error("Failed to write output file:")
-            });
-        if let Err(e) = written_ok {
-            warnings.warn(Warning::new(
+        match result {
+            Ok(()) => {
+                // the entry was extracted, so its name is reported as it was written
+                if dest.stripped {
+                    warn_leading_separator(file_name, &dest.relative, warnings);
+                }
+                written.insert(dest.key);
+            }
+            Err(e) => warnings.warn(Warning::new(
                 None,
                 format!("Skipping \"{}\": {e}", printable(file_name)),
-            ));
+            )),
         }
     }
 
