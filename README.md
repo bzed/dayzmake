@@ -26,6 +26,15 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### 3.2.4
+
+With dayzmake-core 0.6.2. This release changes only the documentation.
+
+- The crates.io pages and the docs.rs front page of `dayzmake-core` describe all of its modules and features: ODOL
+  models, `.rvmat` materials, the file identity and the `index` feature.
+- The modules of `dayzmake-core` have an overview, and `sign`, `warning`, `fileid`, `odol` and
+  `index::stringtable` have an example.
+
 ### 3.2.3
 
 With dayzmake-core 0.6.1.
@@ -341,7 +350,7 @@ gh release download -R bzed/dayzmake -p '*debian-trixie*' -p 'SHA*' -p 'dayzmake
 ```
 
 On Linux or macOS, run these commands in the folder with the downloaded files. The Linux archive has a name like
-`dayzmake-v3.2.3-debian-trixie-x86_64.tar.gz`:
+`dayzmake-v3.2.4-debian-trixie-x86_64.tar.gz`:
 
 ```
 gpg --import dayzmake-release-key.asc
@@ -378,7 +387,7 @@ $s = @(gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS 2>$null)
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] GOODSIG DF753D99D064EB7E ') -and
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] VALIDSIG 662441B36A5785AD18FB8667DF753D99D064EB7E ') -and
   -not ($s | Select-String -Quiet -Pattern '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ')
-$file = 'dayzmake-v3.2.3-windows-x86_64.zip'
+$file = 'dayzmake-v3.2.4-windows-x86_64.zip'
 $expected = ((Select-String -SimpleMatch $file SHA256SUMS).Line -split '\s+')[0]
 (Get-FileHash -Algorithm SHA256 $file).Hash -eq $expected.ToUpper()
 ```

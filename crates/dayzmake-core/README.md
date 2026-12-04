@@ -47,6 +47,15 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
+### 0.6.2
+
+This release changes only the documentation. The API and the behaviour do not change.
+
+- The crate description, this README and the crate documentation name all formats: also ODOL models (read only)
+  and `.rvmat` materials (read only). The module list names `index`, `fileid` and `error`.
+- Each module has an overview with its entry points and its limits on hostile input.
+- New examples: `sign` (generate a key, sign, verify), `warning`, `fileid`, `odol` and `index::stringtable`.
+
 ### 0.6.1
 
 - PAA LZO compression and decompression use `rust-lzo1x` (MIT). The crate has no GPL-2.0-only dependency; `lzo1x`
