@@ -9,6 +9,27 @@
 //! that the record buffer of the CSV reader cannot grow with a hostile input.
 //!
 //! A cell that is not UTF-8 is read as windows-1252, which is what the tools of the game write.
+//!
+//! # Example
+//!
+//! The example reads a small `stringtable.csv` and finds one key:
+//!
+//! ```
+//! use std::fs::File;
+//!
+//! use dayzmake_core::index::stringtable::Stringtable;
+//! use dayzmake_core::warning::Warnings;
+//!
+//! let tmp = tempfile::tempdir()?;
+//! let path = tmp.path().join("stringtable.csv");
+//! std::fs::write(&path, "Language,English,German\n$STR_house,House,Haus\n")?;
+//!
+//! let table = Stringtable::read_csv(File::open(&path)?, &mut Warnings::new())?;
+//!
+//! assert_eq!(table.lookup("$STR_house", "german"), Some("Haus"));
+//! assert_eq!(table.lookup("STR_HOUSE", "english"), Some("House"));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use std::collections::BTreeMap;
 use std::fs::File;

@@ -1,4 +1,14 @@
-//! Functions for rapifying and derapifying Arma configs
+//! This module reads, rapifies and derapifies the configs of the game (`config.cpp`, `*.cpp`, `*.rvmat` and the
+//! other text files).
+//!
+//! [`Config`] is one config file: a root [`ConfigClass`] with entries ([`ConfigEntry`]) and an optional `enum`
+//! table ([`Config::enum_values`]). Use [`Config::read`] to read a file. It preprocesses the text and derapifies a
+//! rapified input. [`Config::from_string`] does the same for a string. Use [`Config::write`] or
+//! [`Config::write_with`] to write the text form. [`WriteOptions`] sets the indentation, and
+//! [`Config::write_rapified`] writes the rapified form.
+//!
+//! Every reader treats its input as hostile. The nesting depth and the number of entries have a limit, and no
+//! input makes the reader panic.
 
 use std::cmp::min;
 use std::collections::HashSet;

@@ -1,4 +1,12 @@
-//! Functions for preprocessing Arma configs and scripts
+//! This module preprocesses configs and scripts: macros, includes, conditionals and comments.
+//!
+//! [`preprocess`] expands one input and returns the text with a [`PreprocessInfo`] that maps an output line to its
+//! file. [`preprocess_in`] does the same, with the include folders given as an [`IncludeFolders`]. Some of those
+//! folders are then checked directly instead of searched. [`MemoryIncludes`] takes the includes from a PBO and
+//! never reads the file system.
+//!
+//! All input is untrusted. An include nests at most 32 deep, and one call reads at most 10 000 includes and 64 MiB
+//! of include data. Macro expansion has a limit for one line and for one file. A deeper nesting is an error.
 
 use std::cell::Cell;
 use std::clone::Clone;

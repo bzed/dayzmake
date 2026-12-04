@@ -1,3 +1,16 @@
+//! This module reads, builds, packs and unpacks PBO archives.
+//!
+//! [`PBO`] holds the entries of an archive in memory, in header order, with the header extensions (`key=value`
+//! pairs and the prefix) and the trailer checksum. Use [`PBO::read`] to read an archive and
+//! [`PBO::from_directory`] to build one from a folder. Use [`PBO::write`] to write an archive and [`unpack`] to
+//! write its entries to a folder. [`PackOptions`] selects what a build does; [`UnpackOptions`] selects what an
+//! unpack does.
+//!
+//! An entry name is untrusted. [`PBO::insert_entry`] rejects an absolute path, a drive letter, a `..` component
+//! and an empty name, and it stores `/` as `\`. A name read from a file stays as it is. Call
+//! [`safe_relative_path`] before you join such a name to an output folder. [`unpack`] uses it and skips an unsafe
+//! name with a warning.
+
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{File, create_dir_all, read_dir};

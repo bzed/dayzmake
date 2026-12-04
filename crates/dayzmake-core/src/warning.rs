@@ -1,5 +1,29 @@
 //! Warnings raised by the library. A function that can warn takes a `WarningSink`; the library
 //! never prints, and nothing is shared between calls.
+//!
+//! [`Warnings`] is the ready-made sink. It collects [`Warning`]s and notes, it can mute a name, and it drops the
+//! warnings of a name after 10 of them. A library call takes it as `&mut dyn WarningSink`, so the caller keeps the
+//! list.
+//!
+//! # Example
+//!
+//! ```
+//! use dayzmake_core::warning::{Warning, WarningSink, Warnings};
+//!
+//! let mut warnings = Warnings::new();
+//! warnings.mute("noisy");
+//!
+//! let sink: &mut dyn WarningSink = &mut warnings;
+//! sink.warn(Warning::new(Some("noisy"), "Dropped by mute."));
+//! sink.warn(Warning::new(Some("real"), "Kept."));
+//! sink.warn(Warning::note("A note is always kept."));
+//!
+//! assert_eq!(warnings.warnings().len(), 2);
+//! assert_eq!(
+//!     warnings.warnings().first().map(|warning| warning.message.as_str()),
+//!     Some("Kept.")
+//! );
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

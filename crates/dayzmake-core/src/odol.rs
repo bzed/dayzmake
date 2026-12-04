@@ -15,6 +15,24 @@
 //! [`std::fs::File`] directly; a [`std::io::BufReader`] around it is not needed.
 //!
 //! The layout of the vertex tables is in `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`.
+//!
+//! # Example
+//!
+//! Read the listing of a model from a DayZ install, with the mesh of every LOD. The example does not run: it
+//! needs a game file.
+//!
+//! ```no_run
+//! use std::fs::File;
+//!
+//! use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
+//!
+//! let mut file = File::open("P:/DZ/data/civilian/offroad/offroad.p3d")?;
+//! let options = ReadOptions::new().meshes(MeshLods::All);
+//! let model = Odol::read_with(&mut file, &options)?;
+//!
+//! println!("{} LODs, {} bones", model.lods.len(), model.bone_count);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use std::collections::BTreeMap;
 use std::io::{BufReader, Cursor, Error, ErrorKind, Read, Seek, SeekFrom};

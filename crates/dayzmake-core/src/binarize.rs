@@ -1,4 +1,12 @@
-//! Functions for calling BI's binarize.exe (on Windows, or under Proton on Linux)
+//! This module calls BI's `binarize.exe`, natively on Windows or under Proton on Linux.
+//!
+//! [`Binarizer`] holds the tool and the sandbox it needs. Use [`Binarizer::new`] to select a backend
+//! ([`BinarizeBackend`]) and [`Binarizer::binarize`] to convert one model. Call [`Binarizer::close`] at the end, so
+//! that the sandbox is removed and its notes reach your sink. `Drop` also cleans up, but it cannot report.
+//! [`is_binarized`] and [`binarized_description`] read the magic of a file without a binarizer.
+//!
+//! The module reads five environment variables to find the tools: `BIOUTPUT` (show the output of the tool),
+//! `STEAM_ROOT`, `HOME`, `DAYZ_TOOLS` and `PROTON`.
 
 #[cfg(windows)]
 use std::env::temp_dir;

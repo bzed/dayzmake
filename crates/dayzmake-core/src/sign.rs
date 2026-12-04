@@ -1,4 +1,43 @@
-//! Functions for creating and working with BI keys and signatures
+//! This module creates, reads, writes and verifies BI keys and `.bisign` signatures.
+//!
+//! [`BIPrivateKey`] generates a key pair and signs a [`PBO`]. [`BIPublicKey`] verifies a signature. [`BISign`] is
+//! the signature of one archive, in the version of [`BISignVersion`]. Use [`signature_path`] to get the usual name
+//! of a signature file next to its archive.
+//!
+//! A key length outside 288 to 16 384 bits is an error, and a key below 384 bits cannot sign. A signature that was
+//! made with another key fails verification.
+//!
+//! # Example
+//!
+//! The example generates a key, signs a PBO from a temporary folder, and verifies the signature:
+//!
+//! ```
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use std::fs::File;
+//!
+//! use dayzmake_core::pbo::{PBO, PackOptions};
+//! use dayzmake_core::sign::{BIPrivateKey, BISignVersion, signature_path};
+//! use dayzmake_core::warning::Warnings;
+//!
+//! let tmp = tempfile::tempdir()?;
+//! std::fs::write(tmp.path().join("config.cpp"), "class CfgPatches {};")?;
+//!
+//! let mut warnings = Warnings::new();
+//! let pbo = PBO::from_directory(tmp.path(), &PackOptions::pack(), None, &mut warnings)?;
+//!
+//! let key = BIPrivateKey::generate(1024, "example".to_string())?;
+//! let signature = key.sign(&pbo, BISignVersion::V3)?;
+//!
+//! let pbo_path = tmp.path().join("example.pbo");
+//! pbo.write(&mut File::create(&pbo_path)?)?;
+//! let signature_file = signature_path(&pbo_path, key.name())?;
+//! assert!(signature_file.ends_with("example.pbo.example.bisign"));
+//! signature.write(&mut File::create(&signature_file)?)?;
+//!
+//! key.to_public_key()?.verify(&pbo, &signature)?;
+//! # Ok(())
+//! # }
+//! ```
 
 use std::fmt::Write as _;
 use std::io::{Error, Read, Write};
