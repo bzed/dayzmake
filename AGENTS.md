@@ -158,6 +158,11 @@ The lints are configured once, in `[workspace.lints]` in the root `Cargo.toml`; 
   the HTML documentation in `docs/book/src/reference/` and `docs/book/src/guides/` (a command, option, MCP tool or
   warning without its page fails `tests/book_sources.rs`; examples and described behaviour are not checked, so
   re-run them).
+- A change to the public API or the behaviour of `dayzmake-core` also updates its documentation: the rustdoc of the
+  changed items and of their module (`//!`), the crate documentation in `crates/dayzmake-core/src/lib.rs` (the
+  docs.rs front page: module list, features, example), `crates/dayzmake-core/README.md` (the crates.io page,
+  features and *Changes*) and the `description` in `crates/dayzmake-core/Cargo.toml` when the scope changes.
+- A user-visible change adds an entry to the *Changes* section of `README.md`.
 
 ### Writing style: ASD-STE100
 
@@ -218,6 +223,31 @@ dismiss them in GitHub with a written reason. When the change touches `unsafe` c
 
 SPDX/REUSE headers are not used in this repository (the files are mostly inherited from armake2 and keep their
 original copyright holders); the licence is declared once, in `Cargo.toml` and `LICENSE`.
+
+## Pull requests
+
+Make the documentation up to date before you open a pull request, and check it again before you merge it. A green CI
+does not prove this: CI finds missing pages and broken links, but not stale or wrong text.
+
+Before you open a pull request:
+
+1. Run `make check`.
+2. Read the diff of the branch against `main` (`git diff main...HEAD`).
+3. For each changed behaviour, command, option, MCP tool, warning or public item, find its documentation (see
+   *Documentation*).
+4. Update the text that the change makes wrong or incomplete. Add the text that is missing.
+5. Run again the examples that the change touches, in the book and in the READMEs.
+6. Check the new and changed text against the ASD-STE100 rules (about 80 % compliance).
+7. Fill in the documentation checklist of the pull request template (`.github/pull_request_template.md`).
+
+Before you merge a pull request:
+
+1. Do steps 2 to 6 again for the commits that the branch got after you opened the pull request.
+2. Make sure that all items of the documentation checklist are ticked or marked "not applicable" with a reason.
+3. Do not merge when the documentation is missing or not up to date. Fix it on the branch first.
+
+A reviewer, human or agent, reviews the documentation together with the code. Stale or missing documentation is a
+finding that blocks the merge.
 
 ## Releasing
 
