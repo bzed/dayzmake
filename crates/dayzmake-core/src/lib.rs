@@ -1,5 +1,8 @@
-//! File format handling for DayZ: PBO archives, rapified configs, P3D models, PAA textures and BI
-//! keys and signatures, plus the preprocessor and `__EVAL` evaluator the config pipeline needs.
+//! This crate handles the file formats of DayZ. It reads and writes PBO archives, rapified configs, P3D models
+//! (MLOD and ODOL), PAA textures, `.rvmat` materials, BI keys and signatures. It also generates navmeshes (`.nm`).
+//!
+//! The `index` feature adds an index of an install: the config index, the stringtables, the models, mod discovery
+//! and the Steam lookup. The preprocessor and the `__EVAL` evaluator that the config pipeline needs are also here.
 //!
 //! # Modules
 //!
@@ -10,10 +13,14 @@
 //! - [`odol`]: binarized ODOL v56 models, read for what a listing needs (LODs, textures, materials, proxies).
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
-//! - `sign`: BI keys and `.bisign` signatures (feature `sign`).
-//! - `navmesh`: DayZ navmesh generation: data-server client, tile builder and `.nm` reader and writer (feature `navmesh`).
+//! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).
+//! - [`navmesh`]: the navmesh data-server client, the tile builder, and the `.nm` reader and writer (feature
+//!   `navmesh`).
+//! - `index`: the config index, the stringtables, the models, mod discovery and the Steam lookup (feature `index`).
+//! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton.
-//! - [`warning`]: the warnings library calls raise.
+//! - [`warning`]: the warnings that library calls raise.
+//! - [`mod@error`]: the `error!` macro and the helpers that add context to an error.
 //!
 //! The library never prints and never exits the process; every reader treats its input as hostile and
 //! returns errors instead of panicking.
@@ -38,7 +45,9 @@
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
-//! - `index`: the `index` module, the config index and the mod and Steam lookup of an install.
+//! - `index`: the `index` module: the config index, the stringtables (`index::stringtable`), the models of an
+//!   install (`index::models`), mod discovery and the Steam lookup. It adds the `serde`, `serde_json` and `csv`
+//!   dependencies.
 //!
 //! # Licence
 //!
@@ -89,16 +98,12 @@
 #[cfg_attr(docsrs, doc(cfg(feature = "image")))]
 pub use image;
 
-/// Binarization through BI's `binarize.exe` (Windows or Proton).
 pub mod binarize;
-/// Config parsing and rapification/derapification.
 pub mod config;
-/// Error types and the `error!` macro.
 pub mod error;
 /// Evaluator for config `__EVAL` / `__EXEC` expressions.
 pub(crate) mod eval;
 pub mod extract;
-/// File identity (the same file under different spellings).
 pub mod fileid;
 #[cfg(feature = "index")]
 #[cfg_attr(docsrs, doc(cfg(feature = "index")))]
@@ -118,16 +123,11 @@ pub mod navmesh;
 pub mod odol;
 /// P3D model reading and inspection.
 pub mod p3d;
-/// PAA texture conversion.
 pub mod paa;
-/// PBO archive packing, unpacking and inspection.
 pub mod pbo;
-/// Config preprocessing (macros, includes, conditionals).
 pub mod preprocess;
 pub mod rvmat;
-/// BI signature (`.bisign`) creation and verification.
 #[cfg(feature = "sign")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sign")))]
 pub mod sign;
-/// Warnings raised by library calls and the sinks that receive them.
 pub mod warning;

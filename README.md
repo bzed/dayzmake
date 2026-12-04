@@ -552,18 +552,19 @@ an error that names the file.
 <!-- ANCHOR: library -->
 
 The code for the file formats is in the [`dayzmake-core`](https://crates.io/crates/dayzmake-core) crate
-(`crates/dayzmake-core`). It handles PBO, configs, P3D, PAA, BI keys and signatures, and navigation meshes (`.nm`,
-with their generator). It has no CLI dependencies. It never prints. Warnings go to a `WarningSink` that you provide,
-so you can safely use it from many threads.
+(`crates/dayzmake-core`). It handles PBO, configs, P3D models (MLOD and ODOL), PAA, `.rvmat` materials, BI keys and
+signatures, and navigation meshes (`.nm`, with their generator). It has no CLI dependencies. It never prints.
+Warnings go to a `WarningSink` that you provide, so you can safely use it from many threads.
 
 ```
 cargo add dayzmake-core
 ```
 
 Features: `sign` (BI keys and signatures), `image` (PAA from and to images), `navmesh` (the navmesh generator:
-the data-server client, the tile builder and the `.nm` reader and writer) and `navmesh-testing` (the fake data
-server and the synthetic world for tests). `sign`, `image` and `navmesh` are on by default; `navmesh-testing` is off by
-default. `default-features = false` builds without the default features. The
+the data-server client, the tile builder and the `.nm` reader and writer), `navmesh-testing` (the fake data
+server and the synthetic world for tests) and `index` (the config index, the stringtables, the models, mod
+discovery and the Steam lookup). `sign`, `image` and `navmesh` are on by default; `navmesh-testing` and `index`
+are off by default. `default-features = false` builds without the default features. The
 [API documentation](https://docs.rs/dayzmake-core) has a complete example (key, PAA, pack, sign, verify).
 The licence is GPL-2.0-or-later, so GPLv3 and AGPLv3 projects can link it. `dayzmake-core` has its own version
 number, independent of the CLI.

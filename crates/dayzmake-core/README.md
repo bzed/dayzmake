@@ -4,8 +4,9 @@
 [![docs.rs](https://docs.rs/dayzmake-core/badge.svg)](https://docs.rs/dayzmake-core)
 
 Readers and writers for the DayZ file formats: PBO archives, rapified configs (with the preprocessor and `__EVAL`), P3D
-models, PAA textures, BI keys and signatures, and navigation meshes (`.nm`) with their generator. It is the library
-behind the [`dayzmake`](https://crates.io/crates/dayzmake) command line tool, a fork of armake2.
+models (MLOD and ODOL), PAA textures, `.rvmat` materials, BI keys and signatures, and navigation meshes (`.nm`) with
+their generator. It is the library behind the [`dayzmake`](https://crates.io/crates/dayzmake) command line tool, a
+fork of armake2.
 
 Every reader treats its input as hostile. It returns errors and does not panic. It uses checked arithmetic and
 limits recursion.
@@ -21,7 +22,9 @@ limits recursion.
 | `index` | no | the `index` module: the config index of an install and of mods, the stringtables, the models of an install, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
-write PBOs, configs, P3D and PAA.
+write PBOs, configs, P3D models (MLOD and ODOL), PAA textures and `.rvmat` materials. The `index` feature is off by
+default. It adds the config index, the stringtables, the models, mod discovery and the Steam lookup, with their JSON
+cache.
 
 ## Usage
 
