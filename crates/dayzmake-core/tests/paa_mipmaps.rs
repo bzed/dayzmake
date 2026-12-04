@@ -115,6 +115,21 @@ fn an_lzo_mipmap_with_bytes_after_the_end_marker_is_an_error() {
     assert!(error.to_string().contains("LZO"), "{error}");
 }
 
+/// A second end marker after the first one is input after the end marker. The reader stops at the
+/// first marker, so only the consumed input tells the two apart.
+#[test]
+fn an_lzo_mipmap_with_two_end_markers_is_an_error() {
+    let blocks = vec![0x5a_u8; DXT1_256_RAW];
+    let mut stream = lzo1x::compress(&blocks, lzo1x::CompressLevel::default());
+    assert!(
+        stream.ends_with(&[0x11, 0x00, 0x00]),
+        "the reference stream ends with the marker"
+    );
+    stream.extend([0x11, 0x00, 0x00]);
+    let error = read_lzo_dxt1(stream).expect_err("a second end marker must not read");
+    assert!(error.to_string().contains("LZO"), "{error}");
+}
+
 /// A stream that ends with `13 00 00` instead of the end marker is an error.
 #[test]
 fn an_lzo_mipmap_with_a_wrong_end_marker_is_an_error() {

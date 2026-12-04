@@ -47,6 +47,11 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
+### Unreleased
+
+- `Paa::read` rejects every LZO mipmap that has bytes after the end marker (#146). Before, it stopped at the end
+  marker and accepted a mipmap with a second marker or with other bytes that end with `11 00 00`.
+
 ### 0.6.2
 
 This release changes only the documentation. The API and the behaviour do not change.
