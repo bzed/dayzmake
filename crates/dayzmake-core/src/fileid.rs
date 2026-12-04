@@ -1,4 +1,23 @@
 //! File identity: whether two paths name the same file, whatever their spelling.
+//!
+//! [`is_same_file`] compares two paths, and [`FileId`] holds the identity of one file for many comparisons.
+//!
+//! # Example
+//!
+//! ```
+//! use dayzmake_core::fileid::is_same_file;
+//!
+//! let tmp = tempfile::tempdir()?;
+//! let file = tmp.path().join("a.txt");
+//! std::fs::write(&file, "text")?;
+//! let other = tmp.path().join("b.txt");
+//! std::fs::write(&other, "text")?;
+//!
+//! assert!(is_same_file(&file, &tmp.path().join(".").join("a.txt")));
+//! assert!(!is_same_file(&file, &other));
+//! assert!(!is_same_file(&file, &tmp.path().join("gone.txt")));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use std::path::Path;
 

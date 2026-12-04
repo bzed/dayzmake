@@ -26,6 +26,15 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### 3.2.4
+
+With dayzmake-core 0.6.2. This release changes only the documentation.
+
+- The crates.io pages and the docs.rs front page of `dayzmake-core` describe all of its modules and features: ODOL
+  models, `.rvmat` materials, the file identity and the `index` feature.
+- The modules of `dayzmake-core` have an overview, and `sign`, `warning`, `fileid`, `odol` and
+  `index::stringtable` have an example.
+
 ### 3.2.3
 
 With dayzmake-core 0.6.1.
@@ -341,7 +350,7 @@ gh release download -R bzed/dayzmake -p '*debian-trixie*' -p 'SHA*' -p 'dayzmake
 ```
 
 On Linux or macOS, run these commands in the folder with the downloaded files. The Linux archive has a name like
-`dayzmake-v3.2.3-debian-trixie-x86_64.tar.gz`:
+`dayzmake-v3.2.4-debian-trixie-x86_64.tar.gz`:
 
 ```
 gpg --import dayzmake-release-key.asc
@@ -378,7 +387,7 @@ $s = @(gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS 2>$null)
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] GOODSIG DF753D99D064EB7E ') -and
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] VALIDSIG 662441B36A5785AD18FB8667DF753D99D064EB7E ') -and
   -not ($s | Select-String -Quiet -Pattern '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ')
-$file = 'dayzmake-v3.2.3-windows-x86_64.zip'
+$file = 'dayzmake-v3.2.4-windows-x86_64.zip'
 $expected = ((Select-String -SimpleMatch $file SHA256SUMS).Line -split '\s+')[0]
 (Get-FileHash -Algorithm SHA256 $file).Hash -eq $expected.ToUpper()
 ```
@@ -552,18 +561,19 @@ an error that names the file.
 <!-- ANCHOR: library -->
 
 The code for the file formats is in the [`dayzmake-core`](https://crates.io/crates/dayzmake-core) crate
-(`crates/dayzmake-core`). It handles PBO, configs, P3D, PAA, BI keys and signatures, and navigation meshes (`.nm`,
-with their generator). It has no CLI dependencies. It never prints. Warnings go to a `WarningSink` that you provide,
-so you can safely use it from many threads.
+(`crates/dayzmake-core`). It handles PBO, configs, P3D models (MLOD and ODOL), PAA, `.rvmat` materials, BI keys and
+signatures, and navigation meshes (`.nm`, with their generator). It has no CLI dependencies. It never prints.
+Warnings go to a `WarningSink` that you provide, so you can safely use it from many threads.
 
 ```
 cargo add dayzmake-core
 ```
 
 Features: `sign` (BI keys and signatures), `image` (PAA from and to images), `navmesh` (the navmesh generator:
-the data-server client, the tile builder and the `.nm` reader and writer) and `navmesh-testing` (the fake data
-server and the synthetic world for tests). `sign`, `image` and `navmesh` are on by default; `navmesh-testing` is off by
-default. `default-features = false` builds without the default features. The
+the data-server client, the tile builder and the `.nm` reader and writer), `navmesh-testing` (the fake data
+server and the synthetic world for tests) and `index` (the config index, the stringtables, the models, mod
+discovery and the Steam lookup). `sign`, `image` and `navmesh` are on by default; `navmesh-testing` and `index`
+are off by default. `default-features = false` builds without the default features. The
 [API documentation](https://docs.rs/dayzmake-core) has a complete example (key, PAA, pack, sign, verify).
 The licence is GPL-2.0-or-later, so GPLv3 and AGPLv3 projects can link it. `dayzmake-core` has its own version
 number, independent of the CLI.

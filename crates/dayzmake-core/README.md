@@ -4,8 +4,9 @@
 [![docs.rs](https://docs.rs/dayzmake-core/badge.svg)](https://docs.rs/dayzmake-core)
 
 Readers and writers for the DayZ file formats: PBO archives, rapified configs (with the preprocessor and `__EVAL`), P3D
-models, PAA textures, BI keys and signatures, and navigation meshes (`.nm`) with their generator. It is the library
-behind the [`dayzmake`](https://crates.io/crates/dayzmake) command line tool, a fork of armake2.
+models (MLOD and ODOL), PAA textures, `.rvmat` materials, BI keys and signatures, and navigation meshes (`.nm`) with
+their generator. It is the library behind the [`dayzmake`](https://crates.io/crates/dayzmake) command line tool, a
+fork of armake2.
 
 Every reader treats its input as hostile. It returns errors and does not panic. It uses checked arithmetic and
 limits recursion.
@@ -21,7 +22,9 @@ limits recursion.
 | `index` | no | the `index` module: the config index of an install and of mods, the stringtables, the models of an install, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
-write PBOs, configs, P3D and PAA.
+write PBOs, configs, MLOD P3D models and PAA textures, and read ODOL models and `.rvmat` materials. The `index` feature is off by
+default. It adds the config index, the stringtables, the models, mod discovery and the Steam lookup, with their JSON
+cache.
 
 ## Usage
 
@@ -43,6 +46,15 @@ zlib notice. They also say that they were ported to Rust, that they were altered
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
+
+### 0.6.2
+
+This release changes only the documentation. The API and the behaviour do not change.
+
+- The crate description, this README and the crate documentation name all formats: also ODOL models (read only)
+  and `.rvmat` materials (read only). The module list names `index`, `fileid` and `error`.
+- Each module has an overview with its entry points and its limits on hostile input.
+- New examples: `sign` (generate a key, sign, verify), `warning`, `fileid`, `odol` and `index::stringtable`.
 
 ### 0.6.1
 

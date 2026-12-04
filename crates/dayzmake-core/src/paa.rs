@@ -1,4 +1,11 @@
-//! Functions for working with PAA files.
+//! This module reads, writes and converts PAA textures.
+//!
+//! [`Paa::read`] reads a texture and keeps its mipmaps as stored. [`Paa::mipmap`] decodes one mipmap, LZSS and LZO
+//! included. [`Paa::write`] writes the texture, and [`Paa::lzo_compress`] compresses the large mipmaps with LZO.
+//! With the `image` feature, [`Paa::from_dynamic_image`] and [`Paa::to_dynamic_image`] convert between a texture
+//! and an image.
+//!
+//! All sizes have a limit: at most 16 384 pixels on a side, 16 mipmaps and 256 MiB of mipmap data in total.
 //!
 //! Format (as used by DayZ / Arma 3, verified against engine-loaded files):
 //!
