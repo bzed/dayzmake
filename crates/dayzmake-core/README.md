@@ -22,7 +22,7 @@ limits recursion.
 | `index` | no | the `index` module: the config index of an install and of mods, the stringtables, the models of an install, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
-write PBOs, configs, P3D models (MLOD and ODOL), PAA textures and `.rvmat` materials. The `index` feature is off by
+write PBOs, configs, MLOD P3D models and PAA textures, and read ODOL models and `.rvmat` materials. The `index` feature is off by
 default. It adds the config index, the stringtables, the models, mod discovery and the Steam lookup, with their JSON
 cache.
 

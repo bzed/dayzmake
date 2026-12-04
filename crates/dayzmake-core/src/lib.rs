@@ -1,5 +1,6 @@
-//! This crate handles the file formats of DayZ. It reads and writes PBO archives, rapified configs, P3D models
-//! (MLOD and ODOL), PAA textures, `.rvmat` materials, BI keys and signatures. It also generates navmeshes (`.nm`).
+//! This crate handles the file formats of DayZ. It reads and writes PBO archives, rapified configs, MLOD P3D
+//! models, PAA textures, and BI keys and signatures. It reads binarized ODOL models and `.rvmat` materials. It also
+//! generates navmeshes (`.nm`).
 //!
 //! The `index` feature adds an index of an install: the config index, the stringtables, the models, mod discovery
 //! and the Steam lookup. The preprocessor and the `__EVAL` evaluator that the config pipeline needs are also here.
