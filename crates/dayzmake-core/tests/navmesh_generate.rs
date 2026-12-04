@@ -230,7 +230,9 @@ fn probe_against_a_closed_port_retries_and_names_the_attempts() {
     let host = Host::parse(&format!("127.0.0.1:{port}")).expect("host");
     let mut policy = quick_retry();
     policy.delay_unit = Duration::from_millis(1);
-    policy.connect_timeout = Duration::from_millis(100);
+    // Windows answers a connect to a closed local port with "refused" only after about 2 s; a shorter
+    // connect timeout ends in a timeout, which is not retried.
+    policy.connect_timeout = Duration::from_secs(10);
     let text = probe(&host, &policy).expect_err("refused").to_string();
     assert!(text.contains(&format!("127.0.0.1:{port}")), "{text}");
     assert!(
