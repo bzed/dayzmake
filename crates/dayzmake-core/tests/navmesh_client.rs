@@ -250,27 +250,43 @@ fn recv_timeout_covers_the_whole_message() {
 }
 
 #[test]
-fn connect_refused_names_host() {
+fn connect_refused_names_host_and_attempts() {
     let port = {
         let l = TcpListener::bind("127.0.0.1:0").expect("bind");
         l.local_addr().expect("addr").port()
     };
     let host = Host::parse(&format!("127.0.0.1:{port}")).expect("host");
-    let e = Client::connect(&host, &policy()).expect_err("refused");
+    let mut p = policy();
+    p.attempts = 3;
+    p.delay_unit = Duration::from_millis(1);
+    let e = Client::connect(&host, &p).expect_err("refused");
     let text = e.to_string();
     assert!(text.contains(&format!("127.0.0.1:{port}")), "{text}");
     assert!(
         text.contains("start DayZDiag_x64.exe with -server -startNavmeshDataServer"),
         "{text}"
     );
+    assert!(text.contains("after 3 attempts"), "{text}");
 }
 
 #[test]
-fn world_params_error_is_one_attempt() {
+fn world_params_retries_a_connection_closed_at_the_start() {
+    // The port flaps while the world loads: the first connection is accepted and closed at once,
+    // the next one answers. The client must ask again on a fresh connection.
+    let server = FakeServer::start(world(), tiles(), Faults::none().refuse_connections(0, 1))
+        .expect("start fake server");
+    let mut client = client_for(&server);
+    assert_eq!(client.world_params().expect("params"), world());
+    assert_eq!(server.connections(), 2);
+}
+
+#[test]
+fn world_params_error_names_the_attempts() {
     let server = FakeServer::start(world(), tiles(), Faults::none()).expect("start fake server");
     let mut client = client_for(&server);
     drop(server);
-    assert!(client.world_params().is_err());
+    let text = err_text(client.world_params());
+    assert!(text.contains("after 5 attempts"), "{text}");
 }
 
 fn capture_bytes(params: &WorldParams, tiles: &[TileInput]) -> Vec<u8> {

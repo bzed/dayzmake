@@ -1,7 +1,8 @@
 //! A TCP client for the navmesh data server (spec 3.1, 3.6).
 //!
-//! IPv4 only, `TCP_NODELAY`, one outstanding request per connection. A tile request that fails with a
-//! network-class error is retried on a fresh connection ([`RetryPolicy`]); a malformed answer is not.
+//! IPv4 only, `TCP_NODELAY`, one outstanding request per connection. A connect that the server refuses,
+//! resets or aborts, and a request that fails on the network, is retried on a fresh connection
+//! ([`RetryPolicy`]); a malformed answer is not.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -19,11 +20,11 @@ pub(crate) const MAX_FRAME: u32 = 1 << 30;
 /// Frames are read in chunks of at most this size, so a hostile length never allocates at once.
 pub(crate) const READ_CHUNK: usize = 16 << 20;
 
-/// How the client connects and retries a failed tile request.
+/// How the client connects, and how it retries a refused connect and a failed request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RetryPolicy {
-    /// Attempts per tile (the first try included).
+    /// Attempts per step (the first try included): a connect, a world params request or a tile.
     pub attempts: u32,
     /// After failed attempt `n` (counting from 0) the client waits `delay_unit * (n + 1)`. With the
     /// defaults (5 attempts, 1 s) that is 1, 2, 3 and 4 s: 10 s of waiting in all. Every attempt can also
@@ -235,6 +236,51 @@ fn at_least_a_millisecond(d: Duration) -> Duration {
     d.max(Duration::from_millis(1))
 }
 
+/// Whether a failed step can succeed on a second try: the port refused, reset or aborted the connection,
+/// the server closed it, or the write hit a pipe that the server broke. A name that does not resolve and
+/// a timeout are not retried: a timeout is not a port that flaps, and the default receive timeout (10
+/// minutes) would make five attempts wait an hour.
+fn is_transient(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::BrokenPipe
+    )
+}
+
+/// Adds how many attempts a step made to its last error. One attempt keeps the message unchanged.
+fn with_attempts(e: io::Error, attempts: u32) -> io::Error {
+    if attempts < 2 {
+        return e;
+    }
+    io::Error::new(e.kind(), format!("{e} (after {attempts} attempts)"))
+}
+
+/// Runs `attempt` until it succeeds, until it fails with an error that is not transient, or until
+/// `policy.attempts` tries are used up. After failed try `n` (counting from 1) it calls
+/// `wait(delay_unit * n)`; there is no wait after the last try.
+fn retry_transient<T>(
+    policy: &RetryPolicy,
+    mut attempt: impl FnMut() -> io::Result<T>,
+    mut wait: impl FnMut(Duration),
+) -> io::Result<T> {
+    let attempts = policy.attempts.max(1);
+    let mut tries = 0u32;
+    loop {
+        tries += 1;
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(e) if tries < attempts && is_transient(&e) => {
+                wait(policy.delay_unit.saturating_mul(tries));
+            }
+            Err(e) => return Err(with_attempts(e, tries)),
+        }
+    }
+}
+
 fn open(host: &Host, policy: &RetryPolicy) -> io::Result<TcpStream> {
     let target = host.to_string();
     let hint = "start DayZDiag_x64.exe with -server -startNavmeshDataServer";
@@ -244,7 +290,10 @@ fn open(host: &Host, policy: &RetryPolicy) -> io::Result<TcpStream> {
         .find(SocketAddr::is_ipv4)
         .ok_or_else(|| error!("no IPv4 address for {target}"))?;
     let stream = TcpStream::connect_timeout(&addr, at_least_a_millisecond(policy.connect_timeout))
-        .map_err(|e| error!("cannot connect to {target}: {e}; {hint}"))?;
+        .map_err(|e| {
+            // The kind is kept, so `retry_transient` sees a refused connection.
+            io::Error::new(e.kind(), format!("cannot connect to {target}: {e}; {hint}"))
+        })?;
     stream.set_nodelay(true)?;
     let t = Some(at_least_a_millisecond(policy.recv_timeout));
     stream.set_read_timeout(t)?;
@@ -255,21 +304,31 @@ fn open(host: &Host, policy: &RetryPolicy) -> io::Result<TcpStream> {
 impl Client {
     /// Connects to `host`.
     ///
+    /// A connect that the server refuses, resets or aborts is tried again after `delay_unit * (n + 1)`,
+    /// `policy.attempts` times in all: the data server's port flaps while DayZDiag's world loads. An
+    /// attempt that cannot be made within `connect_timeout`, and a name that does not resolve, is final.
+    ///
     /// # Errors
     ///
     /// Fails when the name does not resolve to an IPv4 address or the connection fails. The message
-    /// names `host:port` and says to start `DayZDiag_x64.exe` with `-server -startNavmeshDataServer`.
+    /// names `host:port`, says to start `DayZDiag_x64.exe` with `-server -startNavmeshDataServer`, and
+    /// gives the number of attempts when there was more than one.
     pub fn connect(host: &Host, policy: &RetryPolicy) -> io::Result<Self> {
         Ok(Self {
             host: host.clone(),
             policy: policy.clone(),
-            stream: Some(open(host, policy)?),
+            stream: Some(retry_transient(
+                policy,
+                || open(host, policy),
+                std::thread::sleep,
+            )?),
             answer_failed: false,
         })
     }
 
-    /// A client that has not connected yet: the first request connects, and a failed connect is
-    /// retried like any other network-class failure of [`Client::tile`].
+    /// A client that has not connected yet: the first request connects. The connect here is one try, not
+    /// a [`Client::connect`] retry, because [`Client::tile`] already repeats the whole request: the
+    /// attempts of a tile stay `policy.attempts` in all.
     pub(crate) fn lazy(host: &Host, policy: &RetryPolicy) -> Self {
         Self {
             host: host.clone(),
@@ -286,26 +345,38 @@ impl Client {
         self.answer_failed
     }
 
-    /// Requests the world params. One attempt, no retry.
+    /// Requests the world params.
+    ///
+    /// A connection that the server refuses, resets, closes or breaks is tried again on a fresh
+    /// connection after `delay_unit * (n + 1)`, `policy.attempts` times in all (the port flaps while
+    /// DayZDiag's world loads). A malformed answer, and an answer that is not the world params, is final.
     ///
     /// # Errors
     ///
     /// Fails on I/O errors, on an answer that is not message 4 ("expected world params, got message
-    /// N") and on a malformed or wrong-version payload.
+    /// N") and on a malformed or wrong-version payload. The message of the last I/O error gives the
+    /// number of attempts when there was more than one.
     pub fn world_params(&mut self) -> io::Result<WorldParams> {
-        let result = self
-            .exchange(MSG_WORLD_PARAMS_REQUEST, &[])
-            .and_then(|(id, payload)| {
-                if id == MSG_WORLD_PARAMS {
-                    WorldParams::parse_message(&payload)
-                } else {
-                    Err(error!("expected world params, got message {id}"))
+        let policy = self.policy.clone();
+        retry_transient(
+            &policy,
+            || {
+                let result =
+                    self.exchange(MSG_WORLD_PARAMS_REQUEST, &[])
+                        .and_then(|(id, payload)| {
+                            if id == MSG_WORLD_PARAMS {
+                                WorldParams::parse_message(&payload)
+                            } else {
+                                Err(error!("expected world params, got message {id}"))
+                            }
+                        });
+                if result.is_err() {
+                    self.stream = None;
                 }
-            });
-        if result.is_err() {
-            self.stream = None;
-        }
-        result
+                result
+            },
+            std::thread::sleep,
+        )
     }
 
     /// Fetches tile `(x, z)`.
@@ -456,5 +527,98 @@ mod tests {
         let mut out = Vec::new();
         write_frame(&mut out, 3, &[9, 8]).expect("ok");
         assert_eq!(out, frame(6, 3, &[9, 8]));
+    }
+
+    fn policy(attempts: u32) -> RetryPolicy {
+        RetryPolicy {
+            attempts,
+            delay_unit: Duration::from_secs(1),
+            ..RetryPolicy::default()
+        }
+    }
+
+    #[test]
+    fn retry_transient_succeeds_after_two_refused_tries() {
+        let mut calls = 0u32;
+        let mut waits = Vec::new();
+        let got = retry_transient(
+            &policy(5),
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err(io::Error::from(io::ErrorKind::ConnectionRefused))
+                } else {
+                    Ok(7u8)
+                }
+            },
+            |d| waits.push(d),
+        )
+        .expect("third try works");
+        assert_eq!((got, calls), (7, 3));
+        assert_eq!(waits, vec![Duration::from_secs(1), Duration::from_secs(2)]);
+    }
+
+    #[test]
+    fn retry_transient_gives_up_after_the_last_attempt() {
+        let mut calls = 0u32;
+        let mut waits = Vec::new();
+        let e = retry_transient(
+            &policy(3),
+            || {
+                calls += 1;
+                Err::<(), _>(io::Error::from(io::ErrorKind::ConnectionReset))
+            },
+            |d| waits.push(d),
+        )
+        .expect_err("always reset");
+        assert_eq!(calls, 3);
+        // No wait after the last try.
+        assert_eq!(waits, vec![Duration::from_secs(1), Duration::from_secs(2)]);
+        assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
+        assert!(e.to_string().contains("after 3 attempts"), "{e}");
+    }
+
+    #[test]
+    fn retry_transient_does_not_retry_a_name_that_does_not_resolve() {
+        let mut calls = 0u32;
+        let mut waits = Vec::new();
+        let e = retry_transient(
+            &policy(5),
+            || {
+                calls += 1;
+                Err::<(), _>(error!("cannot resolve dayz.invalid:36533: Name not known"))
+            },
+            |d| waits.push(d),
+        )
+        .expect_err("does not resolve");
+        assert_eq!(calls, 1);
+        assert_eq!(waits, []);
+        // One attempt leaves the message as it was.
+        assert_eq!(
+            e.to_string(),
+            "cannot resolve dayz.invalid:36533: Name not known"
+        );
+    }
+
+    #[test]
+    fn retry_transient_does_not_retry_a_timeout() {
+        // A connect timeout is not a port that flaps, and five receive timeouts would wait an hour.
+        let mut calls = 0u32;
+        let mut waits = Vec::new();
+        let e = retry_transient(
+            &policy(5),
+            || {
+                calls += 1;
+                Err::<(), _>(io::Error::from(io::ErrorKind::TimedOut))
+            },
+            |d| waits.push(d),
+        )
+        .expect_err("timed out");
+        assert_eq!(calls, 1);
+        assert_eq!(waits, []);
+        assert_eq!(
+            e.to_string(),
+            io::Error::from(io::ErrorKind::TimedOut).to_string()
+        );
     }
 }

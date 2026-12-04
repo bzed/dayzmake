@@ -52,6 +52,13 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 - `Paa::read` rejects every LZO mipmap that has bytes after the end marker (#146). Before, it stopped at the end
   marker and accepted a mipmap with a second marker or with other bytes that end with `11 00 00`.
 
+- `navmesh::generate::probe`, `Client::connect` and `Client::world_params` retry a connection that the data server
+  refuses, resets, closes or breaks: `RetryPolicy::attempts` attempts for each step, with the `delay_unit` waits. Before,
+  only tile requests were retried, and the world parameters at the start of `generate` made one attempt while the
+  port of `DayZDiag_x64.exe` flaps. A name that does not resolve and a timeout are not retried, a malformed answer is
+  never retried, and the last error gives the number of attempts. A tile stays at `attempts` tries: its lazy connect
+  is still one try per attempt.
+
 ### 0.6.2
 
 This release changes only the documentation. The API and the behaviour do not change.

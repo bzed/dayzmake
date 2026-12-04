@@ -482,11 +482,11 @@ Ask the navmesh data server of `DayZDiag_x64.exe` (started with `-startNavmeshDa
 | `tile` | string | no | Also fetch this tile and summarise it, as `"x,z"`. |
 | `json` | boolean | no | Return JSON instead of text. |
 
-Result: the text of `dayzmake navmesh probe` (JSON with `json`), or an error that names the server and tells how to start it. See [navmesh](navmesh.md).
+A refused, reset or closed connection is retried five times (1, 2, 3 and 4 s apart). Result: the text of `dayzmake navmesh probe` (JSON with `json`), or an error that names the server, tells how to start it and, after more than one attempt, gives the number of attempts. See [navmesh](navmesh.md).
 
 ### navmesh_generate
 
-Build the navmesh (`.nm`) of a terrain mod from a navmesh data server or a capture and save it to `target`. A whole map can take many minutes. The call returns only when the run is over. Use `range` for a part. The tool saves the mesh even when some tiles failed, and the call then reports an error that says so.
+Build the navmesh (`.nm`) of a terrain mod from a navmesh data server or a capture and save it to `target`. A whole map can take many minutes. The call returns only when the run is over. Use `range` for a part. The tool saves the mesh even when some tiles failed, and the call then reports an error that says so. The request for the world parameters at the start retries a refused, reset or closed connection five times (1, 2, 3 and 4 s apart).
 
 | Argument | Type | Required | Meaning |
 |---|---|---|---|

@@ -112,7 +112,8 @@ pub struct GenerateOptions {
     pub island_filter: bool,
     /// Options of the tile build.
     pub build: BuildOptions,
-    /// Connect and retry rules of the data server client.
+    /// Connect and retry rules of the data server client: the world params request at the start and
+    /// every tile request.
     pub retry: RetryPolicy,
     /// Test hook: the size of the claim window instead of the computed one.
     #[doc(hidden)]
@@ -256,12 +257,18 @@ pub fn plan_tiles(world: &WorldBlock, range: Option<[i32; 4]>) -> io::Result<Vec
     Ok(plan)
 }
 
-/// Asks the data server at `host` for the world params (one attempt, no retry of the request).
+/// Asks the data server at `host` for the world params.
+///
+/// A connect, and the request, that the server refuses, resets, closes or breaks is tried again after
+/// `policy.delay_unit * (n + 1)`, `policy.attempts` times in all: the port of the data server flaps
+/// while DayZDiag's world loads. One answer right after the start does not mean that the server stays
+/// up. A malformed answer is final. `generate` asks for the same world params at its start, so its first
+/// step retries the same way.
 ///
 /// # Errors
 ///
-/// Fails when the server cannot be reached (the message says how to start the data server) or its
-/// answer is malformed.
+/// Fails when the server cannot be reached (the message says how to start the data server and gives the
+/// number of attempts when there was more than one), or when the answer is malformed.
 pub fn probe(host: &Host, policy: &RetryPolicy) -> io::Result<WorldParams> {
     Client::connect(host, policy)?.world_params()
 }
@@ -1024,7 +1031,8 @@ fn open_source<'a>(
 /// "--skip-existing needs --base"; `threads` or `connections` above [`MAX_WORKERS`], or more than
 /// [`MAX_WORKERS`] hosts without an explicit `connections` (the default is one connection per host); both
 /// are checked before anything is allocated, spawned or connected; "empty tile range"; an unusable base or world grid; a world
-/// params request that fails; "tile range too large"; a capture file that cannot be created.
+/// params request that fails after all of its attempts ([`RetryPolicy::attempts`]); "tile range too
+/// large"; a capture file that cannot be created.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "the API hands the source (a capture can be large) over to the run"

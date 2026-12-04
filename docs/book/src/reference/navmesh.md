@@ -24,9 +24,12 @@ examples save it as the capture `world.dzgeo`. For the game, use the address of 
 `host:port`. The port defaults to 36533, and the host defaults to `127.0.0.1`. dayzmake resolves names to IPv4
 addresses (it does not support IPv6).
 
-The data server opens its port about 25 seconds after `DayZDiag_x64.exe` starts. A connection that you make while the
-world is still loading can be reset (`Connection reset by peer`). Repeat `probe` until the server answers. The
-[guide](../guides/navmesh.md) shows the command line, the mission and the config that the server needs. We compared
+The data server opens its port about 25 seconds after `DayZDiag_x64.exe` starts, and the port flaps while the world
+loads: it answers one request, then refuses or resets the next connections for about 10 seconds. A connection that you
+make while the world is still loading can be refused or reset (`Connection refused`, `Connection reset by peer`).
+dayzmake retries such a connection (below). One answer right after the start does not prove that the port stays open:
+repeat `probe` until two answers arrive. The [guide](../guides/navmesh.md) shows the command line, the mission and the
+config that the server needs. We compared
 the builder with the navmeshes that ship with DayZ 1.30. The ignored test `navmesh_live` of `dayzmake-core` repeats
 the comparison. It uses the variables `DAYZ_NAVMESH`, `DAYZ_NAVMESH_CAPTURE` and `DAYZ_NAVMESH_INNER`, and the
 optional `DAYZ_NAVMESH_RANGE`. Run it with `cargo test -p dayzmake-core --test navmesh_live -- --ignored`. The guide
@@ -34,8 +37,11 @@ lists what we compared and the result. The inner tiles of the central half of Ba
 mesh, except 60 tiles with known causes. We did not compare the polygon flags, and we did not compare the link array
 and its size.
 
-`probe`, and the request for the world parameters at the start of `generate`, make one attempt. The command fails at
-once when the connection cannot be made within 10 seconds, or when the answer fails.
+`probe`, and the request for the world parameters at the start of `generate`, retry a connection that the server
+refuses, resets, aborts, closes or breaks. They also retry the request when the server closes or breaks that
+connection. For each step they make five attempts in all, with the waits of a tile request (1, 2, 3 and 4 seconds). A name that does
+not resolve, a timeout and a malformed answer are not retried. The message of the last error gives the number of
+attempts when there was more than one.
 
 Tile requests connect when they are first needed. A tile request can fail on the network (a connect that fails, a
 closed connection, a timeout, a wrong answer). dayzmake then repeats it on a fresh connection, five attempts in all.
@@ -140,7 +146,7 @@ When nothing listens on the port, the command fails with status 1. It says how t
 
 ```text
 $ dayzmake navmesh probe --server 127.0.0.1:9
-error: cannot connect to 127.0.0.1:9: Connection refused (os error 111); start DayZDiag_x64.exe with -server -startNavmeshDataServer
+error: cannot connect to 127.0.0.1:9: Connection refused (os error 111); start DayZDiag_x64.exe with -server -startNavmeshDataServer (after 5 attempts)
 ```
 
 ## dayzmake navmesh generate

@@ -31,6 +31,13 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - `Paa::read` rejects every LZO mipmap that has bytes after the end marker (#146). Before, it stopped at the end
   marker and accepted a mipmap with a second marker or with other bytes that end with `11 00 00`.
 
+- `navmesh probe`, and the request for the world parameters at the start of `navmesh generate`, retry a connection
+  that the data server refuses, resets, closes or breaks: five attempts for each step, with waits of 1, 2, 3 and 4
+  seconds.
+  Before, they made one attempt, and the port of `DayZDiag_x64.exe` flaps while the world loads. A name that does not
+  resolve and a timeout are not retried, a malformed answer is never retried, and the last error now gives the number
+  of attempts. Tile requests retry as before.
+
 ### 3.2.4
 
 With dayzmake-core 0.6.2. This release changes only the documentation.
@@ -527,6 +534,7 @@ Options:
     --lines <a-b>               api src: print lines a to b of each file, with line numbers.
     --json                      api, navmesh probe, navmesh info: print JSON instead of text.
     --server <host>             navmesh: data server, host or host:port (port 36533 by default, host 127.0.0.1).
+                                A refused or reset connection is retried five times, 1, 2, 3 and 4 s apart.
                                 generate: repeatable; each server gets its own connection.
     --tile <x,z>                navmesh probe: also fetch tile x,z and summarise it.
     --capture <dzgeo>           navmesh generate: read the tiles from a capture file instead of a server.
