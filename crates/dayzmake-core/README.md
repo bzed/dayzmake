@@ -59,6 +59,15 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
   never retried, and the last error gives the number of attempts. A tile stays at `attempts` tries: its lazy connect
   is still one try per attempt.
 
+- `pbo::unpack` streams: it reads the header block and then the entries one at a time, in the order of the
+  archive, and copies a stored entry straight to its file. The memory that an unpack needs is the size of the
+  largest entry, not the size of the archive, so a game archive of 300 MB to 1 GB unpacks in a few megabytes
+  (#148). The checks and the warning texts do not change: an unsafe name is skipped with `unsafe-path`, a name
+  that is not UTF-8 warns with `non-utf8-filename`, a later entry with the same path is skipped with
+  `duplicate-entry`, and the conflict check without `force` still runs before anything is written. An input that
+  ends before the data of an entry is an error, as for `PBO::read`; the files that were written before the end
+  stay, and so does the part of the truncated entry that was written.
+
 ### 0.6.2
 
 This release changes only the documentation. The API and the behaviour do not change.

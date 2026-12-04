@@ -38,6 +38,12 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   resolve and a timeout are not retried, a malformed answer is never retried, and the last error now gives the number
   of attempts. Tile requests retry as before.
 
+- `unpack` streams a PBO. It reads the header block and then the entries one at a time, in the order of the
+  archive, and copies a stored entry straight to its file. The memory that an unpack needs is the size of the
+  largest entry, not the size of the archive, so a game archive of 300 MB to 1 GB unpacks in a few megabytes
+  (#148). An input that ends before the data of an entry is an error, as before; the files that were written
+  before the end stay.
+
 ### 3.2.4
 
 With dayzmake-core 0.6.2. This release changes only the documentation.

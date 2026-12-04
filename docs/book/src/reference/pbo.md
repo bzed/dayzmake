@@ -312,6 +312,11 @@ Behaviour:
   extracts scripts and configs, but not models and textures.
 - dayzmake decompresses compressed entries. A rapified `config.bin` stays rapified. Use
   [derapify](config.md#dayzmake-derapify) to read it.
+- dayzmake reads the entries one at a time and writes each entry before it reads the next one. The memory that an
+  unpack needs is the size of the largest entry, not the size of the PBO. Game archives of 300 MB to 1 GB need a
+  few megabytes, plus the stored and decompressed size of one compressed entry.
+- A PBO that ends before the data of an entry is an error. The files that dayzmake wrote before the end stay, and
+  so does the part of the truncated entry that it wrote.
 - With `--use-prefix`, an unsafe prefix is an error. An empty prefix means no prefix directory.
 
 Examples:
