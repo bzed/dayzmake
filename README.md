@@ -30,14 +30,12 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - `Paa::read` rejects every LZO mipmap that has bytes after the end marker (#146). Before, it stopped at the end
   marker and accepted a mipmap with a second marker or with other bytes that end with `11 00 00`.
-
 - `navmesh probe`, and the request for the world parameters at the start of `navmesh generate`, retry a connection
   that the data server refuses, resets, closes or breaks: five attempts for each step, with waits of 1, 2, 3 and 4
   seconds.
   Before, they made one attempt, and the port of `DayZDiag_x64.exe` flaps while the world loads. A name that does not
   resolve and a timeout are not retried, a malformed answer is never retried, and the last error now gives the number
   of attempts. Tile requests retry as before.
-
 - `unpack` streams a PBO. It reads the header block and then the entries one at a time, in the order of the
   archive, and copies a stored entry straight to its file. The memory that an unpack needs is the size of the
   largest entry, not the size of the archive, so a game archive of 300 MB to 1 GB unpacks in a few megabytes
