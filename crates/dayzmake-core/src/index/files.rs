@@ -494,7 +494,8 @@ pub struct FileIndex {
 impl FileIndex {
     /// The index of `root`, with `source` as the name of its source and the filter of `options`.
     ///
-    /// [`crate::index::cache::cached`] sets `inputs`, so the result of this call has none.
+    /// [`crate::index::cache::cached`] sets `inputs`, so the result of this call has none. The index does not
+    /// record the filter of `options`: give each filter its own cache key.
     ///
     /// # Errors
     ///
