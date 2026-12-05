@@ -7,7 +7,8 @@ use std::path::Path;
 
 use dayzmake_core::index::config::PboRef;
 use dayzmake_core::index::files::{
-    FileEntry, FileIndexOptions, ReadEntriesOptions, files, pbo_files, read_entries, read_entry,
+    FileEntry, FileIndexOptions, FileLookup, ReadEntriesOptions, files, pbo_files, read_entries,
+    read_entry,
 };
 use dayzmake_core::index::models::{ModelIndexOptions, models};
 use dayzmake_core::pbo::PBO;
@@ -89,6 +90,14 @@ fn files_without_filter_lists_every_entry() {
             ("vanilla", "addons/a.pbo"),
             ("vanilla", "addons/a.pbo"),
         ]
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .map(|entry| entry.prefix.as_str())
+            .collect::<Vec<_>>(),
+        ["dz\\gear", "dz\\plants", "dz\\plants", "dz\\plants"],
+        "every entry carries the prefix of its PBO"
     );
     assert_eq!(warnings.warnings(), []);
 
@@ -433,5 +442,205 @@ fn read_entries_bounds_bytes_per_pbo() {
     assert!(
         results[2].1.is_err(),
         "the entry after it is not read either"
+    );
+}
+
+/// One entry of `pbo` in `source`: the path as the game names it, and the prefix of its PBO.
+fn source_entry(path: &str, prefix: &str, source: &str, pbo: &str) -> FileEntry {
+    FileEntry::new(path, PboRef::new(source, pbo)).with_prefix(prefix)
+}
+
+/// The source of the PBO that holds `path`.
+fn found<P: AsRef<str>>(lookup: &FileLookup, path: P) -> Option<String> {
+    lookup
+        .get(path.as_ref())
+        .map(|entry| entry.pbo.source.clone())
+}
+
+/// A lookup finds a path whatever its case and its separators, and it does not find a path that no PBO holds.
+#[test]
+fn lookup_normalises_case_and_separators() {
+    let vanilla = vec![
+        source_entry(
+            "dz\\plants\\tree\\data\\x_co.paa",
+            "dz\\plants",
+            "vanilla",
+            "addons/a.pbo",
+        ),
+        source_entry("dz\\plants\\Ä.paa", "dz\\plants", "vanilla", "addons/a.pbo"),
+    ];
+
+    let lookup = FileLookup::new([vanilla]);
+
+    assert_eq!(
+        found(&lookup, "DZ/Plants/Tree/Data/X_co.paa").as_deref(),
+        Some("vanilla"),
+        "the case and the separators do not matter"
+    );
+    assert_eq!(
+        found(&lookup, "\\dz\\plants\\tree\\data\\X_CO.PAA").as_deref(),
+        Some("vanilla"),
+        "a leading separator does not matter"
+    );
+    assert_eq!(
+        found(&lookup, "DZ/Plants/Ä.PAA").as_deref(),
+        Some("vanilla"),
+        "a letter outside ASCII has a case too"
+    );
+    assert!(lookup.get("dz/plants/x.paa").is_none());
+    assert_eq!(lookup.len(), 2);
+    assert!(!lookup.is_empty());
+    let listed: Vec<(&str, &str)> = lookup
+        .iter()
+        .map(|entry| (entry.path.as_str(), entry.prefix.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("dz\\plants\\tree\\data\\x_co.paa", "dz\\plants"),
+            ("dz\\plants\\Ä.paa", "dz\\plants"),
+        ],
+        "the entries come sorted by the key of their path"
+    );
+    assert!(FileLookup::default().is_empty());
+}
+
+/// The later source wins, because the engine mounts the mods in load order.
+#[test]
+fn lookup_later_source_wins() {
+    let vanilla: Vec<FileEntry> = Vec::new();
+    let a = vec![source_entry(
+        "dzm_dup\\probe.txt",
+        "dzm_dup",
+        "@a",
+        "addons/dup.pbo",
+    )];
+    let b = vec![source_entry(
+        "dzm_dup\\probe.txt",
+        "dzm_dup",
+        "@b",
+        "addons/dup.pbo",
+    )];
+
+    let lookup = FileLookup::new([vanilla.clone(), a.clone(), b.clone()]);
+    assert_eq!(found(&lookup, "dzm_dup\\probe.txt").as_deref(), Some("@b"));
+
+    let lookup = FileLookup::new([vanilla, b, a]);
+    assert_eq!(found(&lookup, "dzm_dup\\probe.txt").as_deref(), Some("@a"));
+}
+
+/// The PBO of the later source owns the prefix, so the file of the other PBO is gone, not merged.
+#[test]
+fn lookup_same_prefix_hides_the_other_pbo() {
+    let vanilla = vec![
+        source_entry(
+            "DZ\\animals\\animconfig\\config.xml",
+            "DZ\\animals",
+            "vanilla",
+            "addons/animals.pbo",
+        ),
+        source_entry(
+            "DZ\\animals\\animconfig\\config_def.xml",
+            "DZ\\animals",
+            "vanilla",
+            "addons/animals.pbo",
+        ),
+    ];
+    let a = vec![source_entry(
+        "dz\\animals\\animconfig\\config_def.xml",
+        "dz\\animals",
+        "@a",
+        "addons/animals.pbo",
+    )];
+
+    let lookup = FileLookup::new([vanilla, a]);
+
+    assert_eq!(
+        found(&lookup, "dz\\animals\\animconfig\\config_def.xml").as_deref(),
+        Some("@a")
+    );
+    assert!(
+        lookup.get("dz\\animals\\animconfig\\config.xml").is_none(),
+        "the second PBO with the prefix is not mounted"
+    );
+}
+
+/// Inside one source, the first PBO of the walk owns the prefix, so the other one has no files.
+#[test]
+fn lookup_same_prefix_in_one_source() {
+    let one = vec![
+        source_entry("dzm_dup\\probe.txt", "dzm_dup", "@m", "addons/dup.pbo"),
+        source_entry("dzm_dup\\probe2.txt", "dzm_dup", "@m", "addons/dup2.pbo"),
+    ];
+
+    let lookup = FileLookup::new([one]);
+
+    assert_eq!(
+        lookup
+            .get("dzm_dup\\probe.txt")
+            .map(|entry| entry.pbo.pbo.as_str()),
+        Some("addons/dup.pbo")
+    );
+    assert!(
+        lookup.get("dzm_dup\\probe2.txt").is_none(),
+        "the second PBO with the prefix is not mounted"
+    );
+}
+
+/// A later source wins also when its prefix is nested in the prefix of a PBO of an earlier source.
+#[test]
+fn lookup_nested_prefix_later_source_wins() {
+    let outer = vec![source_entry(
+        "m\\sub\\w.txt",
+        "m",
+        "vanilla",
+        "addons/m.pbo",
+    )];
+    let inner = vec![source_entry(
+        "m\\sub\\w.txt",
+        "m\\sub",
+        "@a",
+        "addons/sub.pbo",
+    )];
+
+    let lookup = FileLookup::new([outer, inner]);
+    assert_eq!(found(&lookup, "m\\sub\\w.txt").as_deref(), Some("@a"));
+
+    // the same pair of PBOs the other way round: the `m` PBO is in the mod, the `m\sub` PBO in the game
+    let outer = vec![source_entry("m\\sub\\w.txt", "m", "@a", "addons/m.pbo")];
+    let inner = vec![source_entry(
+        "m\\sub\\w.txt",
+        "m\\sub",
+        "vanilla",
+        "addons/sub.pbo",
+    )];
+    let lookup = FileLookup::new([inner, outer]);
+    assert_eq!(
+        found(&lookup, "m\\sub\\w.txt").as_deref(),
+        Some("@a"),
+        "the later source wins either way round"
+    );
+}
+
+/// Inside one source, the first PBO of the walk keeps its file when two prefixes overlap.
+#[test]
+fn lookup_duplicate_inside_one_source() {
+    let one = vec![
+        source_entry("m\\sub\\w.txt", "m\\sub", "@m", "addons/a_inner.pbo"),
+        source_entry("m\\sub\\w.txt", "m", "@m", "addons/b_outer.pbo"),
+        source_entry("m\\y.txt", "m", "@m", "addons/b_outer.pbo"),
+    ];
+
+    let lookup = FileLookup::new([one]);
+
+    assert_eq!(
+        lookup
+            .get("m\\sub\\w.txt")
+            .map(|entry| entry.pbo.pbo.as_str()),
+        Some("addons/a_inner.pbo")
+    );
+    assert_eq!(
+        lookup.get("m\\y.txt").map(|entry| entry.pbo.pbo.as_str()),
+        Some("addons/b_outer.pbo")
     );
 }

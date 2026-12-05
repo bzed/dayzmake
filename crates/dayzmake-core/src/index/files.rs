@@ -3,7 +3,8 @@
 //! [`files`] lists the entries of the `*.pbo` files of every addons folder below a root, with an optional filter
 //! of extensions, so a program can show what an install or a mod holds. [`read_entry`] reads one of them out of
 //! its PBO, [`read_entries`] reads many of them with one header read per PBO, and [`pbo_files`] gives the PBO
-//! files the walk reads.
+//! files the walk reads. [`FileLookup`] gives the file that the game opens for a path, over the game and the mods
+//! in their load order.
 //!
 //! Only the header block of each PBO is read, never the entry data, so the listing is cheap for an install with
 //! many hundred MB of PBOs. The walk has a depth limit, a limit of folders and a limit of PBOs. It does not follow
@@ -15,7 +16,7 @@
 //!
 //! [`super::models`] is this index with a `p3d` filter.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Error, Read, Seek};
 use std::path::{Component, Path, PathBuf};
@@ -65,10 +66,15 @@ pub struct FileEntry {
     pub path: String,
     /// The PBO the file is in.
     pub pbo: PboRef,
+    /// The prefix of the PBO, `\`-separated, without a leading or trailing separator, in the case of the PBO.
+    /// It is empty when the PBO has no prefix.
+    ///
+    /// [`FileLookup`] uses the prefix to find the PBO that owns it.
+    pub prefix: String,
 }
 
 impl FileEntry {
-    /// The file at `path` in `pbo`.
+    /// The file at `path` in `pbo`, with no prefix.
     ///
     /// [`read_entry`] checks that `path` is a safe relative path and that it starts with the prefix of the PBO.
     #[must_use]
@@ -76,6 +82,17 @@ impl FileEntry {
         FileEntry {
             path: path.into(),
             pbo,
+            prefix: String::new(),
+        }
+    }
+
+    /// The same file, with `prefix` as the prefix of its PBO.
+    #[must_use]
+    pub fn with_prefix(self, prefix: impl Into<String>) -> FileEntry {
+        FileEntry {
+            path: self.path,
+            pbo: self.pbo,
+            prefix: prefix.into(),
         }
     }
 }
@@ -446,6 +463,111 @@ pub fn pbo_files(root: &Path, warnings: &mut dyn WarningSink) -> Result<Vec<Path
     walked_pbos(root, &FILE_NAMES, warnings)
 }
 
+/// The file that the game opens for each path of the game and of the mods.
+///
+/// The sources are the game first, then the mods in the order of their load. The engine mounts the source that
+/// comes last first, so the files of a mod hide the files of the game. [`FileLookup::new`] walks the sources in
+/// reverse, and inside one source it walks the PBOs ordered by the PBO path in lowercase and then by the PBO path.
+/// This order was verified on the DayZ server build 26871320 on 2026-12-05.
+///
+/// The engine mounts the PBOs of one source in the order of the folder listing. On Windows that is the order of
+/// the names. On Linux it depends on the file system. The library uses the PBO path instead, so a result is the
+/// same on both systems.
+///
+/// The rule of the engine has two parts:
+///
+/// 1. The first PBO of a prefix owns that prefix. The comparison ignores the case, and `/` is the same as `\`.
+///    Every later PBO with the same prefix is not mounted, so none of its files can be opened. The files of the
+///    two PBOs are not merged.
+/// 2. A path belongs to the first mounted PBO that holds it. A later source wins, also when the prefix of its PBO
+///    is nested in the prefix of another PBO. A PBO without a prefix competes by path only.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct FileLookup {
+    /// The entry of every key of [`lookup_key`], in the order of the keys.
+    entries: BTreeMap<String, FileEntry>,
+}
+
+impl FileLookup {
+    /// A lookup over `sources`: the entries of the game first, then the entries of the mods in load order.
+    ///
+    /// [`files`] gives the entries of one source. A path goes to the first PBO that the engine mounts and that
+    /// holds it; see [`FileLookup`] for the rule.
+    #[must_use]
+    pub fn new<I>(sources: I) -> FileLookup
+    where
+        I: IntoIterator<Item = Vec<FileEntry>>,
+    {
+        let sources: Vec<Vec<FileEntry>> = sources.into_iter().collect();
+        let mut entries: BTreeMap<String, FileEntry> = BTreeMap::new();
+        // the prefixes that a PBO owns; every later PBO with the same prefix is not mounted
+        let mut claimed: BTreeSet<String> = BTreeSet::new();
+        // the engine mounts the last source first, so the walk reads the sources in reverse
+        for source in sources.iter().rev() {
+            let mut by_pbo: BTreeMap<&str, Vec<&FileEntry>> = BTreeMap::new();
+            for entry in source {
+                by_pbo
+                    .entry(entry.pbo.pbo.as_str())
+                    .or_default()
+                    .push(entry);
+            }
+            let mut pbos: Vec<(&str, Vec<&FileEntry>)> = by_pbo.into_iter().collect();
+            pbos.sort_by_cached_key(|(pbo, _)| (pbo.to_lowercase(), pbo.to_string()));
+            for (_, in_pbo) in pbos {
+                // every entry of a PBO has the prefix of that PBO
+                let owned = in_pbo
+                    .first()
+                    .map(|entry| lookup_key(&entry.prefix))
+                    .unwrap_or_default();
+                if !owned.is_empty() && !claimed.insert(owned) {
+                    continue;
+                }
+                for entry in in_pbo {
+                    entries
+                        .entry(lookup_key(&entry.path))
+                        .or_insert_with(|| entry.clone());
+                }
+            }
+        }
+        FileLookup { entries }
+    }
+
+    /// The file of the first PBO that holds `path`, or `None` when no mounted PBO holds it.
+    ///
+    /// The comparison ignores the case, and `/` is the same as `\`.
+    #[must_use]
+    pub fn get(&self, path: &str) -> Option<&FileEntry> {
+        self.entries.get(&lookup_key(path))
+    }
+
+    /// How many paths the lookup holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when the lookup holds no path.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The held files, sorted by the key of their path.
+    pub fn iter(&self) -> impl Iterator<Item = &FileEntry> {
+        self.entries.values()
+    }
+}
+
+/// The key of a game path: the path in lowercase, with `\` as the separator, and without a leading or trailing
+/// separator.
+#[must_use]
+pub fn lookup_key(path: &str) -> String {
+    path.to_lowercase()
+        .replace('/', "\\")
+        .trim_matches('\\')
+        .to_string()
+}
+
 /// The noun of one entry, and the warning names of the index that raises them.
 pub(crate) struct WarningNames {
     /// The warning of a limit and of a folder that the walk cannot list.
@@ -517,7 +639,10 @@ pub(crate) fn walk(
                 skipped.capped = skipped.capped.saturating_add(1);
                 continue;
             }
-            out.push(FileEntry::new(path, reference.clone()));
+            out.push(
+                FileEntry::new(path, reference.clone())
+                    .with_prefix(prefix.as_deref().unwrap_or_default()),
+            );
         }
     }
     out.sort_by_cached_key(|entry| {
