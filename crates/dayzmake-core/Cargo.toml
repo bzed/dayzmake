@@ -1,6 +1,6 @@
 [package]
 name = "dayzmake-core"
-version = "0.6.3"
+version = "0.6.4"
 description = "Readers and writers for DayZ files: PBO, configs with preprocessor, P3D (MLOD, ODOL), PAA, rvmat, BI keys and signatures; mod extraction, binarize.exe, install and mod index, navmesh generation"
 license.workspace = true
 authors.workspace = true
