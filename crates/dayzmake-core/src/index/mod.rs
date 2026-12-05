@@ -10,6 +10,7 @@
 //! - [`mods`]: the mods a user selected, and the mods an install has.
 //! - [`steam`]: the DayZ install and the workshop folder in the Steam libraries.
 //! - [`stringtable`]: the texts of the `$STR_` keys per language.
+//! - [`files`]: the files of an install or of a mod, with a filter of extensions, and the bytes of one file.
 //! - [`models`]: the models of an install or of a mod, and the bytes of one model.
 //! - [`cache`]: one JSON file per index, rebuilt when an input file changes.
 //!
@@ -19,6 +20,7 @@
 
 pub mod cache;
 pub mod config;
+pub mod files;
 pub mod models;
 pub mod mods;
 pub mod steam;

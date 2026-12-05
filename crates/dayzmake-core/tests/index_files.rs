@@ -1,0 +1,306 @@
+//! The `index` feature: the file index of an install or a mod.
+#![cfg(feature = "index")]
+#![expect(clippy::expect_used, reason = "a failing expect is a failing test")]
+
+use std::fs;
+use std::path::Path;
+
+use dayzmake_core::index::config::PboRef;
+use dayzmake_core::index::files::{FileEntry, FileIndexOptions, files, pbo_files, read_entry};
+use dayzmake_core::index::models::{ModelIndexOptions, models};
+use dayzmake_core::pbo::PBO;
+use dayzmake_core::warning::Warnings;
+
+#[path = "support/mod.rs"]
+mod support;
+
+/// Writes a PBO with `prefix` and `entries` (name, data) into `dir`, built by the PBO writer of the library.
+fn write_pbo(dir: &Path, name: &str, prefix: &str, entries: &[(&str, &[u8])]) {
+    let mut pbo = PBO::new();
+    if !prefix.is_empty() {
+        pbo.set_header_extension("prefix", prefix);
+    }
+    for (entry, data) in entries {
+        pbo.insert_entry(*entry, data.to_vec())
+            .expect("the test uses safe entry names");
+    }
+    fs::create_dir_all(dir).expect("the folder of the PBO is created");
+    let mut file = fs::File::create(dir.join(name)).expect("the PBO file is created");
+    pbo.write(&mut file).expect("the PBO is written");
+}
+
+/// The paths of `listed`, in order.
+fn paths(listed: &[FileEntry]) -> Vec<&str> {
+    listed.iter().map(|entry| entry.path.as_str()).collect()
+}
+
+/// A game root with two PBOs: `addons/a.pbo` (prefix `dz\plants`) and `addons/b.pbo` (prefix `dz\gear`).
+fn plant_root(root: &Path) {
+    write_pbo(
+        &root.join("addons"),
+        "a.pbo",
+        "dz\\plants",
+        &[
+            ("tree\\t.p3d", b"model"),
+            ("tree\\data\\t_co.paa", b"texture"),
+            ("tree\\data\\t.rvmat", b"material"),
+        ],
+    );
+    write_pbo(
+        &root.join("addons"),
+        "b.pbo",
+        "dz\\gear",
+        &[("bag.p3d", b"bag")],
+    );
+}
+
+/// Every entry of every PBO of every addons folder below the root is listed, with the prefix of its PBO in
+/// front of its path. The same call on a mod folder lists its entries with the name of the mod.
+#[test]
+fn files_without_filter_lists_every_entry() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    plant_root(root);
+    let mut warnings = Warnings::new();
+
+    let listed = files(root, "vanilla", &FileIndexOptions::default(), &mut warnings)
+        .expect("the index builds");
+
+    assert_eq!(
+        paths(&listed),
+        [
+            "dz\\gear\\bag.p3d",
+            "dz\\plants\\tree\\data\\t.rvmat",
+            "dz\\plants\\tree\\data\\t_co.paa",
+            "dz\\plants\\tree\\t.p3d",
+        ]
+    );
+    let pbos: Vec<(&str, &str)> = listed
+        .iter()
+        .map(|entry| (entry.pbo.source.as_str(), entry.pbo.pbo.as_str()))
+        .collect();
+    assert_eq!(
+        pbos,
+        [
+            ("vanilla", "addons/b.pbo"),
+            ("vanilla", "addons/a.pbo"),
+            ("vanilla", "addons/a.pbo"),
+            ("vanilla", "addons/a.pbo"),
+        ]
+    );
+    assert_eq!(warnings.warnings(), []);
+
+    let mod_root = tmp.path().join("@m");
+    write_pbo(
+        &mod_root.join("addons"),
+        "m.pbo",
+        "mymod",
+        &[("x.paa", b"paa")],
+    );
+    let listed = files(
+        &mod_root,
+        "@m",
+        &FileIndexOptions::default(),
+        &mut Warnings::new(),
+    )
+    .expect("the index builds");
+    assert_eq!(paths(&listed), ["mymod\\x.paa"]);
+    assert!(
+        listed
+            .first()
+            .is_some_and(|entry| entry.pbo.source == "@m" && entry.pbo.pbo == "addons/m.pbo"),
+        "the entry names its source and its PBO: {listed:?}"
+    );
+}
+
+/// A filter of extensions lists only the entries with one of those extensions.
+#[test]
+fn files_filter_selects_extensions() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    plant_root(root);
+
+    let listed = files(
+        root,
+        "vanilla",
+        &FileIndexOptions::default().with_extensions(["paa", "rvmat"]),
+        &mut Warnings::new(),
+    )
+    .expect("the index builds");
+
+    assert_eq!(
+        paths(&listed),
+        [
+            "dz\\plants\\tree\\data\\t.rvmat",
+            "dz\\plants\\tree\\data\\t_co.paa",
+        ]
+    );
+}
+
+/// The filter ignores the case of the extension and a leading dot.
+#[test]
+fn files_filter_ignores_case_and_dot() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    plant_root(root);
+
+    let listed = files(
+        root,
+        "vanilla",
+        &FileIndexOptions::default().with_extensions([".PAA"]),
+        &mut Warnings::new(),
+    )
+    .expect("the index builds");
+
+    assert_eq!(paths(&listed), ["dz\\plants\\tree\\data\\t_co.paa"]);
+}
+
+/// An entry whose path is not safe is skipped, and so is every entry past the limit. Each kind warns once,
+/// with the names of the file index.
+#[test]
+fn files_skips_unsafe_and_caps() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    let addons = root.join("addons");
+    write_pbo(
+        &addons,
+        "b_files.pbo",
+        "x",
+        &[
+            ("a.paa", b"a"),
+            ("b.paa", b"b"),
+            ("c.paa", b"c"),
+            ("readme.txt", b"text"),
+        ],
+    );
+    // `PBO::insert_entry` refuses an unsafe name, so this PBO comes from hand-built bytes
+    fs::write(
+        addons.join("a_unsafe.pbo"),
+        support::raw_pbo(&[("x\\..\\x.paa", b"x")], &[("prefix", "x")]),
+    )
+    .expect("the PBO file is created");
+    let mut warnings = Warnings::new();
+
+    let listed =
+        files(root, "mod", &FileIndexOptions::new(1), &mut warnings).expect("the index builds");
+
+    assert_eq!(paths(&listed), ["x\\a.paa"]);
+    let raised = warnings.warnings();
+    let names: Vec<Option<&str>> = raised.iter().map(|warning| warning.name).collect();
+    assert_eq!(names, [Some("api-unsafe-file"), Some("api-files-capped")]);
+    assert!(
+        raised
+            .first()
+            .is_some_and(|warning| warning.message.contains("..\\x.paa")),
+        "the warning names the unsafe entry: {raised:?}"
+    );
+}
+
+/// `read_entry` reads the bytes of one listed entry out of its PBO, and refuses a path that is not safe and an
+/// entry that its PBO does not hold.
+#[test]
+fn files_read_entry_returns_bytes() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    write_pbo(
+        &root.join("addons"),
+        "files.pbo",
+        "dz",
+        &[("tree\\a.paa", b"a data"), ("tree\\b.paa", b"b data")],
+    );
+    let listed = files(
+        root,
+        "mod",
+        &FileIndexOptions::default(),
+        &mut Warnings::new(),
+    )
+    .expect("the index builds");
+    assert_eq!(paths(&listed), ["dz\\tree\\a.paa", "dz\\tree\\b.paa"]);
+
+    assert_eq!(
+        read_entry(root, &listed[0]).expect("the entry reads"),
+        b"a data"
+    );
+    assert_eq!(
+        read_entry(root, &listed[1]).expect("the entry reads"),
+        b"b data"
+    );
+
+    let unsafe_pbo = FileEntry::new("dz\\tree\\a.paa", PboRef::new("mod", "../evil.pbo"));
+    assert!(read_entry(root, &unsafe_pbo).is_err());
+
+    let missing = FileEntry::new("dz\\tree\\gone.paa", PboRef::new("mod", "addons/files.pbo"));
+    let error = read_entry(root, &missing).expect_err("the PBO does not hold the entry");
+    assert!(
+        error.to_string().contains("gone.paa"),
+        "the error names the entry: {error}"
+    );
+}
+
+/// The model index is the file index with the `p3d` filter, so both give the same paths and PBOs.
+#[test]
+fn models_equals_files_with_p3d_filter() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    plant_root(root);
+
+    let listed = models(
+        root,
+        "vanilla",
+        &ModelIndexOptions::default(),
+        &mut Warnings::new(),
+    )
+    .expect("the index builds");
+    let every = files(
+        root,
+        "vanilla",
+        &FileIndexOptions::default().with_extensions(["p3d"]),
+        &mut Warnings::new(),
+    )
+    .expect("the index builds");
+
+    let models: Vec<(&str, &str, &str)> = listed
+        .iter()
+        .map(|entry| {
+            (
+                entry.path.as_str(),
+                entry.pbo.source.as_str(),
+                entry.pbo.pbo.as_str(),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, &str, &str)> = every
+        .iter()
+        .map(|entry| {
+            (
+                entry.path.as_str(),
+                entry.pbo.source.as_str(),
+                entry.pbo.pbo.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(models, files);
+    assert_eq!(
+        models,
+        [
+            ("dz\\gear\\bag.p3d", "vanilla", "addons/b.pbo"),
+            ("dz\\plants\\tree\\t.p3d", "vanilla", "addons/a.pbo"),
+        ]
+    );
+}
+
+/// `pbo_files` lists the PBO files of the walk, and not a PBO outside an addons folder.
+#[test]
+fn pbo_files_lists_the_walked_pbos() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    plant_root(root);
+    write_pbo(root, "loose.pbo", "loose", &[("loose.paa", b"loose")]);
+
+    let listed = pbo_files(root, &mut Warnings::new()).expect("the walk reads the folders");
+
+    assert_eq!(
+        listed,
+        [root.join("addons/a.pbo"), root.join("addons/b.pbo")]
+    );
+}
