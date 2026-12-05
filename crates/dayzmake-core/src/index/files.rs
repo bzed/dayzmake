@@ -2,7 +2,8 @@
 //!
 //! [`files`] lists the entries of the `*.pbo` files of every addons folder below a root, with an optional filter
 //! of extensions, so a program can show what an install or a mod holds. [`read_entry`] reads one of them out of
-//! its PBO, and [`pbo_files`] gives the PBO files the walk reads.
+//! its PBO, [`read_entries`] reads many of them with one header read per PBO, and [`pbo_files`] gives the PBO
+//! files the walk reads.
 //!
 //! Only the header block of each PBO is read, never the entry data, so the listing is cheap for an install with
 //! many hundred MB of PBOs. The walk has a depth limit, a limit of folders and a limit of PBOs. It does not follow
@@ -14,19 +15,23 @@
 //!
 //! [`super::models`] is this index with a `p3d` filter.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufReader, Error};
+use std::io::{BufReader, Error, Read, Seek};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use super::config::PboRef;
 use crate::error::{ErrorExt, printable};
-use crate::pbo::{PBO, safe_relative_path};
+use crate::pbo::{PBO, SelectedEntry, TolerantRead, safe_relative_path};
 use crate::warning::{Warning, WarningSink};
 
 /// Most entries [`FileIndexOptions::default`] lists.
 const DEFAULT_MAX_ENTRIES: usize = 2_000_000;
+
+/// Most bytes of entry data [`ReadEntriesOptions::default`] reads for one PBO.
+const DEFAULT_MAX_BYTES_PER_PBO: u64 = 1 << 30;
 
 /// Deepest folder below the root that the walk reads (an addons folder of a map is two levels down).
 const MAX_DEPTH: usize = 6;
@@ -113,6 +118,28 @@ impl FileIndexOptions {
 impl Default for FileIndexOptions {
     fn default() -> FileIndexOptions {
         FileIndexOptions::new(DEFAULT_MAX_ENTRIES)
+    }
+}
+
+/// The limits of [`read_entries`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReadEntriesOptions {
+    /// Most bytes of entry data the call reads for one PBO. The entries of that PBO past the limit are errors.
+    pub max_bytes_per_pbo: u64,
+}
+
+impl ReadEntriesOptions {
+    /// Options that read at most `max_bytes_per_pbo` bytes of entry data for one PBO.
+    #[must_use]
+    pub fn new(max_bytes_per_pbo: u64) -> ReadEntriesOptions {
+        ReadEntriesOptions { max_bytes_per_pbo }
+    }
+}
+
+impl Default for ReadEntriesOptions {
+    fn default() -> ReadEntriesOptions {
+        ReadEntriesOptions::new(DEFAULT_MAX_BYTES_PER_PBO)
     }
 }
 
@@ -206,6 +233,205 @@ pub fn read_entry(root: &Path, entry: &FileEntry) -> Result<Vec<u8>, Error> {
             printable(&name)
         )),
     }
+}
+
+/// The bytes of every entry of `entries` of `root`, with one result per entry, in the order of the input.
+///
+/// The call groups the entries by their PBO and opens each PBO once: it reads the header block and then the data of
+/// the selected entries only, never the whole file. The bytes it reads for one PBO are bounded by
+/// [`ReadEntriesOptions::max_bytes_per_pbo`]; the entries of that PBO past the bound are errors, and the other PBOs
+/// are still read.
+///
+/// A failure is an error of one entry only, so the answer always holds as many results as the input holds entries.
+/// An error says whether the PBO cannot be opened or read, whether the path of the entry is not safe or does not
+/// start with the prefix of the PBO, whether the PBO does not hold the entry, or whether the data of the entry does
+/// not lie inside the file.
+#[must_use]
+pub fn read_entries(
+    root: &Path,
+    entries: &[FileEntry],
+    options: &ReadEntriesOptions,
+) -> Vec<(FileEntry, Result<Vec<u8>, Error>)> {
+    read_grouped(root, entries, *options, &mut |path: &Path| {
+        let shown = printable(&path.display().to_string());
+        File::open(path)
+            .prepend_error(format!("Failed to open the PBO \"{shown}\":"))
+            .map(BufReader::new)
+    })
+}
+
+/// The bytes of every entry of `entries`, with one call of `open` per PBO.
+///
+/// `open` opens the PBO at a path below `root`, so a test can count the calls. The grouping and the limits are
+/// those of [`read_entries`].
+fn read_grouped<R: Read + Seek>(
+    root: &Path,
+    entries: &[FileEntry],
+    options: ReadEntriesOptions,
+    open: &mut dyn FnMut(&Path) -> Result<R, Error>,
+) -> Vec<(FileEntry, Result<Vec<u8>, Error>)> {
+    let mut results: Vec<Option<Result<Vec<u8>, Error>>> = entries.iter().map(|_| None).collect();
+    let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        groups
+            .entry(entry.pbo.pbo.as_str())
+            .or_default()
+            .push(index);
+    }
+    for (pbo, indices) in groups {
+        let Some(relative) = safe_relative_path(pbo) else {
+            fail_group(
+                &mut results,
+                &indices,
+                &format!(
+                    "Unsafe path \"{}\" of the PBO of the entry.",
+                    printable(pbo)
+                ),
+            );
+            continue;
+        };
+        let path = root.join(relative);
+        let shown = printable(&path.display().to_string());
+        let mut reader = match open(&path) {
+            Ok(reader) => reader,
+            Err(why) => {
+                fail_group(&mut results, &indices, &why.to_string());
+                continue;
+            }
+        };
+        // the prefix is unknown before the header block is read, so the selection accepts the tail of a wanted path
+        let wanted: Vec<String> = indices
+            .iter()
+            .filter_map(|index| entries.get(*index))
+            .map(|entry| separators(&entry.path))
+            .collect();
+        let selection = match PBO::read_entries_tolerant(
+            &mut reader,
+            |candidate: &str| {
+                let candidate = separators(candidate);
+                wanted
+                    .iter()
+                    .any(|path| path == &candidate || is_tail(path, &candidate))
+            },
+            &TolerantRead::new(options.max_bytes_per_pbo),
+        ) {
+            Ok(selection) => selection,
+            Err(why) => {
+                fail_group(
+                    &mut results,
+                    &indices,
+                    &format!("Failed to read the PBO \"{shown}\":\n{why}"),
+                );
+                continue;
+            }
+        };
+        // now the prefix is known: the name of each entry inside the PBO selects its data from the header block
+        let prefix = trim_prefix(selection.header_extension("prefix"));
+        let mut selected: Vec<Option<SelectedEntry>> =
+            selection.into_entries().into_iter().map(Some).collect();
+        take_group(
+            entries,
+            &indices,
+            prefix.as_deref(),
+            &mut selected,
+            &mut results,
+        );
+    }
+    entries
+        .iter()
+        .cloned()
+        .zip(results)
+        .map(|(entry, result)| {
+            let result = result.unwrap_or_else(|| {
+                Err(error!(
+                    "The entry \"{}\" is not read.",
+                    printable(&entry.path)
+                ))
+            });
+            (entry, result)
+        })
+        .collect()
+}
+
+/// Puts the data of each entry of `indices` from `selected` into `results`, or the reason it has none.
+fn take_group(
+    entries: &[FileEntry],
+    indices: &[usize],
+    prefix: Option<&str>,
+    selected: &mut [Option<SelectedEntry>],
+    results: &mut [Option<Result<Vec<u8>, Error>>],
+) {
+    for index in indices {
+        let Some(entry) = entries.get(*index) else {
+            continue;
+        };
+        let Some(name) = inner_name(prefix, &entry.path) else {
+            set_result(
+                results,
+                *index,
+                Err(error!(
+                    "The path \"{}\" of the entry does not start with the prefix of the PBO \"{}\".",
+                    printable(&entry.path),
+                    printable(&entry.pbo.pbo)
+                )),
+            );
+            continue;
+        };
+        let result = if safe_relative_path(&name).is_none() {
+            Err(error!(
+                "Unsafe name \"{}\" of a PBO entry.",
+                printable(&name)
+            ))
+        } else {
+            take_entry(selected, &name).unwrap_or_else(|| {
+                Err(error!(
+                    "The PBO \"{}\" does not hold the entry \"{}\".",
+                    printable(&entry.pbo.pbo),
+                    printable(&name)
+                ))
+            })
+        };
+        set_result(results, *index, result);
+    }
+}
+
+/// Puts `result` into `results` at `index`.
+fn set_result(
+    results: &mut [Option<Result<Vec<u8>, Error>>],
+    index: usize,
+    result: Result<Vec<u8>, Error>,
+) {
+    if let Some(slot) = results.get_mut(index) {
+        *slot = Some(result);
+    }
+}
+
+/// Gives every entry of `indices` the same error text, which the failure of a whole PBO needs.
+///
+/// An `Error` does not clone, so this builds one error per entry.
+fn fail_group(results: &mut [Option<Result<Vec<u8>, Error>>], indices: &[usize], message: &str) {
+    for index in indices {
+        set_result(results, *index, Err(error!("{message}")));
+    }
+}
+
+/// The data of the entry `name` of a selection, moved out, or `None` when the selection does not hold it.
+fn take_entry(
+    selected: &mut [Option<SelectedEntry>],
+    name: &str,
+) -> Option<Result<Vec<u8>, Error>> {
+    let at = selected.iter().position(|entry| {
+        entry
+            .as_ref()
+            .is_some_and(|entry| same_path(entry.name(), name))
+    })?;
+    selected.get_mut(at)?.take().map(SelectedEntry::into_data)
+}
+
+/// True if `path` ends with `candidate` after a separator, the two `\`-separated and not empty.
+fn is_tail(path: &str, candidate: &str) -> bool {
+    path.strip_suffix(candidate)
+        .is_some_and(|rest| rest.ends_with('\\'))
 }
 
 /// The PBO files that the walk of [`files`] reads, sorted, as absolute paths.
@@ -513,9 +739,17 @@ pub(crate) fn prefix_of(extensions: &[(String, String)]) -> Option<String> {
     let value = extensions
         .iter()
         .find(|(key, _)| key == "prefix")
-        .map(|(_, value)| value.as_str())?;
-    let trimmed = value.trim().trim_matches(['\\', '/']);
-    (!trimmed.is_empty()).then(|| trimmed.replace('/', "\\"))
+        .map(|(_, value)| value.as_str());
+    trim_prefix(value)
+}
+
+/// The prefix that the value of a `prefix` extension holds, without a leading or trailing separator and
+/// `\`-separated.
+///
+/// The answer is `None` when there is no value, or a value of separators only.
+fn trim_prefix(value: Option<&str>) -> Option<String> {
+    let value = value?.trim().trim_matches(['\\', '/']);
+    (!value.is_empty()).then(|| value.replace('/', "\\"))
 }
 
 /// The path of an entry: the prefix of its PBO, then the name of the entry, `\`-separated.
@@ -548,6 +782,11 @@ fn separator(letter: char) -> char {
     if letter == '/' { '\\' } else { letter }
 }
 
+/// `name` with every separator as `\`.
+fn separators(name: &str) -> String {
+    name.chars().map(separator).collect()
+}
+
 /// The stem and the extension of the last name component of `name`.
 ///
 /// The answer is `None` when the name has no extension (`readme`) or an empty stem (`.paa`).
@@ -560,4 +799,68 @@ fn extension_of(name: &str) -> Option<(&str, &str)> {
 /// True if the last name component of `name` has `extension`, in any case.
 pub(crate) fn with_extension(name: &str, extension: &str) -> bool {
     extension_of(name).is_some_and(|(_, found)| found.eq_ignore_ascii_case(extension))
+}
+
+#[cfg(test)]
+mod tests {
+    //! The reading of many entries keeps one header read per PBO.
+
+    use std::collections::BTreeMap;
+    use std::fs::{self, File};
+    use std::io::BufReader;
+    use std::path::Path;
+
+    use super::{FileEntry, ReadEntriesOptions, read_grouped};
+    use crate::index::config::PboRef;
+    use crate::pbo::PBO;
+
+    /// Writes a PBO with `prefix` and `entries` (name, data) into `dir`.
+    fn write_pbo(dir: &Path, name: &str, prefix: &str, entries: &[(&str, &[u8])]) {
+        let mut pbo = PBO::new();
+        pbo.set_header_extension("prefix", prefix);
+        for (entry, data) in entries {
+            pbo.insert_entry(*entry, data.to_vec()).unwrap();
+        }
+        fs::create_dir_all(dir).unwrap();
+        let mut file = File::create(dir.join(name)).unwrap();
+        pbo.write(&mut file).unwrap();
+    }
+
+    /// Three entries over two PBOs: the reading opens each PBO of the selection exactly once.
+    #[test]
+    fn read_grouped_opens_each_pbo_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let addons = tmp.path().join("addons");
+        write_pbo(
+            &addons,
+            "a.pbo",
+            "a",
+            &[("one.paa", b"1"), ("two.paa", b"2")],
+        );
+        write_pbo(&addons, "b.pbo", "b", &[("three.paa", b"3")]);
+        let entries = [
+            FileEntry::new("a\\one.paa", PboRef::new("mod", "addons/a.pbo")),
+            FileEntry::new("b\\three.paa", PboRef::new("mod", "addons/b.pbo")),
+            FileEntry::new("a\\two.paa", PboRef::new("mod", "addons/a.pbo")),
+        ];
+        let mut opened: BTreeMap<String, usize> = BTreeMap::new();
+        let mut open = |path: &Path| {
+            *opened.entry(path.display().to_string()).or_default() += 1;
+            File::open(path).map(BufReader::new)
+        };
+
+        let results = read_grouped(
+            tmp.path(),
+            &entries,
+            ReadEntriesOptions::default(),
+            &mut open,
+        );
+        drop(open);
+
+        assert_eq!(results.len(), entries.len());
+        assert!(results.iter().all(|(_, data)| data.is_ok()), "{results:?}");
+        assert_eq!(opened.len(), 2, "two PBOs are opened: {opened:?}");
+        let counts: Vec<usize> = opened.values().copied().collect();
+        assert_eq!(counts, [1, 1], "each PBO is opened once: {opened:?}");
+    }
 }

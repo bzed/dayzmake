@@ -6,7 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use dayzmake_core::index::config::PboRef;
-use dayzmake_core::index::files::{FileEntry, FileIndexOptions, files, pbo_files, read_entry};
+use dayzmake_core::index::files::{
+    FileEntry, FileIndexOptions, ReadEntriesOptions, files, pbo_files, read_entries, read_entry,
+};
 use dayzmake_core::index::models::{ModelIndexOptions, models};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
@@ -302,5 +304,134 @@ fn pbo_files_lists_the_walked_pbos() {
     assert_eq!(
         listed,
         [root.join("addons/a.pbo"), root.join("addons/b.pbo")]
+    );
+}
+
+/// `read_entries` reads the entries of two PBOs in one call, gives one result per input entry in input order, and
+/// reports an entry that its PBO does not hold.
+#[test]
+fn read_entries_reads_many_entries_of_two_pbos() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    let addons = root.join("addons");
+    write_pbo(
+        &addons,
+        "a.pbo",
+        "dz\\a",
+        &[("one.paa", b"one"), ("two.paa", b"two")],
+    );
+    write_pbo(&addons, "b.pbo", "dz\\b", &[("three.paa", b"three")]);
+    let entries = [
+        FileEntry::new("dz\\a\\two.paa", PboRef::new("mod", "addons/a.pbo")),
+        FileEntry::new("dz\\b\\three.paa", PboRef::new("mod", "addons/b.pbo")),
+        FileEntry::new("dz\\a\\one.paa", PboRef::new("mod", "addons/a.pbo")),
+        FileEntry::new("dz\\a\\gone.paa", PboRef::new("mod", "addons/a.pbo")),
+    ];
+
+    let results = read_entries(root, &entries, &ReadEntriesOptions::default());
+
+    let order: Vec<&str> = results
+        .iter()
+        .map(|(entry, _)| entry.path.as_str())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "dz\\a\\two.paa",
+            "dz\\b\\three.paa",
+            "dz\\a\\one.paa",
+            "dz\\a\\gone.paa",
+        ]
+    );
+    assert_eq!(
+        results[0].1.as_ref().expect("the entry reads"),
+        b"two",
+        "in input order"
+    );
+    assert_eq!(results[1].1.as_ref().expect("the entry reads"), b"three");
+    assert_eq!(results[2].1.as_ref().expect("the entry reads"), b"one");
+    let error = results[3]
+        .1
+        .as_ref()
+        .expect_err("the PBO does not hold the entry");
+    assert!(
+        error.to_string().contains("gone.paa"),
+        "the error names the entry: {error}"
+    );
+}
+
+/// `read_entries` keeps the input order, and a PBO path that is not safe or a PBO that is missing is an error for
+/// the entries of that PBO only.
+#[test]
+fn read_entries_keeps_order_and_isolates_errors() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    let addons = root.join("addons");
+    write_pbo(&addons, "a.pbo", "dz\\a", &[("one.paa", b"one")]);
+    write_pbo(&addons, "b.pbo", "dz\\b", &[("two.paa", b"two")]);
+    let entries = [
+        FileEntry::new("dz\\a\\one.paa", PboRef::new("mod", "addons/a.pbo")),
+        FileEntry::new("dz\\a\\one.paa", PboRef::new("mod", "../x.pbo")),
+        FileEntry::new("dz\\a\\one.paa", PboRef::new("mod", "addons/missing.pbo")),
+        FileEntry::new("dz\\b\\two.paa", PboRef::new("mod", "addons/b.pbo")),
+    ];
+
+    let results = read_entries(root, &entries, &ReadEntriesOptions::default());
+
+    let kinds: Vec<bool> = results.iter().map(|(_, data)| data.is_ok()).collect();
+    assert_eq!(kinds, [true, false, false, true], "{results:?}");
+    assert_eq!(results[0].1.as_ref().expect("the entry reads"), b"one");
+    assert_eq!(results[3].1.as_ref().expect("the entry reads"), b"two");
+    let unsafe_pbo = results[1]
+        .1
+        .as_ref()
+        .expect_err("the path of the PBO is not safe");
+    assert!(
+        unsafe_pbo.to_string().contains("../x.pbo"),
+        "the error names the PBO: {unsafe_pbo}"
+    );
+    let missing = results[2].1.as_ref().expect_err("the PBO does not exist");
+    assert!(
+        missing.to_string().contains("missing.pbo"),
+        "the error names the PBO: {missing}"
+    );
+}
+
+/// The bytes that `read_entries` reads for one PBO stop at `max_bytes_per_pbo`; the entries past the limit are
+/// errors and the rest of the call still gives its results.
+#[test]
+fn read_entries_bounds_bytes_per_pbo() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    write_pbo(
+        &root.join("addons"),
+        "big.pbo",
+        "dz",
+        &[
+            ("a.bin", b"aaaaaaaaaa"),
+            ("b.bin", b"bbbbbbbbbb"),
+            ("c.bin", b"cccccccccc"),
+        ],
+    );
+    let entries = [
+        FileEntry::new("dz\\a.bin", PboRef::new("mod", "addons/big.pbo")),
+        FileEntry::new("dz\\b.bin", PboRef::new("mod", "addons/big.pbo")),
+        FileEntry::new("dz\\c.bin", PboRef::new("mod", "addons/big.pbo")),
+    ];
+
+    let results = read_entries(root, &entries, &ReadEntriesOptions::new(15));
+
+    assert_eq!(
+        results[0].1.as_ref().expect("the first entry reads"),
+        b"aaaaaaaaaa"
+    );
+    let second = results[1].1.as_ref().expect_err("the limit skips it");
+    assert!(
+        second.to_string().contains("byte limit"),
+        "the error gives the reason: {second}"
+    );
+    assert!(
+        results[2].1.is_err(),
+        "the entry after it is not read either"
     );
 }
