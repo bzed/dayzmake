@@ -43,8 +43,8 @@ groups the entries by PBO and uses `PBO::read_entries_tolerant`. `FileIndex` is 
 2. `read_entries` with an entry whose PBO path is unsafe (`../x.pbo`) or whose PBO does not exist returns that
    error for that entry only and keeps the input order of the result (Task 3 test
    `read_entries_keeps_order_and_isolates_errors`).
-3. The same path twice in one source (two PBOs of one mod) resolves by the rule of Task 1 too, not by chance of
-   the sort order (Task 4 test `lookup_duplicate_inside_one_source`).
+3. Two PBOs with the same prefix: the engine mounts only one, so the files of the other are gone, not merged
+   (Task 4 tests `lookup_same_prefix_hides_the_other_pbo`, `lookup_same_prefix_in_one_source`).
 4. An extension filter given as `".PAA"` or `"Paa"` matches `x.paa` (filter is case-insensitive, a leading `.`
    is ignored) (Task 2 test `files_filter_ignores_case_and_dot`).
 5. `read_entries` over a huge selection is bounded: the bytes read per PBO stop at
@@ -77,7 +77,30 @@ the game for manual testing (own folders, non-default port, remove links afterwa
 
 #### Findings of Task 1
 
-_(filled in by the controller before Task 4 is dispatched; Task 4 implements exactly this rule)_
+Observed 2026-12-05 on the Linux `DayZServer` (Steam build 26871320) with synthetic mods packed by
+`dayzmake pack`; a script mod printed the first line of `OpenFile(path)` for each probe path. Runs and results:
+
+| Case | Setup | Result |
+|---|---|---|
+| mod vs mod, same prefix | `@dupA` and `@dupB` each `dup.pbo`, prefix `dzm_dup`, `probe.txt` | `-mod=A;B` → `B`, `-mod=B;A` → `A` |
+| game vs mod, nested prefix | mod prefix `DZ\animals\animconfig`, `config_def.xml` | the mod's file; vanilla `animconfig\config.xml` (not in the mod) still opens |
+| game vs mod, same prefix | mod prefix `DZ\animals`, only `animconfig\config_def.xml` | the mod's file; vanilla `animconfig\config.xml` **cannot be opened** |
+| same prefix, one mod | `dup.pbo` (`probe.txt`), `dup2.pbo`/`dup3.pbo` (`probe2.txt`), all prefix `dzm_dup` | `probe.txt` from `dup.pbo`; `probe2.txt` **cannot be opened** |
+| same prefix, one mod, listing order | tmpfs folder, `p1.pbo`/`p2.pbo`, listing order `p2,p1` resp. `p1,p2` | `p2` resp. `p1` (first listed wins) |
+| nested prefixes, two mods | prefix `dzm_m` (`sub\w.txt`) and prefix `dzm_m\sub` (`w.txt`) | the later mod wins, either way round |
+| nested prefixes, one mod | same two PBOs in one mod, listing order swapped | the first listed PBO wins |
+| case | `DZM_H/SUB/W.TXT` | same file as `dzm_h/sub/w.txt` |
+
+**Rule.** Put the PBOs in engine order: the sources from the **last** to the first (the last `-mod` first, the
+game last); inside one source, the PBOs in the order of the folder listing. Then:
+1. **One PBO owns an exact prefix** (prefixes compared without case, `/` = `\`): the first PBO in engine order
+   with that prefix. Every other PBO with the same prefix is not mounted: none of its files can be opened.
+2. **A path resolves to the first mounted PBO in engine order that holds it** (paths compared without case,
+   `/` = `\`). So a later source wins, also over a nested prefix.
+
+The listing order is the order of the file system. On Windows (NTFS) that is the order of the names; on Linux it
+depends on the file system. The library uses the PBO path compared in lowercase, then as is. The rustdoc says this.
+A PBO without a prefix owns no prefix (not observed; such PBOs are rare); its files compete by path only.
 
 ---
 
@@ -187,31 +210,42 @@ _(filled in by the controller before Task 4 is dispatched; Task 4 implements exa
 - Test: `crates/dayzmake-core/tests/index_files.rs`
 
 **Interfaces:**
-- Consumes: `FileEntry` (Task 2); the rule in *Findings of Task 1*.
+- Consumes: `FileEntry`, `walk`, `prefix_of` (Task 2); the rule in *Findings of Task 1*.
 - Produces:
+  - New field `pub prefix: String` in `FileEntry` (the trimmed, `\`-separated prefix of the PBO as `prefix_of`
+    gives it, `""` for none), set by the walk; `FileEntry::new` sets `""`; builder
+    `pub fn with_prefix(self, prefix: impl Into<String>) -> FileEntry`. `files` tests of Task 2 still pass;
+    add an assertion that a listed entry carries its prefix (`"dz\\plants"`).
   - `#[derive(Debug, Clone, Default)] #[non_exhaustive] pub struct FileLookup` (private `BTreeMap<String, FileEntry>`).
   - `FileLookup::new<I>(sources: I) -> FileLookup where I: IntoIterator<Item = Vec<FileEntry>>` — the game first,
-    then the mods in `-mod` load order; applies the rule of Task 1 for a duplicate key (across sources and inside
-    one source, where "inside one source" order is the sort of `files`, i.e. the PBO path order — unless Task 1
-    found otherwise).
+    then the mods in `-mod` load order. Implements the *Rule* of Task 1: walk the sources in reverse; inside a
+    source, group the entries by `pbo.pbo` and walk the PBOs ordered by (`pbo.pbo` lowercase, `pbo.pbo`); a PBO
+    whose non-empty prefix key (`lookup_key(prefix)`) is already claimed is skipped whole, else it claims it;
+    each entry of a mounted PBO is inserted under `lookup_key(path)` only if the key is still free.
   - `pub fn get(&self, path: &str) -> Option<&FileEntry>`
   - `pub fn len(&self) -> usize`, `pub fn is_empty(&self) -> bool`, `pub fn iter(&self) -> impl Iterator<Item = &FileEntry>` (sorted by key).
   - `pub fn lookup_key(path: &str) -> String`: `to_lowercase`, `/`→`\`, trimmed of leading/trailing `\`.
 
-- [ ] **Step 1: Write the failing tests**
-  - `lookup_normalises_case_and_separators`: entry stored as `dz\plants\tree\data\x_co.paa`;
-    `get("DZ/Plants/Tree/Data/X_co.paa")`, `get("\\dz\\plants\\tree\\data\\X_CO.PAA")` find it; `get("dz/plants/x.paa")` is `None`.
-  - `lookup_game_and_mod_duplicate`: vanilla and `@m` both have `dz\a.paa` → `get` returns the entry of the
-    source Task 1 names as winner.
-  - `lookup_mod_order_decides`: `@a` and `@b` both have `x\y.paa`; `new([vanilla, a, b])` and `new([vanilla, b, a])`
-    give the winner Task 1 names.
-  - `lookup_duplicate_inside_one_source`: one source with `addons/dup2.pbo` and `addons/dup3.pbo` both holding
-    `x\p.paa` → the PBO Task 1 names.
+- [ ] **Step 1: Write the failing tests** (entries built with `FileEntry::new(..).with_prefix(..)`; sources are
+  `vanilla`, `@a`, `@b`):
+  - `lookup_normalises_case_and_separators`: entry `dz\plants\tree\data\x_co.paa`;
+    `get("DZ/Plants/Tree/Data/X_co.paa")` and `get("\\dz\\plants\\tree\\data\\X_CO.PAA")` find it; `get("dz/plants/x.paa")` is `None`.
+  - `lookup_later_source_wins`: `@a` and `@b`, prefix `dzm_dup`, both `dzm_dup\probe.txt`:
+    `new([vanilla, a, b])` → `@b`; `new([vanilla, b, a])` → `@a`.
+  - `lookup_same_prefix_hides_the_other_pbo`: vanilla PBO prefix `DZ\animals` with `animconfig\config.xml` and
+    `animconfig\config_def.xml`; `@a` PBO prefix `dz\animals` with only `animconfig\config_def.xml` →
+    `config_def.xml` from `@a`, `config.xml` is `None`.
+  - `lookup_same_prefix_in_one_source`: one source, `addons/dup.pbo` (prefix `dzm_dup`, `probe.txt`) and
+    `addons/dup2.pbo` (prefix `dzm_dup`, `probe2.txt`) → `probe.txt` found in `dup.pbo`, `probe2.txt` `None`.
+  - `lookup_nested_prefix_later_source_wins`: vanilla prefix `m` with `m\sub\w.txt`, `@a` prefix `m\sub` with
+    `m\sub\w.txt` → `@a`; with the two sources swapped (the `m` PBO in `@a`, `m\sub` in vanilla) → `@a` again.
+  - `lookup_duplicate_inside_one_source`: one source, `addons/a_inner.pbo` (prefix `m\sub`, `m\sub\w.txt`) and
+    `addons/b_outer.pbo` (prefix `m`, `m\sub\w.txt`, `m\y.txt`) → `w.txt` from `a_inner.pbo`, `y.txt` from `b_outer.pbo`.
 - [ ] **Step 2: Run** `cargo test -p dayzmake-core --features index --test index_files lookup` — FAIL.
-- [ ] **Step 3: Implement**; the rustdoc of `FileLookup::new` states the rule and that it was observed on a
-  DayZ server (date, version from Task 1).
+- [ ] **Step 3: Implement**; the rustdoc of `FileLookup` states the rule (STE), that it was observed on the
+  DayZ server build 26871320 on 2026-12-05, and the listing-order note for Linux.
 - [ ] **Step 4: Run** the tests — PASS.
-- [ ] **Step 5: Commit** `feat(core): index::files::FileLookup resolves a game path over the game and the mods`.
+- [ ] **Step 5: Commit** `feat(core): index::files::FileLookup resolves a game path the way the engine does`.
 
 ---
 
