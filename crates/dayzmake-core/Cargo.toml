@@ -26,8 +26,8 @@ image = ["dep:image"]
 navmesh = ["dep:safe_arch"]
 # `navmesh::testing`: a fake navmesh data server and the synthetic 3x3 world, for tests of programs that call `navmesh::generate`.
 navmesh-testing = ["navmesh"]
-# Indexes of an install and of mods (`index` module): the config index, mod discovery, the Steam lookup and the
-# stringtables, with their JSON cache through `serde` and the CSV reader `csv`.
+# Indexes of an install and of mods (`index` module): the config index, the file index, mod discovery, the Steam
+# lookup and the stringtables, with their JSON cache through `serde` and the CSV reader `csv`.
 index = ["dep:serde", "dep:serde_json", "dep:csv"]
 
 [dependencies]

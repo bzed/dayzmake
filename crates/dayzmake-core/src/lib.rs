@@ -2,8 +2,9 @@
 //! models, PAA textures, and BI keys and signatures. It reads binarized ODOL models and `.rvmat` materials. It also
 //! generates navmeshes (`.nm`).
 //!
-//! The `index` feature adds an index of an install: the config index, the stringtables, the models, mod discovery
-//! and the Steam lookup. The preprocessor and the `__EVAL` evaluator that the config pipeline needs are also here.
+//! The `index` feature adds an index of an install: the config index, the file index (the models are a part of it),
+//! the stringtables, mod discovery and the Steam lookup. The preprocessor and the `__EVAL` evaluator that the config
+//! pipeline needs are also here.
 //!
 //! # Modules
 //!
@@ -17,7 +18,8 @@
 //! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).
 //! - [`navmesh`]: the navmesh data-server client, the tile builder, and the `.nm` reader and writer (feature
 //!   `navmesh`).
-//! - `index`: the config index, the stringtables, the models, mod discovery and the Steam lookup (feature `index`).
+//! - `index`: the config index, the file index, the stringtables, mod discovery and the Steam lookup (feature
+//!   `index`).
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton.
 //! - [`warning`]: the warnings that library calls raise.
@@ -46,9 +48,9 @@
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
-//! - `index`: the `index` module: the config index, the stringtables (`index::stringtable`), the models of an
-//!   install (`index::models`), mod discovery and the Steam lookup. It adds the `serde`, `serde_json` and `csv`
-//!   dependencies.
+//! - `index`: the `index` module: the config index, the file index (`index::files`, with a path lookup and the
+//!   models of an install), the stringtables (`index::stringtable`), mod discovery and the Steam lookup, with the
+//!   JSON cache of the indexes. It adds the `serde`, `serde_json` and `csv` dependencies.
 //!
 //! # Licence
 //!

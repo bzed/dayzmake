@@ -51,7 +51,7 @@ warning: skipping mod <name>: <reason> [api-bad-mod]   (the message format)
 
 ## api-bad-pbo
 
-Raised by: `api` (also `api grep`), `mcp`, and the model index of `dayzmake-core` (feature `index`).
+Raised by: `api` (also `api grep`), `mcp`, and the file and model indexes of `dayzmake-core` (feature `index`).
 
 dayzmake cannot read a PBO of a mod as a PBO. It skips the PBO.
 
@@ -144,6 +144,20 @@ same is true for `api-config-base-changed` of a change across PBOs.
 warning: requiredAddons form a cycle between 2 configs ([vanilla] Addons/c1.pbo, [vanilla] Addons/c2.pbo); they and the configs that depend on them load last, in source and path order [api-config-order]
 ```
 
+## api-files-capped
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the files of an
+install yet.
+
+dayzmake does not list every file. The index stops in these cases: the number of files reaches `max_entries` of the
+options (2 000 000 with the default options), the walk reaches 100 000 folders or 100 000 PBOs, or dayzmake cannot
+list a folder. The index does not have the files past the limit, and it does not have the files in a folder that
+dayzmake cannot list.
+
+```text
+warning: the file index stops at 2 files of 3; the rest is not listed [api-files-capped]   (the message format; no synthetic file in this manual triggers it)
+```
+
 ## api-models-capped
 
 Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the models of an
@@ -183,6 +197,19 @@ A script entry of a PBO has a name that cannot be a path (`..` components, a dri
 
 ```text
 In file …/badmod/addons/entry.pbo: warning: skipping unsafe entry name "..\x\a.c" [api-unsafe-entry]
+```
+
+## api-unsafe-file
+
+Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the files of an
+install yet.
+
+The path of a file does not name an entry inside a PBO: it has a `..` component, it is an absolute path, it has a
+drive letter, it is a Windows device name, or it has a control character. The prefix of the PBO is part of the path.
+dayzmake skips the file and lists the other files. It never builds a file system path from PBO content.
+
+```text
+In file …/badmod/addons/unsafe.pbo: warning: skipping unsafe file paths (1 of them; first: "x\..\x.paa") [api-unsafe-file]   (the message format; no synthetic file in this manual triggers it)
 ```
 
 ## api-unsafe-model

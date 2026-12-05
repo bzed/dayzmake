@@ -26,6 +26,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- dayzmake-core: file index of every PBO entry, a path lookup with the engine rule for duplicates, and the reading of
+  many entries per PBO (#153).
+
 ### 3.2.5
 
 With dayzmake-core 0.6.3.
@@ -590,7 +595,7 @@ cargo add dayzmake-core
 
 Features: `sign` (BI keys and signatures), `image` (PAA from and to images), `navmesh` (the navmesh generator:
 the data-server client, the tile builder and the `.nm` reader and writer), `navmesh-testing` (the fake data
-server and the synthetic world for tests) and `index` (the config index, the stringtables, the models, mod
+server and the synthetic world for tests) and `index` (the config index, the file index, the stringtables, mod
 discovery and the Steam lookup). `sign`, `image` and `navmesh` are on by default; `navmesh-testing` and `index`
 are off by default. `default-features = false` builds without the default features. The
 [API documentation](https://docs.rs/dayzmake-core) has a complete example (key, PAA, pack, sign, verify).
