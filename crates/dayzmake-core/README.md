@@ -64,7 +64,9 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
-### Unreleased
+### 0.6.4
+
+The API only adds items: the existing API does not change.
 
 - New `index::files`: the file index of every PBO entry of an install or of a mod, with a filter of extensions, the
   reading of many entries with one header read for each PBO, a path lookup that follows the engine rule for
