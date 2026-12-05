@@ -3,8 +3,8 @@
 //! [`files`] lists the entries of the `*.pbo` files of every addons folder below a root, with an optional filter
 //! of extensions, so a program can show what an install or a mod holds. [`read_entry`] reads one of them out of
 //! its PBO, [`read_entries`] reads many of them with one header read per PBO, and [`pbo_files`] gives the PBO
-//! files the walk reads. [`FileLookup`] gives the file that the game opens for a path, over the game and the mods
-//! in their load order.
+//! files the walk reads. [`FileIndex`] is the index of one source as [`super::cache`] stores it. [`FileLookup`]
+//! gives the file that the game opens for a path, over the game and the mods in their load order.
 //!
 //! Only the header block of each PBO is read, never the entry data, so the listing is cheap for an install with
 //! many hundred MB of PBOs. The walk has a depth limit, a limit of folders and a limit of PBOs. It does not follow
@@ -23,6 +23,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::cache::{Cacheable, InputStamp};
 use super::config::PboRef;
 use crate::error::{ErrorExt, printable};
 use crate::pbo::{PBO, SelectedEntry, TolerantRead, safe_relative_path};
@@ -69,7 +70,9 @@ pub struct FileEntry {
     /// The prefix of the PBO, `\`-separated, without a leading or trailing separator, in the case of the PBO.
     /// It is empty when the PBO has no prefix.
     ///
-    /// [`FileLookup`] uses the prefix to find the PBO that owns it.
+    /// [`FileLookup`] uses the prefix to find the PBO that owns it. A JSON file without this field reads with an
+    /// empty prefix.
+    #[serde(default)]
     pub prefix: String,
 }
 
@@ -263,6 +266,11 @@ pub fn read_entry(root: &Path, entry: &FileEntry) -> Result<Vec<u8>, Error> {
 /// An error says whether the PBO cannot be opened or read, whether the path of the entry is not safe or does not
 /// start with the prefix of the PBO, whether the PBO does not hold the entry, or whether the data of the entry does
 /// not lie inside the file.
+///
+/// One call reads the entries of the PBOs below one `root`, which is one source: give the entries of the game and
+/// the entries of each mod to separate calls. The path of an entry must have the case of the index, because the
+/// comparison ignores `/` and `\` but not the case: use [`FileLookup::get`] to find the entry of a path that
+/// another program spells differently.
 #[must_use]
 pub fn read_entries(
     root: &Path,
@@ -463,6 +471,64 @@ pub fn pbo_files(root: &Path, warnings: &mut dyn WarningSink) -> Result<Vec<Path
     walked_pbos(root, &FILE_NAMES, warnings)
 }
 
+/// Version of the file index layout. Bump it on every change of the model; the cache treats other values as
+/// stale.
+pub const FILES_FORMAT: u32 = 1;
+
+/// The files of one source (the game or a mod). This is what the cache stores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct FileIndex {
+    /// Layout version, [`FILES_FORMAT`].
+    pub format: u32,
+    /// The dayzmake version that built the index; the cache treats other versions as stale.
+    pub version: String,
+    /// `vanilla` or the mod name.
+    pub source: String,
+    /// The files the index was built from.
+    pub inputs: Vec<InputStamp>,
+    /// The files of the source, in the order of [`files`].
+    pub files: Vec<FileEntry>,
+}
+
+impl FileIndex {
+    /// The index of `root`, with `source` as the name of its source and the filter of `options`.
+    ///
+    /// [`crate::index::cache::cached`] sets `inputs`, so the result of this call has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the folder of `root` cannot be listed.
+    pub fn build(
+        root: &Path,
+        source: &str,
+        options: &FileIndexOptions,
+        warnings: &mut dyn WarningSink,
+    ) -> Result<FileIndex, Error> {
+        Ok(FileIndex {
+            format: FILES_FORMAT,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            source: source.to_string(),
+            inputs: Vec::new(),
+            files: files(root, source, options, warnings)?,
+        })
+    }
+}
+
+impl Cacheable for FileIndex {
+    /// The layout and the builder of a file index are this crate's, so this crate's version decides;
+    /// `_tool_version` is the caller's and has no say.
+    fn is_current(&self, want: &[InputStamp], _tool_version: &str) -> bool {
+        self.format == FILES_FORMAT
+            && self.version == env!("CARGO_PKG_VERSION")
+            && self.inputs == want
+    }
+
+    fn set_inputs(&mut self, inputs: Vec<InputStamp>) {
+        self.inputs = inputs;
+    }
+}
+
 /// The file that the game opens for each path of the game and of the mods.
 ///
 /// The sources are the game first, then the mods in the order of their load. The engine mounts the source that
@@ -493,6 +559,10 @@ impl FileLookup {
     ///
     /// [`files`] gives the entries of one source. A path goes to the first PBO that the engine mounts and that
     /// holds it; see [`FileLookup`] for the rule.
+    ///
+    /// The rule needs the unfiltered index of each source, so build [`FileIndexOptions`] without extensions: a
+    /// filtered index leaves out a PBO that holds none of the listed files, and such a PBO cannot claim its
+    /// prefix.
     #[must_use]
     pub fn new<I>(sources: I) -> FileLookup
     where
@@ -928,7 +998,7 @@ pub(crate) fn with_extension(name: &str, extension: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    //! The reading of many entries keeps one header read per PBO.
+    //! The reading of many entries keeps one header read per PBO, and an entry reads from an older JSON.
 
     use std::collections::BTreeMap;
     use std::fs::{self, File};
@@ -987,5 +1057,15 @@ mod tests {
         assert_eq!(opened.len(), 2, "two PBOs are opened: {opened:?}");
         let counts: Vec<usize> = opened.values().copied().collect();
         assert_eq!(counts, [1, 1], "each PBO is opened once: {opened:?}");
+    }
+
+    /// An entry of a JSON that has no `prefix` field reads with an empty prefix.
+    #[test]
+    fn file_entry_reads_without_a_prefix() {
+        let json = r#"{"path":"dz\\x.paa","pbo":{"source":"vanilla","pbo":"addons/x.pbo"}}"#;
+        let entry: FileEntry = serde_json::from_str(json).unwrap();
+
+        assert_eq!(entry.prefix, "");
+        assert_eq!(entry.path, "dz\\x.paa");
     }
 }

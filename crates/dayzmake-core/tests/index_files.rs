@@ -2,13 +2,15 @@
 #![cfg(feature = "index")]
 #![expect(clippy::expect_used, reason = "a failing expect is a failing test")]
 
+use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
+use dayzmake_core::index::cache::{CacheOptions, cached};
 use dayzmake_core::index::config::PboRef;
 use dayzmake_core::index::files::{
-    FileEntry, FileIndexOptions, FileLookup, ReadEntriesOptions, files, pbo_files, read_entries,
-    read_entry,
+    FILES_FORMAT, FileEntry, FileIndex, FileIndexOptions, FileLookup, ReadEntriesOptions, files,
+    pbo_files, read_entries, read_entry,
 };
 use dayzmake_core::index::models::{ModelIndexOptions, models};
 use dayzmake_core::pbo::PBO;
@@ -642,5 +644,90 @@ fn lookup_duplicate_inside_one_source() {
     assert_eq!(
         lookup.get("m\\y.txt").map(|entry| entry.pbo.pbo.as_str()),
         Some("addons/b_outer.pbo")
+    );
+}
+
+/// The cache builds the file index once, and builds it again when a PBO changes.
+#[test]
+fn file_index_is_cached_and_rebuilt() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path().join("game");
+    plant_root(&root);
+    let cache = tmp.path().join("cache");
+    fs::create_dir_all(&cache).expect("the cache folder is created");
+    let mut warnings = Warnings::new();
+    let inputs = pbo_files(&root, &mut warnings).expect("the PBO files of the game");
+    let options = CacheOptions::new(cache, "test");
+    let builds = Cell::new(0usize);
+
+    let first = cached(
+        &options,
+        "files-vanilla",
+        &inputs,
+        false,
+        &mut warnings,
+        |w| {
+            builds.set(builds.get() + 1);
+            FileIndex::build(&root, "vanilla", &FileIndexOptions::default(), w)
+        },
+    )
+    .expect("the first index");
+    assert_eq!(builds.get(), 1, "the first call builds the index");
+    assert_eq!(first.format, FILES_FORMAT);
+    assert_eq!(first.source, "vanilla");
+    assert_eq!(first.version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(first.inputs.len(), inputs.len());
+    assert_eq!(
+        paths(&first.files),
+        [
+            "dz\\gear\\bag.p3d",
+            "dz\\plants\\tree\\data\\t.rvmat",
+            "dz\\plants\\tree\\data\\t_co.paa",
+            "dz\\plants\\tree\\t.p3d",
+        ]
+    );
+
+    let second = cached(
+        &options,
+        "files-vanilla",
+        &inputs,
+        false,
+        &mut warnings,
+        |w| {
+            builds.set(builds.get() + 1);
+            FileIndex::build(&root, "vanilla", &FileIndexOptions::default(), w)
+        },
+    )
+    .expect("the cached index");
+    assert_eq!(builds.get(), 1, "the second call reads the cache");
+    assert_eq!(second, first);
+
+    // a.pbo gets another entry: the cache is stale
+    write_pbo(
+        &root.join("addons"),
+        "a.pbo",
+        "dz\\plants",
+        &[
+            ("tree\\t.p3d", b"model"),
+            ("tree\\data\\new_co.paa", b"new"),
+        ],
+    );
+    let third = cached(
+        &options,
+        "files-vanilla",
+        &inputs,
+        false,
+        &mut warnings,
+        |w| {
+            builds.set(builds.get() + 1);
+            FileIndex::build(&root, "vanilla", &FileIndexOptions::default(), w)
+        },
+    )
+    .expect("the rebuilt index");
+    assert_eq!(builds.get(), 2, "a changed PBO rebuilds the index");
+    assert!(
+        paths(&third.files).contains(&"dz\\plants\\tree\\data\\new_co.paa"),
+        "the new entry is listed: {:?}",
+        paths(&third.files)
     );
 }

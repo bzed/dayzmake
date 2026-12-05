@@ -19,12 +19,29 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
-| `index` | no | the `index` module: the config index of an install and of mods, the stringtables, the models of an install, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
+| `index` | no | the `index` module: the config index of an install and of mods, the file index of an install or a mod (with a path lookup and the models of an install), the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, and read ODOL models and `.rvmat` materials. The `index` feature is off by
-default. It adds the config index, the stringtables, the models, mod discovery and the Steam lookup, with their JSON
-cache.
+default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
+JSON cache.
+
+## The index
+
+The `index` feature gives a program the indexes of an install and of the mods a user selected. The file index
+(`index::files`) reads only the header block of each PBO, so a listing of a large install is cheap.
+
+- `files` lists every entry of every PBO of every `addons` folder below a root.
+  `FileIndexOptions::with_extensions` keeps only the entries of some extensions.
+- `read_entry` reads one entry. `read_entries` reads many entries and opens each PBO once.
+- `FileIndex::build` makes the index of one source. `index::cache::cached` stores it and builds it again when a PBO
+  changes.
+- `FileLookup` gives the file that the game opens for a path, over the game and the mods in their load order.
+
+The first PBO of a prefix owns that prefix, and the engine does not mount another PBO with the same prefix: the files
+of that other PBO are gone, not merged. A path then goes to the first mounted PBO that holds it, so a later source
+wins, also when its prefix is nested in the prefix of another PBO. This rule was observed on the DayZ server build
+26871320 on 2026-12-05.
 
 ## Usage
 
@@ -46,6 +63,13 @@ zlib notice. They also say that they were ported to Rust, that they were altered
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
+
+### Unreleased
+
+- New `index::files`: the file index of every PBO entry of an install or of a mod, with a filter of extensions, the
+  reading of many entries with one header read for each PBO, a path lookup that follows the engine rule for
+  duplicate prefixes and paths, and `FileIndex` as the form that the cache stores (#153). `index::models` is the
+  same walk with a `p3d` filter and keeps its API.
 
 ### 0.6.3
 
