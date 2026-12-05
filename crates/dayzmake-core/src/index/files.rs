@@ -1006,9 +1006,9 @@ mod tests {
     use std::io::BufReader;
     use std::path::Path;
 
-    use super::{FileEntry, ReadEntriesOptions, read_grouped};
+    use super::{FileEntry, ReadEntriesOptions, read_grouped, relative_name, take_group};
     use crate::index::config::PboRef;
-    use crate::pbo::PBO;
+    use crate::pbo::{PBO, SelectedEntry};
 
     /// Writes a PBO with `prefix` and `entries` (name, data) into `dir`.
     fn write_pbo(dir: &Path, name: &str, prefix: &str, entries: &[(&str, &[u8])]) {
@@ -1068,5 +1068,29 @@ mod tests {
 
         assert_eq!(entry.prefix, "");
         assert_eq!(entry.path, "dz\\x.paa");
+    }
+
+    /// The name of a file of the walk holds the folders of the walk only: a component that is not a folder
+    /// (`..` here) is not a name that the walk can give.
+    #[test]
+    fn relative_name_keeps_the_folder_components_only() {
+        let below = relative_name(Path::new("/game"), Path::new("/game/addons/a.pbo"));
+        assert_eq!(below, "addons/a.pbo");
+
+        let outside = relative_name(Path::new("/game"), Path::new("../elsewhere/a.pbo"));
+        assert_eq!(outside, "elsewhere/a.pbo", "{outside}");
+    }
+
+    /// An index that `entries` does not hold leaves the slot empty, so a group cannot write the result of another
+    /// entry. The walk never builds such an index; this is the guard of `take_group`.
+    #[test]
+    fn take_group_ignores_an_index_without_an_entry() {
+        let entries: Vec<FileEntry> = Vec::new();
+        let mut selected: Vec<Option<SelectedEntry>> = Vec::new();
+        let mut results: Vec<Option<Result<Vec<u8>, std::io::Error>>> = vec![None];
+
+        take_group(&entries, &[0], None, &mut selected, &mut results);
+
+        assert!(results.first().is_some_and(Option::is_none), "{results:?}");
     }
 }

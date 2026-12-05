@@ -731,3 +731,225 @@ fn file_index_is_cached_and_rebuilt() {
         paths(&third.files)
     );
 }
+
+/// Sets the mode of `path` to `000`, and reports whether that stops this process: one that runs as root reads
+/// the path anyway, and a test that needs the failure skips itself.
+#[cfg(unix)]
+fn lock(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("the mode is set");
+    if path.is_dir() {
+        fs::read_dir(path).is_err()
+    } else {
+        fs::File::open(path).is_err()
+    }
+}
+
+/// Gives the owner the rights back that [`lock`] took.
+#[cfg(unix)]
+fn unlock(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("the mode is restored");
+}
+
+/// A PBO without a prefix lists its entries under their own name, and `read_entry` reads one of them.
+#[test]
+fn files_lists_a_pbo_without_a_prefix() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    write_pbo(
+        &root.join("addons"),
+        "plain.pbo",
+        "",
+        &[("tree/a.paa", b"a data")],
+    );
+    let mut warnings = Warnings::new();
+
+    let listed =
+        files(root, "mod", &FileIndexOptions::default(), &mut warnings).expect("the index builds");
+
+    assert_eq!(paths(&listed), ["tree\\a.paa"], "no prefix, no separator");
+    assert_eq!(
+        listed.first().map(|entry| entry.prefix.as_str()),
+        Some(""),
+        "the entry has no prefix"
+    );
+    assert_eq!(warnings.warnings(), []);
+    assert_eq!(
+        read_entry(root, &listed[0]).expect("the entry reads"),
+        b"a data",
+        "an entry of a PBO without a prefix reads by its own name"
+    );
+}
+
+/// An entry name that is not a safe relative path is refused by `read_entry`, and `read_entries` reports it for
+/// that entry only.
+#[test]
+fn unsafe_entry_names_are_refused_by_the_readers() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    let addons = root.join("addons");
+    write_pbo(&addons, "ok.pbo", "dz", &[("a.paa", b"a")]);
+    // `PBO::insert_entry` refuses an unsafe name, so this PBO comes from hand-built bytes
+    fs::write(
+        addons.join("unsafe.pbo"),
+        support::raw_pbo(&[("..\\x.paa", b"x")], &[("prefix", "x")]),
+    )
+    .expect("the PBO file is created");
+    let entry = FileEntry::new("x\\..\\x.paa", PboRef::new("mod", "addons/unsafe.pbo"));
+
+    let error = read_entry(root, &entry).expect_err("the name inside the PBO is not safe");
+    assert!(
+        error.to_string().contains("Unsafe name"),
+        "the error says what is wrong: {error}"
+    );
+
+    let results = read_entries(root, &[entry], &ReadEntriesOptions::default());
+    let error = results
+        .first()
+        .expect("one result per entry")
+        .1
+        .as_ref()
+        .expect_err("the name inside the PBO is not safe");
+    assert!(
+        error.to_string().contains("Unsafe name"),
+        "the result of the entry says what is wrong: {error}"
+    );
+}
+
+/// `read_entries` reports an entry whose path does not start with the prefix of its PBO and a PBO whose header
+/// block cannot be read, and the entries of the other PBOs still read.
+#[test]
+fn read_entries_reports_an_entry_outside_the_prefix_and_an_unreadable_pbo() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    let addons = root.join("addons");
+    write_pbo(&addons, "a.pbo", "dz\\a", &[("one.paa", b"one")]);
+    fs::write(addons.join("b_junk.pbo"), b"not a PBO").expect("the junk file is created");
+    let entries = [
+        FileEntry::new("other\\one.paa", PboRef::new("mod", "addons/a.pbo")),
+        FileEntry::new("dz\\a\\one.paa", PboRef::new("mod", "addons/b_junk.pbo")),
+        FileEntry::new("dz\\a\\one.paa", PboRef::new("mod", "addons/a.pbo")),
+    ];
+
+    let results = read_entries(root, &entries, &ReadEntriesOptions::default());
+
+    let outside = results[0]
+        .1
+        .as_ref()
+        .expect_err("the path is not below the prefix of the PBO");
+    assert!(
+        outside
+            .to_string()
+            .contains("does not start with the prefix"),
+        "the error says what is wrong: {outside}"
+    );
+    let unreadable = results[1].1.as_ref().expect_err("the PBO cannot be read");
+    assert!(
+        unreadable.to_string().contains("b_junk.pbo"),
+        "the error names the PBO: {unreadable}"
+    );
+    assert_eq!(
+        results[2].1.as_ref().expect("the entry reads"),
+        b"one",
+        "the entries of the other PBOs still read"
+    );
+}
+
+/// A folder of the walk that cannot be listed is a warning: the caller gets what the other folders hold.
+#[cfg(unix)]
+#[test]
+fn files_warns_on_a_folder_of_the_walk_it_cannot_list() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    let addons = root.join("addons");
+    write_pbo(&addons, "a.pbo", "dz", &[("a.paa", b"a")]);
+    if !lock(&addons) {
+        unlock(&addons);
+        // the process reads the folder anyway (it runs as root), so it cannot hold a folder it cannot list
+        return;
+    }
+
+    let mut warnings = Warnings::new();
+    let listed = files(root, "mod", &FileIndexOptions::default(), &mut warnings)
+        .expect("the walk of the root still runs");
+    unlock(&addons);
+
+    assert!(listed.is_empty(), "{listed:?}");
+    let names: Vec<Option<&str>> = warnings
+        .warnings()
+        .iter()
+        .map(|warning| warning.name)
+        .collect();
+    assert_eq!(
+        names,
+        [Some("api-files-capped"), Some("api-files-capped")],
+        "the folder warns in the walk and in the reading of its PBOs"
+    );
+}
+
+/// A PBO that the walk cannot open is a warning, and the other PBOs of the folder are still listed.
+#[cfg(unix)]
+#[test]
+fn files_warns_about_a_pbo_it_cannot_open() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    let addons = root.join("addons");
+    write_pbo(&addons, "a_locked.pbo", "x", &[("a.paa", b"a")]);
+    write_pbo(&addons, "b_open.pbo", "y", &[("b.paa", b"b")]);
+    let locked = addons.join("a_locked.pbo");
+    if !lock(&locked) {
+        unlock(&locked);
+        // the process opens the PBO anyway (it runs as root), so it cannot hold a PBO it cannot open
+        return;
+    }
+
+    let mut warnings = Warnings::new();
+    let listed = files(root, "mod", &FileIndexOptions::default(), &mut warnings)
+        .expect("the walk of the root still runs");
+    unlock(&locked);
+
+    assert_eq!(paths(&listed), ["y\\b.paa"]);
+    let raised = warnings.warnings();
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert_eq!(
+        raised.first().and_then(|warning| warning.name),
+        Some("api-bad-pbo")
+    );
+    assert!(
+        raised
+            .first()
+            .and_then(|warning| warning.file.as_deref())
+            .is_some_and(|file| file.contains("a_locked.pbo")),
+        "the warning names the PBO: {raised:?}"
+    );
+}
+
+/// `pbo_files` gives the same error as `files` for a root whose folder cannot be listed.
+#[test]
+fn pbo_files_rejects_a_missing_root() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let missing = tmp.path().join("not-there");
+
+    assert!(pbo_files(&missing, &mut Warnings::new()).is_err());
+}
+
+/// A filter of one empty extension lists nothing, because no entry has an empty extension.
+#[test]
+fn files_filter_of_an_empty_extension_lists_nothing() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path();
+    plant_root(root);
+
+    let listed = files(
+        root,
+        "vanilla",
+        &FileIndexOptions::default().with_extensions([""]),
+        &mut Warnings::new(),
+    )
+    .expect("the index builds");
+
+    assert!(listed.is_empty(), "{listed:?}");
+}
