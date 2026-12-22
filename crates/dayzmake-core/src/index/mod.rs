@@ -5,6 +5,8 @@
 //! [`SteamOptions`](crate::index::steam::SteamOptions) and [`CacheOptions`](crate::index::cache::CacheOptions);
 //! the dayzmake CLI reads them from its environment.
 //!
+//! - [`catalogue`]: the models and classes of the game and of the selected mods with their sizes, and the cached
+//!   shapes of the models of one source.
 //! - [`config`]: the classes of every config of the game and of the selected mods,
 //!   merged the way the engine merges them.
 //! - [`config_query`]: the lookup of one class of the merged config, and a view for the inherited properties of
@@ -22,6 +24,7 @@
 //! checked conversion.
 
 pub mod cache;
+pub mod catalogue;
 pub mod config;
 pub mod config_query;
 pub mod files;
