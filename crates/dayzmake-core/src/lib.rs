@@ -12,7 +12,8 @@
 //! - [`extract`]: extract a whole install or mod into one tree by prefix.
 //! - [`config`], [`preprocess`]: config parsing, rapification and derapification.
 //! - [`p3d`]: MLOD model reading and inspection (ODOL is only detected there).
-//! - [`odol`]: binarized ODOL v56 models, read for what a listing needs (LODs, textures, materials, proxies).
+//! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
+//!   proxies, bones, hide animations), with the meshes on request.
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
 //! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).

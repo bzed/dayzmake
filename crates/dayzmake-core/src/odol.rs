@@ -1040,24 +1040,33 @@ fn name_hidden_bones(
     model: &mut Odol,
     indices: impl Iterator<Item = BTreeSet<usize>>,
 ) -> Result<(), Error> {
-    let names: Vec<String> = model
+    let lower: Vec<String> = model
         .bones
         .iter()
         .map(|bone| bone.name.to_ascii_lowercase())
         .collect();
+    // The names are compared here only: each hide works with their ranks, so its cost does not grow with the
+    // length of the names.
+    let mut names: Vec<&str> = lower.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    names.dedup();
+    let ranks: Vec<usize> = lower
+        .iter()
+        .map(|name| names.partition_point(|other| *other < name.as_str()))
+        .collect();
     let mut left = MAX_ARRAY_BYTES;
     for (hide, indices) in model.hides.iter_mut().zip(indices) {
-        let bones: BTreeSet<&str> = indices
+        let bones: BTreeSet<usize> = indices
             .iter()
-            .filter_map(|index| names.get(*index).map(String::as_str))
+            .filter_map(|index| ranks.get(*index).copied())
             .collect();
-        for name in bones {
+        for name in bones.iter().filter_map(|rank| names.get(*rank)) {
             left = left.checked_sub(name.len()).ok_or_else(|| {
                 error!(
                     "the bone names of the hide animations are more than {MAX_ARRAY_BYTES} bytes"
                 )
             })?;
-            hide.bones.push(name.to_owned());
+            hide.bones.push((*name).to_owned());
         }
     }
     Ok(())

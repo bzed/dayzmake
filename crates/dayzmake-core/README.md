@@ -72,7 +72,8 @@ The API only adds items: the existing API does not change.
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
   the hide animations hide for the values of their sources.
 - The reader now refuses a model with a bounding box, a visual box or a bounding centre that is not finite. It also
-  refuses a hide animation with a bone that is not in the skeleton.
+  refuses a hide animation with a bone that is not in the skeleton, and a model in which the bone names of all hide
+  animations together are more than 64 MiB.
 - `odol::Odol::read` and `read_with` read ODOL versions 53, 54 and 55 in addition to 56, the versions of many mod
   models. They accept materials of version 15, 16 and 20. `Odol::version` gives the version of the file.
 
