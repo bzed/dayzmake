@@ -14,7 +14,7 @@ Each section lists the commands that can raise the warning, what triggers it and
 
 ## api-bad-config
 
-Raised by: `api`, `mcp`.
+Raised by: `api`, `model`, `mcp`.
 
 dayzmake cannot read a `config.bin` or `config.cpp`. dayzmake resolves an `#include` in a `config.cpp` only from the
 entries of the same PBO. The path is relative to the including entry, or it is `\prefix\path` inside the prefix of the
@@ -31,7 +31,7 @@ In file …/badmod/addons/entry.pbo: warning: cannot read config.bin: failed to 
 
 ## api-bad-entry
 
-Raised by: `api`, `mcp`.
+Raised by: `api`, `model`, `mcp`.
 
 dayzmake cannot read an entry of a PBO that holds scripts (for example, a corrupt compressed entry). It skips the entry.
 
@@ -41,9 +41,11 @@ warning: cannot read "<entry name>": <reason> [api-bad-entry]   (the message for
 
 ## api-bad-mod
 
-Raised by: `api`, `mcp`.
+Raised by: `api`, `model`, `mcp`.
 
 dayzmake cannot index a selected mod. For example, its folder disappeared, or an indexing thread failed. dayzmake skips the mod and answers for the other mods.
+
+The `model` commands give it also when they cannot read the models of a mod.
 
 ```text
 warning: skipping mod <name>: <reason> [api-bad-mod]   (the message format)
@@ -51,7 +53,8 @@ warning: skipping mod <name>: <reason> [api-bad-mod]   (the message format)
 
 ## api-bad-pbo
 
-Raised by: `api` (also `api grep`), `mcp`, and the file and model indexes of `dayzmake-core` (feature `index`).
+Raised by: `api` (also `api grep`), `model`, `mcp`, and the file and model indexes of `dayzmake-core` (feature
+`index`).
 
 dayzmake cannot read a PBO of a mod as a PBO. It skips the PBO.
 
@@ -61,8 +64,7 @@ In file …/badmod/addons/junk.pbo: warning: skipping unreadable PBO: …/badmod
 
 ## api-bad-stringtable
 
-Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command reads a
-`stringtable.csv` yet.
+Raised by: `model`, `mcp`, and programs that use the `index` feature of `dayzmake-core`.
 
 A `stringtable.csv` of a PBO cannot be read, or the file is not a stringtable that dayzmake can use. dayzmake skips
 that file and merges the other stringtables of the source. These cases make a stringtable unreadable: a quotation
@@ -75,7 +77,7 @@ In file …/badmod/addons/entry.pbo: warning: skipping the stringtable stringtab
 
 ## api-cache
 
-Raised by: `api`, `mcp`.
+Raised by: `api`, `model`, `mcp`.
 
 dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower.
 
@@ -85,7 +87,7 @@ warning: cannot create the cache directory /proc/nope/x: No such file or directo
 
 ## api-config-base-changed
 
-Raised by: `api config`, `mcp`.
+Raised by: `api config`, `model`, `mcp`.
 
 A class is defined again with another base class, or with none. The engine takes the base of the last definition. A mod
 that writes `class X { ... }` without `: Base` therefore cuts X off from its base. The lookup shows the change too.
@@ -98,7 +100,7 @@ In file …/mod/addons/rebase.pbo: warning: class CfgVehicles/Hatch changes its 
 
 ## api-config-include-unreadable
 
-Raised by: `api config`, `mcp`.
+Raised by: `api config`, `model`, `mcp`.
 
 dayzmake indexes a text `config.cpp`, and a text entry of the same PBO that the config could include (`.hpp`, `.h`,
 `.inc`, `.txt`, `.cfg` and so on) is truncated or cannot be decompressed. dayzmake skips the entry, and the configs of
@@ -111,7 +113,7 @@ In file …/mod/addons/entry.pbo: warning: cannot read the includable zz_readme.
 
 ## api-config-includes-capped
 
-Raised by: `api config`, `mcp`.
+Raised by: `api config`, `model`, `mcp`.
 
 The includable text entries of one PBO add up to more than 64 MiB. dayzmake does not read the entries past that total. It warns once for each PBO. A config that includes one of these entries fails with `api-bad-config`.
 
@@ -121,7 +123,7 @@ In file …/mod/addons/huge.pbo: warning: the includable files of this PBO are m
 
 ## api-config-limit
 
-Raised by: `api config`, `mcp`.
+Raised by: `api config`, `model`, `mcp`.
 
 The config of one source (the game or a mod) has more than 2 million classes or 10 million properties. The merge of the selected sources can also exceed these limits. dayzmake skips the rest. You can still look up the classes that it read before.
 
@@ -131,7 +133,7 @@ In file …/mod/addons/huge.pbo: warning: the config of mod is too large (more t
 
 ## api-config-order
 
-Raised by: `api config`, `mcp`.
+Raised by: `api config`, `model`, `mcp`.
 
 The `requiredAddons` of the `CfgPatches` of some PBOs depend on each other in a cycle (the PBOs can belong to different
 sources), so no order satisfies them. The PBOs of the cycle, and the PBOs that depend on them, load after the others.
@@ -146,8 +148,7 @@ warning: requiredAddons form a cycle between 2 configs ([vanilla] Addons/c1.pbo,
 
 ## api-files-capped
 
-Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the files of an
-install yet.
+Raised by: `model`, `mcp`, and programs that use the `index` feature of `dayzmake-core`.
 
 dayzmake does not list every file. The index stops in these cases: the number of files reaches `max_entries` of the
 options (2 000 000 with the default options), the walk reaches 100 000 folders or 100 000 PBOs, or dayzmake cannot
@@ -160,8 +161,8 @@ warning: the file index stops at 2 files of 3; the rest is not listed [api-files
 
 ## api-models-capped
 
-Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the models of an
-install yet.
+Raised by: programs that use the `index` feature of `dayzmake-core`. The `model` commands set no limit, but
+they give this warning when the walk reaches a limit of folders or PBOs.
 
 dayzmake does not list every model. The index stops in these cases: the number of models reaches `max_entries` of
 the options (2 000 000 with the default options), the walk reaches 100 000 folders or 100 000 PBOs, or dayzmake
@@ -174,8 +175,8 @@ warning: the model index stops at 2 models of 3; the rest is not listed [api-mod
 
 ## api-stringtable-row
 
-Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command reads a
-`stringtable.csv` yet.
+Raised by: `model` and `mcp` (`model` shows it with `-v` only), and programs that use the `index` feature of
+`dayzmake-core`.
 
 dayzmake skips a row of a `stringtable.csv` that has no key. It also warns when a key appears more than once: the
 last row of that key then wins.
@@ -201,8 +202,7 @@ In file …/badmod/addons/entry.pbo: warning: skipping unsafe entry name "..\x\a
 
 ## api-unsafe-file
 
-Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the files of an
-install yet.
+Raised by: `model`, `mcp`, and programs that use the `index` feature of `dayzmake-core`.
 
 The path of a file does not name an entry inside a PBO: it has a `..` component, it is an absolute path, it has a
 drive letter, it is a Windows device name, or it has a control character. The prefix of the PBO is part of the path.
@@ -214,8 +214,7 @@ In file …/badmod/addons/unsafe.pbo: warning: skipping unsafe file paths (1 of 
 
 ## api-unsafe-model
 
-Raised by: programs that use the `index` feature of `dayzmake-core`. No dayzmake command lists the models of an
-install yet.
+Raised by: `model`, `mcp`, and programs that use the `index` feature of `dayzmake-core`.
 
 The path of a model does not name a file inside a folder: it has a `..` component, it is an absolute path, it has a
 drive letter, it is a Windows device name, or it has a control character. The prefix of the PBO is part of the path.
@@ -493,7 +492,7 @@ In file data/pipe: warning: Skipping a file that is not a regular file (FIFO, de
 
 ## unterminated-comment
 
-Raised by: `rapify`, `preprocess`, `build`, `api config`, `mcp`.
+Raised by: `rapify`, `preprocess`, `build`, `api config`, `model`, `mcp`.
 
 A `/*` comment is never closed. CfgConvert says nothing about this. dayzmake does the same, and takes the rest of the
 file as the comment. It ignores every line after the comment, also an `#include` (which it does not look up). In an

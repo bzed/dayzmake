@@ -692,6 +692,8 @@ pub mod source;
 
 /// Index model.
 pub mod model;
+/// The catalogue of the models of the game and of mods, for `dayzmake model`.
+pub mod models;
 /// Enforce Script declaration parser.
 pub mod parse;
 /// Lookups on the index and their text and JSON renderers.
@@ -908,6 +910,16 @@ pub fn load_config(
     warnings: &mut dyn WarningSink,
 ) -> Result<config_index::ConfigLayer, Error> {
     let found = locate_mods(ctx, true, warnings)?;
+    config_of(ctx, &found, lines, warnings)
+}
+
+/// [`load_config`] of the located game and mods.
+fn config_of(
+    ctx: &ApiContext,
+    found: &Located,
+    lines: &mut Vec<String>,
+    warnings: &mut dyn WarningSink,
+) -> Result<config_index::ConfigLayer, Error> {
     let pbos = config_index::vanilla_config_pbos(&found.game)?;
     let inputs: Vec<PathBuf> = pbos.iter().map(|(p, _)| p.clone()).collect();
     let key = format!("config-vanilla-{}", ctx.branch.name());
@@ -921,20 +933,7 @@ pub fn load_config(
     ));
     let mut sources = vec![vanilla];
     for m in &found.mods {
-        let mod_pbos: Vec<(PathBuf, String)> = m
-            .pbos
-            .iter()
-            .map(|p| {
-                let rel = p
-                    .strip_prefix(&m.dir)
-                    .unwrap_or(p)
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                (p.clone(), rel)
-            })
-            .collect();
+        let mod_pbos = relative_pbos(m);
         let inputs: Vec<PathBuf> = mod_pbos.iter().map(|(p, _)| p.clone()).collect();
         let key = format!("config-{}", mod_key(m, ctx.branch));
         let source = cache::cached(&key, &inputs, ctx.refresh, warnings, |w| {
@@ -960,6 +959,23 @@ pub fn load_config(
     }
     let build = found.build.clone();
     Ok(config_index::merge_sources(sources, &build, warnings))
+}
+
+/// The PBOs of a mod, each with its `/`-separated name below the mod folder.
+fn relative_pbos(m: &ModSource) -> Vec<(PathBuf, String)> {
+    m.pbos
+        .iter()
+        .map(|p| {
+            let rel = p
+                .strip_prefix(&m.dir)
+                .unwrap_or(p)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            (p.clone(), rel)
+        })
+        .collect()
 }
 
 /// `dayzmake api config`: the class at `path` with its inheritance chain, resolved properties, subclasses and

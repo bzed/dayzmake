@@ -7,6 +7,8 @@ pub mod binarize;
 pub mod config;
 /// `dayzmake extract`.
 pub mod extract;
+/// `model`: the size, ground and placement of models.
+pub mod model;
 /// `dayzmake navmesh`.
 pub mod navmesh;
 /// `dayzmake inspect` for models.

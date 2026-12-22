@@ -160,6 +160,10 @@ const README_COVERED_BY: &[(&str, &str)] = &[
     ("## Script API index", "guides/script-api.md"),
     ("## MCP server", "guides/mcp.md"),
     (
+        "## Sizes and placement of objects",
+        "guides/place-objects.md",
+    ),
+    (
         "## Inspecting models and checking their textures",
         "guides/textures.md",
     ),
@@ -248,7 +252,7 @@ fn reference_section(heading: &str) -> Option<String> {
         .map(|lines| lines.join("\n"))
 }
 
-/// The usage lines of the CLI as `(heading name, line)`, e.g. `("api class", "dayzmake api class ...")` (`navmesh` has subcommands too).
+/// The usage lines of the CLI as `(heading name, line)`, e.g. `("api class", "dayzmake api class ...")` (`model` and `navmesh` have subcommands too).
 fn usage_commands() -> Vec<(String, String)> {
     // the lines between `Usage:` and the first blank line, whatever their indentation
     let block: Vec<&str> = dayzmake::run::USAGE
@@ -271,7 +275,7 @@ fn usage_commands() -> Vec<(String, String)> {
         }
         let mut words = rest.split_whitespace();
         let first = words.next().unwrap_or("");
-        let name = if first == "api" || first == "navmesh" {
+        let name = if ["api", "model", "navmesh"].contains(&first) {
             format!("{first} {}", words.next().unwrap_or(""))
         } else {
             first.to_string()

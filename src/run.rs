@@ -6,7 +6,7 @@ use crate::api::query::Query;
 use crate::api::steam::Branch;
 use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
-use crate::commands::{binarize, config, extract, navmesh, p3d, paa, pbo, sign};
+use crate::commands::{binarize, config, extract, model, navmesh, p3d, paa, pbo, sign};
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
 use dayzmake_core::extract::ExtractOptions;
@@ -49,6 +49,8 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
+    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
+    dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
     dayzmake navmesh info [-v] [--json] [--tiles] <source>
@@ -80,6 +82,8 @@ Commands:
                 with -m, from mods: class, find, sub, enum, chain, src, grep, defines, update;
                 config looks up a config class (inheritance chain, resolved properties);
                 mods lists the installed mods.
+    model       The size, the ground and the placement height of models: info for one class, model
+                path or .p3d file, find to search all models of the game and of the mods.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -104,24 +108,31 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
-    --experimental              api: use the experimental branch instead of stable.
-    --dayz <dir>                api: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
-    -m --mod <mods>             api: also query mods, comma separated: cf, cot, dabs, expansion, aliases
+    --experimental              api, model: use the experimental branch instead of stable.
+    --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
+    -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
                                 (those four, if installed), all (every installed mod with scripts; the
                                 first run can take a while: each mod is indexed once, then cached), a
                                 workshop id, a mod name or @dir name (see `api mods`) or a directory.
                                 Without -m only vanilla is queried.
-    --refresh                   api: rebuild the cached index.
-    --max <n>                   api: print at most n lines (or JSON items). [default: 120]
+    --refresh                   api, model: rebuild the cached index.
+    --max <n>                   api: print at most n lines (or JSON items). model: show at most n
+                                      results, or n items of each list. [default: 120]
     --inherited                 api class: also show the base classes.
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
-    --all                       api sub: include indirect subclasses.
+    --all                       api sub: include indirect subclasses. model find: also list the classes
+                                      that cannot be placed (scope 0).
+    --regex <regex>             model find: a regular expression on the names, folders and descriptions.
+    --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
+                                      part is no limit (x2x limits the height).
+    --max-size <WxHxL>          model find: the largest width, height and length.
+    --source <name>             model find: only vanilla or one mod.
     --ignore-case               api grep: match case-insensitively.
     --cat                       api src: print the full source files.
     --context <n>               api src: print n lines around each declaration, with line numbers.
     --lines <a-b>               api src: print lines a to b of each file, with line numbers.
-    --json                      api, navmesh probe, navmesh info: print JSON instead of text.
+    --json                      api, model, navmesh probe, navmesh info: print JSON instead of text.
     --server <host>             navmesh: data server, host or host:port (port 36533 by default, host 127.0.0.1).
                                 A refused or reset connection is retried five times, 1, 2, 3 and 4 s apart.
                                 generate: repeatable; each server gets its own connection.
@@ -171,6 +182,7 @@ pub struct Args {
     cmd_api: bool,
     cmd_mcp: bool,
     cmd_navmesh: bool,
+    cmd_model: bool,
     cmd_probe: bool,
     cmd_generate: bool,
     cmd_info: bool,
@@ -194,6 +206,11 @@ pub struct Args {
     flag_mods_only: bool,
     flag_class: Option<String>,
     flag_all: bool,
+    flag_regex: Option<String>,
+    flag_min_size: Option<String>,
+    flag_max_size: Option<String>,
+    flag_source: Option<String>,
+    arg_word: Vec<String>,
     flag_cat: bool,
     flag_ignore_case: bool,
     flag_context: Option<String>,
@@ -287,6 +304,8 @@ fn run_command(
         crate::mcp::serve(std::io::stdin().lock(), stdout.writer(), args.flag_verbose)
     } else if args.cmd_api {
         run_api(args, &mut stdout.writer(), warnings)
+    } else if args.cmd_model {
+        run_model(args, &mut stdout.writer(), warnings)
     } else if args.cmd_navmesh {
         run_navmesh(args, &mut stdout.writer(), warnings)
     } else if args.cmd_binarize {
@@ -613,6 +632,40 @@ fn run_api(args: &Args, out: &mut dyn Write, warnings: &mut dyn WarningSink) -> 
         )? {
             writeln!(out, "{line}")?;
         }
+    }
+    Ok(())
+}
+
+/// `dayzmake model info` and `dayzmake model find`.
+fn run_model(
+    args: &Args,
+    out: &mut dyn Write,
+    warnings: &mut dyn WarningSink,
+) -> Result<(), Error> {
+    let ctx = api_context(args);
+    let output = model::Output {
+        max: args
+            .flag_max
+            .parse()
+            .map_err(|_| error!("--max must be a number, not \"{}\"", args.flag_max))?,
+        json: args.flag_json,
+        verbose: args.flag_verbose,
+    };
+    let lines = if args.cmd_info {
+        model::info(&ctx, &args.arg_name, output, warnings)?
+    } else {
+        let query = model::FindArgs {
+            words: args.arg_word.clone(),
+            regex: args.flag_regex.clone(),
+            min_size: args.flag_min_size.clone(),
+            max_size: args.flag_max_size.clone(),
+            source: args.flag_source.clone(),
+            all: args.flag_all,
+        };
+        model::search(&ctx, &query, output, warnings)?
+    };
+    for line in lines {
+        writeln!(out, "{line}")?;
     }
     Ok(())
 }

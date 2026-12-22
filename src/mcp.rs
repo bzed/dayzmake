@@ -19,7 +19,7 @@ use crate::api::steam::Branch;
 use crate::api::{self, ApiContext};
 use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
-use crate::commands::{binarize, config, extract, p3d, paa, pbo, sign};
+use crate::commands::{binarize, config, extract, model, p3d, paa, pbo, sign};
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
 use dayzmake_core::extract::ExtractOptions;
@@ -550,6 +550,55 @@ fn tools() -> Value {
             (true, true)
         ),
         api_tool(
+            "model_info",
+            "Size, ground and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres, the collision box, where the ground is, the y to write above the ground for each way of placing it, proxies, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
+            &[(
+                "name",
+                's',
+                "Class name, Root/Class, model path, or a .p3d file on disk."
+            )],
+            &["name"],
+            (true, true)
+        ),
+        api_tool(
+            "model_find",
+            "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length, how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
+            &[
+                (
+                    "words",
+                    's',
+                    "Words separated by spaces; each must match somewhere."
+                ),
+                (
+                    "regex",
+                    's',
+                    "Regular expression on the names, folders, descriptions and tags."
+                ),
+                (
+                    "min_size",
+                    's',
+                    "Smallest WxHxL in metres; an empty part is no limit, for example x2x."
+                ),
+                (
+                    "max_size",
+                    's',
+                    "Largest WxHxL in metres, for example 3x1.5x."
+                ),
+                (
+                    "source",
+                    's',
+                    "Only vanilla or one mod (the name as the results show it)."
+                ),
+                (
+                    "all",
+                    'b',
+                    "Also the classes that cannot be placed (scope 0)."
+                ),
+            ],
+            &[],
+            (true, true)
+        ),
+        api_tool(
             "api_defines",
             "Compile-time defines of the selected indexes, optionally filtered by a regex.",
             &[("regex", 's', "Filter regular expression.")],
@@ -967,6 +1016,7 @@ fn include_folders(args: &Args) -> Result<IncludeFolders, Error> {
 fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<String, Error> {
     match name {
         n if n.starts_with("api_") => api_tool_call(n, args, warnings),
+        n if n.starts_with("model_") => model_tool_call(n, args, warnings),
         "pbo_inspect" => pbo_inspect(&path_arg(args, "path")?, bool_arg(args, "json")?),
         "pbo_cat" => pbo_cat(args),
         "pbo_unpack" => {
@@ -1163,6 +1213,34 @@ fn api_context(args: &Args, refresh: bool) -> Result<ApiContext, Error> {
         mods: opt_str(args, "mods")?.unwrap_or_default(),
         refresh: refresh || bool_arg(args, "refresh")?,
     })
+}
+
+fn model_tool_call(
+    name: &str,
+    args: &Args,
+    warnings: &mut dyn WarningSink,
+) -> Result<String, Error> {
+    let ctx = api_context(args, false)?;
+    let output = model::Output {
+        max: max_arg(args)?,
+        json: bool_arg(args, "json")?,
+        verbose: false,
+    };
+    let lines = if name == "model_info" {
+        model::info(&ctx, &str_arg(args, "name")?, output, warnings)?
+    } else {
+        let words = opt_str(args, "words")?.unwrap_or_default();
+        let query = model::FindArgs {
+            words: words.split_whitespace().map(str::to_string).collect(),
+            regex: opt_str(args, "regex")?,
+            min_size: opt_str(args, "min_size")?,
+            max_size: opt_str(args, "max_size")?,
+            source: opt_str(args, "source")?,
+            all: bool_arg(args, "all")?,
+        };
+        model::search(&ctx, &query, output, warnings)?
+    };
+    Ok(lines.join("\n"))
 }
 
 fn api_tool_call(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<String, Error> {

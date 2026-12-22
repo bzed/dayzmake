@@ -8,14 +8,14 @@ No command reads any other variable. The library crate `dayzmake-core` reads var
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `HOME` | `api`, `build`, `binarize` | The home directory. dayzmake uses it to look for Steam (see below) and as the fallback for the API cache. |
+| `HOME` | `api`, `model`, `build`, `binarize` | The home directory. dayzmake uses it to look for Steam (see below) and as the fallback for the API cache. |
 | `STEAM_ROOT` | `api`, `build --proton-binarize`, `binarize` | The Steam directory. dayzmake checks it before every other location. It must contain `steamapps`. |
 | `DAYZ_TOOLS` | `build --proton-binarize`, `binarize` | The DayZ Tools directory (the one that contains `Bin/Binarize/binarize.exe`). Default: `<steam>/steamapps/common/DayZ Tools`. |
 | `PROTON` | `build --proton-binarize`, `binarize` | A Proton directory (the one that contains the `proton` script). Default: the first of `Proton Hotfix`, `Proton - Experimental`, `Proton Experimental` in `steamapps/common`, then the alphabetically last folder starting with `Proton` that has a `proton` script. |
 | `BIOUTPUT` | `build`, `binarize` | `1` shows the output of `binarize.exe` (and Proton) while dayzmake binarizes models. Without it, dayzmake shows the output only when a run fails. |
-| `DAYZMAKE_CACHE` | `api`, `mcp` | The folder of the script API cache. |
-| `XDG_CACHE_HOME` | `api`, `mcp` | Linux and macOS: the cache folder is `$XDG_CACHE_HOME/dayzmake/api` when `DAYZMAKE_CACHE` is not set. |
-| `LOCALAPPDATA` | `api`, `mcp` | Windows: the cache folder is `%LOCALAPPDATA%\dayzmake\api` when `DAYZMAKE_CACHE` is not set. |
+| `DAYZMAKE_CACHE` | `api`, `model`, `mcp` | The folder of the script API cache. |
+| `XDG_CACHE_HOME` | `api`, `model`, `mcp` | Linux and macOS: the cache folder is `$XDG_CACHE_HOME/dayzmake/api` when `DAYZMAKE_CACHE` is not set. |
+| `LOCALAPPDATA` | `api`, `model`, `mcp` | Windows: the cache folder is `%LOCALAPPDATA%\dayzmake\api` when `DAYZMAKE_CACHE` is not set. |
 | `TMPDIR` (`TEMP` on Windows) | `build`, `binarize` | The place for the temporary folder of a binarize run. The Proton sandbox of a binarize run is a folder `dayzmake-binarize-<pid>-<n>` below it. dayzmake removes it when the run ends. |
 | `ProgramFiles(x86)`, `ProgramFiles` | `api` (Windows) | dayzmake searches them for `Steam\steamapps` after the registry. |
 | `NO_COLOR` | all commands | Any value, even an empty one, switches off the colours of warning and error messages. |
@@ -77,12 +77,14 @@ there).
 | `$NOBIN$`, `$NOBIN-NOTEST$` | In a source folder: they switch off rapification and binarization for `build`. |
 | `<cache>/vanilla-<branch>.json` | The index of the game scripts. `<cache>` is `$DAYZMAKE_CACHE`, else `$XDG_CACHE_HOME/dayzmake/api`, else `$HOME/.cache/dayzmake/api` (`%LOCALAPPDATA%\dayzmake\api` on Windows). dayzmake creates the folder with mode `0700`. |
 | `<cache>/mod-<name>-<branch>-<hash>.json` | The index of one mod. |
+| `<cache>/config-vanilla-<branch>.json`, `<cache>/config-mod-<name>-<branch>-<hash>.json` | The config index of the game and of one mod (`api config` and `model`). |
+| `<cache>/shapes-vanilla-<branch>.json`, `<cache>/shapes-mod-<name>-<branch>-<hash>.json` | The sizes of the models of the game and of one mod (`model`). |
 | `*.biprivatekey`, `*.bikey`, `*.bisign` | Keys and signatures. dayzmake writes private keys with mode `0600`. |
 
 dayzmake rebuilds a cache file when the size or the modification time of one of its PBOs changed, or when the
 format of the index changed. It replaces a corrupt file. If dayzmake cannot find or write the cache folder, it gives
 a warning ([`api-cache`](warnings.md#api-cache)). The query still runs on the index that dayzmake built in memory.
-You can delete cache files at any time. `--refresh` and `api update` rebuild them.
+You can delete cache files at any time. `--refresh` rebuilds them. `api update` rebuilds the script indexes.
 
 ## Network
 

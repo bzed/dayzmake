@@ -1,7 +1,7 @@
 # MCP server: mcp and its tools
 
 The Model Context Protocol (MCP) lets an AI assistant call tools. `dayzmake mcp` is an MCP server. It offers the
-script API index, the file commands and the navmesh commands of dayzmake as tools. The [guide](../guides/mcp.md)
+script API index, the model catalogue, the file commands and the navmesh commands of dayzmake as tools. The [guide](../guides/mcp.md)
 shows how to register it. This page is the reference of the protocol subset and of every tool.
 
 ## dayzmake mcp
@@ -226,6 +226,45 @@ Look up a config class (config.bin and config.cpp of the game and the selected m
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
 Result: The class, as `dayzmake api config`.
+
+### model_info
+
+Size, ground and placement of one object. Use it when you know the object.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | A class name, `CfgWeapons/M4A1`, a model path, or a `.p3d` file on disk. |
+| `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
+| `experimental` | boolean | no | Use the experimental branch instead of stable. |
+| `json` | boolean | no | Return JSON instead of text. |
+| `max` | integer (&ge; 0) | no | At most this many results, or items of each list (default 120). |
+| `mods` | string | no | Also read these mods, comma separated, as for [api_config](#api_config). Without it only vanilla is read. |
+| `refresh` | boolean | no | Read all models and configs again. |
+
+Result: The object, as [`dayzmake model info`](model.md#dayzmake-model-info).
+
+### model_find
+
+Search all objects by words and size. Use it when you do not know the object.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `words` | string | no | Words separated by spaces; each must match somewhere. |
+| `regex` | string | no | A regular expression on the names, folders, descriptions and tags. |
+| `min_size` | string | no | The smallest `WxHxL` in metres; an empty part is no limit, for example `x2x`. |
+| `max_size` | string | no | The largest `WxHxL` in metres, for example `3x1.5x`. |
+| `source` | string | no | Only `vanilla` or one mod, with the name that the results show. |
+| `all` | boolean | no | Also the classes that you cannot place (`scope = 0`). |
+| `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
+| `experimental` | boolean | no | Use the experimental branch instead of stable. |
+| `json` | boolean | no | Return JSON instead of text. |
+| `max` | integer (&ge; 0) | no | At most this many results, or items of each list (default 120). |
+| `mods` | string | no | Also read these mods, comma separated, as for [api_config](#api_config). Without it only vanilla is read. |
+| `refresh` | boolean | no | Read all models and configs again. |
+
+A call needs `words`, `regex` or a size limit.
+
+Result: The matches, as [`dayzmake model find`](model.md#dayzmake-model-find).
 
 ### api_defines
 
