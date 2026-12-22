@@ -1,6 +1,7 @@
 # Model catalogue: measure, find and draw every model
 
-Status: draft for approval.
+Status: approved 2026-12-22. The maintainer did not answer the question about placement methods; the plan uses the
+proposal: script, object spawner JSON and DayZ Editor files.
 
 ## Intent
 
@@ -156,7 +157,7 @@ The game and mod lookup follows `index::files::FileLookup`, so a mod that replac
 
 Each part is useful alone and is its own pull request.
 
-1. **Read more models.** ODOL v53, v54 and v55 in `odol`; `bounding_center`, the visual box and the autocentre flag as public
+1. **Read more models.** ODOL v53, v54 and v55 in `odol`; the values of `hide` animations, which the reader skips today; `bounding_center`, the visual box and the autocentre flag as public
    fields. An entry whose decompressed bytes have no model header is not a model: the catalogue leaves it out and counts it
    for `-v`. The layouts are written to a spec next to `2026-11-16-odol-v56-layout.md`. Sources: public documentation and observation, clean-room as in `AGENTS.md`.
 2. **Measure and find.** The measurement in core (ODOL and MLOD), the catalogue index with its cache for each source
@@ -177,8 +178,8 @@ Each part is useful alone and is its own pull request.
 
 - **In the game, before part 2 is released:** a local test server spawns at least 20 objects at known positions (autocentred,
   not autocentred, with and without Land Contact LOD, one mod model). The box and origin that dayzmake reports agree with
-  what the engine reports within 1 cm. This also settles which point of the model `SetPosition` moves, and whether map editor
-  files use the same point. Until then, `To place` is not shown. The result is written into this document.
+  what the engine reports within 1 cm. This also settles which point of the model each placement method moves: script (`SetPosition`), object spawner
+  JSON and DayZ Editor `.dze` files. Objects built into a map (Terrain Builder, Náves) come later. For a method without a test, `To place` is not shown. The result is written into this document.
 - **Against the site:** sizes of the game models agree with the site where it has a real value; differences over 5 cm are
   listed and explained.
 - **Mods:** the share of readable models for v53 to v56 over the installed mods is measured before and after part 1. The target is all
