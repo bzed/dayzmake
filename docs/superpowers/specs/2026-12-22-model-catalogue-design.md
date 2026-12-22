@@ -1,0 +1,185 @@
+# Model catalogue: measure, find and draw every model
+
+Status: draft for approval.
+
+## Intent
+
+Agents place DayZ objects. For that they need the size of a model, how it sits on the ground and how it looks.
+Today they use the API of Sam's Object Finder (<https://samsobjectfinder.com/api/v1/meta.json>). It covers only the
+game's own objects, gives one picture for each, no origin and no ground information, and 3,966 of its 15,653 objects
+have the size 2.5 x 2.5 x 2.5 m, which looks like a placeholder. dayzmake makes this information locally, for every
+model of the game and of the selected mods.
+
+The maintainer named two uses, and both are in scope:
+
+1. The object is known; the agent needs its size and placement information.
+2. The object is not known; the agent searches by description or tags.
+
+## Goals
+
+- **Measure** a model given by class name, game path or loose `.p3d` file.
+- **Find** models by words over file names, folder names, class names, in-game names and descriptions, with size limits.
+- **Draw** a model from several sides, with its textures, a scale and the ground line.
+- The same three functions in the CLI and in the MCP server, on public functions of `dayzmake-core`.
+- Read the ODOL versions that mods use, not only version 56 (see *Facts*).
+- Never invent a value. A model that cannot be read is listed as unreadable, with the reason.
+
+## Non-goals
+
+- No placement: dayzmake does not write map files and does not choose positions.
+- No copy of the data, pictures or hand-written tags of Sam's Object Finder, and no network access.
+- No picture search and no generated descriptions. The agent looks at the pictures itself.
+- No picture that matches the light of the game. No animation playback; a model is drawn in its rest pose.
+- No drawing of all models in advance.
+- No bypass of protection. A model that its author scrambled stays unreadable.
+
+## Anti-goals
+
+- A plausible but wrong number. It is worse than an error, because the agent places objects with it.
+- One "correct" height. Many models are made to sink into uneven ground (maintainer, from experience).
+- A graphics card, a display, a running game or Proton as a requirement.
+
+## Facts (measured 2026-12-22)
+
+- Game install: 10,623 `.p3d` entries, all ODOL v56. The current reader decodes all of them, with all meshes, in 2.1 s
+  with 4 threads.
+- 468 installed workshop mods, by the header of each `.p3d` entry:
+
+  | Kind | Models | Mods with it |
+  |---|---|---|
+  | ODOL v56 | 36,198 (26,825 in two mods) | 84 |
+  | ODOL v55 | 3,390 | 60 |
+  | ODOL v54 | 14,195 | 105 |
+  | ODOL v53 | 19,281 | 145 |
+  | MLOD | 1,869 | 31 |
+  | compressed PBO entry (`Cprs`) | 22,497 | 20 |
+  | v48, v49, empty or unknown | 193 | few |
+
+- The current reader rejects v53 to v55. With only the version check lifted, 568 of the v55 models in a sample of 9 mods
+  decode, and the others fail, most of them in the model info and in the animations. So the layouts differ in fields,
+  and the versions need real work.
+- In a sample of mods, `index::read_entries` returned bytes without a model header for the `Cprs` entries. The reason is not
+  known: the call may not decompress, or the entries may be scrambled. Many of them have a stored size that is not
+  smaller than the original size.
+- ODOL stores a `bounding_center` that the reader skips today. For models with autocentre, the vertices are relative to it.
+  `vertex + bounding_center` gives back the coordinates of the author. In 70 sampled game models this looks right: the
+  wooden gate `Wall_Gate_Wood1` is 2.36 m high with 1.00 m below the author's zero, a town sign 2.76 m with 0.46 m below,
+  the drum `55galDrum` has nothing below.
+- Some models have the geometry property `placement = slopelandcontact` or a Land Contact LOD.
+
+## Approaches
+
+How the pictures are made:
+
+1. **Software renderer in dayzmake (chosen by the maintainer).** Works without a graphics card, gives the same bytes for the
+   same input, can be tested in CI. Simpler light, and probably our own rasteriser.
+2. **Graphics card through `wgpu`, as in Náves.** Faster and could look better. Needs a driver, and the pictures differ
+   between machines.
+3. **Screenshots from the game.** Exact look. Needs a running DayZ with the mods; slow and fragile for an agent.
+
+## What the user sees
+
+Command and tool names are my call.
+
+### Measure: `dayzmake model info <class|path|file>`, MCP `model_info`
+
+```
+Class:      Land_Wall_Gate_Wood1            (CfgVehicles, vanilla)
+Model:      dz\structures\walls\wall_gate_wood1.p3d   ODOL v56
+Size:       W 4.10 (x)  H 2.36 (y)  L 0.32 (z) m
+Collision:  W 4.05      H 2.30      L 0.20 m
+Origin:     centred; box from (-2.05, -1.18, -0.16) to (2.05, 1.18, 0.16)
+Ground:     author's zero is 1.00 m above the lowest point
+            can sink up to 1.00 m; follows the slope (placement = slopelandcontact)
+To place:   y = ground + 0.18 puts the author's zero on the ground
+            y = ground + 1.18 puts the lowest point on the ground
+```
+
+(The widths and lengths in this example are invented; the heights are measured.)
+
+- **Size** is the box of the visible mesh: the first visual LOD, with its proxies left out. **Collision** is the box of
+  the Geometry LOD. A missing one is shown as `none`.
+- **Ground** reports facts, and "can sink up to" is the range from the lowest point to the author's zero. When the zero is
+  at or below the lowest point, or outside the box, the text says so and gives no range.
+- Also listed when present: the Roadway surfaces (heights a player can stand on), the memory points, the doors
+  (animations), the proxies.
+- `--json` gives every value unrounded, in metres, with the axis names.
+- A class name resolves through the merged config (`model`, inherited properties). A model path lists every class that uses it.
+
+### Find: `dayzmake model find <words>...`, MCP `model_find`
+
+- Searches, ignoring case: the file name, the folder names, the class name, `displayName` and `descriptionShort`
+  (stringtable keys resolved, English by default). All words must match somewhere in the object; a word matches a part of a
+  name. `--regex` takes one regular expression instead.
+- Also searched: the `class` and `map` properties of the model, because they work as tags (`house`, `tourism`, `hide`).
+- Limits: `--min-size` and `--max-size` as `WxHxL` (an empty part is no limit); W and L are compared in both
+  orders, because an object can be turned. `--source` limits to the game or one mod.
+- One result is one class, or a model that no class uses. Each has name, in-game name, path, source, size and depth below zero.
+- Order: match in class or file name first, then in-game name, then folder and description; ties by name. The order is
+  stable. Output is capped by `--max` and says how many results were left out.
+- Unreadable models are found by name, and their size is `unreadable: <reason>`. A size limit leaves them out, and the
+  output says how many.
+
+### Draw: `dayzmake model render <class|path|file> <target.png>`, MCP `model_render`
+
+- One PNG sheet with four views: front, side, top and an angled view. The first three are orthographic, at one shared scale,
+  with a metre grid and labelled axes; the ground line at the author's zero is drawn in front and side. "Front" means
+  the view along the z axis; a model does not store which side is its front, so the labels name the axis.
+- `--view <name>` gives one view, `--size <px>` its size.
+- Textured from the colour maps, with alpha cut-out, a fixed light and the smooth normals. Procedural `#(argb,...)color(...)`
+  textures are drawn as their colour. A missing texture is grey and gives a warning.
+- Proxies are drawn with their own model, to a fixed depth. A missing proxy gives a warning.
+- With a class name, the `hiddenSelectionsTextures` and `hiddenSelectionsMaterials` of the class apply, so a red and a green
+  variant of one model look different. A path draws the model as it is.
+- MCP returns the picture as MCP image content together with the path of the file, so the agent sees it at once.
+- Pictures are kept in the dayzmake cache folder. The key covers the class, the files the picture was drawn from, the options and
+  the dayzmake version. The cache has a size limit and drops the oldest pictures.
+
+The three commands take the source options of the `api` commands (`--dayz`, `--experimental`, `-m`, `--refresh`, `--json`).
+The game and mod lookup follows `index::files::FileLookup`, so a mod that replaces a model wins as in the engine.
+
+## Parts, in order
+
+Each part is useful alone and is its own pull request.
+
+1. **Read more models.** ODOL v53, v54 and v55 in `odol`; `bounding_center`, the visual box and the autocentre flag as public
+   fields; the cause of the unreadable `Cprs` entries found, and fixed if the entries are not scrambled. The layouts are written
+   to a spec next to `2026-11-16-odol-v56-layout.md`. Sources: public documentation and observation, clean-room as in `AGENTS.md`.
+2. **Measure and find.** The measurement in core (ODOL and MLOD), the catalogue index with its cache for each source (feature `index`),
+   and the commands and tools `info` and `find`. The game check below belongs here.
+3. **Draw.** The renderer in core behind a new feature `render`, the command and the tool, the picture cache.
+
+## Constraints
+
+- The rules of `AGENTS.md` hold: hostile input, no `unsafe`, limits before allocation, no print in core, additive features,
+  options structs, deterministic output, crate review before own code, documentation in STE.
+- New limits for drawing: picture size, triangles and texture bytes for one picture, proxy depth and proxy count.
+- At most 4 threads by default.
+- No game data in the repo. Test models are synthetic, or BI tool output from our own inputs.
+- `dayzmake-core` semver: added fields on `#[non_exhaustive]` types are not breaking.
+
+## Checks that prove it works
+
+- **In the game, before part 2 is released:** a local test server spawns at least 20 objects at known positions (autocentred,
+  not autocentred, with and without Land Contact LOD, one mod model). The box and origin that dayzmake reports agree with
+  what the engine reports within 1 cm. This also settles which point of the model `SetPosition` moves, and whether map editor
+  files use the same point. Until then, `To place` is not shown. The result is written into this document.
+- **Against the site:** sizes of the game models agree with the site where it has a real value; differences over 5 cm are
+  listed and explained.
+- **Mods:** the share of readable models for v53 to v56 over the installed mods is measured before and after part 1. The target is all
+  models of these versions that are not damaged or scrambled, and the rest is listed with reasons.
+- **Speed:** the first measurement of the game takes seconds, and later searches use the cache. One picture takes under 2 s.
+- **Pictures:** golden pictures of synthetic models in CI. The maintainer looks at a set of real ones before part 3 is merged.
+
+## Left to the builder
+
+Module and type names, the cache layout, the rasteriser (after the crate review), the exact light and colours, the memory
+strategy for large mods, and the split of a part into tasks.
+
+## My calls, not the maintainer's
+
+- Command and tool names, output layout, four views on one sheet.
+- Three pull requests in the order above, with the older ODOL versions first.
+- Class textures (`hiddenSelections...`) apply when a class is drawn.
+- No use of the site's data, although the site allows it: its tags do not cover mods.
+- v48 and v49 stay unreadable: 21 models in 2 mods.
