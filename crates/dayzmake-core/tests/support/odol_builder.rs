@@ -65,6 +65,41 @@ pub struct Knobs {
     pub bare: bool,
     /// Writes this many LODs, all copies of LOD 0 one after the other, each declaring its end as the end of the file.
     pub repeat_lod0_to_eof: Option<usize>,
+    /// Writes this bounding centre instead of zero.
+    pub centre: Option<[f32; 3]>,
+    /// Writes this visual box instead of the bounding box.
+    pub visual_box: Option<([f32; 3], [f32; 3])>,
+    /// Writes these `(bone, parent)` pairs as the skeleton instead of `bone_a` and its child `bone_b`.
+    pub bones: Option<&'static [(&'static str, &'static str)]>,
+    /// Writes the hide animation as this.
+    pub hide: Option<HideAnimation>,
+    /// Writes this many more copies of the hide animation class.
+    pub extra_hides: usize,
+    /// Writes the first bone of the skeleton with a name of this many bytes.
+    pub long_bone_name: Option<usize>,
+}
+
+/// The hide animation of the model, with the source `hide`.
+#[derive(Clone, Copy)]
+pub struct HideAnimation {
+    /// The bone index in the animations-to-bones block of each of the two LODs; -1 for no bone.
+    pub bones: [i32; 2],
+    pub min_value: f32,
+    pub max_value: f32,
+    pub source_address: u32,
+    pub hide_value: f32,
+}
+
+impl Default for HideAnimation {
+    fn default() -> Self {
+        Self {
+            bones: [1, 1],
+            min_value: 0.0,
+            max_value: 1.0,
+            source_address: 0,
+            hide_value: 0.01,
+        }
+    }
 }
 
 /// The little endian writer of the model.
@@ -149,9 +184,12 @@ fn model_info(o: &mut Out, knobs: Knobs) {
     o.f32(-10.0); // view_density
     o.vec3([-1.0, -2.0, -3.0]); // bbox_min
     o.vec3([1.0, 2.0, 3.0]); // bbox_max
-    o.vec3([-1.0, -2.0, -3.0]); // bbox_visual_min
-    o.vec3([1.0, 2.0, 3.0]); // bbox_visual_max
-    o.vec3([0.0; 3]); // bounding_center
+    let (visual_min, visual_max) = knobs
+        .visual_box
+        .unwrap_or(([-1.0, -2.0, -3.0], [1.0, 2.0, 3.0]));
+    o.vec3(visual_min); // bbox_visual_min
+    o.vec3(visual_max); // bbox_visual_max
+    o.vec3(knobs.centre.unwrap_or([0.0; 3])); // bounding_center
     o.vec3([0.0; 3]); // geometry_center
     o.vec3([0.0; 3]); // center_of_mass
     o.zeros(36); // inverse_inertia
@@ -172,11 +210,17 @@ fn model_info(o: &mut Out, knobs: Knobs) {
     } else {
         o.cstr("Skel");
         o.u8(1); // is_discrete
-        o.u32(2); // bone_count
-        o.cstr("bone_a");
-        o.cstr("");
-        o.cstr("bone_b");
-        o.cstr("bone_a");
+        let bones = knobs
+            .bones
+            .unwrap_or(&[("bone_a", ""), ("bone_b", "bone_a")]);
+        o.u32(u32_of(bones.len())); // bone_count
+        for (index, (bone, parent)) in bones.iter().enumerate() {
+            match knobs.long_bone_name {
+                Some(len) if index == 0 => o.cstr(&"x".repeat(len)),
+                _ => o.cstr(bone),
+            }
+            o.cstr(parent);
+        }
         o.cstr(""); // pivots_name
     }
     o.u8(0); // map_type
@@ -206,22 +250,32 @@ fn model_info(o: &mut Out, knobs: Knobs) {
     o.u8(0); // unknown flag
 }
 
-fn animations(o: &mut Out, lods: usize) {
-    o.u32(2); // class_count
-    for (kind, name, source) in [(0u32, "turn", "door"), (9, "vanish", "hide")] {
-        o.u32(kind);
-        o.cstr(name);
-        o.cstr(source);
-        for f in [0.0f32, 1.0, 0.0, 1.0] {
-            o.f32(f); // min_phase, max_phase, min_value, max_value
+fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
+    let mut hide = knobs.hide.unwrap_or_default();
+    if knobs.no_skeleton {
+        hide.bones = [-1, -1];
+    }
+    let classes = 2 + knobs.extra_hides;
+    o.u32(u32_of(classes)); // class_count
+    // the rotation
+    o.u32(0);
+    o.cstr("turn");
+    o.cstr("door");
+    for f in [0.0f32, 1.0, 0.0, 1.0] {
+        o.f32(f); // min_phase, max_phase, min_value, max_value
+    }
+    o.u32(0); // source_address
+    o.f32(0.0);
+    o.f32(1.5);
+    for _ in 1..classes {
+        o.u32(9);
+        o.cstr("vanish");
+        o.cstr("hide");
+        for f in [0.0f32, 1.0, hide.min_value, hide.max_value] {
+            o.f32(f);
         }
-        o.u32(0); // source_address
-        if kind == 0 {
-            o.f32(0.0);
-            o.f32(1.5);
-        } else {
-            o.f32(0.01); // hide_value
-        }
+        o.u32(hide.source_address);
+        o.f32(hide.hide_value);
     }
     o.i32(i32::try_from(lods).unwrap_or(i32::MAX)); // res_count == lod_count
     for _ in 0..lods {
@@ -231,12 +285,16 @@ fn animations(o: &mut Out, lods: usize) {
         o.u32(0);
         o.u32(0);
     }
-    for _ in 0..lods {
-        // animations to bones: class 0 (rotation) has axis, class 1 (hide) has not
-        o.i32(0);
-        o.vec3([0.0; 3]);
-        o.vec3([0.0, 1.0, 0.0]);
-        o.i32(1);
+    for lod in 0..lods {
+        // animations to bones: class 0 (rotation) has axis, the hides have not
+        o.i32(if knobs.no_skeleton { -1 } else { 0 });
+        if !knobs.no_skeleton {
+            o.vec3([0.0; 3]);
+            o.vec3([0.0, 1.0, 0.0]);
+        }
+        for _ in 1..classes {
+            o.i32(hide.bones[lod.min(1)]);
+        }
     }
 }
 
@@ -458,7 +516,7 @@ pub fn build_parts(knobs: Knobs) -> (Vec<u8>, usize) {
         o.u8(0); // has_animations
     } else {
         o.u8(1); // has_animations
-        animations(&mut o, 2);
+        animations(&mut o, 2, knobs);
     }
     let starts = o.pos();
     o.zeros(16); // lod_start x2, lod_end x2
@@ -494,7 +552,7 @@ fn build_repeated(knobs: Knobs, n: usize) -> (Vec<u8>, usize) {
     }
     model_info(&mut o, knobs);
     o.u8(1); // has_animations
-    animations(&mut o, n);
+    animations(&mut o, n, knobs);
     let starts = o.pos();
     o.zeros(8 * n);
     o.u8(0);
@@ -752,7 +810,7 @@ pub fn build_mesh(lod0: &Mesh<'_>, lod1: &Mesh<'_>) -> Vec<u8> {
     o.f32(1.0e13);
     model_info(&mut o, Knobs::default());
     o.u8(1); // has_animations
-    animations(&mut o, 2);
+    animations(&mut o, 2, Knobs::default());
     let starts = o.pos();
     o.zeros(16); // lod_start x2, lod_end x2
     o.u8(1);
@@ -781,7 +839,7 @@ pub fn build_lods(lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
     }
     model_info(&mut o, Knobs::default());
     o.u8(1); // has_animations
-    animations(&mut o, lods.len());
+    animations(&mut o, lods.len(), Knobs::default());
     let table = o.pos();
     o.zeros(8 * lods.len()); // lod_start, then lod_end
     o.u8(0);

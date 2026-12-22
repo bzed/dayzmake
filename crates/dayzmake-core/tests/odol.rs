@@ -4,10 +4,11 @@
 #[path = "support/odol_builder.rs"]
 mod odol_builder;
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use dayzmake_core::odol::Odol;
-use odol_builder::{Knobs, build, build_parts};
+use odol_builder::{HideAnimation, Knobs, build, build_parts};
 
 fn read(bytes: &[u8]) -> Result<Odol, std::io::Error> {
     Odol::read(&mut Cursor::new(bytes))
@@ -222,4 +223,199 @@ fn lods_that_all_declare_the_end_of_the_file_are_read_in_linear_time() {
         "read {} bytes of a {len} byte file",
         input.read
     );
+}
+
+/// A gate with a handle on it; the parent name differs in case from the bone.
+const GATE: &[(&str, &str)] = &[("Gate", ""), ("Handle", "gate")];
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
+/// The model with the skeleton `GATE` and `hide` on its first bone.
+#[expect(clippy::unwrap_used, reason = "a test helper")]
+fn gate(hide: HideAnimation) -> Odol {
+    read(&build(Knobs {
+        bones: Some(GATE),
+        hide: Some(HideAnimation {
+            bones: [0, 0],
+            ..hide
+        }),
+        ..Knobs::default()
+    }))
+    .unwrap()
+}
+
+/// Whether `hide` hides the gate when its source has the value `v`.
+fn hidden(hide: HideAnimation, v: f32) -> bool {
+    !gate(hide).hidden_selections(&|_| v).is_empty()
+}
+
+#[test]
+fn reads_the_centre_the_visual_box_and_the_bones() {
+    let model = read(&build(Knobs {
+        centre: Some([0.0, 0.18, 0.0]),
+        visual_box: Some(([-4.0, -5.0, -6.0], [4.0, 5.0, 6.0])),
+        bones: Some(GATE),
+        ..Knobs::default()
+    }))
+    .unwrap();
+    assert_eq!(model.bounding_center, [0.0, 0.18, 0.0]);
+    assert!(model.auto_center);
+    assert_eq!(model.visual_min, [-4.0, -5.0, -6.0]);
+    assert_eq!(model.visual_max, [4.0, 5.0, 6.0]);
+    assert_eq!(model.bbox_min, [-1.0, -2.0, -3.0]);
+    let bones: Vec<_> = model
+        .bones
+        .iter()
+        .map(|b| (b.name.as_str(), b.parent.as_str()))
+        .collect();
+    assert_eq!(bones, GATE);
+    assert_eq!(model.bone_count, 2);
+}
+
+#[test]
+fn reads_the_fields_of_a_hide_animation() {
+    let model = gate(HideAnimation {
+        min_value: -1.0,
+        max_value: 2.0,
+        source_address: 2,
+        hide_value: 0.5,
+        ..HideAnimation::default()
+    });
+    assert_eq!(model.hides.len(), 1);
+    let hide = &model.hides[0];
+    assert_eq!(hide.animation, 1);
+    assert_eq!(model.animations[hide.animation].name, "vanish");
+    assert_eq!(hide.bones, ["gate"]);
+    assert_eq!(
+        [
+            hide.min_phase,
+            hide.max_phase,
+            hide.min_value,
+            hide.max_value,
+            hide.hide_value
+        ],
+        [0.0, 1.0, -1.0, 2.0, 0.5]
+    );
+    assert_eq!(hide.source_address, 2);
+}
+
+#[test]
+fn the_bones_of_a_hide_are_those_of_all_lods_sorted() {
+    let bones = |bones| {
+        read(&build(Knobs {
+            hide: Some(HideAnimation {
+                bones,
+                ..HideAnimation::default()
+            }),
+            ..Knobs::default()
+        }))
+        .unwrap()
+        .hides
+        .remove(0)
+        .bones
+    };
+    assert_eq!(bones([1, 0]), ["bone_a", "bone_b"]);
+    assert_eq!(bones([1, 1]), ["bone_b"]);
+    assert_eq!(bones([-1, 0]), ["bone_a"]);
+    assert_eq!(bones([-1, -1]), Vec::<String>::new());
+}
+
+#[test]
+fn a_hide_bone_outside_the_skeleton_is_an_error() {
+    let bytes = build(Knobs {
+        hide: Some(HideAnimation {
+            bones: [0, 2],
+            ..HideAnimation::default()
+        }),
+        ..Knobs::default()
+    });
+    let message = read(&bytes).unwrap_err().to_string();
+    assert!(message.contains("bone 2"), "{message}");
+}
+
+#[test]
+fn hide_bone_names_without_limit_are_an_error() {
+    // 1,101 hides of one bone with a name of 64,000 bytes would copy 70 MB of names.
+    let bytes = build(Knobs {
+        long_bone_name: Some(64_000),
+        extra_hides: 1100,
+        hide: Some(HideAnimation {
+            bones: [0, 0],
+            ..HideAnimation::default()
+        }),
+        ..Knobs::default()
+    });
+    let message = read(&bytes).unwrap_err().to_string();
+    assert!(message.contains("bone names"), "{message}");
+}
+
+#[test]
+fn a_hide_animation_hides_its_bone_and_the_children() {
+    let model = gate(HideAnimation {
+        hide_value: 0.5,
+        ..HideAnimation::default()
+    });
+    let at = |v: f32| model.hidden_selections(&|source| if source == "hide" { v } else { 0.0 });
+    assert_eq!(at(1.0), set(&["gate", "handle"]));
+    assert_eq!(at(0.0), set(&[]));
+}
+
+#[test]
+fn hide_limits_loop_and_mirror() {
+    let with = |min_value, max_value, source_address, hide_value| HideAnimation {
+        min_value,
+        max_value,
+        source_address,
+        hide_value,
+        ..HideAnimation::default()
+    };
+    let mirror = with(-1.0, 0.0, 2, 0.5);
+    assert!(hidden(mirror, 0.0));
+    assert!(!hidden(mirror, 1.0));
+    let repeat = with(0.0, 1.0, 1, 0.5);
+    assert!(!hidden(repeat, 1.25));
+    assert!(hidden(repeat, 1.75));
+    assert!(hidden(repeat, 1.0), "the limit itself is not outside");
+    let reversed = with(1.0, 0.0, 0, 0.5);
+    assert!(hidden(reversed, 0.0));
+    assert!(!hidden(reversed, 1.0));
+    assert!(hidden(reversed, -7.0));
+    let point = with(1.0, 1.0, 0, 0.01);
+    assert!(!hidden(point, 0.0));
+    assert!(hidden(point, 1.0));
+    assert!(!hidden(point, f32::NAN));
+    for address in 0..=2 {
+        assert!(!hidden(with(0.0, 1.0, address, 0.5), f32::NAN));
+        assert!(!hidden(with(f32::NAN, 1.0, address, 0.5), 1.0));
+    }
+}
+
+#[test]
+fn a_bone_cycle_ends() {
+    let model = read(&build(Knobs {
+        bones: Some(&[("a", "b"), ("b", "a")]),
+        hide: Some(HideAnimation {
+            bones: [0, 0],
+            ..HideAnimation::default()
+        }),
+        ..Knobs::default()
+    }))
+    .unwrap();
+    assert_eq!(model.hidden_selections(&|_| 1.0), set(&["a", "b"]));
+}
+
+#[test]
+fn a_centre_that_is_not_finite_is_an_error() {
+    let centre = Knobs {
+        centre: Some([0.0, f32::NAN, 0.0]),
+        ..Knobs::default()
+    };
+    assert!(read(&build(centre)).is_err());
+    let visual = Knobs {
+        visual_box: Some(([0.0; 3], [f32::INFINITY, 0.0, 0.0])),
+        ..Knobs::default()
+    };
+    assert!(read(&build(visual)).is_err());
 }

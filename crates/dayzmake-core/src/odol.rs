@@ -1,11 +1,15 @@
 //! Reading binarized ODOL models (version 56), the format of every `.p3d` in the DayZ game files.
 //!
-//! [`Odol::read`](crate::odol::Odol::read) reads what a listing needs: the model-level properties, the skeleton, the animation
-//! classes and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
+//! [`Odol::read`](crate::odol::Odol::read) reads what a listing needs: the model-level properties, the bounding and
+//! visual boxes, the bounding centre, the bones of the skeleton, the animation
+//! classes with their hide animations and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
 //! properties. [`Odol::read_with`] also decodes the meshes the caller asks for:
 //! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices of the
 //! named selections. Every count and size in the file is checked against the bytes left and against a limit
 //! before it is used, and a LOD that fails to parse is reported with its index and file offset.
+//!
+//! [`Odol::hidden_selections`](crate::odol::Odol::hidden_selections) tells which parts the hide animations
+//! hide for the values of their sources.
 //!
 //! A mesh that fails to decode does not fail the model: that LOD keeps its listing, its `mesh` is
 //! [`None`] and its `mesh_error` says why.
@@ -34,7 +38,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Cursor, Error, ErrorKind, Read, Seek, SeekFrom};
 
 use byteorder::{LittleEndian, ReadBytesExt};
@@ -100,8 +104,20 @@ pub struct Odol {
     pub bbox_min: [f32; 3],
     /// Bounding box maximum, model space.
     pub bbox_max: [f32; 3],
+    /// Visual bounding box minimum, model space.
+    pub visual_min: [f32; 3],
+    /// Visual bounding box maximum, model space.
+    pub visual_max: [f32; 3],
+    /// The bounding centre: a vertex of the model plus this value gives the coordinates of the author.
+    pub bounding_center: [f32; 3],
+    /// Whether the binarizer moved the model to its bounding centre (`autocenter`).
+    pub auto_center: bool,
+    /// The bones of the skeleton, in file order and with the names of the file.
+    pub bones: Vec<OdolBone>,
     /// Animation classes, in file order.
     pub animations: Vec<OdolAnimation>,
+    /// The hide animations, in the order of their animation classes.
+    pub hides: Vec<OdolHide>,
     /// The LODs, in file order.
     pub lods: Vec<OdolLod>,
 }
@@ -117,6 +133,76 @@ pub struct OdolAnimation {
     pub name: String,
     /// Animation source (for example `door1`).
     pub source: String,
+}
+
+/// A bone of the skeleton of a model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OdolBone {
+    /// Name of the bone.
+    pub name: String,
+    /// Name of the parent bone, empty for a bone without parent.
+    pub parent: String,
+}
+
+/// An animation of type 9 (hide): the bones that it hides, and when.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct OdolHide {
+    /// Index of the animation class in [`Odol::animations`].
+    pub animation: usize,
+    /// The names of the bones of the animation over all LODs, lower-case, sorted and without duplicates.
+    /// The child bones are not in this list.
+    pub bones: Vec<String>,
+    /// `minPhase` of the class. It does not decide when the bones are hidden.
+    pub min_phase: f32,
+    /// `maxPhase` of the class. It does not decide when the bones are hidden.
+    pub max_phase: f32,
+    /// Source value at which the animation starts.
+    pub min_value: f32,
+    /// Source value at which the animation ends.
+    pub max_value: f32,
+    /// What happens to a source value outside the limits: 0 clamp, 1 loop, 2 mirror.
+    pub source_address: u32,
+    /// The bones are hidden from this part (0 to 1) of the way from `min_value` to `max_value`.
+    pub hide_value: f32,
+}
+
+impl OdolHide {
+    /// Whether the bones are hidden when the source has the value `value`.
+    fn hides_at(&self, value: f32) -> bool {
+        let (value, min, max) = (
+            f64::from(value),
+            f64::from(self.min_value),
+            f64::from(self.max_value),
+        );
+        if !(value.is_finite() && min.is_finite() && max.is_finite()) {
+            return false;
+        }
+        let (low, high) = (min.min(max), min.max(max));
+        let range = high - low;
+        let phase = if range > 0.0 {
+            // the source address says what happens outside the limits, not on them
+            let value = if value >= low && value <= high {
+                value
+            } else {
+                match self.source_address {
+                    1 => low + (value - low).rem_euclid(range),
+                    2 => {
+                        let way = (value - low).rem_euclid(2.0 * range);
+                        low + way.min(2.0 * range - way)
+                    }
+                    _ => value.clamp(low, high),
+                }
+            };
+            (value - min) / (max - min)
+        } else if value >= low {
+            1.0
+        } else {
+            0.0
+        };
+        phase >= f64::from(self.hide_value)
+    }
 }
 
 /// A LOD of a binarized model.
@@ -533,7 +619,13 @@ impl Odol {
             mass: 0.0,
             bbox_min: [0.0; 3],
             bbox_max: [0.0; 3],
+            visual_min: [0.0; 3],
+            visual_max: [0.0; 3],
+            bounding_center: [0.0; 3],
+            auto_center: false,
+            bones: Vec::new(),
             animations: Vec::new(),
+            hides: Vec::new(),
             lods: Vec::new(),
         };
         model_info(&mut rd, &mut model).prepend_error("ODOL model info:")?;
@@ -575,6 +667,48 @@ impl Odol {
             (budget, limit),
         )?;
         Ok(model)
+    }
+
+    /// The names of the bones that the hide animations hide when each animation source has the value
+    /// `value(source)`. A child of a hidden bone is hidden too.
+    ///
+    /// The names are lower-case. A bone hides the named selections with its name. `value` gets the source
+    /// name as the file stores it.
+    ///
+    /// The source address applies to a value outside `min_value..max_value`: 0 (and any unknown number)
+    /// clamps, 1 repeats, 2 mirrors at the nearer limit. The bones are hidden when
+    /// `(v - min_value) / (max_value - min_value)` is at least `hide_value`. With equal limits this part is 0
+    /// below the limit and 1 from the limit on. A value or a limit that is not finite hides nothing.
+    #[must_use]
+    pub fn hidden_selections(&self, value: &dyn Fn(&str) -> f32) -> BTreeSet<String> {
+        let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for bone in self.bones.iter().filter(|bone| !bone.parent.is_empty()) {
+            children
+                .entry(bone.parent.to_ascii_lowercase())
+                .or_default()
+                .push(bone.name.to_ascii_lowercase());
+        }
+        let mut hidden = BTreeSet::new();
+        let mut open: Vec<&str> = self
+            .hides
+            .iter()
+            .filter(|hide| {
+                self.animations
+                    .get(hide.animation)
+                    .is_some_and(|animation| hide.hides_at(value(&animation.source)))
+            })
+            .flat_map(|hide| hide.bones.iter().map(String::as_str))
+            .collect();
+        // A bone is expanded only when it enters the set, so a cycle of parents ends.
+        while let Some(name) = open.pop() {
+            if !hidden.contains(name) {
+                hidden.insert(name.to_owned());
+                if let Some(names) = children.get(name) {
+                    open.extend(names.iter().map(String::as_str));
+                }
+            }
+        }
+        hidden
     }
 
     /// The memory points of the model: the named selections of the memory LOD, with the position of each
@@ -752,16 +886,34 @@ fn model_info<R: Read + Seek>(rd: &mut Rd<'_, R>, model: &mut Odol) -> Result<()
     rd.skip(48)?;
     model.bbox_min = rd.vec3()?;
     model.bbox_max = rd.vec3()?;
-    // visual box, three centers, inverse inertia, 5 flags, 8 floats, then 3 flags with a shadow mode and offset
-    rd.skip(24 + 36 + 36 + 5 + 32 + 1 + 4 + 1 + 4 + 1)?;
+    model.visual_min = rd.vec3()?;
+    model.visual_max = rd.vec3()?;
+    model.bounding_center = rd.vec3()?;
+    for (what, value) in [
+        ("bounding box", model.bbox_min),
+        ("bounding box", model.bbox_max),
+        ("visual box", model.visual_min),
+        ("visual box", model.visual_max),
+        ("bounding centre", model.bounding_center),
+    ] {
+        if !value.iter().all(|c| c.is_finite()) {
+            return Err(error!("the {what} is not finite"));
+        }
+    }
+    // geometry centre, centre of mass, inverse inertia
+    rd.skip(12 + 12 + 36)?;
+    model.auto_center = rd.u8()? != 0;
+    // 4 flags, 8 floats, then 3 flags with a shadow mode and offset
+    rd.skip(4 + 32 + 1 + 4 + 1 + 4 + 1)?;
 
     model.skeleton_name = rd.cstr()?;
     if !model.skeleton_name.is_empty() {
         rd.u8()?; // is_discrete
         let bones = rd.count("bones", MAX_ITEMS, 2)?;
         for _ in 0..bones {
-            rd.cstr()?;
-            rd.cstr()?;
+            let name = rd.cstr()?;
+            let parent = rd.cstr()?;
+            model.bones.push(OdolBone { name, parent });
         }
         model.bone_count = u32::try_from(bones).unwrap_or(u32::MAX);
         rd.cstr()?; // pivots name
@@ -788,19 +940,31 @@ fn animations<R: Read + Seek>(
     lod_count: usize,
 ) -> Result<(), Error> {
     let classes = rd.count("animation classes", MAX_ITEMS, 40)?;
+    // Per class: its type and, for a hide, the bone indices of all LOD blocks.
     let mut kinds = Vec::with_capacity(classes);
-    for _ in 0..classes {
+    for animation in 0..classes {
         let kind = rd.u32()?;
         let name = rd.cstr()?;
         let source = rd.cstr()?;
-        rd.skip(20)?; // min and max phase, min and max value, source address
+        let (min_phase, max_phase) = (rd.f32()?, rd.f32()?);
+        let (min_value, max_value) = (rd.f32()?, rd.f32()?);
+        let source_address = rd.u32()?;
         match kind {
             0..=7 => rd.skip(8)?,
             8 => rd.skip(32)?,
-            9 => rd.skip(4)?,
+            9 => model.hides.push(OdolHide {
+                animation,
+                bones: Vec::new(),
+                min_phase,
+                max_phase,
+                min_value,
+                max_value,
+                source_address,
+                hide_value: rd.f32()?,
+            }),
             _ => return Err(error!("unknown animation type {kind}")),
         }
-        kinds.push(kind);
+        kinds.push((kind, (kind == 9).then(BTreeSet::new)));
         model.animations.push(OdolAnimation { kind, name, source });
     }
     // Without animation classes the block count is 0 and no blocks follow.
@@ -820,11 +984,55 @@ fn animations<R: Read + Seek>(
         }
     }
     for _ in 0..blocks {
-        for kind in &kinds {
+        for (kind, hidden) in &mut kinds {
             let bone = rd.u32()?;
-            if bone != u32::MAX && *kind != 8 && *kind != 9 {
+            if bone == u32::MAX {
+                continue;
+            }
+            if let Some(hidden) = hidden {
+                let index = usize::try_from(bone)
+                    .ok()
+                    .filter(|index| *index < model.bones.len())
+                    .ok_or_else(|| {
+                        error!(
+                            "bone {bone} of a hide animation, but the skeleton has {} bones",
+                            model.bones.len()
+                        )
+                    })?;
+                hidden.insert(index);
+            } else if *kind != 8 {
                 rd.skip(24)?;
             }
+        }
+    }
+    name_hidden_bones(model, kinds.into_iter().filter_map(|(_, hidden)| hidden))
+}
+
+/// Gives each hide its bone names; `indices` holds the bone indices of the hides, in the same order.
+///
+/// Many hides can name one bone with a long name, so the copies of all names together are limited.
+fn name_hidden_bones(
+    model: &mut Odol,
+    indices: impl Iterator<Item = BTreeSet<usize>>,
+) -> Result<(), Error> {
+    let names: Vec<String> = model
+        .bones
+        .iter()
+        .map(|bone| bone.name.to_ascii_lowercase())
+        .collect();
+    let mut left = MAX_ARRAY_BYTES;
+    for (hide, indices) in model.hides.iter_mut().zip(indices) {
+        let bones: BTreeSet<&str> = indices
+            .iter()
+            .filter_map(|index| names.get(*index).map(String::as_str))
+            .collect();
+        for name in bones {
+            left = left.checked_sub(name.len()).ok_or_else(|| {
+                error!(
+                    "the bone names of the hide animations are more than {MAX_ARRAY_BYTES} bytes"
+                )
+            })?;
+            hide.bones.push(name.to_owned());
         }
     }
     Ok(())
