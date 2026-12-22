@@ -443,8 +443,8 @@ pub struct OdolSelection {
     /// list is empty for many selections that have faces.
     pub vertices: Vec<u32>,
     /// The triangles of the faces of the selection, as indices into the `triangles` of the [`OdolMesh`],
-    /// ascending and without duplicates; a quad face gives both its triangles. The list is empty for some
-    /// selections that have vertices.
+    /// ascending and without duplicates; a quad face gives both its triangles. A face index past the faces of
+    /// the LOD does not count. The list is empty for some selections that have vertices.
     pub triangles: Vec<u32>,
 }
 
@@ -1418,10 +1418,9 @@ fn read_indices<R: Read + Seek>(
         .collect())
 }
 
-/// The triangles of the faces `faces` of the selection `name`, ascending. `face_triangles` holds the first
-/// triangle of each face, `total` is the number of triangles and `left` the entries that the file may still hold.
+/// The triangles of the faces `faces` of a selection, ascending; a face that the LOD does not have does not
+/// count. `face_triangles` holds the first triangle of each face, `total` is the number of triangles and `left` the entries that the file may still hold.
 fn selection_triangles(
-    name: &str,
     faces: &[u16],
     face_triangles: &[u32],
     total: u32,
@@ -1430,11 +1429,9 @@ fn selection_triangles(
     let mut triangles = Vec::new();
     for face in faces {
         let index = usize::from(*face);
+        // models of mods have such entries, and the game loads these models
         let Some(first) = face_triangles.get(index) else {
-            return Err(error!(
-                "the selection {name:?} names face {face}, but the LOD has {} faces",
-                face_triangles.len()
-            ));
+            continue;
         };
         let end = face_triangles.get(index + 1).copied().unwrap_or(total);
         let count = usize::try_from(end.saturating_sub(*first)).unwrap_or(usize::MAX);
@@ -1572,7 +1569,6 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
             vertices: indices,
         } = lists;
         let mut selected = selection_triangles(
-            &name,
             &faces,
             &drawing.face_triangles,
             total,

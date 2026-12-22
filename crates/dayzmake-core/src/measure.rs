@@ -226,8 +226,8 @@ pub struct Measurement {
 /// How an object gets into the world. The engine call decides which point of the model the position moves,
 /// not the program that writes it. See [`placement_height`] for the rule of each method.
 ///
-/// A model whose `placement` property begins with `slope` is moved by the engine: by up to about 1 cm for each
-/// unit of scale on flat ground, and by 3 cm on a slope of 20 %.
+/// The engine moves a model that follows the slope (see [`Ground::CanSink`]) a little; [`placement_height`] has
+/// the numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -245,8 +245,8 @@ pub enum Placement {
 
 /// Which point of the model stands on the ground.
 ///
-/// A model whose `placement` property begins with `slope` is moved by the engine, so this point is then only
-/// accurate to some centimetres; see [`Placement`].
+/// For a model that follows the slope (see [`Ground::CanSink`]) this point is only accurate to some centimetres;
+/// see [`placement_height`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -267,9 +267,9 @@ pub enum Anchor {
 /// | [`Placement::WorldFile`], [`Placement::ClassName`] | `s*c` | `-s*low` |
 /// | [`Placement::ModelPath`] | `s*c - c` | `-s*low - c` |
 ///
-/// The rule was checked in the game (DayZ server 1.30.164484, 2026-12-22) with the scales 0.5, 1 and 2. A model
-/// whose `placement` property begins with `slope` is moved by the engine: by up to about 1 cm for each unit of
-/// scale on flat ground, and by 3 cm on a slope of 20 %.
+/// The rule was checked in the game (DayZ server 1.30.164484, 2026-12-22) with the scales 0.5, 1 and 2. The
+/// engine moves a model that follows the slope (see [`Ground::CanSink`]): by up to about 1 cm for each unit of
+/// scale on flat ground, and by up to about 3 cm on a slope of 20 %.
 ///
 /// The result is [`None`] for a model without a centre (MLOD), for [`Anchor::LowestPoint`] without a visual
 /// box, for a scale that is not finite or not larger than 0, and for a result that is not finite.

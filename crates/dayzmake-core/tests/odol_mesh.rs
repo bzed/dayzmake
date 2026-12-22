@@ -623,13 +623,13 @@ fn a_selection_has_the_triangles_of_its_faces() {
 }
 
 #[test]
-fn a_face_index_past_the_faces_is_a_mesh_error() {
-    let model = model_with_face_lists(&[("a", &[2])]);
+fn a_face_index_past_the_faces_does_not_count() {
+    let model = model_with_face_lists(&[("a", &[2, 1, u16::MAX]), ("b", &[7])]);
     let lod = &model.lods[0];
-    assert!(lod.mesh.is_none());
-    let error = lod.mesh_error.as_deref().expect("an error");
-    assert!(error.contains("face 2"), "{error}");
-    assert_eq!(lod.selections, ["a", "b", "c"]);
+    assert_eq!(lod.mesh_error, None);
+    let mesh = lod.mesh.as_ref().expect("a mesh");
+    assert_eq!(mesh.selections[0].triangles, [2]);
+    assert!(mesh.selections[1].triangles.is_empty());
 }
 
 #[test]
