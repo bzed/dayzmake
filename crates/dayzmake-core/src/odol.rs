@@ -1,11 +1,16 @@
-//! Reading binarized ODOL models (version 56), the format of every `.p3d` in the DayZ game files.
+//! Reading binarized ODOL models of versions 53 to 56. Every `.p3d` in the DayZ game files is version 56; DayZ
+//! mods also ship the older versions.
 //!
-//! [`Odol::read`](crate::odol::Odol::read) reads what a listing needs: the model-level properties, the skeleton, the animation
-//! classes and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
+//! [`Odol::read`](crate::odol::Odol::read) reads what a listing needs: the model-level properties, the bounding and
+//! visual boxes, the bounding centre, the bones of the skeleton, the animation
+//! classes with their hide animations and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
 //! properties. [`Odol::read_with`] also decodes the meshes the caller asks for:
 //! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices of the
 //! named selections. Every count and size in the file is checked against the bytes left and against a limit
 //! before it is used, and a LOD that fails to parse is reported with its index and file offset.
+//!
+//! [`Odol::hidden_selections`](crate::odol::Odol::hidden_selections) tells which parts the hide animations
+//! hide for the values of their sources.
 //!
 //! A mesh that fails to decode does not fail the model: that LOD keeps its listing, its `mesh` is
 //! [`None`] and its `mesh_error` says why.
@@ -14,7 +19,8 @@
 //! of each LOD into memory in one piece (at most 256 MiB per LOD), then parses them from there. Pass a
 //! [`std::fs::File`] directly; a [`std::io::BufReader`] around it is not needed.
 //!
-//! The layout of the vertex tables is in `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`.
+//! The layout of version 56 is in `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`, the differences of
+//! versions 53 to 55 are in `docs/superpowers/specs/2026-12-22-odol-v53-v55-layout.md`.
 //!
 //! # Example
 //!
@@ -34,15 +40,17 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Cursor, Error, ErrorKind, Read, Seek, SeekFrom};
 
 use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::error::ErrorExt;
 
-/// The only ODOL version this reader understands.
-const SUPPORTED_VERSION: u32 = 56;
+/// The oldest ODOL version this reader understands.
+const OLDEST_VERSION: u32 = 53;
+/// The newest ODOL version this reader understands. The note of `inspect` in the CLI names both versions as text.
+const NEWEST_VERSION: u32 = 56;
 /// Longest string accepted.
 const MAX_STRING: usize = 64 * 1024;
 /// Most LODs, proxies, textures, materials, sections, selections, properties and similar lists.
@@ -80,11 +88,31 @@ pub const RESOLUTION_ROADWAY: f32 = 3.0e15;
 /// One unit of a packed normal.
 const NORMAL_UNIT: f32 = 1.0 / 511.0;
 
+/// The sizes of the model info that depend on the ODOL version; everything else is the same in all of them.
+struct Layout {
+    /// Number of `f32` values after the five flags that follow the inverse inertia.
+    floats: u64,
+    /// Number of LOD indices of the special LODs.
+    special_lods: u64,
+    /// Number of flag bytes after the model strings.
+    end_flags: u64,
+}
+
+impl Layout {
+    fn of(version: u32) -> Self {
+        Self {
+            floats: if version >= 56 { 8 } else { 7 },
+            special_lods: if version >= 54 { 13 } else { 12 },
+            end_flags: u64::from(version >= 55),
+        }
+    }
+}
+
 /// A binarized model: the model-level facts and the LODs.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Odol {
-    /// Format version (always 56).
+    /// Format version of the file (53 to 56).
     pub version: u32,
     /// The model's `class` property (for example `house`); empty if none.
     pub property_class: String,
@@ -100,8 +128,20 @@ pub struct Odol {
     pub bbox_min: [f32; 3],
     /// Bounding box maximum, model space.
     pub bbox_max: [f32; 3],
+    /// Visual bounding box minimum, model space.
+    pub visual_min: [f32; 3],
+    /// Visual bounding box maximum, model space.
+    pub visual_max: [f32; 3],
+    /// The bounding centre: a vertex of the model plus this value gives the coordinates of the author.
+    pub bounding_center: [f32; 3],
+    /// Whether the binarizer moved the model to its bounding centre (`autocenter`).
+    pub auto_center: bool,
+    /// The bones of the skeleton, in file order and with the names of the file.
+    pub bones: Vec<OdolBone>,
     /// Animation classes, in file order.
     pub animations: Vec<OdolAnimation>,
+    /// The hide animations, in the order of their animation classes.
+    pub hides: Vec<OdolHide>,
     /// The LODs, in file order.
     pub lods: Vec<OdolLod>,
 }
@@ -117,6 +157,76 @@ pub struct OdolAnimation {
     pub name: String,
     /// Animation source (for example `door1`).
     pub source: String,
+}
+
+/// A bone of the skeleton of a model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OdolBone {
+    /// Name of the bone.
+    pub name: String,
+    /// Name of the parent bone, empty for a bone without parent.
+    pub parent: String,
+}
+
+/// An animation of type 9 (hide): the bones that it hides, and when.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct OdolHide {
+    /// Index of the animation class in [`Odol::animations`].
+    pub animation: usize,
+    /// The names of the bones of the animation over all LODs, lower-case, sorted and without duplicates.
+    /// The child bones are not in this list.
+    pub bones: Vec<String>,
+    /// `minPhase` of the class. It does not decide when the bones are hidden.
+    pub min_phase: f32,
+    /// `maxPhase` of the class. It does not decide when the bones are hidden.
+    pub max_phase: f32,
+    /// Source value at which the animation starts.
+    pub min_value: f32,
+    /// Source value at which the animation ends.
+    pub max_value: f32,
+    /// What happens to a source value outside the limits: 0 clamp, 1 loop, 2 mirror.
+    pub source_address: u32,
+    /// The bones are hidden from this part (0 to 1) of the way from `min_value` to `max_value`.
+    pub hide_value: f32,
+}
+
+impl OdolHide {
+    /// Whether the bones are hidden when the source has the value `value`.
+    fn hides_at(&self, value: f32) -> bool {
+        let (value, min, max) = (
+            f64::from(value),
+            f64::from(self.min_value),
+            f64::from(self.max_value),
+        );
+        if !(value.is_finite() && min.is_finite() && max.is_finite()) {
+            return false;
+        }
+        let (low, high) = (min.min(max), min.max(max));
+        let range = high - low;
+        let phase = if range > 0.0 {
+            // the source address says what happens outside the limits, not on them
+            let value = if value >= low && value <= high {
+                value
+            } else {
+                match self.source_address {
+                    1 => low + (value - low).rem_euclid(range),
+                    2 => {
+                        let way = (value - low).rem_euclid(2.0 * range);
+                        low + way.min(2.0 * range - way)
+                    }
+                    _ => value.clamp(low, high),
+                }
+            };
+            (value - min) / (max - min)
+        } else if value >= low {
+            1.0
+        } else {
+            0.0
+        };
+        phase >= f64::from(self.hide_value)
+    }
 }
 
 /// A LOD of a binarized model.
@@ -465,10 +575,16 @@ fn at_least(resolution: f32, lowest: f32) -> bool {
 }
 
 impl Odol {
+    /// Whether [`Odol::read`] and [`Odol::read_with`] read ODOL files of this version: 53 to 56.
+    #[must_use]
+    pub fn supports(version: u32) -> bool {
+        (OLDEST_VERSION..=NEWEST_VERSION).contains(&version)
+    }
+
     /// Reads a model, with the listing only.
     ///
     /// # Errors
-    /// Fails for a file that is not ODOL, for a version other than 56, for truncated or corrupt data
+    /// Fails for a file that is not ODOL, for a version other than 53 to 56, for truncated or corrupt data
     /// and for sizes above the reader's limits. An error in a LOD names the LOD and its file offset.
     pub fn read<R: Read + Seek>(input: &mut R) -> Result<Odol, Error> {
         Self::read_with_limit(input, MAX_TOTAL_ARRAY_BYTES)
@@ -513,9 +629,9 @@ impl Odol {
             return Err(error!("not an ODOL model"));
         }
         let version = rd.u32()?;
-        if version != SUPPORTED_VERSION {
+        if !Self::supports(version) {
             return Err(error!(
-                "ODOL version {version} is not supported, only {SUPPORTED_VERSION}"
+                "ODOL version {version} is not supported, only {OLDEST_VERSION} to {NEWEST_VERSION}"
             ));
         }
         let lod_count = rd.count("LODs", MAX_ITEMS, 12)?;
@@ -533,7 +649,13 @@ impl Odol {
             mass: 0.0,
             bbox_min: [0.0; 3],
             bbox_max: [0.0; 3],
+            visual_min: [0.0; 3],
+            visual_max: [0.0; 3],
+            bounding_center: [0.0; 3],
+            auto_center: false,
+            bones: Vec::new(),
             animations: Vec::new(),
+            hides: Vec::new(),
             lods: Vec::new(),
         };
         model_info(&mut rd, &mut model).prepend_error("ODOL model info:")?;
@@ -575,6 +697,48 @@ impl Odol {
             (budget, limit),
         )?;
         Ok(model)
+    }
+
+    /// The names of the bones that the hide animations hide when each animation source has the value
+    /// `value(source)`. A child of a hidden bone is hidden too.
+    ///
+    /// The names are lower-case. A bone hides the named selections with its name. `value` gets the source
+    /// name as the file stores it.
+    ///
+    /// The source address applies to a value outside `min_value..max_value`: 0 (and any unknown number)
+    /// clamps, 1 repeats, 2 mirrors at the nearer limit. The bones are hidden when
+    /// `(v - min_value) / (max_value - min_value)` is at least `hide_value`. With equal limits this part is 0
+    /// below the limit and 1 from the limit on. A value or a limit that is not finite hides nothing.
+    #[must_use]
+    pub fn hidden_selections(&self, value: &dyn Fn(&str) -> f32) -> BTreeSet<String> {
+        let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for bone in self.bones.iter().filter(|bone| !bone.parent.is_empty()) {
+            children
+                .entry(bone.parent.to_ascii_lowercase())
+                .or_default()
+                .push(bone.name.to_ascii_lowercase());
+        }
+        let mut hidden = BTreeSet::new();
+        let mut open: Vec<&str> = self
+            .hides
+            .iter()
+            .filter(|hide| {
+                self.animations
+                    .get(hide.animation)
+                    .is_some_and(|animation| hide.hides_at(value(&animation.source)))
+            })
+            .flat_map(|hide| hide.bones.iter().map(String::as_str))
+            .collect();
+        // A bone is expanded only when it enters the set, so a cycle of parents ends.
+        while let Some(name) = open.pop() {
+            if !hidden.contains(name) {
+                hidden.insert(name.to_owned());
+                if let Some(names) = children.get(name) {
+                    open.extend(names.iter().map(String::as_str));
+                }
+            }
+        }
+        hidden
     }
 
     /// The memory points of the model: the named selections of the memory LOD, with the position of each
@@ -752,16 +916,35 @@ fn model_info<R: Read + Seek>(rd: &mut Rd<'_, R>, model: &mut Odol) -> Result<()
     rd.skip(48)?;
     model.bbox_min = rd.vec3()?;
     model.bbox_max = rd.vec3()?;
-    // visual box, three centers, inverse inertia, 5 flags, 8 floats, then 3 flags with a shadow mode and offset
-    rd.skip(24 + 36 + 36 + 5 + 32 + 1 + 4 + 1 + 4 + 1)?;
+    model.visual_min = rd.vec3()?;
+    model.visual_max = rd.vec3()?;
+    model.bounding_center = rd.vec3()?;
+    for (what, value) in [
+        ("bounding box", model.bbox_min),
+        ("bounding box", model.bbox_max),
+        ("visual box", model.visual_min),
+        ("visual box", model.visual_max),
+        ("bounding centre", model.bounding_center),
+    ] {
+        if !value.iter().all(|c| c.is_finite()) {
+            return Err(error!("the {what} is not finite"));
+        }
+    }
+    // geometry centre, centre of mass, inverse inertia
+    rd.skip(12 + 12 + 36)?;
+    model.auto_center = rd.u8()? != 0;
+    let layout = Layout::of(model.version);
+    // 4 flags, the floats, then 3 flags with a shadow mode and offset
+    rd.skip(4 + 4 * layout.floats + 1 + 4 + 1 + 4 + 1)?;
 
     model.skeleton_name = rd.cstr()?;
     if !model.skeleton_name.is_empty() {
         rd.u8()?; // is_discrete
         let bones = rd.count("bones", MAX_ITEMS, 2)?;
         for _ in 0..bones {
-            rd.cstr()?;
-            rd.cstr()?;
+            let name = rd.cstr()?;
+            let parent = rd.cstr()?;
+            model.bones.push(OdolBone { name, parent });
         }
         model.bone_count = u32::try_from(bones).unwrap_or(u32::MAX);
         rd.cstr()?; // pivots name
@@ -770,7 +953,7 @@ fn model_info<R: Read + Seek>(rd: &mut Rd<'_, R>, model: &mut Odol) -> Result<()
     rd.skip_array(4)?; // mass array
     model.mass = rd.f32()?;
     // inverse mass, alt masses, the special LOD indices, min shadow, can blend
-    rd.skip(4 + 4 + 4 + 13 + 4 + 1)?;
+    rd.skip(4 + 4 + 4 + layout.special_lods + 4 + 1)?;
     model.property_class = rd.cstr()?;
     model.property_damage = rd.cstr()?;
     rd.u8()?; // property_frequent
@@ -778,7 +961,7 @@ fn model_info<R: Read + Seek>(rd: &mut Rd<'_, R>, model: &mut Odol) -> Result<()
     for _ in 0..extra {
         rd.cstr()?;
     }
-    rd.skip(1)?; // unknown flag
+    rd.skip(layout.end_flags)?; // unknown flag
     Ok(())
 }
 
@@ -788,19 +971,31 @@ fn animations<R: Read + Seek>(
     lod_count: usize,
 ) -> Result<(), Error> {
     let classes = rd.count("animation classes", MAX_ITEMS, 40)?;
+    // Per class: its type and, for a hide, the bone indices of all LOD blocks.
     let mut kinds = Vec::with_capacity(classes);
-    for _ in 0..classes {
+    for animation in 0..classes {
         let kind = rd.u32()?;
         let name = rd.cstr()?;
         let source = rd.cstr()?;
-        rd.skip(20)?; // min and max phase, min and max value, source address
+        let (min_phase, max_phase) = (rd.f32()?, rd.f32()?);
+        let (min_value, max_value) = (rd.f32()?, rd.f32()?);
+        let source_address = rd.u32()?;
         match kind {
             0..=7 => rd.skip(8)?,
             8 => rd.skip(32)?,
-            9 => rd.skip(4)?,
+            9 => model.hides.push(OdolHide {
+                animation,
+                bones: Vec::new(),
+                min_phase,
+                max_phase,
+                min_value,
+                max_value,
+                source_address,
+                hide_value: rd.f32()?,
+            }),
             _ => return Err(error!("unknown animation type {kind}")),
         }
-        kinds.push(kind);
+        kinds.push((kind, (kind == 9).then(BTreeSet::new)));
         model.animations.push(OdolAnimation { kind, name, source });
     }
     // Without animation classes the block count is 0 and no blocks follow.
@@ -820,11 +1015,64 @@ fn animations<R: Read + Seek>(
         }
     }
     for _ in 0..blocks {
-        for kind in &kinds {
+        for (kind, hidden) in &mut kinds {
             let bone = rd.u32()?;
-            if bone != u32::MAX && *kind != 8 && *kind != 9 {
+            if bone == u32::MAX {
+                continue;
+            }
+            if let Some(hidden) = hidden {
+                let index = usize::try_from(bone)
+                    .ok()
+                    .filter(|index| *index < model.bones.len())
+                    .ok_or_else(|| {
+                        error!(
+                            "bone {bone} of a hide animation, but the skeleton has {} bones",
+                            model.bones.len()
+                        )
+                    })?;
+                hidden.insert(index);
+            } else if *kind != 8 {
                 rd.skip(24)?;
             }
+        }
+    }
+    name_hidden_bones(model, kinds.into_iter().filter_map(|(_, hidden)| hidden))
+}
+
+/// Gives each hide its bone names; `indices` holds the bone indices of the hides, in the same order.
+///
+/// Many hides can name one bone with a long name, so the copies of all names together are limited.
+fn name_hidden_bones(
+    model: &mut Odol,
+    indices: impl Iterator<Item = BTreeSet<usize>>,
+) -> Result<(), Error> {
+    let lower: Vec<String> = model
+        .bones
+        .iter()
+        .map(|bone| bone.name.to_ascii_lowercase())
+        .collect();
+    // The names are compared here only: each hide works with their ranks, so its cost does not grow with the
+    // length of the names.
+    let mut names: Vec<&str> = lower.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    names.dedup();
+    let ranks: Vec<usize> = lower
+        .iter()
+        .map(|name| names.partition_point(|other| *other < name.as_str()))
+        .collect();
+    let mut left = MAX_ARRAY_BYTES;
+    for (hide, indices) in model.hides.iter_mut().zip(indices) {
+        let bones: BTreeSet<usize> = indices
+            .iter()
+            .filter_map(|index| ranks.get(*index).copied())
+            .collect();
+        for name in bones.iter().filter_map(|rank| names.get(*rank)) {
+            left = left.checked_sub(name.len()).ok_or_else(|| {
+                error!(
+                    "the bone names of the hide animations are more than {MAX_ARRAY_BYTES} bytes"
+                )
+            })?;
+            hide.bones.push((*name).to_owned());
         }
     }
     Ok(())
@@ -1310,8 +1558,16 @@ fn spread_uv(raw: i16, min: f32, max: f32) -> f32 {
     step.mul_add(f64::from(max) - f64::from(min), f64::from(min)) as f32
 }
 
-/// The only material version the game's models use.
-const MATERIAL_VERSION: u32 = 20;
+/// The bytes of colours and lighting values of a material of `version`; [`None`] for a version this reader
+/// does not know. The material version stands in each material and does not follow from the ODOL version.
+fn material_light_bytes(version: u32) -> Option<u64> {
+    match version {
+        15 => Some(136),
+        16 => Some(152),
+        20 => Some(200),
+        _ => None,
+    }
+}
 
 /// A stage texture: render flags, path, stage id, "use world environment" flag.
 fn read_stage<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<String, Error> {
@@ -1324,13 +1580,11 @@ fn read_stage<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<String, Error> {
 fn read_material<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<OdolMaterial, Error> {
     let name = rd.cstr()?;
     let version = rd.u32()?;
-    if version != MATERIAL_VERSION {
-        return Err(error!(
-            "material {name:?} has version {version}, only {MATERIAL_VERSION} is supported"
-        ));
-    }
+    let light_bytes = material_light_bytes(version).ok_or_else(|| {
+        error!("material {name:?} has version {version}, only 15, 16 and 20 are supported")
+    })?;
     // colors and lighting values, specular power, pixel and vertex shader, main light, fog mode
-    rd.skip(200 + 4 + 16)?;
+    rd.skip(light_bytes + 4 + 16)?;
     rd.cstr()?; // surface
     rd.skip(8)?; // render flag count and flags
     let stages = rd.count("material stages", MAX_ITEMS, 10)?;

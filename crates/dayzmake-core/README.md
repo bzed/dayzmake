@@ -64,6 +64,20 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
+### Unreleased
+
+The API only adds items: the existing API does not change.
+
+- `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
+  with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
+  the hide animations hide for the values of their sources.
+- The reader now refuses a model with a bounding box, a visual box or a bounding centre that is not finite. It also
+  refuses a hide animation with a bone that is not in the skeleton, and a model in which the bone names of all hide
+  animations together are more than 64 MiB.
+- `odol::Odol::read` and `read_with` also read ODOL versions 53, 54 and 55. Many mod models have these versions.
+  They accept materials of version 15, 16 and 20. `Odol::version` gives the version of the file.
+- The new function `Odol::supports` tells if the reader reads a version.
+
 ### 0.6.4
 
 The API only adds items: the existing API does not change.

@@ -192,12 +192,14 @@ Behaviour:
 - For an editable MLOD model, `inspect` shows the format and version. It also shows the LODs with the counts of points,
   faces, normals and UV sets, the textures and materials with the number of faces that use them, the properties and
   the named selections.
-- For a binarized ODOL v56 model, `inspect` shows the format and version, the skeleton and the bone count, the
-  property class and damage, the mass, the bounding box and the LODs with vertex and face counts. It also shows the
-  textures and materials with the number of LODs that use them (a built-in material without a name is `(none)`), the
-  proxies, the properties, the named selections and the animation classes. A v56 model that dayzmake cannot read is
-  an error. For another ODOL version, or a BMTR file, `inspect` shows only the format and version (ODOL adds a note
-  that dayzmake decodes only v56).
+- For a binarized ODOL model of version 53 to 56, `inspect` shows the format and version, the skeleton and the bone
+  count, the property class and damage, the mass, the bounding box, the centre and the LODs with vertex and face
+  counts. It also shows the textures and materials with the number of LODs that use them (a built-in material without
+  a name is `(none)`), the proxies, the properties, the named selections and the animation classes.
+- The `Centre:` line comes after `Bounding box:`. A vertex of the model plus the centre gives the coordinates of the
+  author. `inspect` prints the line also when the centre is `(0, 0, 0)`.
+- A model of version 53 to 56 that dayzmake cannot read is an error. For another ODOL version, or a BMTR file,
+  `inspect` shows only the format and version. For ODOL, it adds a note that dayzmake decodes only versions 53 to 56.
 - The command only reads. It writes nothing.
 - `--json` prints one JSON object on one line, with the fields in this order:
   - `header_extensions`: an ordered array of `{key, value, key_hex, value_hex}`;

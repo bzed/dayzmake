@@ -8,8 +8,8 @@ use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::odol::Odol;
 use dayzmake_core::p3d::{P3D, model_magic};
 
-/// Writes what is in a model to the output. MLOD and ODOL version 56 are listed;
-/// for other ODOL versions and for BMTR only the format and version are known.
+/// Writes what is in a model to the output. MLOD and ODOL versions 53 to 56 are
+/// listed; for other ODOL versions and for BMTR only the format and version are known.
 ///
 /// # Errors
 ///
@@ -32,14 +32,14 @@ pub fn cmd_inspect<I: Read + Seek, O: Write>(input: &mut I, output: &mut O) -> R
             writeln!(output, "Format:  {name} ({what})")?;
             writeln!(output, "Version: {version}")?;
             if &m == b"ODOL" {
-                if version == 56 {
+                if Odol::supports(version) {
                     input.seek(SeekFrom::Start(0))?;
                     let odol = Odol::read(input).prepend_error("Failed to read model:")?;
                     return write_odol(&odol, output);
                 }
                 writeln!(
                     output,
-                    "Note: only version 56 is decoded; the contents of this model are not listed."
+                    "Note: only versions 53 to 56 are decoded; the contents of this model are not listed."
                 )?;
             }
             return Ok(());
@@ -113,7 +113,7 @@ pub fn cmd_inspect<I: Read + Seek, O: Write>(input: &mut I, output: &mut O) -> R
     Ok(())
 }
 
-/// The listing of an ODOL v56 model, laid out like the MLOD one.
+/// The listing of an ODOL model, laid out like the MLOD one.
 fn write_odol<O: Write>(odol: &Odol, output: &mut O) -> Result<(), Error> {
     writeln!(output, "LODs:    {}", odol.lods.len())?;
     if odol.skeleton_name.is_empty() {
@@ -143,6 +143,8 @@ fn write_odol<O: Write>(odol: &Odol, output: &mut O) -> Result<(), Error> {
         odol.bbox_max[1],
         odol.bbox_max[2]
     )?;
+    let [x, y, z] = odol.bounding_center;
+    writeln!(output, "Centre:  ({x}, {y}, {z})")?;
     writeln!(output)?;
 
     writeln!(output, "  #  {:24} {:>8} {:>8}", "LOD", "Vertices", "Faces")?;

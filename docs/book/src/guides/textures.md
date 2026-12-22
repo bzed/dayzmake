@@ -73,8 +73,8 @@ Selections:
 - LOD 1 (Memory): start
 ```
 
-`inspect` also lists a binarized ODOL v56 model (LODs, textures, materials, proxies, selections, animations). For
-other ODOL versions and for BMTR, it shows only the format and the version.
+`inspect` also lists a binarized ODOL model of version 53 to 56 (LODs, textures, materials, proxies, selections,
+animations). For other ODOL versions and for BMTR, it shows only the format and the version.
 
 `build` goes further. It checks each editable model that it packs against the files in the addon. It does this with
 or without `--proton-binarize`:
