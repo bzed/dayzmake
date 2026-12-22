@@ -249,6 +249,9 @@ by up to 3.2 cm on a slope of 20 %. `landcontact`, `class = house` and a Land Co
 **Hide animations.** Own models with 18 combinations of limits, `hideValue` and `sourceAddress`, each at 41 values: the rule of the layout document is right.
 Only for `maxValue <= minValue` it was wrong: there the phase is always 0.
 
+**Proxies.** The transform of a proxy places the author's coordinates of the proxy model: a point is at `transform * (vertex + centre of the proxy model)` in the model space of
+the parent. This comes from the game files, not from the server: in models with a Roadway, 200 of 463 proxies stand on a Roadway height this way, and only 35 without the centre.
+
 **The example above.** The 1.00 m below the zero of `Wall_Gate_Wood1` came from the bounding box of the file. Its visible mesh begins 1.5 cm above the author's zero.
 So sizes come from the mesh, never from the boxes of the header.
 
