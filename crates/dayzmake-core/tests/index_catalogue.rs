@@ -1013,3 +1013,21 @@ fn a_pbo_that_does_not_open_is_an_error() {
     .to_string();
     assert!(why.contains("m.pbo"), "{why}");
 }
+
+/// The entry of the file itself, also when classes use it: no part is hidden.
+#[test]
+fn a_model_has_an_entry_of_its_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    game(
+        tmp.path(),
+        r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { initPhase = 1; }; }; }; };"#,
+        &[("a.p3d", &with_a_part())],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = catalogue.model("DZ/x/A").unwrap();
+    assert_eq!(entry.class, None);
+    assert_eq!(entry.model, "dz\\x\\a.p3d");
+    assert!((height(&entry) - 3.0).abs() < 1e-6);
+    assert!((height(class(&catalogue, "CfgVehicles/A")) - 1.0).abs() < 1e-6);
+    assert_eq!(catalogue.model("dz/x/none"), None);
+}

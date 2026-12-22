@@ -47,7 +47,7 @@ use super::files::{
 };
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
-use crate::measure::{Bounds, Measurement, ModelShape, measure};
+use crate::measure::{Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, measure, measure_whole};
 use crate::odol::hides_at;
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
 use crate::warning::{Warning, WarningSink, Warnings};
@@ -60,8 +60,6 @@ pub const SHAPES_FORMAT: u32 = 1;
 const BATCH: usize = 40;
 /// Threads of [`ShapeOptions::default`].
 const DEFAULT_THREADS: usize = 4;
-/// Most bytes of one model file, stored or decompressed.
-const MAX_MODEL_BYTES: u64 = 1 << 28;
 /// Most bytes of a text that an entry keeps.
 const MAX_TEXT: usize = 4096;
 /// Most look-ups of animation sources for all classes together.
@@ -552,6 +550,26 @@ struct Model {
     tags: Vec<String>,
 }
 
+/// The entry of a model without a class.
+fn bare(model: &Model) -> CatalogueEntry {
+    CatalogueEntry {
+        class: None,
+        display_name: String::new(),
+        description: String::new(),
+        model: model.path.clone(),
+        source: model.source.clone(),
+        model_source: model.source.clone(),
+        placeable: true,
+        tags: model.tags.clone(),
+        start_values: BTreeMap::new(),
+        measurement: model
+            .shape
+            .as_ref()
+            .map(measure_whole)
+            .map_err(Clone::clone),
+    }
+}
+
 /// The catalogue of the models and classes of the selected sources. See the module documentation.
 pub struct Catalogue {
     entries: Vec<CatalogueEntry>,
@@ -650,16 +668,6 @@ pub fn slot_proxies(view: &mut ClassView<'_>) -> BTreeSet<String> {
             slot.then(|| model_key(&bounded(model)))
         })
         .collect()
-}
-
-/// The measurement of the whole model: no part is hidden.
-fn whole(shape: &ModelShape) -> Measurement {
-    if shape.hides.is_empty() {
-        return measure(shape, &|_| 0.0);
-    }
-    let mut all = shape.clone();
-    all.hides.clear();
-    measure(&all, &|_| 0.0)
 }
 
 fn tags(shape: &ModelShape) -> Vec<String> {
@@ -808,18 +816,7 @@ impl Catalogue {
             models
                 .iter()
                 .filter(|(key, _)| !used.contains(*key))
-                .map(|(_, model)| CatalogueEntry {
-                    class: None,
-                    display_name: String::new(),
-                    description: String::new(),
-                    model: model.path.clone(),
-                    source: model.source.clone(),
-                    model_source: model.source.clone(),
-                    placeable: true,
-                    tags: model.tags.clone(),
-                    start_values: BTreeMap::new(),
-                    measurement: model.shape.as_ref().map(whole).map_err(Clone::clone),
-                }),
+                .map(|(_, model)| bare(model)),
         );
         entries.sort_by_cached_key(|entry| {
             let class = entry.class.as_deref().unwrap_or_default();
@@ -856,6 +853,14 @@ impl Catalogue {
     #[must_use]
     pub fn entries(&self) -> &[CatalogueEntry] {
         &self.entries
+    }
+
+    /// The entry of the model file at `model` itself, without a class: its measurement is that of the whole
+    /// model. [`None`] when no file wins for the path. [`Catalogue::entries`] has such an entry only for a model
+    /// that no placeable class uses.
+    #[must_use]
+    pub fn model(&self, model: &str) -> Option<CatalogueEntry> {
+        self.models.get(&model_key(model)).map(bare)
     }
 
     /// The shape of the model at `model`, if the file that wins reads.

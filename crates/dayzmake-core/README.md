@@ -80,7 +80,7 @@ The API only adds items: the existing API does not change.
 - New `index::catalogue`: `ShapeIndex` holds the shapes of all models of one source for the cache. `Catalogue`
   joins these indexes with the merged config and the stringtables. It gives one entry for each class with a model
   and for each model that no placeable class uses, with the measurement of the start state. `Catalogue::resolve`
-  finds a class or a model by name. `Catalogue::with_parts` gives the size with the fixed proxies, names the
+  finds a class or a model by name. `Catalogue::model` gives the entry of a model file itself. `Catalogue::with_parts` gives the size with the fixed proxies, names the
   proxies that are not in it, and says when a limit cut it. `ShapeIndex::build` fails when the system cannot read a
   PBO. An index that the model limit cut is not used from the cache.
 - New `index::find`: `find` searches the catalogue by words, a regular expression and size limits, with the best
@@ -92,7 +92,8 @@ The API only adds items: the existing API does not change.
 - New module `measure`. `ModelShape::read` reads the shape of an ODOL or MLOD model: the visual and collision
   parts with the hide animations that own them, the bounding centre, proxies, memory points, Roadway heights,
   animations and properties. `measure` gives the boxes and the position of the ground for the values of the
-  animation sources. `placement_height` gives the height to write for a world file, a class name or a model path,
+  animation sources. `measure_whole` gives them for the whole model. `ModelShape::open` reads a model file, with a
+  size limit. `placement_height` gives the height to write for a world file, a class name or a model path,
   as checked in the game.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that

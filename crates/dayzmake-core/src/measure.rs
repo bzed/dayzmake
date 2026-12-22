@@ -37,7 +37,9 @@
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Error};
+use std::fs::File;
+use std::io::{Cursor, Error, Read};
+use std::path::Path;
 
 use crate::error::ErrorExt;
 use crate::odol::{
@@ -46,6 +48,8 @@ use crate::odol::{
 };
 use crate::p3d::{LOD, P3D, lod_name};
 
+/// Most bytes of one model file, stored or decompressed.
+pub(crate) const MAX_MODEL_BYTES: u64 = 1 << 28;
 /// Most entries that the hides of a model may need together: the walk over the bones and their child bones,
 /// the sets of hides of the parts and the hides of the proxies. Many hides over many bones would otherwise
 /// need billions of entries from a file of some megabytes. A real model needs some thousands.
@@ -337,6 +341,18 @@ pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement {
     }
 }
 
+/// The measurements of the whole model: no part is hidden, whatever the hide animations say. This is the
+/// measurement of a model that no class uses.
+#[must_use]
+pub fn measure_whole(shape: &ModelShape) -> Measurement {
+    if shape.hides.is_empty() {
+        return measure(shape, &|_| 0.0);
+    }
+    let mut all = shape.clone();
+    all.hides.clear();
+    measure(&all, &|_| 0.0)
+}
+
 /// The ground of a shape with the visible box `visual`.
 fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
     let [_, center, _] = shape.center?;
@@ -375,6 +391,26 @@ fn follows_slope(placement: &str, land_contact: bool) -> bool {
 }
 
 impl ModelShape {
+    /// Reads the shape of the model file at `path`, as [`ModelShape::read`] does with its bytes.
+    ///
+    /// # Errors
+    /// Fails when the file cannot be read, when it has more than 256 MiB and for the errors of
+    /// [`ModelShape::read`].
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let too_large = || error!("the model file has more than {MAX_MODEL_BYTES} bytes");
+        let file = File::open(path)?;
+        if file.metadata()?.len() > MAX_MODEL_BYTES {
+            return Err(too_large());
+        }
+        let mut data = Vec::new();
+        // the file can grow after the check
+        file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut data)?;
+        if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_MODEL_BYTES {
+            return Err(too_large());
+        }
+        Self::read(&data)
+    }
+
     /// Reads the shape of an ODOL or MLOD model. It decodes only the meshes that the shape needs.
     ///
     /// # Errors

@@ -14,7 +14,7 @@ use std::io::Cursor;
 
 use dayzmake_core::measure::{
     Anchor, Bounds, Ground, Measurement, ModelFormat, ModelShape, Placement, measure,
-    placement_height,
+    measure_whole, placement_height,
 };
 use dayzmake_core::odol::{MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_MEMORY, ReadOptions};
 use dayzmake_core::p3d::{P3D, Tagg};
@@ -763,4 +763,41 @@ fn a_shape_survives_json_with_numbers_that_are_not_finite() {
             }
         );
     }
+}
+
+#[test]
+fn the_whole_model_has_every_part() {
+    let knobs = Knobs {
+        hide: Some(HideAnimation::default()),
+        ..Knobs::default()
+    };
+    let positions = [[0.0; 3], [1.0; 3], [0.0, 3.0, 0.0]];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections: &[("bone_b", &[2])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let shape = shape(&build_lods_with(knobs, &[(1.0, mesh)]));
+    assert_eq!(measured(&shape, 1.0).visual, bounds([0.0; 3], [1.0; 3]));
+    assert_eq!(
+        measure_whole(&shape).visual,
+        bounds([0.0; 3], [1.0, 3.0, 1.0])
+    );
+}
+
+#[test]
+fn open_reads_a_file_and_stops_at_a_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.p3d");
+    std::fs::write(&path, build_lods(&[(1.0, points(&GATE))])).unwrap();
+    assert!(ModelShape::open(&path).is_ok());
+    // a sparse file above the limit is refused before its bytes are read
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len((1 << 28) + 1)
+        .unwrap();
+    let why = ModelShape::open(&path).unwrap_err().to_string();
+    assert!(why.contains("more than"), "{why}");
 }
