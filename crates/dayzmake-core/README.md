@@ -19,7 +19,7 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
-| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
+| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
@@ -46,6 +46,7 @@ wins, also when its prefix is nested in the prefix of another PBO. This rule was
 
 The catalogue (`index::catalogue`) lists the models and config classes with their sizes. `ShapeIndex::build` reads
 all models of one source. `Catalogue::new` joins the indexes of the selected sources with the merged config.
+`index::find::find` searches the entries of the catalogue.
 
 ## Usage
 
@@ -80,6 +81,8 @@ The API only adds items: the existing API does not change.
   joins these indexes with the merged config and the stringtables. It gives one entry for each class with a model
   and for each model that no placeable class uses, with the measurement of the start state. `Catalogue::resolve`
   finds a class or a model by name. `Catalogue::with_parts` gives the size with the fixed proxies.
+- New `index::find`: `find` searches the catalogue by words, a regular expression and size limits, with the best
+  matches first. `parse_size` reads a size limit as `WxHxL`.
 - `odol::OdolSelection` has the new field `triangles`: the triangles of the faces of the selection. Many
   selections of the game models have faces and no vertices, so use this field together with `vertices`. A face
   index past the faces of the LOD does not count. Selections of all LODs of a file with more than 2²³ triangle

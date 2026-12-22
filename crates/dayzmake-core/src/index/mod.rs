@@ -14,6 +14,7 @@
 //! - [`mods`]: the mods a user selected, and the mods an install has.
 //! - [`steam`]: the DayZ install and the workshop folder in the Steam libraries.
 //! - [`stringtable`]: the texts of the `$STR_` keys per language.
+//! - [`find`]: the search of the catalogue by words, a regular expression and size.
 //! - [`files`]: the files of an install or of a mod, with a filter of extensions, the bytes of one file or of many
 //!   files, the file that the game opens for a path, and the cached index of one source.
 //! - [`models`]: the models of an install or of a mod, and the bytes of one model.
@@ -28,6 +29,7 @@ pub mod catalogue;
 pub mod config;
 pub mod config_query;
 pub mod files;
+pub mod find;
 pub mod models;
 pub mod mods;
 pub mod steam;
