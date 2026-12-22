@@ -219,25 +219,23 @@ pub(crate) fn hides_at(
     if !(value.is_finite() && min.is_finite() && max.is_finite()) {
         return false;
     }
-    let (low, high) = (min.min(max), min.max(max));
-    let range = high - low;
-    let phase = if range > 0.0 {
+    // with reversed or equal limits the game keeps the phase at 0
+    let phase = if max > min {
         // the source address says what happens outside the limits, not on them
-        let value = if value >= low && value <= high {
+        let value = if value >= min && value <= max {
             value
         } else {
+            let range = max - min;
             match source_address {
-                1 => low + (value - low).rem_euclid(range),
+                1 => min + (value - min).rem_euclid(range),
                 2 => {
-                    let way = (value - low).rem_euclid(2.0 * range);
-                    low + way.min(2.0 * range - way)
+                    let way = (value - min).rem_euclid(2.0 * range);
+                    min + way.min(2.0 * range - way)
                 }
-                _ => value.clamp(low, high),
+                _ => value.clamp(min, max),
             }
         };
         (value - min) / (max - min)
-    } else if value >= low {
-        1.0
     } else {
         0.0
     };
@@ -796,8 +794,9 @@ impl Odol {
     ///
     /// The source address applies to a value outside `min_value..max_value`: 0 (and any unknown number)
     /// clamps, 1 repeats, 2 mirrors at the nearer limit. The bones are hidden when
-    /// `(v - min_value) / (max_value - min_value)` is at least `hide_value`. With equal limits this part is 0
-    /// below the limit and 1 from the limit on. A value or a limit that is not finite hides nothing.
+    /// `(v - min_value) / (max_value - min_value)` is at least `hide_value`. When `max_value` is not larger
+    /// than `min_value`, this part is 0 for every source address, so the bones are hidden only when
+    /// `hide_value` is 0 or less. A value or a limit that is not finite hides nothing.
     #[must_use]
     pub fn hidden_selections(&self, value: &dyn Fn(&str) -> f32) -> BTreeSet<String> {
         let tree = BoneTree::new(self);

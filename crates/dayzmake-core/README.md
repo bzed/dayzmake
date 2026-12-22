@@ -79,7 +79,8 @@ The API only adds items: the existing API does not change.
   animation sources. `placement_height` gives no height yet, because no placement method is checked in the game.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
-  the hide animations hide for the values of their sources.
+  the hide animations hide for the values of their sources. A hide animation with reversed or equal limits has
+  the phase 0, as in the game.
 - The reader now refuses a model with a bounding box, a visual box or a bounding centre that is not finite. It also
   refuses a hide animation with a bone that is not in the skeleton, and a model in which the bone names of all hide
   animations together are more than 64 MiB.

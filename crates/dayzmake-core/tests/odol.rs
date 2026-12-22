@@ -482,17 +482,33 @@ fn hide_limits_loop_and_mirror() {
     assert!(!hidden(repeat, 1.25));
     assert!(hidden(repeat, 1.75));
     assert!(hidden(repeat, 1.0), "the limit itself is not outside");
-    let reversed = with(1.0, 0.0, 0, 0.5);
-    assert!(hidden(reversed, 0.0));
-    assert!(!hidden(reversed, 1.0));
-    assert!(hidden(reversed, -7.0));
-    let point = with(1.0, 1.0, 0, 0.01);
-    assert!(!hidden(point, 0.0));
-    assert!(hidden(point, 1.0));
-    assert!(!hidden(point, f32::NAN));
     for address in 0..=2 {
         assert!(!hidden(with(0.0, 1.0, address, 0.5), f32::NAN));
         assert!(!hidden(with(f32::NAN, 1.0, address, 0.5), 1.0));
+    }
+}
+
+#[test]
+fn a_hide_with_reversed_or_equal_limits_has_the_phase_zero() {
+    let with = |min_value, max_value, source_address, hide_value| HideAnimation {
+        min_value,
+        max_value,
+        source_address,
+        hide_value,
+        ..HideAnimation::default()
+    };
+    for (min, max) in [(1.0, 0.0), (1.0, 1.0)] {
+        for address in 0..=2 {
+            for v in [-7.0, 0.0, 0.5, 1.0, 7.0] {
+                assert!(
+                    !hidden(with(min, max, address, 0.01), v),
+                    "{min}..{max} {v}"
+                );
+                // only a `hide_value` of 0 or less hides
+                assert!(hidden(with(min, max, address, 0.0), v), "{min}..{max} {v}");
+            }
+            assert!(!hidden(with(min, max, address, 0.0), f32::NAN));
+        }
     }
 }
 
