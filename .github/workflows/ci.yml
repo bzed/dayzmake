@@ -43,6 +43,9 @@ jobs:
           cargo clippy -p dayzmake-core --no-default-features --lib --locked -- -D warnings
           cargo clippy -p dayzmake-core --no-default-features --features sign --lib --locked -- -D warnings
           cargo clippy -p dayzmake-core --no-default-features --features image --lib --locked -- -D warnings
+          cargo clippy -p dayzmake-core --no-default-features --features render --lib --locked -- -D warnings
+          cargo test -p dayzmake-core --features render --lib --test render --locked
+          cargo test -p dayzmake-core --features render --doc --locked
           cargo test -p dayzmake-core --no-default-features --locked
           cargo clippy -p dayzmake-core --no-default-features --features navmesh-testing --lib --locked -- -D warnings
           cargo test -p dayzmake-core --features navmesh-testing --test navmesh_testing --locked

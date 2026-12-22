@@ -80,6 +80,9 @@ features:
 	$(CARGO) clippy -p dayzmake-core --no-default-features --features index --lib $(LOCKED) -- -D warnings
 	$(CARGO) test -p dayzmake-core --features navmesh-testing --test navmesh_testing $(LOCKED)
 	$(CARGO) test -p dayzmake-core --features navmesh-testing --doc $(LOCKED)
+	$(CARGO) clippy -p dayzmake-core --no-default-features --features render --lib $(LOCKED) -- -D warnings
+	$(CARGO) test -p dayzmake-core --features render --lib --test render $(LOCKED)
+	$(CARGO) test -p dayzmake-core --features render --doc $(LOCKED)
 	$(CARGO) test -p dayzmake-core --no-default-features $(LOCKED)
 
 # docs.rs builds with nightly, `--cfg docsrs` and all features.

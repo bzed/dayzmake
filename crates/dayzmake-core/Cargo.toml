@@ -1,7 +1,7 @@
 [package]
 name = "dayzmake-core"
 version = "0.6.4"
-description = "Readers and writers for DayZ files: PBO, configs with preprocessor, P3D (MLOD, ODOL) with model measurements, PAA, rvmat, BI keys and signatures; mod extraction, binarize.exe, install and mod index, navmesh generation"
+description = "Readers and writers for DayZ files: PBO, configs with preprocessor, P3D (MLOD, ODOL) with model measurements, PAA, rvmat, BI keys and signatures; mod extraction, binarize.exe, install and mod index, model pictures, navmesh generation"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -22,6 +22,8 @@ default = ["sign", "image", "navmesh"]
 sign = ["dep:rsa", "dep:getrandom", "dep:zeroize"]
 # PAA <-> image conversion (`Paa::from_dynamic_image`, `Paa::to_dynamic_image`, `pub use image`).
 image = ["dep:image"]
+# Pictures of models (`render` module): a software rasteriser that draws a scene into an image, on the processor.
+render = ["image"]
 # Navmesh generation (`navmesh` module): the data-server client and wire format, the tile builder and the `.nm` reader and writer.
 navmesh = ["dep:safe_arch"]
 # `navmesh::testing`: a fake navmesh data server and the synthetic 3x3 world, for tests of programs that call `navmesh::generate`.

@@ -1,0 +1,363 @@
+//! Pictures of models, drawn on the processor (feature `render`).
+//!
+//! [`render()`] draws a [`Scene`] (triangles, their surfaces and the height of the ground) into an
+//! image. The module reads no files. The same scene gives the same bytes on every machine.
+//!
+//! # Coordinates and views
+//!
+//! The axes are those of the game: x to the right, y up, z forward (left-handed).
+//!
+//! | [`View`] | Looks along | Page right | Page up |
+//! |---|---|---|---|
+//! | `Front` | +z | +x | +y |
+//! | `Side` | +x | -z | +y |
+//! | `Top` | -y | +x | +z |
+//! | `Angled` | 45 degrees round, 30 degrees down | +x and -z | +y |
+//!
+//! Without a view, the picture is a sheet of four: front and side above, top and angled below.
+//! Front, side and top have one scale, a grid in metres and the numbers of the grid. The angled
+//! view has its own scale, the sizes of the model and a marker of the axes. Front and side draw
+//! the ground line over the model.
+//!
+//! # Surfaces
+//!
+//! Both sides of a triangle are drawn. A sample with less than half opacity is not drawn; there
+//! is no other blending. Textures are bilinear and repeat; v points down. Of two triangles at
+//! the same depth, the first one in the scene shows. A triangle with a position or a uv that is
+//! not finite is left out. A normal of zero or one that is not finite gives the face normal.
+//!
+//! # Limits
+//!
+//! The sides of a picture are [`MIN_SIDE`] to [`MAX_SIDE`] pixels, and a scene has at most
+//! [`MAX_TRIANGLES`] triangles. A scene that covers the picture so often that the drawing would
+//! take minutes is an error: the limit is 2^31 samples (4 samples for each pixel).
+//!
+//! # Example
+//!
+//! ```
+//! use dayzmake_core::render::{RenderOptions, Scene, Surface, Triangle, View, render};
+//!
+//! # fn main() -> std::io::Result<()> {
+//! let triangle = Triangle::new(
+//!     [[0.0, 0.0, 0.0], [0.0, 2.0, 0.0], [1.0, 0.0, 0.0]],
+//!     [[0.0, 0.0, -1.0]; 3],
+//!     [[0.0, 1.0], [0.0, 0.0], [1.0, 1.0]],
+//!     0,
+//! );
+//! let mut scene = Scene::new(vec![triangle], vec![Surface::Colour([200, 40, 40, 255])]);
+//! scene.ground = Some(0.0);
+//! let picture = render(&scene, &RenderOptions::new(256, 256, Some(View::Front)))?;
+//! assert_eq!(picture.dimensions(), (256, 256));
+//! # Ok(())
+//! # }
+//! ```
+
+use std::io::Error;
+
+use image::{Rgba, RgbaImage};
+
+mod glyphs;
+mod raster;
+mod sheet;
+
+/// The smallest side of a picture, in pixels.
+pub const MIN_SIDE: u32 = 64;
+/// The largest side of a picture, in pixels.
+pub const MAX_SIDE: u32 = 4096;
+/// The largest number of triangles of a scene.
+pub const MAX_TRIANGLES: usize = 4_000_000;
+
+/// One triangle of a [`Scene`], in the coordinates of the author: x to the right, y up, z forward.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Triangle {
+    /// The corners, in metres.
+    pub positions: [[f32; 3]; 3],
+    /// The normals of the corners.
+    pub normals: [[f32; 3]; 3],
+    /// The texture coordinates of the corners.
+    pub uvs: [[f32; 2]; 3],
+    /// The index into [`Scene::surfaces`].
+    pub surface: usize,
+}
+
+impl Triangle {
+    /// A triangle from its parts.
+    #[must_use]
+    pub fn new(
+        positions: [[f32; 3]; 3],
+        normals: [[f32; 3]; 3],
+        uvs: [[f32; 2]; 3],
+        surface: usize,
+    ) -> Self {
+        Self {
+            positions,
+            normals,
+            uvs,
+            surface,
+        }
+    }
+}
+
+/// What a triangle looks like.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum Surface {
+    /// One colour, as RGBA.
+    Colour([u8; 4]),
+    /// A colour map.
+    Texture(RgbaImage),
+}
+
+/// The things to draw.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Scene {
+    /// The triangles.
+    pub triangles: Vec<Triangle>,
+    /// The surfaces that the triangles name.
+    pub surfaces: Vec<Surface>,
+    /// The height (y) of the ground line.
+    pub ground: Option<f32>,
+}
+
+impl Scene {
+    /// A scene without a ground line.
+    #[must_use]
+    pub fn new(triangles: Vec<Triangle>, surfaces: Vec<Surface>) -> Self {
+        Self {
+            triangles,
+            surfaces,
+            ground: None,
+        }
+    }
+}
+
+/// A direction to look at a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum View {
+    /// Along +z.
+    Front,
+    /// Along +x.
+    Side,
+    /// Along -y.
+    Top,
+    /// From between front and side, from above.
+    Angled,
+}
+
+/// The options of [`render()`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RenderOptions {
+    /// The width of the picture.
+    pub width: u32,
+    /// The height of the picture.
+    pub height: u32,
+    /// The view. `None` draws the sheet of four views.
+    pub view: Option<View>,
+}
+
+impl RenderOptions {
+    /// Options for a picture of the given size.
+    #[must_use]
+    pub fn new(width: u32, height: u32, view: Option<View>) -> Self {
+        Self {
+            width,
+            height,
+            view,
+        }
+    }
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self::new(1024, 1024, None)
+    }
+}
+
+/// Draws a scene. See the [module](self) for the views and the rules.
+///
+/// # Errors
+///
+/// Returns an error when a side of the picture is outside [`MIN_SIDE`] to [`MAX_SIDE`], the
+/// scene has more than [`MAX_TRIANGLES`] triangles, a triangle names a surface that the scene
+/// does not have, a texture is empty, or the scene covers the picture too many times to draw.
+pub fn render(scene: &Scene, options: &RenderOptions) -> Result<RgbaImage, Error> {
+    render_in_bands(scene, options, BAND_ROWS)
+}
+
+/// Rows of pixels that are drawn at one time: at most 16 MiB of samples.
+const BAND_ROWS: u32 = 128;
+/// The largest number of samples that the triangles of a picture may cover together.
+const MAX_WORK: f64 = 2_147_483_648.0;
+
+fn check(scene: &Scene, options: &RenderOptions) -> Result<(), Error> {
+    for side in [options.width, options.height] {
+        if !(MIN_SIDE..=MAX_SIDE).contains(&side) {
+            return Err(error!(
+                "A side of {side} pixels: the sides of a picture are {MIN_SIDE} to {MAX_SIDE}."
+            ));
+        }
+    }
+    let count = scene.triangles.len();
+    if count > MAX_TRIANGLES {
+        return Err(error!(
+            "The scene has {count} triangles; the limit is {MAX_TRIANGLES}."
+        ));
+    }
+    for surface in &scene.surfaces {
+        if let Surface::Texture(texture) = surface
+            && (texture.width() == 0 || texture.height() == 0)
+        {
+            return Err(error!("A texture of the scene has no pixels."));
+        }
+    }
+    if let Some(triangle) = scene
+        .triangles
+        .iter()
+        .find(|t| t.surface >= scene.surfaces.len())
+    {
+        return Err(error!(
+            "A triangle names the surface {}; the scene has {}.",
+            triangle.surface,
+            scene.surfaces.len()
+        ));
+    }
+    Ok(())
+}
+
+fn render_in_bands(
+    scene: &Scene,
+    options: &RenderOptions,
+    band_rows: u32,
+) -> Result<RgbaImage, Error> {
+    check(scene, options)?;
+    let panels = sheet::panels(scene, options);
+    let triangles = || scene.triangles.iter().filter(|t| raster::drawable(t));
+
+    let mut work = 0.0;
+    for panel in &panels {
+        for triangle in triangles() {
+            work += raster::cost(&panel.frame, panel.plot(), triangle);
+            if work > MAX_WORK {
+                return Err(error!(
+                    "The triangles of the scene cover the picture too many times to draw it."
+                ));
+            }
+        }
+    }
+
+    let mut picture = sheet::page(options.width, options.height);
+    for panel in &panels {
+        let plot = panel.plot();
+        let background = panel.background();
+        let band_rows = band_rows.max(1);
+        // The rows of each triangle, so that a band skips the others at once.
+        let rows: Vec<(u32, u32)> = scene
+            .triangles
+            .iter()
+            .map(|t| raster::rows(&panel.frame, plot, t))
+            .collect();
+        for top in (0..plot.height).step_by(usize::try_from(band_rows).unwrap_or(usize::MAX)) {
+            let height = band_rows.min(plot.height - top);
+            let mut band = raster::Band::new(plot, top, height, &background);
+            for (triangle, &(first, end)) in scene.triangles.iter().zip(&rows) {
+                if first < top + height
+                    && end > top
+                    && let Some(surface) = scene.surfaces.get(triangle.surface)
+                {
+                    band.draw(&panel.frame, plot.height, triangle, surface);
+                }
+            }
+            band.resolve(plot, &mut picture);
+        }
+        panel.annotate(&mut picture);
+    }
+    if options.view.is_none() {
+        sheet::separators(&mut picture);
+    }
+    Ok(picture)
+}
+
+/// Sets a pixel; a position outside the picture does nothing.
+fn put(picture: &mut RgbaImage, x: i64, y: i64, colour: Rgba<u8>) {
+    if let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y))
+        && let Some(pixel) = picture.get_pixel_mut_checked(x, y)
+    {
+        *pixel = colour;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{Rgba, RgbaImage};
+
+    use super::{RenderOptions, Scene, Surface, Triangle, View, glyphs, render, render_in_bands};
+
+    fn scene(size: f32) -> Scene {
+        let triangle = |z: f32, surface| {
+            Triangle::new(
+                [
+                    [0.0, 0.0, z],
+                    [size * 0.3, size, z * 2.0],
+                    [size, size * 0.1, -z],
+                ],
+                [[0.3, 0.2, -1.0], [-0.5, 0.1, -1.0], [0.0, -0.4, -1.0]],
+                [[0.0, 0.0], [3.0, 0.5], [0.5, 4.0]],
+                surface,
+            )
+        };
+        let texture = RgbaImage::from_fn(4, 4, |x, y| {
+            Rgba([if (x + y) % 2 == 0 { 220 } else { 30 }, 90, 160, 255])
+        });
+        let mut scene = Scene::new(
+            vec![triangle(0.5, 0), triangle(-0.4, 1)],
+            vec![
+                Surface::Texture(texture),
+                Surface::Colour([40, 180, 70, 255]),
+            ],
+        );
+        scene.ground = Some(0.0);
+        scene
+    }
+
+    #[test]
+    fn bands_do_not_change_a_pixel() {
+        let scene = scene(2.0);
+        for view in [None, Some(View::Angled), Some(View::Top)] {
+            let options = RenderOptions::new(301, 257, view);
+            let whole = render_in_bands(&scene, &options, u32::MAX).expect("draws");
+            for rows in [1, 7, 128] {
+                let banded = render_in_bands(&scene, &options, rows).expect("draws");
+                assert!(banded == whole, "{rows} rows");
+            }
+        }
+    }
+
+    /// Whether the dark pixels of the text are somewhere in the picture.
+    fn prints(picture: &RgbaImage, text: &str, scale: u32) -> bool {
+        let ink = Rgba([40, 44, 52, 255]);
+        let width = glyphs::width(text, scale);
+        let height = glyphs::HEIGHT * scale;
+        let mut wanted = RgbaImage::new(width, height);
+        glyphs::draw(&mut wanted, (0, 0), text, scale, ink);
+        (0..=picture.height() - height).any(|top| {
+            (0..=picture.width() - width).any(|left| {
+                wanted
+                    .enumerate_pixels()
+                    .all(|(x, y, p)| (*p == ink) == (*picture.get_pixel(left + x, top + y) == ink))
+            })
+        })
+    }
+
+    #[test]
+    fn the_grid_step_is_printed() {
+        for (size, step) in [(100.0, "10m"), (4.0, "0.5m"), (0.05, "0.01m")] {
+            let options = RenderOptions::new(512, 512, Some(View::Front));
+            let picture = render(&scene(size), &options).expect("draws");
+            assert!(prints(&picture, step, 2), "{step}");
+        }
+    }
+}

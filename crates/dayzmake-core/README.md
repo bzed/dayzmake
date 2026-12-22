@@ -19,13 +19,21 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
+| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. It reads no files. It enables `image` |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
 models (the `measure` module). The `index` feature is off by
 default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
-JSON cache.
+JSON cache. The `render` feature is off by default too.
+
+## Pictures of models
+
+The `render` feature draws a `render::Scene` into an image. Without a view, the picture is a sheet of four: front,
+side, top and an angled view. The first three have one scale and a grid in metres. Front and side show the height of
+the ground. The same scene gives the same bytes on every machine. The [API documentation](https://docs.rs/dayzmake-core)
+of the module gives the directions of the views and the limits.
 
 ## The index
 
@@ -73,6 +81,9 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 The API only adds items: the existing API does not change.
 
+- New module `render` (feature `render`, off by default, enables `image`). `render::render` draws a scene of
+  triangles and surfaces into an image: front, side, top and angled views, with a grid in metres and a ground line.
+  It draws on the processor and gives the same bytes on every machine.
 - New `index::config_query`: `lookup` gives one class of the merged config with its inheritance chain, properties,
   subclasses and PBOs. `ClassView` gives the own and inherited properties and nested classes of many classes. The
   lookup was in the `dayzmake` CLI before. A base class name with a `/` is now an unknown base.

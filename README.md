@@ -609,9 +609,9 @@ cargo add dayzmake-core
 
 Features: `sign` (BI keys and signatures), `image` (PAA from and to images), `navmesh` (the navmesh generator:
 the data-server client, the tile builder and the `.nm` reader and writer), `navmesh-testing` (the fake data
-server and the synthetic world for tests) and `index` (the config index, the file index, the stringtables, mod
-discovery and the Steam lookup). `sign`, `image` and `navmesh` are on by default; `navmesh-testing` and `index`
-are off by default. `default-features = false` builds without the default features. The
+server and the synthetic world for tests), `index` (the config index, the file index, the stringtables, mod
+discovery and the Steam lookup) and `render` (pictures of models, drawn on the processor). `sign`, `image` and
+`navmesh` are on by default; `navmesh-testing`, `index` and `render` are off by default. `default-features = false` builds without the default features. The
 [API documentation](https://docs.rs/dayzmake-core) has a complete example (key, PAA, pack, sign, verify).
 The licence is GPL-2.0-or-later, so GPLv3 and AGPLv3 projects can link it. `dayzmake-core` has its own version
 number, independent of the CLI.
