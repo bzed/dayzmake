@@ -198,13 +198,13 @@ fn the_worst_word_decides_the_rank() {
 #[test]
 fn ties_go_by_class_name_then_model() {
     let entries = [
-        entry("CfgWeapons/Same", "", "", "b\\x.p3d"),
+        entry("CfgVehicles/Same", "", "", "b\\x.p3d"),
         entry("CfgVehicles/Other", "", "", "a\\x.p3d"),
-        entry("CfgVehicles/same", "", "", "A\\x.p3d"),
+        entry("CfgWeapons/same", "", "", "A\\x.p3d"),
     ];
     assert_eq!(
         search(&entries, &words(&["x.p3d"])),
-        ["CfgVehicles/Other", "CfgVehicles/same", "CfgWeapons/Same"]
+        ["CfgVehicles/Other", "CfgWeapons/same", "CfgVehicles/Same"]
     );
 }
 
@@ -223,6 +223,8 @@ fn a_turned_object_matches() {
     assert_eq!(search(&entries, &size("4.1x2x0.3", "4.1x2x0.3")).len(), 1);
     assert_eq!(search(&entries, &size("", "x1.9995x")).len(), 1);
     assert_eq!(search(&entries, &size("", "x1.998x")), [] as [&str; 0]);
+    assert_eq!(search(&entries, &size("x2.0005x", "")).len(), 1);
+    assert_eq!(search(&entries, &size("x2.002x", "")), [] as [&str; 0]);
 }
 
 #[test]
@@ -329,4 +331,131 @@ fn a_bad_size_or_regex_is_an_error() {
     let mut query = Query::default();
     query.max_size = [Some(f32::NAN), None, None];
     assert!(find(&entries, &query).is_err());
+}
+
+#[test]
+fn an_exact_name_comes_before_a_part_of_a_name() {
+    // the exact name sorts after the other one
+    let entries = [
+        entry("CfgVehicles/a_gate", "Big gate", "", "a\\x.p3d"),
+        entry("CfgVehicles/gate", "", "", "a\\x.p3d"),
+    ];
+    let expected = ["CfgVehicles/gate", "CfgVehicles/a_gate"];
+    assert_eq!(search(&entries, &words(&["gate"])), expected);
+    assert_eq!(search(&entries, &regex("gate")), expected);
+
+    let entries = [
+        entry("CfgVehicles/A", "Big tor", "", "a\\x.p3d"),
+        entry("CfgVehicles/Z", "Tor", "", "a\\x.p3d"),
+    ];
+    let expected = ["CfgVehicles/Z", "CfgVehicles/A"];
+    assert_eq!(search(&entries, &words(&["tor"])), expected);
+    assert_eq!(search(&entries, &regex("tor")), expected);
+}
+
+#[test]
+fn regex_hits_go_by_the_rank_of_the_text() {
+    // the class names are in the opposite order of the ranks
+    let tagged = with(
+        &entry("CfgVehicles/B", "", "", "a\\x.p3d"),
+        "tags",
+        json!(["a gate"]),
+    );
+    let entries = [
+        entry("CfgVehicles/A", "", "a gate", "a\\x.p3d"),
+        tagged,
+        entry("CfgVehicles/C", "", "", "a\\gates\\x.p3d"),
+        entry("CfgVehicles/D", "Big gate", "", "a\\x.p3d"),
+        entry("CfgVehicles/E_gate", "", "", "a\\x.p3d"),
+    ];
+    assert_eq!(
+        search(&entries, &regex("gate")),
+        [
+            "CfgVehicles/E_gate",
+            "CfgVehicles/D",
+            "CfgVehicles/C",
+            "CfgVehicles/A",
+            "CfgVehicles/B",
+        ]
+    );
+}
+
+#[test]
+fn the_regex_can_make_the_rank_worse_than_the_words() {
+    let entries = [
+        entry("CfgVehicles/A_oak", "", "a gate", "a\\x.p3d"),
+        entry("CfgVehicles/B", "oak gate", "", "a\\x.p3d"),
+    ];
+    let mut query = words(&["oak"]);
+    assert_eq!(
+        search(&entries, &query),
+        ["CfgVehicles/A_oak", "CfgVehicles/B"]
+    );
+    query.regex = Some("gate".to_string());
+    assert_eq!(
+        search(&entries, &query),
+        ["CfgVehicles/B", "CfgVehicles/A_oak"]
+    );
+}
+
+#[test]
+fn a_separator_is_the_same_in_every_text() {
+    let tagged = with(
+        &entry("CfgVehicles/C", "", "", "a\\x.p3d"),
+        "tags",
+        json!(["PU/PEM"]),
+    );
+    let entries = [
+        entry("CfgVehicles/A", "Scope PU/PEM", "", "a\\x.p3d"),
+        entry("CfgVehicles/B", "", "For PU\\PEM.", "a\\x.p3d"),
+        tagged,
+    ];
+    for word in ["pu/pem", "pu\\pem"] {
+        assert_eq!(
+            search(&entries, &words(&[word])),
+            ["CfgVehicles/A", "CfgVehicles/C", "CfgVehicles/B"],
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn leading_separators_also_match_the_start_of_the_path() {
+    let entries = [
+        entry("CfgVehicles/A", "", "", "dz\\rocks\\x.p3d"),
+        entry("CfgVehicles/B", "", "", "bigdz\\rocks\\x.p3d"),
+    ];
+    assert_eq!(search(&entries, &words(&["/dz/rocks"])), ["CfgVehicles/A"]);
+    assert_eq!(
+        search(&entries, &words(&["\\\\DZ\\rocks"])),
+        ["CfgVehicles/A"]
+    );
+}
+
+#[test]
+fn the_extension_is_removed_without_case() {
+    let entries = [entry("CfgVehicles/A", "", "", "a\\Gate.P3D")];
+    assert_eq!(search(&entries, &regex("^gate$")).len(), 1);
+}
+
+#[test]
+fn a_regex_can_span_a_folder_and_the_file() {
+    let entries = [entry("CfgVehicles/A", "", "", "dz\\rocks\\big_cliff.p3d")];
+    for pattern in [
+        "rocks/.*cliff",
+        "rocks\\\\.*cliff",
+        "^dz/rocks/big_cliff\\.p3d$",
+        "^rocks$",
+    ] {
+        assert_eq!(search(&entries, &regex(pattern)).len(), 1, "{pattern}");
+    }
+}
+
+#[test]
+fn an_empty_regex_counts_as_none() {
+    let entries = [entry("CfgVehicles/A", "", "", "a\\x.p3d")];
+    assert!(find(&entries, &regex("")).is_err());
+    let mut query = words(&["x.p3d"]);
+    query.regex = Some(String::new());
+    assert_eq!(search(&entries, &query), ["CfgVehicles/A"]);
 }
