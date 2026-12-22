@@ -19,7 +19,7 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
-| `index` | no | the `index` module: the config index of an install and of mods, the file index of an install or a mod (with a path lookup and the models of an install), the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
+| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
@@ -69,6 +69,10 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 The API only adds items: the existing API does not change.
 
+- New `index::config_query`: `lookup` gives one class of the merged config with its inheritance chain, properties,
+  subclasses and PBOs. `ClassView` gives the own and inherited properties and nested classes of many classes. The
+  lookup was in the `dayzmake` CLI before.
+- The function `index::config::nonfinite_text` is now public.
 - `odol::OdolSelection` has the new field `triangles`: the triangles of the faces of the selection. Many
   selections of the game models have faces and no vertices, so use this field together with `vertices`. A face
   index past the faces of the LOD is a mesh error. So are selections of all LODs of a file with more than 2²³

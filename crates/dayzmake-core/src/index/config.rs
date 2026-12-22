@@ -74,8 +74,10 @@ impl PboRef {
 /// The key of the JSON object that holds an infinite float in [`Prop::value`].
 pub const NONFINITE: &str = "nonfinite";
 
-/// The text an infinite float is written as in [`NONFINITE`]: `1e999` or `-1e999`.
-fn nonfinite_text(value: f64) -> &'static str {
+/// The text an infinite float is written as in [`NONFINITE`]: `1e999` or `-1e999`. The sign of `value` selects
+/// the text.
+#[must_use]
+pub fn nonfinite_text(value: f64) -> &'static str {
     if value.is_sign_positive() {
         "1e999"
     } else {

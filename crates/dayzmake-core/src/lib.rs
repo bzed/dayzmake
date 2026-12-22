@@ -21,8 +21,8 @@
 //! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).
 //! - [`navmesh`]: the navmesh data-server client, the tile builder, and the `.nm` reader and writer (feature
 //!   `navmesh`).
-//! - `index`: the config index, the file index, the stringtables, mod discovery and the Steam lookup (feature
-//!   `index`).
+//! - `index`: the config index with the class lookup, the file index, the stringtables, mod discovery and the
+//!   Steam lookup (feature `index`).
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton.
 //! - [`warning`]: the warnings that library calls raise.
@@ -51,9 +51,10 @@
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
-//! - `index`: the `index` module: the config index, the file index (`index::files`, with a path lookup and the
-//!   models of an install), the stringtables (`index::stringtable`), mod discovery and the Steam lookup, with the
-//!   JSON cache of the indexes. It adds the `serde`, `serde_json` and `csv` dependencies.
+//! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
+//!   (`index::files`, with a path lookup and the models of an install), the stringtables (`index::stringtable`),
+//!   mod discovery and the Steam lookup, with the JSON cache of the indexes. It adds the `serde`, `serde_json` and
+//!   `csv` dependencies.
 //!
 //! # Licence
 //!

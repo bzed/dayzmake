@@ -7,6 +7,8 @@
 //!
 //! - [`config`]: the classes of every config of the game and of the selected mods,
 //!   merged the way the engine merges them.
+//! - [`config_query`]: the lookup of one class of the merged config, and a view for the inherited properties of
+//!   many classes.
 //! - [`mods`]: the mods a user selected, and the mods an install has.
 //! - [`steam`]: the DayZ install and the workshop folder in the Steam libraries.
 //! - [`stringtable`]: the texts of the `$STR_` keys per language.
@@ -21,6 +23,7 @@
 
 pub mod cache;
 pub mod config;
+pub mod config_query;
 pub mod files;
 pub mod models;
 pub mod mods;
