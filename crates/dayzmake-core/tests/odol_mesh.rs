@@ -629,7 +629,7 @@ fn a_face_index_past_the_faces_does_not_count() {
     assert_eq!(lod.mesh_error, None);
     let mesh = lod.mesh.as_ref().expect("a mesh");
     assert_eq!(mesh.selections[0].triangles, [2]);
-    assert!(mesh.selections[1].triangles.is_empty());
+    assert_eq!(mesh.selections[1].triangles, [0_u32; 0]);
 }
 
 #[test]
