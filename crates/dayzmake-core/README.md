@@ -74,7 +74,7 @@ The API only adds items: the existing API does not change.
 
 - New `index::config_query`: `lookup` gives one class of the merged config with its inheritance chain, properties,
   subclasses and PBOs. `ClassView` gives the own and inherited properties and nested classes of many classes. The
-  lookup was in the `dayzmake` CLI before.
+  lookup was in the `dayzmake` CLI before. A base class name with a `/` is now an unknown base.
 - The function `index::config::nonfinite_text` is now public.
 - New `index::catalogue`: `ShapeIndex` holds the shapes of all models of one source for the cache. `Catalogue`
   joins these indexes with the merged config and the stringtables. It gives one entry for each class with a model

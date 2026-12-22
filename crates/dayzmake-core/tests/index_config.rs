@@ -261,3 +261,101 @@ fn steam_roots_use_only_the_options() {
         vec![canon(&root), canon(&home.join(".steam/steam"))]
     );
 }
+
+/// The path `L0/L1/...` down to the level `level`.
+fn level_path(level: usize) -> String {
+    (0..=level)
+        .map(|i| format!("L{i}"))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[test]
+fn the_depth_limit_does_not_depend_on_earlier_queries() {
+    let mut config = String::new();
+    for i in 0..100 {
+        write!(config, "class L{i}: Nowhere {{ x = {i}; ").expect("a String takes the text");
+    }
+    config.push_str(&"};".repeat(100));
+    let layer = layer_of(&config);
+    let fresh = ClassView::new(&layer).property(&level_path(90), "x");
+    let mut warmed = ClassView::new(&layer);
+    assert_eq!(
+        warmed.property(&level_path(50), "x"),
+        Some(PropValue::Integer(50))
+    );
+    assert_eq!(warmed.property(&level_path(90), "x"), fresh);
+    assert_eq!(fresh, None);
+}
+
+/// A layer from the JSON form of its classes. Only a rapified config can name a base class with a `/`.
+fn layer_of_nodes(nodes: &str) -> ConfigLayer {
+    serde_json::from_str(&format!(
+        r#"{{"format":3,"name":"vanilla","build":"b","inputs":[],"pbos":[],"nodes":{nodes}}}"#
+    ))
+    .expect("the layer is read")
+}
+
+#[test]
+fn a_base_name_with_a_slash_is_unknown() {
+    let layer = layer_of_nodes(
+        r#"{
+            "p": {"name": "P", "parent": "P/S/N"},
+            "p/s": {"name": "S"},
+            "p/s/n": {"name": "N", "props": {"x": {"name": "x", "value": 1}}}
+        }"#,
+    );
+    let answer = lookup(&layer, "P").expect("the class");
+    assert_eq!(answer.chain_end, "unknown base P/S/N");
+    assert_eq!(ClassView::new(&layer).property("P", "x"), None);
+}
+
+/// `delete X;` in a derived class hides the `X` of the base class.
+#[test]
+fn a_deleted_class_hides_the_inherited_one() {
+    let layer = layer_of(
+        r"
+class Base {
+    class AnimationSources { class Door { initPhase = 1; }; class Lid {}; };
+};
+class Derived: Base {
+    class AnimationSources: AnimationSources { delete Door; };
+};
+class Further: Derived {};
+",
+    );
+    let mut view = ClassView::new(&layer);
+    for class in ["Derived", "Further"] {
+        let sources = format!("{class}/AnimationSources");
+        assert_eq!(
+            view.children(&sources),
+            ["base/animationsources/lid"],
+            "{class}"
+        );
+        assert_eq!(
+            view.property(&format!("{sources}/Door"), "initPhase"),
+            None,
+            "{class}"
+        );
+    }
+    assert_eq!(
+        view.property("Base/AnimationSources/Door", "initPhase"),
+        Some(PropValue::Integer(1))
+    );
+}
+
+#[test]
+fn an_array_extends_from_the_nearest_full_definition() {
+    let layer = layer_of(
+        r#"
+class A { v[] = {"a"}; };
+class B: A { v[] = {"b"}; };
+class C: B { v[] += {"c"}; };
+class D: C { v[] += {"d"}; };
+"#,
+    );
+    assert_eq!(
+        ClassView::new(&layer).property("D", "v"),
+        Some(PropValue::Array(vec![text("b"), text("c"), text("d")]))
+    );
+}

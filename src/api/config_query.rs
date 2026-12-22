@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::io::Error;
 
 pub use dayzmake_core::index::config_query::{
-    BaseChangeRef, ClassRef, ClassView, ConfigAnswer, ResolvedProp, lookup,
+    BaseChangeRef, ClassRef, ConfigAnswer, ResolvedProp, lookup,
 };
 
 use super::config_index::{PropValue, nonfinite_text};
