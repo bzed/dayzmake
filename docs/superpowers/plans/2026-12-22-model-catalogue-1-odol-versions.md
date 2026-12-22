@@ -69,6 +69,7 @@ pub hides: Vec<OdolHide>,
     pub animation: usize,        // index into Odol::animations
     pub bones: Vec<String>,      // lower case, sorted, over all LODs
     pub min_phase: f32, pub max_phase: f32, pub min_value: f32, pub max_value: f32,
+    pub source_address: u32,     // 0 clamp, 1 loop, 2 mirror
     pub hide_value: f32,
 }
 impl Odol {
@@ -80,11 +81,12 @@ impl Odol {
 - [ ] **Step 1:** Add builder knobs for these fields. Write the failing tests:
   - `reads_the_centre_the_visual_box_and_the_bones`: centre `[0.0, 0.18, 0.0]`, visual box and two bones (`gate`, child `handle`) come back exactly, `auto_center` is true.
   - `a_hide_animation_hides_its_bone_and_the_children`: hide on `gate` with `hide_value` 0.5: value 1.0 gives `{"gate", "handle"}`, value 0.0 gives the empty set.
+  - `hide_limits_loop_and_mirror`: limits -1..0 with mirror and `hide_value` 0.5: hidden at 0.0, shown at 1.0; limits 0..1 with loop and 0.5: shown at 1.25, hidden at 1.75; limits 1..0 with clamp and 0.5: hidden at 0.0, shown at 1.0;
+    limits 1..1 with `hide_value` 0.01: shown at 0.0, hidden at 1.0; a source value of NaN shows the part.
   - `a_bone_cycle_ends`: `a` has parent `b`, `b` has parent `a`; the hide on `a` gives `{"a", "b"}`.
   - `a_centre_that_is_not_finite_is_an_error`: NaN in the centre, then infinity in the visual box; both `is_err()`.
 - [ ] **Step 2:** Run `cargo test -p dayzmake-core --test odol`. Expected: does not compile (missing fields).
-- [ ] **Step 3:** Implement. The value of a source is clamped to `min_value..max_value` and mapped to `min_phase..max_phase`; equal limits map to `min_phase`.
-  Use the comparison with `hide_value` that Task 1 recorded.
+- [ ] **Step 3:** Implement. Follow the section *When a hide animation hides* of `docs/superpowers/specs/2026-12-22-odol-v53-v55-layout.md` exactly.
 - [ ] **Step 4:** Run the same command, then `--test odol_mesh`. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(core): the centre, visual box, bones and hide animations of ODOL models`.
 
@@ -98,6 +100,7 @@ impl Odol {
   - `every_supported_version_reads_the_same_model`: for 53, 54, 55 and 56 the listing, positions, triangles, centre and hides are equal apart from `version`.
   - `every_truncation_of_an_old_version_is_an_error_or_ok`: all prefixes of a v53, v54 and v55 model.
   - `a_mislabelled_version_is_an_error`: a v54 body with version 56 in the header.
+  - `material_versions_15_and_16_read`: a v53 model with each; a material version 17 is an error that names it (`only 15, 16 and 20 are supported`).
   - `other_versions_are_refused` (exists): 49, 52, 57; text `ODOL version 52 is not supported, only 53 to 56`.
 - [ ] **Step 2:** Run `cargo test -p dayzmake-core --test odol --test odol_mesh`. Expected: FAIL, version not supported.
 - [ ] **Step 3:** Implement: `version: u32` in `Rd`, conditions as in the layout spec, `OLDEST_VERSION = 53`, `NEWEST_VERSION = 56`.
