@@ -18,6 +18,8 @@ into entries; `find` filters entries. The CLI and MCP only load, call and print.
 - Never invent a value: unreadable is `unreadable: <reason>`, missing is `none`. Metres everywhere, y is up.
 - Same input, same output: sorted results, no `HashMap` order.
 - `To place` is shown only for a placement method that Task 4 verified.
+- The main user is Náves, which links core with `default-features = false`: `measure` needs no feature, all logic is in core, and core stays
+  compatible with 0.6. No API name or text mentions Náves. JSON output has `"schema": 1`.
 - Source options as for `api`: `--dayz`, `--experimental`, `-m`, `--refresh`, `--max`, `--json`. Default `--max` is 120 as in `api`.
 
 ## Review Focus
@@ -54,6 +56,10 @@ impl ModelShape { pub fn of_odol(&Odol) -> Self; pub fn of_mlod(&P3D) -> Self; p
 pub enum Ground { Offset(f32), CanSink { depth: f32, follows_slope: bool } }  // Offset: author's zero minus lowest point
 #[non_exhaustive] pub struct Measurement { pub visual: Option<Bounds>, pub collision: Option<Bounds>, pub ground: Option<Ground> }
 pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement;
+#[non_exhaustive] pub enum Placement { WorldFile, Script, ObjectSpawner, Editor }
+#[non_exhaustive] pub enum Anchor { AuthorZero, LowestPoint }          // what stands on the ground
+/// Height above the ground for the position that `method` writes; None: method not verified, no centre, or no visual mesh.
+pub fn placement_height(shape: &ModelShape, measurement: &Measurement, method: Placement, anchor: Anchor, scale: f32) -> Option<f32>;
 ```
 
 All types derive `Serialize`/`Deserialize` under feature `index`. The module itself needs no feature.
@@ -67,6 +73,7 @@ All types derive `Serialize`/`Deserialize` under feature `index`. The module its
   - `a_hidden_part_does_not_count`: a 3 m part hidden at value 1; size with 0 includes it, with 1 not.
   - `no_visual_lod_is_none_not_zero`; `an_mlod_has_no_centre` (with the MLOD fixture in `tests/fixtures/mlod`; `center` and `ground` are `None`).
   - `read_rejects_what_is_not_a_model`: bytes `//*int` give the error `not a model`.
+  - `a_method_that_is_not_verified_gives_no_height`: `placement_height` is `None` for all four methods until Task 4.
 - [ ] **Step 2:** Run `cargo test -p dayzmake-core --test measure`. Expected: does not compile.
 - [ ] **Step 3:** Implement. Proxy triangles do not count: leave out the vertices of selections that begin with `proxy:`. Group the vertices by the set of hides that own them.
 - [ ] **Step 4:** Run again: PASS. Call `ModelShape::read` and `measure` in the fuzz target; 60 s without a crash.
@@ -134,13 +141,16 @@ Rules: classes come from every top-level class with children that have a non-emp
 
 ### Task 4 (controller): the game check
 
-**Files:** Modify the design document (new section *Result of the game check*)
+**Files:** Modify the design document (new section *Result of the game check*), `crates/dayzmake-core/src/measure.rs`, `crates/dayzmake-core/tests/measure.rs`
 
-- [ ] **Step 1:** Build a throwaway test mod in `/var/tmp` that spawns at least 20 objects at known positions on a local server (non-default port, full mission copy): with and without `auto_center`,
+- [ ] **Step 1 (world file, a must):** Make a small flat world as in `docs/formats/binarize-world.md` of the Náves repository, with the objects of Step 2 written as `8WVR` objects at known
+  positions, each at scale 1 and some at 0.5 and 2. Binarize it, load it on the local test server, find the objects by a script and log the values of Step 2. Work in `/var/tmp`; change nothing in the Náves checkout.
+- [ ] **Step 2 (script):** Build a throwaway test mod in `/var/tmp` that spawns at least 20 objects at known positions on a local server (non-default port, full mission copy): with and without `auto_center`,
   with and without Land Contact LOD, one mod model, one MLOD and its binarized copy, one class with `initPhase`. Log `GetPosition`, `ModelToWorld("0 0 0")`, `ClippingInfo`, `GetCollisionBox`.
-- [ ] **Step 2:** Place the same objects by object spawner JSON, and by a DayZ Editor `.dze` file if a loader mod is installed. Log the same values.
-- [ ] **Step 3:** Compare with `measure`. Expected: boxes and origin within 1 cm. Record for each method the point that it moves, the server build and the date. A method that was not tested is recorded as not verified.
-- [ ] **Step 4:** Remove links and test folders. Commit the result. When the facts contradict Task 1, fix Task 1 first.
+- [ ] **Step 3:** Place the same objects by object spawner JSON, and by a DayZ Editor `.dze` file if a loader mod is installed. Log the same values.
+- [ ] **Step 4:** Compare with `measure`. Expected: boxes and origin within 1 cm. Record for each method the point that it moves, the server build and the date. A method that was not tested is recorded as not verified.
+- [ ] **Step 5:** Fill in `placement_height` for the verified methods, test first: `the_gate_in_a_world_file` with the measured heights of the gate at scale 1 and 2 for both anchors, and one such test for each other verified method.
+- [ ] **Step 6:** Remove links and test folders. Commit: `feat(core): the height at which to place a model`. When the facts contradict Task 1, fix Task 1 first.
 
 ### Task 5: `find` in core
 
@@ -177,10 +187,10 @@ dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 MCP: `model_info {name, ...}`, `model_find {words: string, regex, min_size, max_size, source, all, ...}`, with the common arguments of `api_config`.
 
 - [ ] **Step 1:** Failing tests in `tests/model_cli.rs` (temp HOME and XDG): `info_prints_the_layout_of_the_design` (exact text for the gate fixture: `Size:`, `Collision:`, `Origin:`, `Ground:` and, for verified methods, `To place:`);
-  `info_reads_a_loose_file_without_an_install`; `info_json_has_unrounded_metres`; `info_shows_with_parts_for_fixed_proxies_only` (a slot proxy is left out); `info_lists_the_classes_of_a_model`;
+  `info_reads_a_loose_file_without_an_install`; `info_json_has_unrounded_metres_and_a_schema`; `info_shows_with_parts_for_fixed_proxies_only` (a slot proxy is left out); `info_lists_the_classes_of_a_model`;
   `find_prints_size_and_depth`; `find_says_how_many_have_no_size`; `not_models_are_named_with_v`; and the two MCP calls in `tests/mcp.rs`.
 - [ ] **Step 2:** Run `cargo test --test model_cli --test mcp` (FAIL), implement, run again (PASS). `With parts` unions the boxes of fixed proxies through their transform, to depth 4 and at most 1,000 proxies.
-  Put the verified methods of Task 4 in one table `PLACEMENT_METHODS` in `src/commands/model.rs`; print one `To place` line for each distinct rule.
+  `To place` comes from `placement_height` at scale 1, with one line for each distinct rule and the methods it is for.
 - [ ] **Step 3:** Write the pages. The guide shows both uses: a known object and a search. `cargo test --test book_sources` passes.
 - [ ] **Step 4 (controller):** Real runs. Vanilla: first `find` under 10 s, second under 2 s. Compare with the `objects.full.json` of the site: leave out 2.5 x 2.5 x 2.5, list differences over 5 cm and explain them in the design document.
   Then `-m` with three large mods.

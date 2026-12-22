@@ -1,7 +1,6 @@
 # Model catalogue: measure, find and draw every model
 
-Status: approved 2026-12-22. The maintainer did not answer the question about placement methods; the plan uses the
-proposal: script, object spawner JSON and DayZ Editor files.
+Status: design approved 2026-12-22. The maintainer then said who uses it (see *Users*); the placement methods follow from that.
 
 ## Intent
 
@@ -15,6 +14,16 @@ The maintainer named two uses, and both are in scope:
 
 1. The object is known; the agent needs its size and placement information.
 2. The object is not known; the agent searches by description or tags.
+
+## Users
+
+- **Náves** is the main user (maintainer, 2026-12-22): our program that generates new DayZ maps. It links `dayzmake-core` as a library
+  without default features. It writes objects into the world file (`8WVR`: rotation matrix, position, model path) that
+  `binarize.exe` then converts, and it can scale an object evenly.
+- Other people can use it for other tasks: agents through the MCP server, scripts through the CLI and its JSON.
+
+So everything but printing is in the library, the API and the texts name no single program, and the JSON output has a
+`"schema": 1` field.
 
 ## Goals
 
@@ -178,8 +187,9 @@ Each part is useful alone and is its own pull request.
 
 - **In the game, before part 2 is released:** a local test server spawns at least 20 objects at known positions (autocentred,
   not autocentred, with and without Land Contact LOD, one mod model). The box and origin that dayzmake reports agree with
-  what the engine reports within 1 cm. This also settles which point of the model each placement method moves: script (`SetPosition`), object spawner
-  JSON and DayZ Editor `.dze` files. Objects built into a map (Terrain Builder, Náves) come later. For a method without a test, `To place` is not shown. The result is written into this document.
+  what the engine reports within 1 cm. This also settles which point of the model each placement method moves. In this order: an object in the
+  world file (Náves), script (`SetPosition`), object spawner JSON, DayZ Editor `.dze` files. The world file is a must, also with a
+  scale other than 1; the others are done when their tools are at hand. For a method without a test, `To place` is not shown. The result is written into this document.
 - **Against the site:** sizes of the game models agree with the site where it has a real value; differences over 5 cm are
   listed and explained.
 - **Mods:** the share of readable models for v53 to v56 over the installed mods is measured before and after part 1. The target is all
