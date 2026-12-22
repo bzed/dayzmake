@@ -44,7 +44,7 @@ into entries; `find` filters entries. The CLI and MCP only load, call and print.
 ```rust
 #[non_exhaustive] pub struct Bounds { pub min: [f32; 3], pub max: [f32; 3] }  // new(min, max), size() -> [f32; 3], union(self, Self) -> Self
 #[non_exhaustive] pub struct ShapePart { pub hides: Vec<usize>, pub bounds: Bounds } // hidden when any of these Odol::hides is hidden
-#[non_exhaustive] pub struct ShapeHide { pub source: String, pub min_phase: f32, pub max_phase: f32, pub min_value: f32, pub max_value: f32, pub hide_value: f32 }
+#[non_exhaustive] pub struct ShapeHide { pub source: String, pub source_address: u32, pub min_phase: f32, pub max_phase: f32, pub min_value: f32, pub max_value: f32, pub hide_value: f32 }
 #[non_exhaustive] pub struct ModelShape {
     pub format: ModelFormat,              // Odol(u32) | Mlod
     pub visual: Vec<ShapePart>, pub collision: Vec<ShapePart>,
@@ -138,7 +138,7 @@ Rules: classes come from every top-level class with children that have a non-emp
   - `a_file_that_is_not_a_model_is_counted_not_listed`: `not_models == 1`, no entry.
   - `a_mod_model_replaces_the_game_model`; `init_phase_hides_a_part_of_the_class_only` (the bare model keeps the full size).
   - `resolve_prefers_cfgvehicles_and_accepts_a_root`: `Gate`, `CfgWeapons/Gate`, and a model path that lists all its classes; an unknown name is an error with up to 5 suggestions.
-  - `threads_do_not_change_the_result`: 1 and 4 threads give equal JSON. 
+  - `threads_do_not_change_the_result`: 1 and 4 threads give equal JSON.
   - Cache, each with a counter of `build` calls: `an_unchanged_source_is_not_read_again`; `a_changed_pbo_is_read_again` (other size; and same size with a newer time);
     `an_added_or_removed_pbo_is_noticed`; `a_change_in_one_mod_does_not_rebuild_the_others`; `another_version_or_format_rebuilds`; `a_damaged_cache_file_is_replaced`; `refresh_always_rebuilds`.
 - [ ] **Step 2:** Run `cargo test -p dayzmake-core --features index --test index_catalogue` (FAIL), implement (batches of 40 entries for each worker, results put back in file order), run again (PASS).
