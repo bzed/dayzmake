@@ -641,6 +641,8 @@ pub struct Mesh<'a> {
     pub sections: &'a [(u32, u32, i16, i32)],
     /// The named selections: a name and the vertex indices it holds.
     pub selections: &'a [(&'a str, &'a [u16])],
+    /// The face list of the selection of this name, as face indices; a selection without an entry has none.
+    pub selection_faces: &'a [(&'a str, &'a [u16])],
     /// A proxy: its 12 matrix values (orientation, then position) and its named selection index.
     pub proxy: Option<([f32; 12], i32)>,
     /// Writes this as the count of the position table instead of the number of positions.
@@ -825,7 +827,8 @@ fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize
     o.u32(u32_of(mesh.selections.len()));
     for (name, vertices) in mesh.selections {
         o.cstr(name);
-        o.index_array(&[]); // faces
+        let faces = mesh.selection_faces.iter().find(|(owner, _)| owner == name);
+        o.index_array(faces.map_or(&[][..], |(_, faces)| faces));
         o.u32(0);
         o.u8(0); // is sectional
         o.index_array(&[]); // sections

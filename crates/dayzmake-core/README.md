@@ -68,6 +68,10 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 The API only adds items: the existing API does not change.
 
+- `odol::OdolSelection` has the new field `triangles`: the triangles of the faces of the selection. Many
+  selections of the game models have faces and no vertices, so use this field together with `vertices`. A face
+  index past the faces of the LOD is a mesh error. So are selections of one LOD with more than 2²³ triangle
+  entries.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
   the hide animations hide for the values of their sources.

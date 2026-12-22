@@ -589,3 +589,71 @@ fn every_supported_version_reads_the_same_model() {
         }
     }
 }
+
+/// A quad and a triangle: the triangles 0 and 1 are the quad, the triangle 2 is the face 1.
+const QUAD_AND_TRIANGLE: &[&[u16]] = &[&[0, 1, 2, 3], &[0, 2, 3]];
+
+/// The model with [`QUAD_AND_TRIANGLE`] and these face lists for the selections `a`, `b` and `c`.
+fn model_with_face_lists(face_lists: &[(&str, &[u16])]) -> Odol {
+    let bytes = build_mesh(
+        &Mesh {
+            positions: &POSITIONS,
+            faces: QUAD_AND_TRIANGLE,
+            selections: &[("a", &[]), ("b", &[]), ("c", &[1])],
+            selection_faces: face_lists,
+            ..Mesh::default()
+        },
+        &Mesh::default(),
+    );
+    read_all(&bytes)
+}
+
+#[test]
+fn a_selection_has_the_triangles_of_its_faces() {
+    let model = model_with_face_lists(&[("a", &[1]), ("b", &[1, 0, 1])]);
+    let mesh = model.lods[0].mesh.as_ref().expect("a mesh");
+    let triangles: Vec<&[u32]> = mesh
+        .selections
+        .iter()
+        .map(|selection| selection.triangles.as_slice())
+        .collect();
+    // a quad gives both its triangles; the list is ascending and has no duplicates
+    assert_eq!(triangles, [&[2][..], &[0, 1, 2], &[]]);
+    assert_eq!(mesh.selections[2].vertices, [1]);
+}
+
+#[test]
+fn a_face_index_past_the_faces_is_a_mesh_error() {
+    let model = model_with_face_lists(&[("a", &[2])]);
+    let lod = &model.lods[0];
+    assert!(lod.mesh.is_none());
+    let error = lod.mesh_error.as_deref().expect("an error");
+    assert!(error.contains("face 2"), "{error}");
+    assert_eq!(lod.selections, ["a", "b", "c"]);
+}
+
+#[test]
+fn the_triangles_of_all_selections_of_a_lod_are_limited() {
+    // 170 selections with 50,000 entries each, and two triangles for an entry: 17 million
+    let names: Vec<String> = (0..170).map(|i| format!("s{i}")).collect();
+    let faces = vec![0_u16; 50_000];
+    let selections: Vec<(&str, &[u16])> =
+        names.iter().map(|name| (name.as_str(), &[][..])).collect();
+    let face_lists: Vec<(&str, &[u16])> = names
+        .iter()
+        .map(|name| (name.as_str(), faces.as_slice()))
+        .collect();
+    let bytes = build_mesh(
+        &Mesh {
+            positions: &POSITIONS,
+            faces: QUAD_AND_TRIANGLE,
+            selections: &selections,
+            selection_faces: &face_lists,
+            ..Mesh::default()
+        },
+        &Mesh::default(),
+    );
+    let model = read_all(&bytes);
+    let error = model.lods[0].mesh_error.as_deref().expect("an error");
+    assert!(error.contains("triangles"), "{error}");
+}

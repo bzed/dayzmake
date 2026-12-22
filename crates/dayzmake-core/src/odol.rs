@@ -5,8 +5,8 @@
 //! visual boxes, the bounding centre, the bones of the skeleton, the animation
 //! classes with their hide animations and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
 //! properties. [`Odol::read_with`] also decodes the meshes the caller asks for:
-//! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices of the
-//! named selections. Every count and size in the file is checked against the bytes left and against a limit
+//! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices and
+//! triangles of the named selections. Every count and size in the file is checked against the bytes left and against a limit
 //! before it is used, and a LOD that fails to parse is reported with its index and file offset.
 //!
 //! [`Odol::hidden_selections`](crate::odol::Odol::hidden_selections) tells which parts the hide animations
@@ -68,6 +68,9 @@ const MAX_LOD_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_VERTICES: u32 = 4_000_000;
 /// Most triangles of one LOD.
 const MAX_TRIANGLES: u32 = 8_000_000;
+/// Most triangle entries of all selections of one LOD together. Many selections can list the same faces, so the
+/// file bytes do not bound the entries tightly; this many entries are 32 MiB.
+const MAX_SELECTION_TRIANGLES: usize = 1 << 23;
 /// How much two resolutions may differ and still name the same LOD, relative to the larger one.
 const RESOLUTION_TOLERANCE: f32 = 1.0e-6;
 /// Resolution of the Geometry LOD: the small LOD that the game uses for collision.
@@ -356,8 +359,13 @@ pub struct OdolProxy {
 pub struct OdolSelection {
     /// Name of the selection, as the file stores it.
     pub name: String,
-    /// The vertices of the selection, as indices into the `positions` of the [`OdolMesh`], in file order.
+    /// The vertices of the selection, as indices into the `positions` of the [`OdolMesh`], in file order. The
+    /// list is empty for many selections that have faces.
     pub vertices: Vec<u32>,
+    /// The triangles of the faces of the selection, as indices into the `triangles` of the [`OdolMesh`],
+    /// ascending and without duplicates; a quad face gives both its triangles. The list is empty for some
+    /// selections that have vertices.
+    pub triangles: Vec<u32>,
 }
 
 impl OdolLod {
@@ -1083,8 +1091,17 @@ fn name_hidden_bones(
 struct Drawing {
     proxies: Vec<OdolProxy>,
     sections: Vec<OdolSection>,
-    selections: Vec<(String, Vec<u16>)>,
+    selections: Vec<SelectionLists>,
     triangles: Vec<[u32; 3]>,
+    /// The index of the first triangle of each face.
+    face_triangles: Vec<u32>,
+}
+
+/// A named selection as the file stores it.
+struct SelectionLists {
+    name: String,
+    faces: Vec<u16>,
+    vertices: Vec<u16>,
 }
 
 fn read_lod<R: Read + Seek>(
@@ -1147,6 +1164,7 @@ fn read_lod<R: Read + Seek>(
             &triangle_starts,
             drawing.triangles.len(),
         );
+        drawing.face_triangles = triangle_starts;
         match read_mesh(rd, drawing) {
             Ok(mesh) => lod.mesh = Some(mesh),
             Err(e) => lod.mesh_error = Some(e.to_string()),
@@ -1284,19 +1302,21 @@ fn read_selections<R: Read + Seek>(
     let mut names = Vec::with_capacity(selection_count);
     for _ in 0..selection_count {
         let name = rd.cstr()?;
-        rd.skip_array(2)?; // faces
+        let faces = if want_mesh {
+            read_indices(rd, "selection faces", MAX_TRIANGLES)?
+        } else {
+            rd.skip_array(2)?;
+            Vec::new()
+        };
         rd.skip(4 + 1)?; // zero, is_sectional
         rd.skip_array(4)?; // sections
         if want_mesh {
-            let count = rd.array_count("selection vertices", MAX_VERTICES)?;
-            let bytes = rd.array(count, 2)?;
-            let vertices: Vec<u16> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_le_bytes(*pair))
-                .collect();
-            drawing.selections.push((name.clone(), vertices));
+            let vertices = read_indices(rd, "selection vertices", MAX_VERTICES)?;
+            drawing.selections.push(SelectionLists {
+                name: name.clone(),
+                faces,
+                vertices,
+            });
         } else {
             rd.skip_array(2)?;
         }
@@ -1304,6 +1324,52 @@ fn read_selections<R: Read + Seek>(
         names.push(name);
     }
     Ok(names)
+}
+
+/// An array of `u16` indices with its count, at most `limit` of them.
+fn read_indices<R: Read + Seek>(
+    rd: &mut Rd<'_, R>,
+    what: &str,
+    limit: u32,
+) -> Result<Vec<u16>, Error> {
+    let count = rd.array_count(what, limit)?;
+    let bytes = rd.array(count, 2)?;
+    Ok(bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect())
+}
+
+/// The triangles of the faces `faces` of the selection `name`, ascending. `face_triangles` holds the first
+/// triangle of each face, `total` is the number of triangles and `left` the entries that the LOD may still hold.
+fn selection_triangles(
+    name: &str,
+    faces: &[u16],
+    face_triangles: &[u32],
+    total: u32,
+    left: &mut usize,
+) -> Result<Vec<u32>, Error> {
+    let mut triangles = Vec::new();
+    for face in faces {
+        let index = usize::from(*face);
+        let Some(first) = face_triangles.get(index) else {
+            return Err(error!(
+                "the selection {name:?} names face {face}, but the LOD has {} faces",
+                face_triangles.len()
+            ));
+        };
+        let end = face_triangles.get(index + 1).copied().unwrap_or(total);
+        let count = usize::try_from(end.saturating_sub(*first)).unwrap_or(usize::MAX);
+        *left = left.checked_sub(count).ok_or_else(|| {
+            error!("the selections of the LOD hold more than {MAX_SELECTION_TRIANGLES} triangles")
+        })?;
+        triangles.extend(*first..end);
+    }
+    triangles.sort_unstable();
+    triangles.dedup();
+    Ok(triangles)
 }
 
 /// The named properties of a LOD.
@@ -1421,8 +1487,19 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
             ));
         }
     }
+    let total = u32::try_from(triangles.len()).unwrap_or(u32::MAX);
+    let mut left = MAX_SELECTION_TRIANGLES;
     let mut selections = Vec::with_capacity(drawing.selections.len());
-    for (name, indices) in drawing.selections {
+    for lists in drawing.selections {
+        let SelectionLists {
+            name,
+            faces,
+            vertices: indices,
+        } = lists;
+        let mut selected =
+            selection_triangles(&name, &faces, &drawing.face_triangles, total, &mut left)?;
+        // the triangles of a LOD without vertices are dropped
+        selected.retain(|triangle| *triangle < total);
         let mut vertices = Vec::with_capacity(indices.len());
         for index in indices {
             if usize::from(index) >= positions.len() {
@@ -1433,7 +1510,11 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
             }
             vertices.push(u32::from(index));
         }
-        selections.push(OdolSelection { name, vertices });
+        selections.push(OdolSelection {
+            name,
+            vertices,
+            triangles: selected,
+        });
     }
     Ok(OdolMesh {
         positions,
