@@ -74,8 +74,9 @@ The API only adds items: the existing API does not change.
 - The reader now refuses a model with a bounding box, a visual box or a bounding centre that is not finite. It also
   refuses a hide animation with a bone that is not in the skeleton, and a model in which the bone names of all hide
   animations together are more than 64 MiB.
-- `odol::Odol::read` and `read_with` read ODOL versions 53, 54 and 55 in addition to 56, the versions of many mod
-  models. They accept materials of version 15, 16 and 20. `Odol::version` gives the version of the file.
+- `odol::Odol::read` and `read_with` also read ODOL versions 53, 54 and 55. Many mod models have these versions.
+  They accept materials of version 15, 16 and 20. `Odol::version` gives the version of the file.
+- The new function `Odol::supports` tells if the reader reads a version.
 
 ### 0.6.4
 

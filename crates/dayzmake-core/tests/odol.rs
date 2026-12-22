@@ -68,6 +68,16 @@ fn other_versions_are_refused() {
 }
 
 #[test]
+fn supports_names_the_versions_that_are_read() {
+    for version in [0, 49, 52, 57, 58, u32::MAX] {
+        assert!(!Odol::supports(version), "version {version}");
+    }
+    for version in 53..=56 {
+        assert!(Odol::supports(version), "version {version}");
+    }
+}
+
+#[test]
 fn every_truncation_of_an_old_version_is_an_error_or_ok() {
     let meshes = ReadOptions::new().meshes(MeshLods::All);
     for version in [53, 54, 55] {
@@ -384,6 +394,26 @@ fn the_bones_of_a_hide_are_those_of_all_lods_sorted() {
     assert_eq!(bones([1, 1]), ["bone_b"]);
     assert_eq!(bones([-1, 0]), ["bone_a"]);
     assert_eq!(bones([-1, -1]), Vec::<String>::new());
+}
+
+#[test]
+fn the_bones_of_a_hide_with_names_that_differ_in_case_are_listed_once() {
+    let names = |bones| {
+        read(&build(Knobs {
+            bones: Some(&[("Zed", ""), ("abc", ""), ("zed", "")]),
+            hide: Some(HideAnimation {
+                bones,
+                ..HideAnimation::default()
+            }),
+            ..Knobs::default()
+        }))
+        .unwrap()
+        .hides
+        .remove(0)
+        .bones
+    };
+    assert_eq!(names([0, 2]), ["zed"]);
+    assert_eq!(names([0, 1]), ["abc", "zed"]);
 }
 
 #[test]

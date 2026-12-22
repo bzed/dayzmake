@@ -26,6 +26,15 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- `inspect` and `pbo_inspect` list ODOL models of versions 53, 54 and 55 in addition to 56. Many mod models have these
+  versions. Before, they showed only the format and version.
+- The listing of an ODOL model has the new line `Centre:` after `Bounding box:`. A vertex of the model plus this
+  value gives the coordinates of the author.
+- dayzmake-core: `odol::Odol` reads versions 53 to 55, has the centre, the visual box, the bones and the hide
+  animations of a model, and has the new method `Odol::supports`.
+
 ### 3.2.6
 
 With dayzmake-core 0.6.4.
@@ -489,7 +498,7 @@ Commands:
                 for models whose textures are referenced by a longer prefix.
     build       Build a PBO from a folder.
     pack        Pack a folder into a PBO without any binarization or rapification.
-    inspect     Inspect a PBO and list contained files, or a model (MLOD/ODOL v56) and
+    inspect     Inspect a PBO and list contained files, or a model (MLOD/ODOL v53-v56) and
                 show its format, version, LODs, textures, materials and selections.
     unpack      Unpack a PBO into a folder.
     extract     Unpack every PBO of a DayZ install, a mod folder or a single PBO into one tree by prefix,
@@ -681,11 +690,12 @@ a cut never removes them. A failure is a result with `isError: true`.
 ## Inspecting models and checking their textures
 
 `dayzmake inspect <file.p3d>` shows the format and version of a model. For an editable MLOD, it also lists the LODs,
-textures, materials, properties and selections. For a binarized ODOL version 56 (the version of the models of the
-game), it lists the skeleton, the bounding box, the LODs with vertex and face counts, textures, materials, proxies,
-properties, selections and animations. A damaged v56 model is an error. For other ODOL versions and for BMTR,
-`inspect` shows only the format and version, with a note that dayzmake decodes only v56. If the input has no model
-header, `inspect` treats it as a PBO.
+textures, materials, properties and selections. For a binarized ODOL model of version 53 to 56, it lists the
+skeleton, the bounding box, the centre, the LODs with vertex and face counts, textures, materials, proxies,
+properties, selections and animations. The models of the game are version 56, and many mod models are version 53 to
+55. The `Centre:` line gives the offset to the coordinates of the author (vertex plus centre). A damaged model is an
+error. For other ODOL versions and for BMTR, `inspect` shows only the format and version. For ODOL, a note says that
+dayzmake decodes only versions 53 to 56. If the input has no model header, `inspect` treats it as a PBO.
 
 `build` checks every MLOD model before it binarizes the model (also without `--proton-binarize`). It warns about
 textures and materials that are not in the addon (`missing-texture`, `missing-material`; mute them with `-w`).

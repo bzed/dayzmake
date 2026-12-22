@@ -10,6 +10,7 @@ Class:   ClassName
 Damage:  DamageName
 Mass:    12.5
 Bounding box: (-1, -2, -3) to (1, 2, 3)
+Centre:  (0, 0, 0)
 
   #  LOD                      Vertices    Faces
   0  Resolution 1                    3        1

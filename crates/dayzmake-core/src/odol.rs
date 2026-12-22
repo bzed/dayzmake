@@ -575,6 +575,12 @@ fn at_least(resolution: f32, lowest: f32) -> bool {
 }
 
 impl Odol {
+    /// Whether [`Odol::read`] and [`Odol::read_with`] read ODOL files of this version: 53 to 56.
+    #[must_use]
+    pub fn supports(version: u32) -> bool {
+        (OLDEST_VERSION..=NEWEST_VERSION).contains(&version)
+    }
+
     /// Reads a model, with the listing only.
     ///
     /// # Errors
@@ -623,7 +629,7 @@ impl Odol {
             return Err(error!("not an ODOL model"));
         }
         let version = rd.u32()?;
-        if !(OLDEST_VERSION..=NEWEST_VERSION).contains(&version) {
+        if !Self::supports(version) {
             return Err(error!(
                 "ODOL version {version} is not supported, only {OLDEST_VERSION} to {NEWEST_VERSION}"
             ));

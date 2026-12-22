@@ -152,7 +152,7 @@ fn inspect_escapes_control_characters_in_names() {
 #[test]
 fn inspect_odol_reports_version_for_every_version() {
     let dir = tempfile::tempdir().unwrap();
-    for version in [53u32, 54, 55, 57] {
+    for version in [49u32, 52, 57, 58] {
         let mut data = b"ODOL".to_vec();
         data.extend_from_slice(&version.to_le_bytes());
         data.extend_from_slice(b"not a real model");
@@ -175,6 +175,21 @@ fn inspect_odol_v56_lists_the_contents() {
     let (code, out, err) = dayzmake(&["inspect", "m.p3d"], dir.path());
     assert_eq!(code, 0, "{err}");
     insta::assert_snapshot!(out);
+}
+
+#[test]
+fn inspect_lists_an_old_odol_version() {
+    let out = inspect_knobs(odol_builder::Knobs {
+        version: 54,
+        centre: Some([0.0, 0.18, 0.0]),
+        ..Default::default()
+    });
+    assert!(out.contains("\nVersion: 54\n"), "{out}");
+    assert!(out.contains("\nLODs:    2\n"), "{out}");
+    assert!(
+        out.contains("\nBounding box: (-1, -2, -3) to (1, 2, 3)\nCentre:  (0, 0.18, 0)\n\n"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -295,7 +310,7 @@ fn inspect_odol_v56_broken_is_an_error() {
 }
 
 #[test]
-fn inspect_odol_v58_notes_that_only_v56_is_decoded() {
+fn inspect_odol_v58_notes_which_versions_are_decoded() {
     let dir = tempfile::tempdir().unwrap();
     let mut data = b"ODOL".to_vec();
     data.extend_from_slice(&58u32.to_le_bytes());
@@ -304,7 +319,7 @@ fn inspect_odol_v58_notes_that_only_v56_is_decoded() {
     let (code, out, err) = dayzmake(&["inspect", "m.p3d"], dir.path());
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("Version: 58"), "{out}");
-    assert!(out.contains("only version 56 is decoded"), "{out}");
+    assert!(out.contains("only versions 53 to 56 are decoded"), "{out}");
 }
 
 #[cfg(unix)]
