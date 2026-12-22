@@ -80,7 +80,8 @@ The API only adds items: the existing API does not change.
 - New module `measure`. `ModelShape::read` reads the shape of an ODOL or MLOD model: the visual and collision
   parts with the hide animations that own them, the bounding centre, proxies, memory points, Roadway heights,
   animations and properties. `measure` gives the boxes and the position of the ground for the values of the
-  animation sources. `placement_height` gives no height yet, because no placement method is checked in the game.
+  animation sources. `placement_height` gives the height to write for a world file, a class name or a model path,
+  as checked in the game.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
   the hide animations hide for the values of their sources. A hide animation with reversed or equal limits has

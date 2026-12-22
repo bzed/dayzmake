@@ -224,22 +224,29 @@ pub struct Measurement {
 }
 
 /// How an object gets into the world. The engine call decides which point of the model the position moves,
-/// not the program that writes it.
+/// not the program that writes it. See [`placement_height`] for the rule of each method.
+///
+/// A model whose `placement` property begins with `slope` is moved by the engine: by up to about 1 cm for each
+/// unit of scale on flat ground, and by 3 cm on a slope of 20 %.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Placement {
-    /// A position in the world file of a map.
+    /// A position in the world file of a map. It is the origin of the model, and the scale works around it.
     WorldFile,
     /// An object that is created by class name: `SetPosition` in a script, the object spawner, a DayZ Editor
-    /// file.
+    /// file. The position is the origin of the model, and the scale works around it.
     ClassName,
     /// An object that is created by the path of its `.p3d` file: `CreateStaticObjectUsingP3D` in a script, the
-    /// object spawner, a DayZ Editor file.
+    /// object spawner, a DayZ Editor file. The engine adds the bounding centre to the position, and it does not
+    /// scale this centre.
     ModelPath,
 }
 
 /// Which point of the model stands on the ground.
+///
+/// A model whose `placement` property begins with `slope` is moved by the engine, so this point is then only
+/// accurate to some centimetres; see [`Placement`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -250,11 +257,22 @@ pub enum Anchor {
     LowestPoint,
 }
 
-/// Height above the ground for the position that `method` writes, for a model with the scale `scale`.
+/// The y to write for `method`, minus the height of the ground, so that `anchor` stands on the ground.
 ///
-/// It returns [`None`] for all methods: no method is checked in the game yet. A later version gives the
-/// height for the methods that are checked, and keeps [`None`] for a method that is not checked, a model
-/// without a centre and a model without a visible mesh.
+/// With `c` the y of the bounding centre, `low` the lowest y of the visual box in `measurement` and `s` the
+/// scale:
+///
+/// | Method | [`Anchor::AuthorZero`] | [`Anchor::LowestPoint`] |
+/// |---|---|---|
+/// | [`Placement::WorldFile`], [`Placement::ClassName`] | `s*c` | `-s*low` |
+/// | [`Placement::ModelPath`] | `s*c - c` | `-s*low - c` |
+///
+/// The rule was checked in the game (DayZ server 1.30.164484, 2026-12-22) with the scales 0.5, 1 and 2. A model
+/// whose `placement` property begins with `slope` is moved by the engine: by up to about 1 cm for each unit of
+/// scale on flat ground, and by 3 cm on a slope of 20 %.
+///
+/// The result is [`None`] for a model without a centre (MLOD), for [`Anchor::LowestPoint`] without a visual
+/// box, for a scale that is not finite or not larger than 0, and for a result that is not finite.
 #[must_use]
 pub fn placement_height(
     shape: &ModelShape,
@@ -263,8 +281,24 @@ pub fn placement_height(
     anchor: Anchor,
     scale: f32,
 ) -> Option<f32> {
-    let _ = (shape, measurement, method, anchor, scale);
-    None
+    let [_, center, _] = shape.center?;
+    if !(scale.is_finite() && scale > 0.0) {
+        return None;
+    }
+    // the height of the anchor below the origin of the model
+    let below = match anchor {
+        Anchor::AuthorZero => center,
+        Anchor::LowestPoint => {
+            let [_, lowest, _] = measurement.visual?.min;
+            -lowest
+        }
+    };
+    let added_by_the_engine = match method {
+        Placement::WorldFile | Placement::ClassName => 0.0,
+        Placement::ModelPath => center,
+    };
+    let height = scale * below - added_by_the_engine;
+    height.is_finite().then_some(height)
 }
 
 /// The measurements of `shape` when each animation source has the value `value(source)`. `value` gives 0

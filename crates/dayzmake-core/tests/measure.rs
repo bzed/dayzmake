@@ -627,21 +627,111 @@ fn read_rejects_what_is_not_a_model() {
     }
 }
 
+/// The gate of the check in the game: the centre is at y 0.178 and the lowest visual point at -0.163.
+fn checked_gate() -> ModelShape {
+    let positions = [[-2.0, -0.163_175_12, -0.1], [2.0, 1.0, 0.1]];
+    let knobs = Knobs {
+        centre: Some([0.0, 0.177_855_01, 0.0]),
+        ..Knobs::default()
+    };
+    shape(&build_lods_with(knobs, &[(1.0, points(&positions))]))
+}
+
+/// Compares the heights of `shape` at the scales 1 and 2 with `want`, as (author's zero, lowest point).
+#[track_caller]
+fn heights(shape: &ModelShape, method: Placement, want: [(f32, f32); 2]) {
+    let measurement = measured(shape, 0.0);
+    for (scale, (author_zero, lowest_point)) in [1.0, 2.0].into_iter().zip(want) {
+        for (anchor, want) in [
+            (Anchor::AuthorZero, author_zero),
+            (Anchor::LowestPoint, lowest_point),
+        ] {
+            let got = placement_height(shape, &measurement, method, anchor, scale).unwrap();
+            assert!(
+                (got - want).abs() < 1e-4,
+                "{method:?} {anchor:?} {scale}: {got}, not {want}"
+            );
+        }
+    }
+}
+
 #[test]
-fn a_method_that_is_not_verified_gives_no_height() {
-    let shape = gate(0.18, &[("class", "house")], &[]);
-    let measurement = measured(&shape, 0.0);
+fn the_gate_in_a_world_file() {
+    let gate = checked_gate();
+    for method in [Placement::WorldFile, Placement::ClassName] {
+        heights(&gate, method, [(0.1779, 0.1632), (0.3557, 0.3264)]);
+    }
+}
+
+#[test]
+fn the_gate_by_the_path_of_its_model() {
+    // the engine adds the centre, which the scale does not change
+    heights(
+        &checked_gate(),
+        Placement::ModelPath,
+        [(0.0, -0.0147), (0.1779, 0.1485)],
+    );
+}
+
+#[test]
+fn a_model_without_autocentre_only_needs_its_lowest_point() {
+    let positions = [[0.0, -0.5, 0.0], [1.0, 1.0, 1.0]];
+    let shape = shape(&build_lods(&[(1.0, points(&positions))]));
     for method in [
         Placement::WorldFile,
         Placement::ClassName,
         Placement::ModelPath,
     ] {
+        heights(&shape, method, [(0.0, 0.5), (0.0, 1.0)]);
+    }
+}
+
+#[test]
+fn no_height_without_a_centre_a_box_or_a_good_scale() {
+    let methods = [
+        Placement::WorldFile,
+        Placement::ClassName,
+        Placement::ModelPath,
+    ];
+    let gate = checked_gate();
+    let measurement = measured(&gate, 0.0);
+    let mlod = shape(&small_mlod());
+    let geometry = corners([0.0; 3], [1.0; 3]);
+    let invisible = shape(&build_lods(&[(RESOLUTION_GEOMETRY, points(&geometry))]));
+    for method in methods {
         for anchor in [Anchor::AuthorZero, Anchor::LowestPoint] {
-            assert_eq!(
-                placement_height(&shape, &measurement, method, anchor, 1.0),
-                None
-            );
+            let height = |shape: &ModelShape, scale: f32| {
+                placement_height(shape, &measured(shape, 0.0), method, anchor, scale)
+            };
+            assert_eq!(height(&mlod, 1.0), None);
+            for scale in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+                assert_eq!(
+                    placement_height(&gate, &measurement, method, anchor, scale),
+                    None,
+                    "{scale}"
+                );
+            }
         }
+        // the zero of the author needs no visible mesh
+        let height =
+            |anchor| placement_height(&invisible, &measured(&invisible, 0.0), method, anchor, 1.0);
+        assert_eq!(height(Anchor::AuthorZero), Some(0.0));
+        assert_eq!(height(Anchor::LowestPoint), None);
+    }
+    // a result that is not finite
+    let huge = f32::MAX;
+    for method in methods {
+        let height = placement_height(&gate, &measurement, method, Anchor::AuthorZero, huge);
+        assert!(height.is_none_or(f32::is_finite), "{height:?}");
+    }
+    let tall = corners([0.0, -2.0, 0.0], [1.0; 3]);
+    let tall = shape(&build_lods(&[(1.0, points(&tall))]));
+    for method in methods {
+        let measurement = measured(&tall, 0.0);
+        assert_eq!(
+            placement_height(&tall, &measurement, method, Anchor::LowestPoint, huge),
+            None
+        );
     }
 }
 
