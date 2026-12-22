@@ -1,4 +1,5 @@
-//! Reading binarized ODOL models (version 56), the format of every `.p3d` in the DayZ game files.
+//! Reading binarized ODOL models of versions 53 to 56. Every `.p3d` in the DayZ game files is version 56; DayZ
+//! mods also ship the older versions.
 //!
 //! [`Odol::read`](crate::odol::Odol::read) reads what a listing needs: the model-level properties, the bounding and
 //! visual boxes, the bounding centre, the bones of the skeleton, the animation
@@ -18,7 +19,8 @@
 //! of each LOD into memory in one piece (at most 256 MiB per LOD), then parses them from there. Pass a
 //! [`std::fs::File`] directly; a [`std::io::BufReader`] around it is not needed.
 //!
-//! The layout of the vertex tables is in `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`.
+//! The layout of version 56 is in `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`, the differences of
+//! versions 53 to 55 are in `docs/superpowers/specs/2026-12-22-odol-v53-v55-layout.md`.
 //!
 //! # Example
 //!
@@ -45,8 +47,10 @@ use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::error::ErrorExt;
 
-/// The only ODOL version this reader understands.
-const SUPPORTED_VERSION: u32 = 56;
+/// The oldest ODOL version this reader understands.
+const OLDEST_VERSION: u32 = 53;
+/// The newest ODOL version this reader understands.
+const NEWEST_VERSION: u32 = 56;
 /// Longest string accepted.
 const MAX_STRING: usize = 64 * 1024;
 /// Most LODs, proxies, textures, materials, sections, selections, properties and similar lists.
@@ -84,11 +88,31 @@ pub const RESOLUTION_ROADWAY: f32 = 3.0e15;
 /// One unit of a packed normal.
 const NORMAL_UNIT: f32 = 1.0 / 511.0;
 
+/// The sizes of the model info that depend on the ODOL version; everything else is the same in all of them.
+struct Layout {
+    /// Number of `f32` values after the five flags that follow the inverse inertia.
+    floats: u64,
+    /// Number of LOD indices of the special LODs.
+    special_lods: u64,
+    /// Number of flag bytes after the model strings.
+    end_flags: u64,
+}
+
+impl Layout {
+    fn of(version: u32) -> Self {
+        Self {
+            floats: if version >= 56 { 8 } else { 7 },
+            special_lods: if version >= 54 { 13 } else { 12 },
+            end_flags: u64::from(version >= 55),
+        }
+    }
+}
+
 /// A binarized model: the model-level facts and the LODs.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Odol {
-    /// Format version (always 56).
+    /// Format version of the file (53 to 56).
     pub version: u32,
     /// The model's `class` property (for example `house`); empty if none.
     pub property_class: String,
@@ -554,7 +578,7 @@ impl Odol {
     /// Reads a model, with the listing only.
     ///
     /// # Errors
-    /// Fails for a file that is not ODOL, for a version other than 56, for truncated or corrupt data
+    /// Fails for a file that is not ODOL, for a version other than 53 to 56, for truncated or corrupt data
     /// and for sizes above the reader's limits. An error in a LOD names the LOD and its file offset.
     pub fn read<R: Read + Seek>(input: &mut R) -> Result<Odol, Error> {
         Self::read_with_limit(input, MAX_TOTAL_ARRAY_BYTES)
@@ -599,9 +623,9 @@ impl Odol {
             return Err(error!("not an ODOL model"));
         }
         let version = rd.u32()?;
-        if version != SUPPORTED_VERSION {
+        if !(OLDEST_VERSION..=NEWEST_VERSION).contains(&version) {
             return Err(error!(
-                "ODOL version {version} is not supported, only {SUPPORTED_VERSION}"
+                "ODOL version {version} is not supported, only {OLDEST_VERSION} to {NEWEST_VERSION}"
             ));
         }
         let lod_count = rd.count("LODs", MAX_ITEMS, 12)?;
@@ -903,8 +927,9 @@ fn model_info<R: Read + Seek>(rd: &mut Rd<'_, R>, model: &mut Odol) -> Result<()
     // geometry centre, centre of mass, inverse inertia
     rd.skip(12 + 12 + 36)?;
     model.auto_center = rd.u8()? != 0;
-    // 4 flags, 8 floats, then 3 flags with a shadow mode and offset
-    rd.skip(4 + 32 + 1 + 4 + 1 + 4 + 1)?;
+    let layout = Layout::of(model.version);
+    // 4 flags, the floats, then 3 flags with a shadow mode and offset
+    rd.skip(4 + 4 * layout.floats + 1 + 4 + 1 + 4 + 1)?;
 
     model.skeleton_name = rd.cstr()?;
     if !model.skeleton_name.is_empty() {
@@ -922,7 +947,7 @@ fn model_info<R: Read + Seek>(rd: &mut Rd<'_, R>, model: &mut Odol) -> Result<()
     rd.skip_array(4)?; // mass array
     model.mass = rd.f32()?;
     // inverse mass, alt masses, the special LOD indices, min shadow, can blend
-    rd.skip(4 + 4 + 4 + 13 + 4 + 1)?;
+    rd.skip(4 + 4 + 4 + layout.special_lods + 4 + 1)?;
     model.property_class = rd.cstr()?;
     model.property_damage = rd.cstr()?;
     rd.u8()?; // property_frequent
@@ -930,7 +955,7 @@ fn model_info<R: Read + Seek>(rd: &mut Rd<'_, R>, model: &mut Odol) -> Result<()
     for _ in 0..extra {
         rd.cstr()?;
     }
-    rd.skip(1)?; // unknown flag
+    rd.skip(layout.end_flags)?; // unknown flag
     Ok(())
 }
 
@@ -1518,8 +1543,16 @@ fn spread_uv(raw: i16, min: f32, max: f32) -> f32 {
     step.mul_add(f64::from(max) - f64::from(min), f64::from(min)) as f32
 }
 
-/// The only material version the game's models use.
-const MATERIAL_VERSION: u32 = 20;
+/// The bytes of colours and lighting values of a material of `version`; [`None`] for a version this reader
+/// does not know. The material version stands in each material and does not follow from the ODOL version.
+fn material_light_bytes(version: u32) -> Option<u64> {
+    match version {
+        15 => Some(136),
+        16 => Some(152),
+        20 => Some(200),
+        _ => None,
+    }
+}
 
 /// A stage texture: render flags, path, stage id, "use world environment" flag.
 fn read_stage<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<String, Error> {
@@ -1532,13 +1565,11 @@ fn read_stage<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<String, Error> {
 fn read_material<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<OdolMaterial, Error> {
     let name = rd.cstr()?;
     let version = rd.u32()?;
-    if version != MATERIAL_VERSION {
-        return Err(error!(
-            "material {name:?} has version {version}, only {MATERIAL_VERSION} is supported"
-        ));
-    }
+    let light_bytes = material_light_bytes(version).ok_or_else(|| {
+        error!("material {name:?} has version {version}, only 15, 16 and 20 are supported")
+    })?;
     // colors and lighting values, specular power, pixel and vertex shader, main light, fog mode
-    rd.skip(200 + 4 + 16)?;
+    rd.skip(light_bytes + 4 + 16)?;
     rd.cstr()?; // surface
     rd.skip(8)?; // render flag count and flags
     let stages = rd.count("material stages", MAX_ITEMS, 10)?;

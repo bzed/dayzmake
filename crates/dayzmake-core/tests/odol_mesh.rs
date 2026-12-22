@@ -15,7 +15,7 @@ use std::io::Cursor;
 use dayzmake_core::odol::{
     MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_MEMORY, RESOLUTION_ROADWAY, ReadOptions,
 };
-use odol_builder::{Mesh, build_lods, build_mesh};
+use odol_builder::{Knobs, Mesh, build, build_lods, build_mesh, build_mesh_with};
 
 /// The options that decode the mesh of every LOD.
 fn all_meshes() -> ReadOptions {
@@ -551,4 +551,41 @@ fn first_property_wins() {
         properties,
         [("class", "house"), ("lod", "geometry"), ("type", "bridge")]
     );
+}
+
+#[test]
+fn every_supported_version_reads_the_same_model() {
+    let lod = Mesh {
+        positions: &POSITIONS,
+        normals: &[[0.0, -1.0, 0.0]; 4],
+        uvs: &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        faces: &[&[0, 1, 2, 3]],
+        sections: &[(0, 10, 0, 0)],
+        selections: &[("body", &[0, 1, 2, 3])],
+        ..Mesh::default()
+    };
+    let knobs = |version| Knobs {
+        version,
+        centre: Some([0.0, 0.18, 0.0]),
+        ..Knobs::default()
+    };
+    let with_mesh = |version| read_all(&build_mesh_with(knobs(version), &lod, &Mesh::default()));
+    let listing = |version| Odol::read(&mut Cursor::new(build(knobs(version)))).unwrap();
+
+    let want = with_mesh(56);
+    let mesh = want.lods[0].mesh.as_ref().expect("a mesh");
+    assert_eq!(mesh.positions.len(), 4);
+    assert_eq!(mesh.triangles, [[0, 1, 2], [0, 2, 3]]);
+    assert_eq!(want.bounding_center, [0.0, 0.18, 0.0]);
+    assert_eq!(want.hides.len(), 1);
+    for version in [53, 54, 55] {
+        for (mut got, want) in [
+            (with_mesh(version), want.clone()),
+            (listing(version), listing(56)),
+        ] {
+            assert_eq!(got.version, version);
+            got.version = 56;
+            assert_eq!(got, want, "version {version}");
+        }
+    }
 }

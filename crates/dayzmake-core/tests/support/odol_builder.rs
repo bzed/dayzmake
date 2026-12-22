@@ -1,4 +1,5 @@
-//! Test helper: a synthetic ODOL v56 model written byte by byte from `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`.
+//! Test helper: a synthetic ODOL model written byte by byte from `docs/superpowers/specs/2026-11-16-odol-v56-layout.md`
+//! and, for versions 53 to 55, from the differences in `docs/superpowers/specs/2026-12-22-odol-v53-v55-layout.md`.
 //!
 //! The model is hand made: two LODs, a model-level skeleton and animations, and in the first LOD a proxy, two
 //! textures, a material with one stage, a section, a named selection and a property. The second LOD holds a
@@ -31,12 +32,18 @@ fn u16_of(n: usize) -> u16 {
 pub const BIG_ARRAY: usize = 600;
 
 /// What to corrupt in an otherwise valid model.
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent switches of a test builder"
 )]
 pub struct Knobs {
+    /// The ODOL version: the header says it and the body has its layout. 56 by default.
+    pub version: u32,
+    /// Writes this version in the header instead of `version`, over the body of `version`.
+    pub header_version: Option<u32>,
+    /// Writes each material with this version; by default 15 in an ODOL v53 model and 20 in the others.
+    pub material_version: Option<u32>,
     /// Writes this `lod_count` (the arrays that follow keep two entries).
     pub lod_count: Option<u32>,
     /// Writes this as the start of LOD 1 instead of its real offset.
@@ -77,6 +84,36 @@ pub struct Knobs {
     pub extra_hides: usize,
     /// Writes the first bone of the skeleton with a name of this many bytes.
     pub long_bone_name: Option<usize>,
+}
+
+impl Default for Knobs {
+    fn default() -> Self {
+        Self {
+            version: 56,
+            header_version: None,
+            material_version: None,
+            lod_count: None,
+            lod1_start: None,
+            unterminated_property_class: false,
+            huge_array: None,
+            lzo_short: false,
+            lzo_overrun: false,
+            repeat_texture: false,
+            control_char_name: false,
+            empty_material_name: false,
+            repeat_material: false,
+            no_skeleton: false,
+            empty_class_damage: false,
+            bare: false,
+            repeat_lod0_to_eof: None,
+            centre: None,
+            visual_box: None,
+            bones: None,
+            hide: None,
+            extra_hides: 0,
+            long_bone_name: None,
+        }
+    }
 }
 
 /// The hide animation of the model, with the source `hide`.
@@ -196,8 +233,13 @@ fn model_info(o: &mut Out, knobs: Knobs) {
     for b in [1, 0, 1, 1, 1] {
         o.u8(b); // auto_center, lock_auto_center, can_occlude, can_be_occluded, (unknown)
     }
-    for f in [1.0f32, 0.0, 60.0, 1800.0, 30.0, 0.0, 1.0, 37.0] {
-        o.f32(f); // (unknown), (unknown), then the six ht_min .. t_body style values
+    // the floats: 8 in version 56, 7 before
+    let floats = if knobs.version >= 56 { 8 } else { 7 };
+    for f in [1.0f32, 0.0, 60.0, 1800.0, 30.0, 0.0, 1.0, 37.0]
+        .into_iter()
+        .take(floats)
+    {
+        o.f32(f);
     }
     o.u8(0); // force_not_alpha
     o.i32(0); // sb_source
@@ -229,8 +271,9 @@ fn model_info(o: &mut Out, knobs: Knobs) {
     o.f32(0.08); // inv_mass
     o.f32(12.5); // alt_mass
     o.f32(0.08); // inv_alt_mass
-    for v in [0xff_u8; 13] {
-        o.u8(v); // the LOD indices of the special LODs (memory, geometry, ...)
+    // the LOD indices of the special LODs (memory, geometry, ...): 12 in version 53, 13 from 54
+    for _ in 0..if knobs.version >= 54 { 13 } else { 12 } {
+        o.u8(0xff);
     }
     o.u32(0); // min_shadow
     o.u8(1); // can_blend
@@ -247,7 +290,9 @@ fn model_info(o: &mut Out, knobs: Knobs) {
     o.cstr(damage); // property_damage
     o.u8(0); // property_frequent
     o.u32(0); // n
-    o.u8(0); // unknown flag
+    if knobs.version >= 55 {
+        o.u8(0); // unknown flag, from version 55
+    }
 }
 
 fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
@@ -377,8 +422,16 @@ fn material(o: &mut Out, knobs: Knobs) {
     } else {
         "\\dz\\mat.rvmat"
     });
-    o.u32(20); // mat_version
-    o.zeros(200); // colors and lighting values
+    let version = knobs
+        .material_version
+        .unwrap_or(if knobs.version == 53 { 15 } else { 20 });
+    o.u32(version);
+    // colors and lighting values
+    o.zeros(match version {
+        15 => 136,
+        16 => 152,
+        _ => 200,
+    });
     o.f32(10.0); // specular_power
     for v in [1, 2, 3, 4] {
         o.i32(v); // pixel_shader, vertex_shader, main_light, fog_mode
@@ -503,7 +556,7 @@ pub fn build_parts(knobs: Knobs) -> (Vec<u8>, usize) {
     }
     let mut o = Out::default();
     o.bytes(b"ODOL");
-    o.u32(56);
+    o.u32(knobs.header_version.unwrap_or(knobs.version));
     o.u32(knobs.lod_count.unwrap_or(2));
     o.f32(1.0);
     o.f32(1.0e13);
@@ -545,7 +598,7 @@ fn build_repeated(knobs: Knobs, n: usize) -> (Vec<u8>, usize) {
     lod0(&mut lod, knobs);
     let mut o = Out::default();
     o.bytes(b"ODOL");
-    o.u32(56);
+    o.u32(knobs.header_version.unwrap_or(knobs.version));
     o.u32(u32_of(n));
     for _ in 0..n {
         o.f32(1.0);
@@ -716,7 +769,7 @@ fn write_faces(o: &mut Out, faces: &[&[u16]]) {
 }
 
 /// One LOD of [`build_mesh`], with `textures` texture paths and `materials` materials.
-fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize) {
+fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize, knobs: Knobs) {
     match mesh.proxy {
         None => o.u32(0),
         Some((matrix, selection)) => {
@@ -746,7 +799,7 @@ fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize
     }
     o.u32(u32_of(materials));
     if materials > 0 {
-        material(o, Knobs::default());
+        material(o, knobs);
     }
     o.index_array(&[]); // edges
     o.index_array(&[]);
@@ -802,23 +855,28 @@ fn named_properties(o: &mut Out, properties: Option<&[(&str, &str)]>) {
 ///
 /// The first LOD has two textures and one material, so a section can name them; the second has none.
 pub fn build_mesh(lod0: &Mesh<'_>, lod1: &Mesh<'_>) -> Vec<u8> {
+    build_mesh_with(Knobs::default(), lod0, lod1)
+}
+
+/// [`build_mesh`] with the version, the model info, the animations and the material of `knobs`.
+pub fn build_mesh_with(knobs: Knobs, lod0: &Mesh<'_>, lod1: &Mesh<'_>) -> Vec<u8> {
     let mut o = Out::default();
     o.bytes(b"ODOL");
-    o.u32(56);
+    o.u32(knobs.header_version.unwrap_or(knobs.version));
     o.u32(2);
     o.f32(1.0);
     o.f32(1.0e13);
-    model_info(&mut o, Knobs::default());
+    model_info(&mut o, knobs);
     o.u8(1); // has_animations
-    animations(&mut o, 2, Knobs::default());
+    animations(&mut o, 2, knobs);
     let starts = o.pos();
     o.zeros(16); // lod_start x2, lod_end x2
     o.u8(1);
     o.u8(1); // use_default
     let start0 = o.pos();
-    lod_from_mesh(&mut o, lod0, 2, 1);
+    lod_from_mesh(&mut o, lod0, 2, 1, knobs);
     let end0 = o.pos();
-    lod_from_mesh(&mut o, lod1, 0, 0);
+    lod_from_mesh(&mut o, lod1, 0, 0, knobs);
     let end1 = o.pos();
     o.patch_u32(starts, u32_of(start0));
     o.patch_u32(starts + 4, u32_of(end0));
@@ -847,7 +905,7 @@ pub fn build_lods(lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
     let mut starts = Vec::new();
     for (_, mesh) in lods {
         starts.push(o.pos());
-        lod_from_mesh(&mut o, mesh, 0, 0);
+        lod_from_mesh(&mut o, mesh, 0, 0, Knobs::default());
     }
     for (index, start) in starts.iter().enumerate() {
         o.patch_u32(table + 4 * index, u32_of(*start));

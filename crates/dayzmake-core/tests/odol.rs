@@ -1,4 +1,4 @@
-//! Reading a synthetic ODOL v56 model, and hostile variants of it.
+//! Reading a synthetic ODOL model of versions 53 to 56, and hostile variants of it.
 
 #[cfg(test)]
 #[path = "support/odol_builder.rs"]
@@ -7,7 +7,7 @@ mod odol_builder;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
-use dayzmake_core::odol::Odol;
+use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
 use odol_builder::{HideAnimation, Knobs, build, build_parts};
 
 fn read(bytes: &[u8]) -> Result<Odol, std::io::Error> {
@@ -58,11 +58,75 @@ fn reads_every_field_of_a_synthetic_model() {
 
 #[test]
 fn other_versions_are_refused() {
-    let mut bytes = build(Knobs::default());
-    bytes[4] = 58;
-    let message = read(&bytes).unwrap_err().to_string();
+    for version in [49, 52, 57] {
+        let mut bytes = build(Knobs::default());
+        bytes[4] = version;
+        let message = read(&bytes).unwrap_err().to_string();
+        let want = format!("ODOL version {version} is not supported, only 53 to 56");
+        assert!(message.contains(&want), "{message}");
+    }
+}
+
+#[test]
+fn every_truncation_of_an_old_version_is_an_error_or_ok() {
+    let meshes = ReadOptions::new().meshes(MeshLods::All);
+    for version in [53, 54, 55] {
+        let bytes = build(Knobs {
+            version,
+            ..Knobs::default()
+        });
+        assert!(read(&bytes).is_ok(), "version {version}");
+        for len in 0..bytes.len() {
+            let _ = read(&bytes[..len]);
+            let _ = Odol::read_with(&mut Cursor::new(&bytes[..len]), &meshes);
+        }
+    }
+}
+
+/// A version 56 header over a version 54 body shifts the fields after the 7 floats by 4 bytes. Without a skeleton
+/// the reader then finds an empty skeleton name in the zeros of the mass array count, and takes the mass 12.5
+/// (0x41480000) as that count, which is above every limit.
+#[test]
+fn a_mislabelled_version_is_an_error() {
+    let body = Knobs {
+        version: 54,
+        no_skeleton: true,
+        ..Knobs::default()
+    };
+    assert!(read(&build(body)).is_ok());
+    let message = read(&build(Knobs {
+        header_version: Some(56),
+        ..body
+    }))
+    .unwrap_err()
+    .to_string();
     assert!(
-        message.contains("ODOL version 58 is not supported, only 56"),
+        message.contains("model info") && message.contains("too large"),
+        "{message}"
+    );
+}
+
+/// The standard model of version 53 with materials of `material_version`.
+fn v53_with_material(material_version: u32) -> Result<Odol, std::io::Error> {
+    read(&build(Knobs {
+        version: 53,
+        material_version: Some(material_version),
+        ..Knobs::default()
+    }))
+}
+
+#[test]
+fn material_versions_15_and_16_read() {
+    for material_version in [15, 16] {
+        let model = v53_with_material(material_version).unwrap();
+        let lod = &model.lods[0];
+        assert_eq!(lod.materials[0].name, "\\dz\\mat.rvmat");
+        assert_eq!(lod.materials[0].textures, ["\\dz\\stage_co.paa"]);
+        assert_eq!(lod.selections, ["body"]);
+    }
+    let message = v53_with_material(17).unwrap_err().to_string();
+    assert!(
+        message.contains("mat.rvmat\" has version 17, only 15, 16 and 20 are supported"),
         "{message}"
     );
 }
