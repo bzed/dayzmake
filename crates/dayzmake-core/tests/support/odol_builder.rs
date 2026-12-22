@@ -74,6 +74,8 @@ pub struct Knobs {
     pub repeat_lod0_to_eof: Option<usize>,
     /// Writes this bounding centre instead of zero.
     pub centre: Option<[f32; 3]>,
+    /// Clears the flag `auto_center`, which is set by default.
+    pub no_auto_center: bool,
     /// Writes this visual box instead of the bounding box.
     pub visual_box: Option<([f32; 3], [f32; 3])>,
     /// Writes these `(bone, parent)` pairs as the skeleton instead of `bone_a` and its child `bone_b`.
@@ -107,6 +109,7 @@ impl Default for Knobs {
             bare: false,
             repeat_lod0_to_eof: None,
             centre: None,
+            no_auto_center: false,
             visual_box: None,
             bones: None,
             hide: None,
@@ -230,7 +233,7 @@ fn model_info(o: &mut Out, knobs: Knobs) {
     o.vec3([0.0; 3]); // geometry_center
     o.vec3([0.0; 3]); // center_of_mass
     o.zeros(36); // inverse_inertia
-    for b in [1, 0, 1, 1, 1] {
+    for b in [u8::from(!knobs.no_auto_center), 0, 1, 1, 1] {
         o.u8(b); // auto_center, lock_auto_center, can_occlude, can_be_occluded, (unknown)
     }
     // the floats: 8 in version 56, 7 before

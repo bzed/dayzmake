@@ -326,6 +326,16 @@ fn hidden(hide: HideAnimation, v: f32) -> bool {
 }
 
 #[test]
+fn auto_center_is_the_first_flag() {
+    let model = read(&build(Knobs {
+        no_auto_center: true,
+        ..Knobs::default()
+    }))
+    .unwrap();
+    assert!(!model.auto_center);
+}
+
+#[test]
 fn reads_the_centre_the_visual_box_and_the_bones() {
     let model = read(&build(Knobs {
         centre: Some([0.0, 0.18, 0.0]),
