@@ -52,15 +52,16 @@ The maintainer named two uses, and both are in scope:
   | ODOL v54 | 14,195 | 105 |
   | ODOL v53 | 19,281 | 145 |
   | MLOD | 1,869 | 31 |
-  | compressed PBO entry (`Cprs`) | 22,497 | 20 |
+  | compressed PBO entry (`Cprs`), mostly decoys | 22,497 | 20 |
   | v48, v49, empty or unknown | 193 | few |
 
 - The current reader rejects v53 to v55. With only the version check lifted, 568 of the v55 models in a sample of 9 mods
   decode, and the others fail, most of them in the model info and in the animations. So the layouts differ in fields,
   and the versions need real work.
-- In a sample of mods, `index::read_entries` returned bytes without a model header for the `Cprs` entries. The reason is not
-  known: the call may not decompress, or the entries may be scrambled. Many of them have a stored size that is not
-  smaller than the original size.
+- Most of the `Cprs` entries are decoys, not models: entries with scrambled names and the extension `.p3d` that hold pieces
+  of script. Of 15,157 checked entries, 223 are normally compressed ODOL models, 6,958 are smaller than 64 bytes and the
+  7,976 others do not start as a plain model; the samples of these were mostly script or config text and textures. The PBO reader
+  already decompresses `Cprs` entries.
 - ODOL stores a `bounding_center` that the reader skips today. For models with autocentre, the vertices are relative to it.
   `vertex + bounding_center` gives back the coordinates of the author. In 70 sampled game models this looks right: the
   wooden gate `Wall_Gate_Wood1` is 2.36 m high with 1.00 m below the author's zero, a town sign 2.76 m with 0.46 m below,
@@ -95,12 +96,22 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
             y = ground + 1.18 puts the lowest point on the ground
 ```
 
-(The widths and lengths in this example are invented; the heights are measured.)
+(The widths and lengths in this example are invented; the heights are measured. This is the final state: `To place` appears
+only after the game check below.)
 
-- **Size** is the box of the visible mesh: the first visual LOD, with its proxies left out. **Collision** is the box of
+- **Size** is the box of the visible mesh: the first visual LOD, without proxies. **Collision** is the box of
   the Geometry LOD. A missing one is shown as `none`.
-- **Ground** reports facts, and "can sink up to" is the range from the lowest point to the author's zero. When the zero is
-  at or below the lowest point, or outside the box, the text says so and gives no range.
+- **Ground** always gives the offset between the lowest point and the author's zero, as a fact. The line "can sink up to"
+  appears only with a sign that the model is made for the ground: a `placement` property, a Land Contact LOD, or the model
+  property `class = house`. Without such a sign, a model built around its own centre (a small item, a lamp) shows only the offset.
+- **Parts.** A placed object does not show every part of its model: build stages, damage variants, attachments. For a
+  class, the start state of the config (`AnimationSources`, `initPhase`) applies to `hide` animations, for size and picture.
+  For a bare path the whole model counts, and the output says that some parts can be hidden.
+- **Proxies.** A proxy that is an attachment slot in the config is empty on a new object, so it is neither measured nor drawn. The other
+  proxies are fixed parts of the object: they are drawn, and a second line `With parts:` gives the size that includes
+  them when it differs.
+- **MLOD** files store no centre. Their origin is shown as the author's coordinates, and `To place` stays hidden for them until
+  the game check covers a binarized copy of the same model.
 - Also listed when present: the Roadway surfaces (heights a player can stand on), the memory points, the doors
   (animations), the proxies.
 - `--json` gives every value unrounded, in metres, with the axis names.
@@ -114,6 +125,9 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
 - Also searched: the `class` and `map` properties of the model, because they work as tags (`house`, `tourism`, `hide`).
 - Limits: `--min-size` and `--max-size` as `WxHxL` (an empty part is no limit); W and L are compared in both
   orders, because an object can be turned. `--source` limits to the game or one mod.
+- Classes come from every top-level config class whose children have a `model` (`CfgVehicles`, `CfgWeapons`, `CfgMagazines`,
+  `CfgNonAIVehicles`, `CfgAmmo` and so on). Classes with `scope = 0` are left out, because nobody can place them; `--all`
+  shows them. A bare class name is looked up in `CfgVehicles` first, then in the others; `CfgWeapons/M4A1` names one exactly.
 - One result is one class, or a model that no class uses. Each has name, in-game name, path, source, size and depth below zero.
 - Order: match in class or file name first, then in-game name, then folder and description; ties by name. The order is
   stable. Output is capped by `--max` and says how many results were left out.
@@ -128,7 +142,7 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
 - `--view <name>` gives one view, `--size <px>` its size.
 - Textured from the colour maps, with alpha cut-out, a fixed light and the smooth normals. Procedural `#(argb,...)color(...)`
   textures are drawn as their colour. A missing texture is grey and gives a warning.
-- Proxies are drawn with their own model, to a fixed depth. A missing proxy gives a warning.
+- Fixed proxies (see *Measure*) are drawn with their own model, to a fixed depth. A missing proxy gives a warning.
 - With a class name, the `hiddenSelectionsTextures` and `hiddenSelectionsMaterials` of the class apply, so a red and a green
   variant of one model look different. A path draws the model as it is.
 - MCP returns the picture as MCP image content together with the path of the file, so the agent sees it at once.
@@ -143,9 +157,10 @@ The game and mod lookup follows `index::files::FileLookup`, so a mod that replac
 Each part is useful alone and is its own pull request.
 
 1. **Read more models.** ODOL v53, v54 and v55 in `odol`; `bounding_center`, the visual box and the autocentre flag as public
-   fields; the cause of the unreadable `Cprs` entries found, and fixed if the entries are not scrambled. The layouts are written
-   to a spec next to `2026-11-16-odol-v56-layout.md`. Sources: public documentation and observation, clean-room as in `AGENTS.md`.
-2. **Measure and find.** The measurement in core (ODOL and MLOD), the catalogue index with its cache for each source (feature `index`),
+   fields. An entry whose decompressed bytes have no model header is not a model: the catalogue leaves it out and counts it
+   for `-v`. The layouts are written to a spec next to `2026-11-16-odol-v56-layout.md`. Sources: public documentation and observation, clean-room as in `AGENTS.md`.
+2. **Measure and find.** The measurement in core (ODOL and MLOD), the catalogue index with its cache for each source
+   (feature `index`), the lookup of inherited properties moved from the CLI (`src/api/config_query.rs`) to core,
    and the commands and tools `info` and `find`. The game check below belongs here.
 3. **Draw.** The renderer in core behind a new feature `render`, the command and the tool, the picture cache.
 
@@ -182,4 +197,5 @@ strategy for large mods, and the split of a part into tasks.
 - Three pull requests in the order above, with the older ODOL versions first.
 - Class textures (`hiddenSelections...`) apply when a class is drawn.
 - No use of the site's data, although the site allows it: its tags do not cover mods.
+- Which classes are listed, the hidden parts, the attachment slots and the rule for "can sink up to", as described above.
 - v48 and v49 stay unreadable: 21 models in 2 mods.
