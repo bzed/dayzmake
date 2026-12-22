@@ -424,32 +424,33 @@ fn a_shape_of_a_listing_without_meshes_is_an_error() {
     assert_eq!(ModelShape::of_odol(&model).unwrap(), shape(&bytes));
 }
 
+/// A bone with 20 child bones.
+const BONES: &[(&str, &str)] = &[
+    ("r", ""),
+    ("c00", "r"),
+    ("c01", "r"),
+    ("c02", "r"),
+    ("c03", "r"),
+    ("c04", "r"),
+    ("c05", "r"),
+    ("c06", "r"),
+    ("c07", "r"),
+    ("c08", "r"),
+    ("c09", "r"),
+    ("c10", "r"),
+    ("c11", "r"),
+    ("c12", "r"),
+    ("c13", "r"),
+    ("c14", "r"),
+    ("c15", "r"),
+    ("c16", "r"),
+    ("c17", "r"),
+    ("c18", "r"),
+    ("c19", "r"),
+];
 #[test]
 fn too_many_hides_over_the_bones_are_an_error() {
     // 20 child bones of the hidden bone, and 65,000 hides: more than 2^20 entries
-    const BONES: &[(&str, &str)] = &[
-        ("r", ""),
-        ("c00", "r"),
-        ("c01", "r"),
-        ("c02", "r"),
-        ("c03", "r"),
-        ("c04", "r"),
-        ("c05", "r"),
-        ("c06", "r"),
-        ("c07", "r"),
-        ("c08", "r"),
-        ("c09", "r"),
-        ("c10", "r"),
-        ("c11", "r"),
-        ("c12", "r"),
-        ("c13", "r"),
-        ("c14", "r"),
-        ("c15", "r"),
-        ("c16", "r"),
-        ("c17", "r"),
-        ("c18", "r"),
-        ("c19", "r"),
-    ];
     let knobs = Knobs {
         bones: Some(BONES),
         hide: Some(HideAnimation {
@@ -462,6 +463,104 @@ fn too_many_hides_over_the_bones_are_an_error() {
     let good = corners([0.0; 3], [1.0; 3]);
     let error = ModelShape::read(&build_lods_with(knobs, &[(1.0, points(&good))])).unwrap_err();
     assert!(error.to_string().contains("hide"), "{error}");
+}
+
+/// The knobs of a model whose `hides` hide animations all hide the bone `bone` of the skeleton.
+fn many_hides(hides: usize, bone: i32) -> Knobs {
+    Knobs {
+        hide: Some(HideAnimation {
+            bones: [bone, bone],
+            ..HideAnimation::default()
+        }),
+        extra_hides: hides - 1,
+        ..Knobs::default()
+    }
+}
+
+#[test]
+fn too_many_hides_over_the_parts_are_an_error() {
+    // The walk over the bones takes 25,000 times 21 entries, about half of the limit. Each of the 20
+    // selections then needs the union with the 25,000 hides for its own triangle, and for a triangle
+    // that they all share.
+    let names: Vec<&str> = BONES.iter().skip(1).map(|(name, _)| *name).collect();
+    let faces: Vec<[u16; 3]> = (0..21).map(|i| [i, i, i]).collect();
+    let faces: Vec<&[u16]> = faces.iter().map(<[u16; 3]>::as_slice).collect();
+    let face_lists: Vec<[u16; 2]> = (0..20).map(|i| [i, 20]).collect();
+    let selections: Vec<(&str, &[u16])> = names.iter().map(|name| (*name, &[][..])).collect();
+    let selection_faces: Vec<(&str, &[u16])> = names
+        .iter()
+        .zip(&face_lists)
+        .map(|(name, faces)| (*name, faces.as_slice()))
+        .collect();
+    let positions = [[0.0; 3]; 21];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &faces,
+        selections: &selections,
+        selection_faces: &selection_faces,
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        bones: Some(BONES),
+        ..many_hides(25_000, 0)
+    };
+    let error = ModelShape::read(&build_lods_with(knobs, &[(1.0, mesh)])).unwrap_err();
+    assert!(error.to_string().contains("hide animations own"), "{error}");
+}
+
+#[test]
+fn too_many_hides_over_the_proxies_are_an_error() {
+    // 6,000 proxies of one selection with 200 hides
+    let mesh = Mesh {
+        positions: &[[0.0; 3], [1.0; 3]],
+        faces: FACES_2,
+        selections: &[("bone_b", &[0, 1])],
+        proxy: Some(([0.0; 12], 0)),
+        extra_proxies: 5_999,
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let bytes = build_lods_with(many_hides(200, 1), &[(1.0, mesh)]);
+    let error = ModelShape::read(&bytes).unwrap_err();
+    assert!(error.to_string().contains("hide animations own"), "{error}");
+}
+
+/// The properties of a model with these properties in a visual LOD and, after it in the file, in the
+/// Geometry LOD.
+fn properties_of(visual: &[(&str, &str)], geometry: &[(&str, &str)]) -> Vec<(String, String)> {
+    let knobs = Knobs {
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    let lod = |properties| Mesh {
+        properties: Some(properties),
+        ..Mesh::default()
+    };
+    shape(&build_lods_with(
+        knobs,
+        &[(1.0, lod(visual)), (RESOLUTION_GEOMETRY, lod(geometry))],
+    ))
+    .properties
+}
+
+#[test]
+fn a_property_of_the_geometry_lod_counts_before_that_of_a_visual_lod() {
+    let properties = properties_of(
+        &[("placement", "vertical"), ("class", "tent")],
+        &[("Placement", "slope"), ("class", "house")],
+    );
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        properties,
+        [pair("class", "house"), pair("placement", "slope")]
+    );
+}
+
+#[test]
+fn an_empty_property_value_is_skipped() {
+    let properties = properties_of(&[("placement", "slope")], &[("placement", "")]);
+    assert_eq!(properties, [("placement".to_string(), "slope".to_string())]);
 }
 
 fn small_mlod() -> Vec<u8> {

@@ -645,6 +645,8 @@ pub struct Mesh<'a> {
     pub selection_faces: &'a [(&'a str, &'a [u16])],
     /// A proxy: its 12 matrix values (orientation, then position) and its named selection index.
     pub proxy: Option<([f32; 12], i32)>,
+    /// Writes the proxy this many more times.
+    pub extra_proxies: usize,
     /// Writes this as the count of the position table instead of the number of positions.
     pub position_count: Option<u32>,
     /// Writes UV set 0 as a filled array: this count and one value for all.
@@ -778,15 +780,18 @@ fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize
     match mesh.proxy {
         None => o.u32(0),
         Some((matrix, selection)) => {
-            o.u32(1);
-            o.cstr("\\dz\\proxy\\thing.p3d");
-            for value in matrix {
-                o.f32(value);
+            let copies = 1 + mesh.extra_proxies;
+            o.u32(u32_of(copies));
+            for _ in 0..copies {
+                o.cstr("\\dz\\proxy\\thing.p3d");
+                for value in matrix {
+                    o.f32(value);
+                }
+                o.i32(0); // sequence id
+                o.i32(selection);
+                o.i32(0); // bone
+                o.i32(0); // section
             }
-            o.i32(0); // sequence id
-            o.i32(selection);
-            o.i32(0); // bone
-            o.i32(0); // section
         }
     }
     o.u32(0); // item count
