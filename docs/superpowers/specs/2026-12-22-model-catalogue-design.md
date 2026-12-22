@@ -74,7 +74,7 @@ So everything but printing is in the library, the API and the texts name no sing
   already decompresses `Cprs` entries.
 - ODOL stores a `bounding_center` that the reader skips today. For models with autocentre, the vertices are relative to it.
   `vertex + bounding_center` gives back the coordinates of the author. In 70 sampled game models this looks right: the
-  wooden gate `Wall_Gate_Wood1` is 2.36 m high with 1.00 m below the author's zero, a town sign 2.76 m with 0.46 m below,
+  wooden gate `Wall_Gate_Wood1` has a header box 2.36 m high with 1.00 m below the author's zero (its visible mesh is smaller, see *Result of the game check*), a town sign 2.76 m with 0.46 m below,
   the drum `55galDrum` has nothing below.
 - Some models have the geometry property `placement = slopelandcontact` or a Land Contact LOD.
 
@@ -121,8 +121,7 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
             y = ground + 1.18 puts the lowest point on the ground
 ```
 
-(The widths and lengths in this example are invented; the heights are measured. This is the final state: `To place` appears
-only after the game check below.)
+(The numbers in this example only show the layout. *Result of the game check* has the real ones of this gate.)
 
 - **Size** is the box of the visible mesh: the first visual LOD, without proxies. **Collision** is the box of
   the Geometry LOD. A missing one is shown as `none`.
@@ -220,6 +219,38 @@ Each part is useful alone and is its own pull request.
   models of these versions that are not damaged or scrambled, and the rest is listed with reasons.
 - **Speed:** the first measurement of the game takes seconds, and later searches use the cache. One picture takes under 2 s.
 - **Pictures:** golden pictures of synthetic models in CI. The maintainer looks at a set of real ones before part 3 is merged.
+
+## Result of the game check (2026-12-22)
+
+DayZ server 1.30.164484 for Linux, a flat test world made in the Náves way (`8WVR`, `binarize.exe`), 31 game models, own test
+boxes, and one mod model each of ODOL v53, v54 and v55. For each object the server logged its position, the origin of its model, its collision
+box, and rays against its Geometry LOD.
+
+**Size.** For objects that do not move, all rays hit the mesh that dayzmake reads within 1 mm, at the scales 0.5, 1 and 2 and with a turn of 30
+degrees. `GetCollisionBox` agrees for objects by path. For some classes (gate, fireplace, fence) the engine gives another box there, so
+the rays are the proof. Small items that lie loose differ by up to 2.5 cm, because the engine tilts them.
+
+**What a position means.** The engine call decides, not the tool:
+
+| Method | The position is | With a scale s |
+|---|---|---|
+| world file | the origin of the model | the model grows around the position |
+| by class name: `SetPosition`, object spawner, DayZ Editor file | the origin of the model | the same |
+| by `.p3d` path: `CreateStaticObjectUsingP3D`, object spawner, DayZ Editor file | the author's zero at scale 1; the origin is at the position plus the centre | the centre is **not** scaled |
+
+The origin of an ODOL model is its bounding centre; without autocentre the centre is zero and both are the same point. `CreateObjectEx` with
+`ECE_KEEPHEIGHT` can move an item by some centimetres; `SetPosition` afterwards does not. The object spawner takes a path only below `DZ\plants...` and
+`DZ\rocks...`, with upper and lower case as written here.
+
+**Slopes.** A model with a `placement` property that begins with `slope` follows the ground: the engine shears it, and its vertical edges stay vertical.
+`slopelandcontact` needs a Land Contact LOD for that, else nothing happens. It also moves the model by up to 1.1 cm for each unit of scale on flat ground and
+by up to 3.2 cm on a slope of 20 %. `landcontact`, `class = house` and a Land Contact LOD alone have no such effect.
+
+**Hide animations.** Own models with 18 combinations of limits, `hideValue` and `sourceAddress`, each at 41 values: the rule of the layout document is right.
+Only for `maxValue <= minValue` it was wrong: there the phase is always 0.
+
+**The example above.** The 1.00 m below the zero of `Wall_Gate_Wood1` came from the bounding box of the file. Its visible mesh begins 1.5 cm above the author's zero.
+So sizes come from the mesh, never from the boxes of the header.
 
 ## Left to the builder
 
