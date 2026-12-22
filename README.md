@@ -30,6 +30,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - `inspect` and `pbo_inspect` list ODOL models of versions 53, 54 and 55 in addition to 56. Many mod models have these
   versions. Before, they showed only the format and version.
+  A damaged model of these versions is now an error.
 - The listing of an ODOL model has the new line `Centre:` after `Bounding box:`. A vertex of the model plus this
   value gives the coordinates of the author.
 - dayzmake-core: `odol::Odol` reads versions 53 to 55, has the centre, the visual box, the bones and the hide

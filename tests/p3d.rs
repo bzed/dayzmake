@@ -297,16 +297,19 @@ fn inspect_odol_v56_escapes_control_characters() {
 }
 
 #[test]
-fn inspect_odol_v56_broken_is_an_error() {
+fn inspect_odol_broken_is_an_error_for_every_decoded_version() {
     let dir = tempfile::tempdir().unwrap();
-    let knobs = odol_builder::Knobs {
-        lod_count: Some(u32::MAX),
-        ..Default::default()
-    };
-    std::fs::write(dir.path().join("m.p3d"), odol_builder::build(knobs)).unwrap();
-    let (code, _, err) = dayzmake(&["inspect", "m.p3d"], dir.path());
-    assert_eq!(code, 1, "{err}");
-    assert_ne!(err, "");
+    for version in 53..=56 {
+        let knobs = odol_builder::Knobs {
+            version,
+            lod_count: Some(u32::MAX),
+            ..Default::default()
+        };
+        std::fs::write(dir.path().join("m.p3d"), odol_builder::build(knobs)).unwrap();
+        let (code, _, err) = dayzmake(&["inspect", "m.p3d"], dir.path());
+        assert_eq!(code, 1, "version {version}: {err}");
+        assert!(err.contains("Failed to read model:"), "{version}: {err}");
+    }
 }
 
 #[test]

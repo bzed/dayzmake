@@ -49,7 +49,7 @@ use crate::error::ErrorExt;
 
 /// The oldest ODOL version this reader understands.
 const OLDEST_VERSION: u32 = 53;
-/// The newest ODOL version this reader understands.
+/// The newest ODOL version this reader understands. The note of `inspect` in the CLI names both versions as text.
 const NEWEST_VERSION: u32 = 56;
 /// Longest string accepted.
 const MAX_STRING: usize = 64 * 1024;
