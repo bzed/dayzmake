@@ -78,6 +78,21 @@ So everything but printing is in the library, the API and the texts name no sing
   the drum `55galDrum` has nothing below.
 - Some models have the geometry property `placement = slopelandcontact` or a Land Contact LOD.
 
+### After part 1 (2026-12-22)
+
+The reader over all `.p3d` entries of the game and of the 468 installed mods, with all meshes. Compressed PBO entries are part of the numbers.
+
+| Models | Before | After |
+|---|---|---|
+| game, v56 | 10,623 of 10,623 | 10,623 of 10,623 |
+| mods, v56 | 36,302 of 36,302 | 36,302 of 36,302 |
+| mods, v55 | 0 of 3,390 | 3,390 of 3,390 |
+| mods, v54 | 0 of 14,195 | 14,195 of 14,195 |
+| mods, v53 | 0 of 19,524 | 19,524 of 19,524 (52 of one mod without a mesh, because its author planted a broken selection) |
+| mods, v48 and v49 | 0 of 21 | 0 of 21 (not supported) |
+
+28,877 more `.p3d` entries of mods are not models.
+
 ## Approaches
 
 How the pictures are made:
