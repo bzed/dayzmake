@@ -71,8 +71,8 @@ The API only adds items: the existing API does not change.
 
 - `odol::OdolSelection` has the new field `triangles`: the triangles of the faces of the selection. Many
   selections of the game models have faces and no vertices, so use this field together with `vertices`. A face
-  index past the faces of the LOD is a mesh error. So are selections of one LOD with more than 2²³ triangle
-  entries.
+  index past the faces of the LOD is a mesh error. So are selections of all LODs of a file with more than 2²³
+  triangle entries together.
 - New module `measure`. `ModelShape::read` reads the shape of an ODOL or MLOD model: the visual and collision
   parts with the hide animations that own them, the bounding centre, proxies, memory points, Roadway heights,
   animations and properties. `measure` gives the boxes and the position of the ground for the values of the

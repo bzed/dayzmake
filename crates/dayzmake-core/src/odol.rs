@@ -68,8 +68,9 @@ const MAX_LOD_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_VERTICES: u32 = 4_000_000;
 /// Most triangles of one LOD.
 const MAX_TRIANGLES: u32 = 8_000_000;
-/// Most triangle entries of all selections of one LOD together. Many selections can list the same faces, so the
-/// file bytes do not bound the entries tightly; this many entries are 32 MiB.
+/// Most triangle entries of all selections of all LODs of a file together, counted before duplicates are
+/// removed. Many LODs with many selections can list the same faces, so only a limit for the whole file bounds
+/// the memory: this many entries are 32 MiB. The largest model of the game has about 230,000.
 const MAX_SELECTION_TRIANGLES: usize = 1 << 23;
 /// How much two resolutions may differ and still name the same LOD, relative to the larger one.
 const RESOLUTION_TOLERANCE: f32 = 1.0e-6;
@@ -494,6 +495,8 @@ struct Rd<'a, R: Read + Seek> {
     budget: u64,
     /// The whole budget of the file, named in the error.
     limit: u64,
+    /// Selection triangle entries still allowed for this file.
+    selection_left: usize,
 }
 
 impl<R: Read + Seek> Rd<'_, R> {
@@ -708,6 +711,7 @@ impl Odol {
             len,
             budget: limit,
             limit,
+            selection_left: MAX_SELECTION_TRIANGLES,
         };
 
         let mut magic = [0; 4];
@@ -930,6 +934,7 @@ fn read_lods<R: Read + Seek>(
     let mut parsed = Vec::with_capacity(lod_count);
     let mut previous_end = 0;
     let mut total_read = 0u64;
+    let mut selection_left = MAX_SELECTION_TRIANGLES;
     for (rank, &index) in order.iter().enumerate() {
         let start = u64::from(starts.get(index).copied().unwrap_or(0));
         let end = u64::from(ends.get(index).copied().unwrap_or(0));
@@ -974,11 +979,13 @@ fn read_lods<R: Read + Seek>(
             len: size,
             budget,
             limit,
+            selection_left,
         };
         let resolution = resolutions.get(index).copied().unwrap_or(0.0);
         let want_mesh = wanted.get(index).copied().unwrap_or(false);
         let lod = read_lod(&mut lod_rd, resolution, want_mesh).prepend_error(&context)?;
         budget = lod_rd.budget;
+        selection_left = lod_rd.selection_left;
         previous_end = start
             .checked_add(lod_rd.pos()?)
             .ok_or_else(|| error!("{context}\nthe LOD ends beyond the file"))?;
@@ -1412,7 +1419,7 @@ fn read_indices<R: Read + Seek>(
 }
 
 /// The triangles of the faces `faces` of the selection `name`, ascending. `face_triangles` holds the first
-/// triangle of each face, `total` is the number of triangles and `left` the entries that the LOD may still hold.
+/// triangle of each face, `total` is the number of triangles and `left` the entries that the file may still hold.
 fn selection_triangles(
     name: &str,
     faces: &[u16],
@@ -1432,7 +1439,7 @@ fn selection_triangles(
         let end = face_triangles.get(index + 1).copied().unwrap_or(total);
         let count = usize::try_from(end.saturating_sub(*first)).unwrap_or(usize::MAX);
         *left = left.checked_sub(count).ok_or_else(|| {
-            error!("the selections of the LOD hold more than {MAX_SELECTION_TRIANGLES} triangles")
+            error!("the selections of the file hold more than {MAX_SELECTION_TRIANGLES} triangles")
         })?;
         triangles.extend(*first..end);
     }
@@ -1557,7 +1564,6 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
         }
     }
     let total = u32::try_from(triangles.len()).unwrap_or(u32::MAX);
-    let mut left = MAX_SELECTION_TRIANGLES;
     let mut selections = Vec::with_capacity(drawing.selections.len());
     for lists in drawing.selections {
         let SelectionLists {
@@ -1565,8 +1571,13 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
             faces,
             vertices: indices,
         } = lists;
-        let mut selected =
-            selection_triangles(&name, &faces, &drawing.face_triangles, total, &mut left)?;
+        let mut selected = selection_triangles(
+            &name,
+            &faces,
+            &drawing.face_triangles,
+            total,
+            &mut rd.selection_left,
+        )?;
         // the triangles of a LOD without vertices are dropped
         selected.retain(|triangle| *triangle < total);
         let mut vertices = Vec::with_capacity(indices.len());

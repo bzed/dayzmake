@@ -190,6 +190,17 @@ fn a_zero_at_or_below_the_lowest_point_never_sinks() {
     assert!((offset(&gate(1.99, &house, &[])) + 0.81).abs() < 1e-4);
 }
 
+#[test]
+fn a_model_that_stands_on_its_zero_up_to_one_millimetre_does_not_sink() {
+    let house = [("class", "house")];
+    // the lowest point is 0.5 mm below the zero, then 2 mm
+    assert!((offset(&gate(1.1795, &house, &[])) - 0.0005).abs() < 1e-5);
+    assert!(matches!(
+        measured(&gate(1.178, &house, &[]), 0.0).ground,
+        Some(Ground::CanSink { .. })
+    ));
+}
+
 /// A base of 1 m and a part of 3 m in the selection `bone_b`, in the visual and in the Geometry LOD.
 /// The triangle 0 is the base, 1 is the part, 2 is a proxy triangle far outside. The vertices 2 and 3 of
 /// the selection `bone_b` are those of the part and of the proxy; it lists no face.

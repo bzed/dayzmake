@@ -11,7 +11,7 @@ input as hostile.
 | Path | Content |
 |---|---|
 | `crates/dayzmake-core/` | library crate `dayzmake-core`: the file formats and their plumbing |
-| `crates/dayzmake-core/src/` | `pbo`, `config`, `p3d`, `odol`, `paa`, `lzss`, `sign`, `io` (readers and writers), `extract`, `preprocess`, `eval`, `binarize`, `fileid`, `error`, `warning`; `navmesh/` (feature `navmesh`: data-server client and wire format, captures, the Recast/Detour tile builder, the `.nm` reader and writer, the generator; Rust ports of Recast and Detour, zlib licence) |
+| `crates/dayzmake-core/src/` | `pbo`, `config`, `p3d`, `odol`, `measure`, `paa`, `rvmat`, `lzss`, `sign`, `io` (readers and writers), `extract`, `preprocess`, `eval`, `binarize`, `fileid`, `error`, `warning`; `index/` (feature `index`: the indexes of an install and of mods); `navmesh/` (feature `navmesh`: data-server client and wire format, captures, the Recast/Detour tile builder, the `.nm` reader and writer, the generator; Rust ports of Recast and Detour, zlib licence) |
 | `crates/dayzmake-core/tests/` | library tests (config, preprocessor, BI golden files, navmesh builder and generator against a fake data server, fuzz seeds of the format readers); `navmesh_live` is ignored (needs game data) |
 | `crates/dayzmake-core/benches/` | `criterion` benchmarks (`preprocess`, `config`) |
 | `src/*.rs` | root crate `dayzmake`: the CLI (`run.rs`, `main.rs`, `commands/`), the MCP server (`mcp.rs`) and the script API index (`api/`) |

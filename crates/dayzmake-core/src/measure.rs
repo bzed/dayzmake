@@ -55,6 +55,9 @@ const MAX_HIDE_OWNERSHIP: usize = 1 << 20;
 const MAX_SELECTION_WORK: usize = 1 << 24;
 /// Most Roadway heights of a shape; a surface with a slope has a height for each centimetre.
 const MAX_ROADWAY_HEIGHTS: usize = 32;
+/// A model whose zero is this far above its lowest point, or less, stands on its zero: the rest is rounding
+/// of the coordinates.
+const SINK_THRESHOLD: f32 = 0.001;
 /// Resolutions below this value are visual LODs.
 const VISUAL_RESOLUTIONS: f32 = 1000.0;
 
@@ -196,7 +199,7 @@ pub struct ModelShape {
 pub enum Ground {
     /// The zero of the author minus the lowest visual point. Negative: the whole model is above the zero.
     Offset(f32),
-    /// The model is made for the ground and its zero is above its lowest point.
+    /// The model is made for the ground and its zero is more than 1 mm above its lowest point.
     CanSink {
         /// How far the lowest point is below the zero of the author.
         depth: f32,
@@ -319,7 +322,7 @@ fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
     let made_for_the_ground = !placement.is_empty()
         || shape.land_contact
         || property("class").eq_ignore_ascii_case("house");
-    Some(if offset > 0.0 && made_for_the_ground {
+    Some(if offset > SINK_THRESHOLD && made_for_the_ground {
         Ground::CanSink {
             depth: offset,
             follows_slope: follows_slope(placement, shape.land_contact),
@@ -702,11 +705,10 @@ impl Hides {
         if let Some(union) = self.unions.get(&(set, bone)) {
             return Ok(*union);
         }
-        let old = self.sets.get(set).map_or(&[][..], Vec::as_slice);
-        let new = self.owners.get(&bone).map_or(&[][..], Vec::as_slice);
-        let cost = old.len().saturating_add(new.len()).max(1);
+        let old = self.sets.get(set).map_or(0, Vec::len);
+        let new = self.owners.get(&bone).map_or(0, Vec::len);
         // the cost is paid before the memory of the union is taken
-        self.spend(cost)?;
+        self.spend(old.saturating_add(new).max(1))?;
         let old = self.sets.get(set).map_or(&[][..], Vec::as_slice);
         let new = self.owners.get(&bone).map_or(&[][..], Vec::as_slice);
         let union: Vec<usize> = old
@@ -737,7 +739,7 @@ impl Hides {
         let mesh = triangles.mesh;
         let mut groups = vec![0; mesh.triangles.len()];
         for selection in &mesh.selections {
-            // the triangles of a `proxy:` selection do not count, so they need no group
+            // a selection that no hide owns, such as most `proxy:` selections, changes no group
             let Some(bone) = self.owned_bone(&selection.name) else {
                 continue;
             };

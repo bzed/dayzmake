@@ -657,3 +657,32 @@ fn the_triangles_of_all_selections_of_a_lod_are_limited() {
     let error = model.lods[0].mesh_error.as_deref().expect("an error");
     assert!(error.contains("triangles"), "{error}");
 }
+
+#[test]
+fn the_limit_of_the_selection_triangles_is_one_for_all_lods() {
+    // each LOD holds 50 selections with 50,000 entries of two triangles: 5 million, so only the
+    // two LODs together are above the limit of 2^23
+    let names: Vec<String> = (0..50).map(|i| format!("s{i}")).collect();
+    let faces = vec![0_u16; 50_000];
+    let selections: Vec<(&str, &[u16])> =
+        names.iter().map(|name| (name.as_str(), &[][..])).collect();
+    let face_lists: Vec<(&str, &[u16])> = names
+        .iter()
+        .map(|name| (name.as_str(), faces.as_slice()))
+        .collect();
+    let mesh = Mesh {
+        positions: &POSITIONS,
+        faces: QUAD_AND_TRIANGLE,
+        selections: &selections,
+        selection_faces: &face_lists,
+        ..Mesh::default()
+    };
+    let model = read_all(&build_mesh(&mesh, &mesh));
+    assert!(
+        model.lods[0].mesh.is_some(),
+        "{:?}",
+        model.lods[0].mesh_error
+    );
+    let error = model.lods[1].mesh_error.as_deref().expect("an error");
+    assert!(error.contains("triangles"), "{error}");
+}
