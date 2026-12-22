@@ -80,7 +80,9 @@ The API only adds items: the existing API does not change.
 - New `index::catalogue`: `ShapeIndex` holds the shapes of all models of one source for the cache. `Catalogue`
   joins these indexes with the merged config and the stringtables. It gives one entry for each class with a model
   and for each model that no placeable class uses, with the measurement of the start state. `Catalogue::resolve`
-  finds a class or a model by name. `Catalogue::with_parts` gives the size with the fixed proxies.
+  finds a class or a model by name. `Catalogue::with_parts` gives the size with the fixed proxies, names the
+  proxies that are not in it, and says when a limit cut it. `ShapeIndex::build` fails when the system cannot read a
+  PBO. An index that the model limit cut is not used from the cache.
 - New `index::find`: `find` searches the catalogue by words, a regular expression and size limits, with the best
   matches first. `parse_size` reads a size limit as `WxHxL`.
 - `odol::OdolSelection` has the new field `triangles`: the triangles of the faces of the selection. Many

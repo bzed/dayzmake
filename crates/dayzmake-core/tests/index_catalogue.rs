@@ -14,20 +14,23 @@ mod support;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs::{self, File};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use dayzmake_core::index::cache::{CacheOptions, cached};
 use dayzmake_core::index::catalogue::{
-    Catalogue, CatalogueEntry, SHAPES_FORMAT, ShapeIndex, ShapeOptions, model_key, slot_proxies,
-    start_values,
+    Catalogue, CatalogueEntry, SHAPES_FORMAT, ShapeIndex, ShapeOptions, WithParts, model_key,
+    slot_proxies, start_values,
 };
 use dayzmake_core::index::config::{build_source, merge_sources};
 use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
 use dayzmake_core::measure::Bounds;
+use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
 use odol_builder::{Knobs, Mesh, build_lods_with};
@@ -100,6 +103,34 @@ fn with_proxy(matrix: [f32; 12], hidden_by_source: bool) -> Vec<u8> {
 }
 
 const AT_4_5_6: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 4.0, 5.0, 6.0];
+
+/// A box of 1 m with the centre `centre` and, when `proxy` is given, a proxy of that model placed by that
+/// matrix; `copies` more copies of the proxy.
+fn linked(centre: [f32; 3], proxy: Option<(&str, [f32; 12])>, copies: usize) -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [9.0; 3]];
+    let selections: &[(&str, &[u16])] = &[("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections,
+        proxy: proxy.map(|(_, matrix)| (matrix, 0)),
+        proxy_model: proxy.map(|(model, _)| model),
+        extra_proxies: copies,
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        centre: Some(centre),
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+/// A move by (x, y, z).
+fn moved(x: f32, y: f32, z: f32) -> [f32; 12] {
+    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z]
+}
 
 /// The vanilla PBOs of the tests: the config and the stringtable in `addons/config.pbo`, the models in
 /// `addons/models.pbo` with the prefix `dz\x`.
@@ -239,6 +270,11 @@ fn scope_zero_is_not_placeable() {
     assert!(!class(&catalogue, "CfgVehicles/Base").placeable);
     assert!(class(&catalogue, "CfgVehicles/Gate").placeable);
     assert!(bare(&catalogue).iter().all(|entry| entry.placeable));
+    assert!(
+        bare(&catalogue)
+            .iter()
+            .all(|entry| entry.source == entry.model_source)
+    );
 }
 
 /// A model that only a class with scope 0 uses also has an entry of its own.
@@ -424,6 +460,7 @@ fn a_mod_model_replaces_the_game_model() {
     assert!((height(entry) - 5.0).abs() < 1e-6);
     // the class is of the game, the box of the file of the mod
     assert_eq!(entry.source, "vanilla");
+    assert_eq!(entry.model_source, "@mod1");
 }
 
 #[test]
@@ -557,19 +594,24 @@ const PROXY_CONFIG: &str = r#"class CfgVehicles {
     class A { scope = 2; model = "\dz\x\a.p3d"; };
 };"#;
 
+/// The bounds of the parts of `entry` without slot proxies.
+fn parts(catalogue: &Catalogue, entry: &CatalogueEntry) -> WithParts {
+    catalogue.with_parts(entry, &BTreeSet::new())
+}
+
 #[test]
 fn with_parts_adds_the_boxes_of_the_fixed_proxies() {
     let tmp = proxy_game(PROXY_CONFIG, &with_proxy(AT_4_5_6, false));
     let catalogue = catalogue(&[tmp.path()]);
     let entry = class(&catalogue, "CfgVehicles/A");
-    let none = BTreeSet::new();
     // the point of the proxy is at `transform * (vertex + centre)`
-    assert_eq!(
-        catalogue.with_parts(entry, &none),
-        Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0]))
-    );
+    let found = parts(&catalogue, entry);
+    assert_eq!(found.bounds, Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0])));
+    assert!(found.left_out.is_empty() && !found.cut, "{found:?}");
     let slots = BTreeSet::from(["dz\\proxy\\thing.p3d".to_string()]);
-    assert_eq!(catalogue.with_parts(entry, &slots), None);
+    let found = catalogue.with_parts(entry, &slots);
+    assert_eq!(found.bounds, None);
+    assert!(found.left_out.is_empty() && !found.cut, "{found:?}");
 }
 
 #[test]
@@ -581,9 +623,116 @@ fn with_parts_turns_the_eight_corners() {
     let entry = class(&catalogue, "CfgVehicles/A");
     // the box of the proxy with its centre: x 1 to 2, z 0 to 1
     assert_eq!(
-        catalogue.with_parts(entry, &BTreeSet::new()),
+        parts(&catalogue, entry).bounds,
         Some(Bounds::new([0.0, 0.0, -2.0], [1.0, 1.0, 1.0]))
     );
+}
+
+/// A game with the model `a.p3d` and the proxy models `proxies` in `dz\proxy`.
+fn chain_game(parent: &[u8], proxies: &[(&str, &[u8])]) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), PROXY_CONFIG, &[("a.p3d", parent)]);
+    write_pbo(tmp.path(), "proxy.pbo", "dz\\proxy", proxies);
+    tmp
+}
+
+#[test]
+fn with_parts_places_a_proxy_inside_a_proxy() {
+    // a turn about y, then a move
+    let outer = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 10.0, 0.0, 0.0];
+    let parent = linked([0.0, 5.0, 0.0], Some(("\\dz\\proxy\\p1.p3d", outer)), 0);
+    let first = linked(
+        [1.0, 0.0, 0.0],
+        Some(("\\dz\\proxy\\p2.p3d", moved(0.0, 20.0, 30.0))),
+        0,
+    );
+    let second = boxed([0.0; 3], [1.0, 1.0, 2.0], [0.0, 0.0, 3.0], &[]);
+    let tmp = chain_game(&parent, &[("p1.p3d", &first), ("p2.p3d", &second)]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    // own box 0..1; p1: x 10..11, y 0..1, z -2..-1; p2: x 43..45, y 20..21, z -2..-1
+    assert_eq!(
+        parts(&catalogue, entry).bounds,
+        Some(Bounds::new([0.0, 0.0, -2.0], [45.0, 21.0, 1.0]))
+    );
+}
+
+/// `a.p3d` and `length` proxy models `p1`, `p2`, ... that each place the next one 10 m further.
+fn chain_of(length: usize) -> tempfile::TempDir {
+    let name = |at: usize| format!("\\dz\\proxy\\p{at}.p3d");
+    let next = name(1);
+    let parent = linked([0.0; 3], Some((&next, moved(10.0, 0.0, 0.0))), 0);
+    let models: Vec<(String, Vec<u8>)> = (1..=length)
+        .map(|at| {
+            let next = name(at + 1);
+            let proxy = (at < length).then(|| (next.as_str(), moved(10.0, 0.0, 0.0)));
+            (format!("p{at}.p3d"), linked([0.0; 3], proxy, 0))
+        })
+        .collect();
+    let entries: Vec<(&str, &[u8])> = models
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    chain_game(&parent, &entries)
+}
+
+#[test]
+fn with_parts_follows_proxies_to_a_depth_of_four() {
+    for (length, cut) in [(4, false), (5, true)] {
+        let tmp = chain_of(length);
+        let catalogue = catalogue(&[tmp.path()]);
+        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
+        assert_eq!(found.bounds.unwrap().max[0], 41.0, "{length}");
+        assert_eq!(found.cut, cut, "{length}");
+    }
+}
+
+#[test]
+fn with_parts_ends_a_loop_over_two_models() {
+    let to = |name| Some((name, moved(10.0, 0.0, 0.0)));
+    let parent = linked([0.0; 3], to("\\dz\\proxy\\p1.p3d"), 0);
+    let first = linked([0.0; 3], to("\\dz\\proxy\\p2.p3d"), 0);
+    let second = linked([0.0; 3], to("\\dz\\proxy\\p1.p3d"), 0);
+    let tmp = chain_game(&parent, &[("p1.p3d", &first), ("p2.p3d", &second)]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
+    assert_eq!(found.bounds.unwrap().max[0], 21.0);
+    assert!(!found.cut);
+}
+
+#[test]
+fn with_parts_looks_at_one_thousand_proxies() {
+    for (copies, cut) in [(999, false), (1000, true)] {
+        let proxy = Some(("\\dz\\proxy\\thing.p3d", moved(10.0, 0.0, 0.0)));
+        let tmp = chain_game(
+            &linked([0.0; 3], proxy, copies),
+            &[("thing.p3d", &cube(1.0))],
+        );
+        let catalogue = catalogue(&[tmp.path()]);
+        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
+        assert_eq!(found.bounds.unwrap().max[0], 11.0, "{copies}");
+        assert_eq!(found.cut, cut, "{copies}");
+    }
+}
+
+/// A proxy that a hide owns is there for a class with `initPhase` 0 and for the model without a class.
+#[test]
+fn with_parts_keeps_a_proxy_that_nothing_hides() {
+    let config = r#"class CfgVehicles {
+        class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { initPhase = 0; }; }; };
+    };"#;
+    let tmp = proxy_game(config, &with_proxy(AT_4_5_6, true));
+    let model = with_proxy(AT_4_5_6, true);
+    write_pbo(tmp.path(), "alone.pbo", "dz\\alone", &[("b.p3d", &model)]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let expected = Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0]));
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert_eq!(parts(&catalogue, entry).bounds, expected);
+    let alone = bare(&catalogue)
+        .into_iter()
+        .find(|entry| entry.model.ends_with("b.p3d"))
+        .unwrap();
+    assert_eq!(parts(&catalogue, alone).bounds, expected);
 }
 
 #[test]
@@ -594,7 +743,7 @@ fn with_parts_leaves_out_a_hidden_proxy_of_the_class_only() {
     let tmp = proxy_game(config, &with_proxy(AT_4_5_6, true));
     let catalogue = catalogue(&[tmp.path()]);
     let entry = class(&catalogue, "CfgVehicles/A");
-    assert_eq!(catalogue.with_parts(entry, &BTreeSet::new()), None);
+    assert_eq!(parts(&catalogue, entry).bounds, None);
 }
 
 #[test]
@@ -612,7 +761,74 @@ fn with_parts_ends_for_a_proxy_that_contains_itself() {
         .into_iter()
         .find(|entry| entry.model.ends_with("thing.p3d"))
         .unwrap();
-    assert_eq!(catalogue.with_parts(entry, &BTreeSet::new()), None);
+    assert_eq!(parts(&catalogue, entry).bounds, None);
+}
+
+#[test]
+fn with_parts_names_the_proxies_that_it_leaves_out() {
+    // a model that is not there
+    let proxy = Some(("\\dz\\proxy\\None", moved(1.0, 0.0, 0.0)));
+    let tmp = chain_game(&linked([0.0; 3], proxy, 0), &[("p.p3d", &cube(1.0))]);
+    let first = catalogue(&[tmp.path()]);
+    let found = parts(&first, class(&first, "CfgVehicles/A"));
+    assert_eq!(found.left_out, ["dz\\proxy\\none.p3d"]);
+    assert_eq!(found.bounds, None);
+
+    // a damaged model, placed four times
+    let proxy = Some(("\\dz\\proxy\\p.p3d", moved(1.0, 0.0, 0.0)));
+    let mut damaged = cube(1.0);
+    damaged.truncate(40);
+    let tmp = chain_game(&linked([0.0; 3], proxy, 3), &[("p.p3d", &damaged)]);
+    let second = catalogue(&[tmp.path()]);
+    let found = parts(&second, class(&second, "CfgVehicles/A"));
+    assert_eq!(found.left_out, ["dz\\proxy\\p.p3d"]);
+}
+
+/// An MLOD model has no transform for its proxies.
+#[test]
+fn with_parts_names_the_proxies_of_an_mlod_model() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/mlod/small.p3d"
+    );
+    let mut model = P3D::read(&mut Cursor::new(fs::read(path).unwrap())).unwrap();
+    model.lods[0].taggs.push(Tagg::new(
+        1,
+        "proxy:\\dz\\proxy\\thing.001",
+        vec![1, 1, 0, 0, 0, 0, 0],
+    ));
+    let mut bytes = Cursor::new(Vec::new());
+    model.write(&mut bytes).unwrap();
+    let tmp = proxy_game(PROXY_CONFIG, &bytes.into_inner());
+    let catalogue = catalogue(&[tmp.path()]);
+    let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
+    assert_eq!(found.left_out, ["dz\\proxy\\thing.p3d"]);
+    assert_eq!(found.bounds, None);
+}
+
+/// The engine ignores the case of a path, and so does the catalogue.
+#[test]
+fn a_prefix_and_an_entry_in_upper_case_are_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("game");
+    let modded = tmp.path().join("@m");
+    game(
+        &root,
+        r#"class CfgVehicles {
+            class A { scope = 2; model = "\dz\x\a.p3d"; };
+            class B { scope = 2; model = "\dz\up\b"; };
+        };"#,
+        &[("a.p3d", &cube(1.0))],
+    );
+    write_pbo(&root, "up.pbo", "DZ\\UP", &[("B.P3D", &cube(2.0))]);
+    write_pbo(&modded, "m.pbo", "Dz\\X", &[("A.p3d", &cube(5.0))]);
+    let catalogue = catalogue(&[&root, &modded]);
+    assert_eq!(catalogue.entries().len(), 2);
+    let a = class(&catalogue, "CfgVehicles/A");
+    assert!((height(a) - 5.0).abs() < 1e-6);
+    assert_eq!(a.model, "Dz\\X\\A.p3d");
+    assert_eq!(a.model_source, "@mod1");
+    assert!((height(class(&catalogue, "CfgVehicles/B")) - 2.0).abs() < 1e-6);
 }
 
 /// The index of `root` through the cache at `dir`, with a count of the builds.
@@ -730,4 +946,70 @@ fn refresh_always_rebuilds() {
     let (_tmp, dir, root, builds) = cache_setup();
     shapes(&dir, &root, "shapes-m", true, &builds);
     assert_eq!(builds.get(), 2);
+}
+
+/// Every animation source that a hide of the model names counts, however many the class has.
+#[test]
+fn a_hide_source_after_many_others_counts() {
+    let mut others = String::new();
+    for at in 0..1100 {
+        write!(others, "class A{at:04} {{}};").unwrap();
+    }
+    let config = format!(
+        r#"class CfgVehicles {{ class A {{ scope = 2; model = "\dz\x\a.p3d";
+            class AnimationSources {{ {others} class Hide {{ initPhase = 1; }}; }}; }}; }};"#
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), &config, &[("a.p3d", &with_a_part())]);
+    let catalogue = catalogue(&[tmp.path()]);
+    assert!((height(class(&catalogue, "CfgVehicles/A")) - 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn an_index_that_a_limit_cut_is_built_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("cache");
+    let root = tmp.path().join("@m");
+    fs::create_dir_all(&dir).unwrap();
+    write_pbo(
+        &root,
+        "m.pbo",
+        "m",
+        &[("a.p3d", &cube(1.0)), ("b.p3d", &cube(1.0))],
+    );
+    let index = |max_models| {
+        let mut warnings = Warnings::new();
+        let inputs = pbo_files(&root, &mut warnings).unwrap();
+        let options = CacheOptions::new(dir.clone(), "test");
+        cached(&options, "m", &inputs, false, &mut warnings, |warnings| {
+            ShapeIndex::build(&root, "@m", &ShapeOptions::new(1, max_models), warnings)
+        })
+        .unwrap()
+    };
+    assert_eq!(index(1).models.len(), 1);
+    assert_eq!(index(0).models.len(), 2);
+}
+
+/// A PBO that the program may not read is an error of the build, not a part of the index.
+#[cfg(unix)]
+#[test]
+fn a_pbo_that_does_not_open_is_an_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    write_pbo(tmp.path(), "m.pbo", "m", &[("a.p3d", &cube(1.0))]);
+    let pbo = tmp.path().join("addons/m.pbo");
+    fs::set_permissions(&pbo, fs::Permissions::from_mode(0o0)).unwrap();
+    // the permissions do not stop root
+    if File::open(&pbo).is_ok() {
+        return;
+    }
+    let why = ShapeIndex::build(
+        tmp.path(),
+        "vanilla",
+        &ShapeOptions::default(),
+        &mut Warnings::new(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(why.contains("m.pbo"), "{why}");
 }

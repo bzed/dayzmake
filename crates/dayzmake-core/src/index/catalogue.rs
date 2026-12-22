@@ -20,19 +20,19 @@
 //! - The entries with a class come first, ordered by the class name without regard to case and then by the model.
 //!   The entries without a class follow, ordered by the model.
 //!
-//! The source of an entry with a class is the source that defines the class first. The source of an entry without a
-//! class is the source of the model file.
+//! The `source` of an entry with a class is the source that defines the class first. Its `model_source` is the source
+//! of the model file that wins. For an entry without a class, both are the source of the model file.
 //!
 //! # Limits
 //!
-//! All input is untrusted. A model file of more than 256 MiB is not read. A name, a model path, a display name and
-//! a description have at most 4096 bytes. A class has at most 1024 animation sources. The different start states of
-//! all models together have a work limit; a class past it has a reason in place of a measurement.
-//! [`Catalogue::with_parts`] follows proxies to a depth of 4 and counts at most 1000 proxies for one entry.
+//! All input is untrusted. A model file of more than 256 MiB is not read. A class path, a model path, a display name
+//! and a description have at most 4096 bytes. The look-ups of animation sources and the different start states of
+//! all classes together have work limits. A class past a limit has a reason in place of a measurement.
+//! [`Catalogue::with_parts`] follows proxies to a depth of 4 and looks at not more than 1000 proxies for one entry.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{BufReader, Error, Read, Seek, SeekFrom};
+use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -43,14 +43,14 @@ use super::cache::{Cacheable, InputStamp};
 use super::config::{ConfigLayer, PropValue, display_path};
 use super::config_query::ClassView;
 use super::files::{
-    FileEntry, FileLookup, MODEL_NAMES, inner_name, lookup_key, walk, with_extension,
+    FileEntry, FileLookup, MODEL_NAMES, inner_name, lookup_key, pbo_files, walk, with_extension,
 };
 use super::stringtable::{Stringtable, resolve};
-use crate::error::{ErrorExt, printable};
+use crate::error::printable;
 use crate::measure::{Bounds, Measurement, ModelShape, measure};
 use crate::odol::hides_at;
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
-use crate::warning::WarningSink;
+use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Version of the shape index layout. Bump it on every change of the model or of what a shape holds; the cache
 /// treats other values as stale.
@@ -64,8 +64,10 @@ const DEFAULT_THREADS: usize = 4;
 const MAX_MODEL_BYTES: u64 = 1 << 28;
 /// Most bytes of a text that an entry keeps.
 const MAX_TEXT: usize = 4096;
-/// Most animation sources of one class that [`start_values`] reads.
-const MAX_ANIMATION_SOURCES: usize = 1024;
+/// Most look-ups of animation sources for all classes together.
+const MAX_SOURCE_LOOKUPS: usize = 1 << 22;
+/// Most bytes of a config string that is read as a number.
+const MAX_NUMBER: usize = 64;
 /// Most hide and part entries that all measurements of start states visit together.
 const MAX_MEASURE_WORK: usize = 1 << 26;
 /// Deepest proxy that [`Catalogue::with_parts`] follows.
@@ -82,7 +84,7 @@ pub struct ShapeOptions {
     /// Most threads that read models; 0 counts as 1.
     pub threads: usize,
     /// Most `.p3d` entries that are read; 0 is no limit. The entries past the limit give a warning
-    /// (`api-models-capped`). The index does not record this limit, so give each limit its own cache key.
+    /// (`api-models-capped`). See [`ShapeIndex::left_out`].
     pub max_models: usize,
 }
 
@@ -130,6 +132,11 @@ pub struct ShapeIndex {
     pub models: Vec<ShapeEntry>,
     /// The number of `.p3d` entries that are neither ODOL nor MLOD. They are not in `models`.
     pub not_models: u64,
+    /// The [`ShapeOptions::max_models`] that the index was built with.
+    pub max_models: u64,
+    /// The number of `.p3d` entries past `max_models`, which are not read. An index with such entries is never
+    /// current, so [`super::cache::cached`] builds it again. An index without them is complete for every limit.
+    pub left_out: u64,
 }
 
 impl Cacheable for ShapeIndex {
@@ -139,6 +146,7 @@ impl Cacheable for ShapeIndex {
         self.format == SHAPES_FORMAT
             && self.version == env!("CARGO_PKG_VERSION")
             && self.inputs == want
+            && self.left_out == 0
     }
 
     fn set_inputs(&mut self, inputs: Vec<InputStamp>) {
@@ -157,26 +165,36 @@ impl ShapeIndex {
     ///
     /// # Errors
     ///
-    /// Returns an error when the folder of `root` cannot be listed.
+    /// Returns an error when the folder of `root` cannot be listed, and when the system cannot open or read a PBO.
+    /// A PBO with damaged data is not such an error.
     pub fn build(
         root: &Path,
         source: &str,
         options: &ShapeOptions,
         warnings: &mut dyn WarningSink,
     ) -> Result<Self, Error> {
-        let limit = match options.max_models {
-            0 => usize::MAX,
-            limit => limit,
-        };
-        let files = walk(
+        probe(root)?;
+        let mut files = walk(
             root,
             source,
             &|name| with_extension(name, "p3d"),
-            limit,
+            usize::MAX,
             &MODEL_NAMES,
             warnings,
         )?;
-        let jobs = locate(root, &files);
+        let total = files.len();
+        if options.max_models > 0 && total > options.max_models {
+            files.truncate(options.max_models);
+            warnings.warn(Warning::new(
+                Some(MODEL_NAMES.capped),
+                format!(
+                    "the model index stops at {} models of {total}; the rest is not listed",
+                    options.max_models
+                ),
+            ));
+        }
+        let left_out = total - files.len();
+        let jobs = locate(root, &files)?;
         let outcomes = read_all(root, &files, &jobs, options.threads);
         let mut models = Vec::new();
         let mut not_models = 0_u64;
@@ -187,6 +205,9 @@ impl ShapeIndex {
                     shape: shape.map(|shape| *shape),
                 }),
                 Outcome::NotModel => not_models = not_models.saturating_add(1),
+                Outcome::Failed(why) => {
+                    return Err(cannot_read(root, &file.pbo.pbo, &why));
+                }
             }
         }
         Ok(Self {
@@ -196,6 +217,8 @@ impl ShapeIndex {
             inputs: Vec::new(),
             models,
             not_models,
+            max_models: u64::try_from(options.max_models).unwrap_or(u64::MAX),
+            left_out: u64::try_from(left_out).unwrap_or(u64::MAX),
         })
     }
 }
@@ -227,10 +250,82 @@ impl Stored {
 enum Outcome {
     Shape(Result<Box<ModelShape>, String>),
     NotModel,
+    /// The system did not open or read the PBO, so the build fails.
+    Failed(String),
+}
+
+/// A reader that keeps the first error of the reader below it. Such an error is one of the system. Data that
+/// ends too soon or that is damaged is not.
+struct Watched<R> {
+    inner: R,
+    failed: Option<String>,
+}
+
+impl<R> Watched<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            failed: None,
+        }
+    }
+
+    fn keep<T>(&mut self, result: std::io::Result<T>) -> std::io::Result<T> {
+        if let Err(why) = &result
+            && why.kind() != ErrorKind::Interrupted
+        {
+            self.failed.get_or_insert_with(|| why.to_string());
+        }
+        result
+    }
+}
+
+impl<R: Read> Read for Watched<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let result = self.inner.read(buffer);
+        self.keep(result)
+    }
+}
+
+impl<R: Seek> Seek for Watched<R> {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        let result = self.inner.seek(position);
+        self.keep(result)
+    }
+}
+
+/// The error of a PBO that the system does not open or read.
+fn cannot_read(root: &Path, pbo: &str, why: &str) -> Error {
+    let path = root.join(pbo).display().to_string();
+    error!("cannot read the PBO \"{}\": {why}", printable(&path))
+}
+
+/// Fails when the system cannot open a PBO of `root` or cannot read its header. [`walk`] only warns for such a
+/// PBO, and the index would then lack its models.
+fn probe(root: &Path) -> Result<(), Error> {
+    // the walk that follows gives the warnings of the folders
+    for path in pbo_files(root, &mut Warnings::new())? {
+        let shown = path.display().to_string();
+        let failed = match File::open(&path) {
+            Ok(file) => {
+                let mut reader = Watched::new(file);
+                // a damaged header is a warning of the walk
+                let _ = read_index(&mut reader);
+                reader.failed
+            }
+            Err(why) => Some(why.to_string()),
+        };
+        if let Some(why) = failed {
+            return Err(error!(
+                "cannot read the PBO \"{}\": {why}",
+                printable(&shown)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The position of each file, or why there is none. Each PBO header is read once.
-fn locate(root: &Path, files: &[FileEntry]) -> Vec<Result<Stored, String>> {
+fn locate(root: &Path, files: &[FileEntry]) -> Result<Vec<Result<Stored, String>>, Error> {
     let mut by_pbo: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (at, file) in files.iter().enumerate() {
         by_pbo.entry(file.pbo.pbo.as_str()).or_default().push(at);
@@ -240,14 +335,17 @@ fn locate(root: &Path, files: &[FileEntry]) -> Vec<Result<Stored, String>> {
         .map(|_| Err("the entry is not in the PBO".to_string()))
         .collect();
     for (pbo, wanted) in by_pbo {
-        let index = open_pbo(root, pbo)
-            .and_then(|mut reader| read_index(&mut reader).prepend_error("the PBO does not read:"));
+        let mut reader = open_pbo(root, pbo)?;
+        let index = read_index(&mut reader);
+        if let Some(why) = &reader.failed {
+            return Err(cannot_read(root, pbo, why));
+        }
         let index = match index {
             Ok(index) => index,
             Err(why) => {
                 for at in wanted {
                     if let Some(job) = jobs.get_mut(at) {
-                        *job = Err(why.to_string());
+                        *job = Err(format!("the PBO does not read: {why}"));
                     }
                 }
                 continue;
@@ -268,15 +366,15 @@ fn locate(root: &Path, files: &[FileEntry]) -> Vec<Result<Stored, String>> {
             }
         }
     }
-    jobs
+    Ok(jobs)
 }
 
-fn open_pbo(root: &Path, pbo: &str) -> Result<BufReader<File>, Error> {
+fn open_pbo(root: &Path, pbo: &str) -> Result<Watched<File>, Error> {
     let relative = safe_relative_path(pbo)
         .ok_or_else(|| error!("unsafe path \"{}\" of the PBO", printable(pbo)))?;
     File::open(root.join(relative))
-        .map(BufReader::new)
-        .prepend_error("the PBO does not open:")
+        .map(Watched::new)
+        .map_err(|why| cannot_read(root, pbo, &why.to_string()))
 }
 
 /// The outcome of each job, in the order of the jobs, read by at most `threads` threads.
@@ -294,7 +392,7 @@ fn read_all(
             .map(|_| {
                 scope.spawn(|| {
                     let mut done = Vec::new();
-                    let mut open: Option<(&str, BufReader<File>)> = None;
+                    let mut open: Option<(&str, Watched<File>)> = None;
                     loop {
                         let batch = next.fetch_add(1, Ordering::Relaxed);
                         if batch >= batches {
@@ -335,7 +433,7 @@ fn read_one<'a>(
     root: &Path,
     pbo: &'a str,
     job: &Result<Stored, String>,
-    open: &mut Option<(&'a str, BufReader<File>)>,
+    open: &mut Option<(&'a str, Watched<File>)>,
 ) -> Outcome {
     let stored = match job {
         Ok(stored) => *stored,
@@ -344,13 +442,22 @@ fn read_one<'a>(
     if open.as_ref().is_none_or(|(name, _)| *name != pbo) {
         match open_pbo(root, pbo) {
             Ok(reader) => *open = Some((pbo, reader)),
-            Err(why) => return Outcome::Shape(Err(why.to_string())),
+            Err(why) => return Outcome::Failed(why.to_string()),
         }
     }
-    let Some((_, reader)) = open.as_mut() else {
-        return Outcome::Shape(Err("the PBO does not open".into()));
-    };
-    match model_bytes(reader, stored) {
+    match open.as_mut() {
+        Some((_, reader)) => read_model(reader, stored),
+        None => Outcome::Failed("the PBO is not open".into()),
+    }
+}
+
+/// Reads the model at `stored` from the PBO of `reader`.
+fn read_model<R: Read + Seek>(reader: &mut Watched<R>, stored: Stored) -> Outcome {
+    let data = model_bytes(reader, stored);
+    if let Some(why) = &reader.failed {
+        return Outcome::Failed(why.clone());
+    }
+    match data {
         Ok(Some(data)) => Outcome::Shape(
             ModelShape::read(&data)
                 .map(Box::new)
@@ -368,7 +475,7 @@ fn is_model(data: &[u8]) -> bool {
 
 /// The bytes of a model, or `None` when the entry is not a model. A file that is not compressed is read whole only
 /// when its first bytes are those of a model.
-fn model_bytes(reader: &mut BufReader<File>, stored: Stored) -> Result<Option<Vec<u8>>, Error> {
+fn model_bytes<R: Read + Seek>(reader: &mut R, stored: Stored) -> Result<Option<Vec<u8>>, Error> {
     if stored
         .offset
         .checked_add(stored.size)
@@ -379,7 +486,9 @@ fn model_bytes(reader: &mut BufReader<File>, stored: Stored) -> Result<Option<Ve
     reader.seek(SeekFrom::Start(stored.offset))?;
     let mut data = Vec::new();
     if !stored.compressed {
-        reader.take(stored.size.min(4)).read_to_end(&mut data)?;
+        (&mut *reader)
+            .take(stored.size.min(4))
+            .read_to_end(&mut data)?;
         if !is_model(&data) {
             return Ok(None);
         }
@@ -395,7 +504,7 @@ fn model_bytes(reader: &mut BufReader<File>, stored: Stored) -> Result<Option<Ve
         ));
     }
     let read = u64::try_from(data.len()).unwrap_or(u64::MAX);
-    reader
+    (&mut *reader)
         .take(stored.size.saturating_sub(read))
         .read_to_end(&mut data)?;
     if stored.compressed {
@@ -420,6 +529,9 @@ pub struct CatalogueEntry {
     pub model: String,
     /// `vanilla` or the mod name; see the module documentation.
     pub source: String,
+    /// The source of the model file that wins; empty for a model that is not found.
+    #[serde(default)]
+    pub model_source: String,
     /// False for a class with a `scope` of 0 or without one; a model without a class is placeable.
     pub placeable: bool,
     /// The values of the model properties `class` and `map` that are not empty.
@@ -436,6 +548,8 @@ struct Model {
     path: String,
     source: String,
     shape: Result<ModelShape, String>,
+    /// The tags of the shape, found once.
+    tags: Vec<String>,
 }
 
 /// The catalogue of the models and classes of the selected sources. See the module documentation.
@@ -473,15 +587,22 @@ fn number(value: &PropValue) -> Option<f32> {
     let number = match value {
         PropValue::Integer(value) => value.to_string().parse().ok()?,
         PropValue::Number(value) => *value as f32,
-        PropValue::String(value) => value.trim().parse().ok()?,
-        PropValue::Array(_) => return None,
+        PropValue::String(value) if value.len() <= MAX_NUMBER => value.trim().parse().ok()?,
+        _ => return None,
     };
     number.is_finite().then_some(number)
 }
 
-/// The string of the property `name` of `class`, unless it is empty.
-fn text(view: &mut ClassView<'_>, class: &str, name: &str) -> Option<String> {
-    match view.property(class, name)? {
+/// The value of the property `name` of `class` in the nearest class that has it. It is not copied.
+fn nearest<'a>(view: &mut ClassView<'a>, class: &str, name: &str) -> Option<&'a PropValue> {
+    view.definitions(class, name)
+        .first()
+        .map(|prop| &prop.value)
+}
+
+/// The string of the property `name` of `class`, unless it is empty. It is not copied.
+fn text<'a>(view: &mut ClassView<'a>, class: &str, name: &str) -> Option<&'a str> {
+    match nearest(view, class, name)? {
         PropValue::String(value) if !value.is_empty() => Some(value),
         _ => None,
     }
@@ -497,13 +618,13 @@ fn bounded(text: &str) -> String {
 }
 
 /// The value of `initPhase` of each animation source in `AnimationSources` of `class` (own or inherited), by
-/// lower-case name. A source without `initPhase` is not in the map: its value is 0. At most 1024 sources are read.
+/// lower-case name. A source without `initPhase` is not in the map: its value is 0. The call reads all sources of
+/// the class.
 pub fn start_values(view: &mut ClassView<'_>, class: &str) -> BTreeMap<String, f32> {
     view.children(&format!("{class}/AnimationSources"))
         .into_iter()
-        .take(MAX_ANIMATION_SOURCES)
         .filter_map(|source| {
-            let value = number(&view.property(&source, "initPhase")?)?;
+            let value = number(nearest(view, &source, "initPhase")?)?;
             let name = source.rsplit('/').next()?;
             Some((name.to_string(), value))
         })
@@ -516,13 +637,17 @@ pub fn slot_proxies(view: &mut ClassView<'_>) -> BTreeSet<String> {
     view.children("CfgNonAIVehicles")
         .into_iter()
         .filter_map(|class| {
-            let slot = match view.property(&class, "inventorySlot")? {
-                PropValue::String(slot) => !slot.is_empty(),
-                PropValue::Array(slots) => !slots.is_empty(),
-                _ => false,
-            };
+            // `+=` can add to an array of a base class
+            let slot = view
+                .definitions(&class, "inventorySlot")
+                .iter()
+                .any(|prop| match &prop.value {
+                    PropValue::String(slot) => !slot.is_empty(),
+                    PropValue::Array(slots) => !slots.is_empty(),
+                    _ => false,
+                });
             let model = text(view, &class, "model")?;
-            slot.then(|| model_key(&model))
+            slot.then(|| model_key(&bounded(model)))
         })
         .collect()
 }
@@ -561,6 +686,8 @@ struct Measurer<'a> {
     measured: BTreeMap<StateKey<'a>, Measurement>,
     /// What is left of [`MAX_MEASURE_WORK`].
     work: usize,
+    /// What is left of [`MAX_SOURCE_LOOKUPS`].
+    lookups: usize,
 }
 
 impl Measurer<'_> {
@@ -571,12 +698,13 @@ impl Measurer<'_> {
         class: &str,
         key: &str,
     ) -> (BTreeMap<String, f32>, Result<Measurement, String>) {
+        let none = |why: &str| (BTreeMap::new(), Err(bounded(why)));
         let Some((key, model)) = self.models.get_key_value(key) else {
-            return (BTreeMap::new(), Err("model not found".to_string()));
+            return none("model not found");
         };
         let shape = match &model.shape {
             Ok(shape) => shape,
-            Err(why) => return (BTreeMap::new(), Err(why.clone())),
+            Err(why) => return none(why),
         };
         let mut start = BTreeMap::new();
         if !shape.hides.is_empty() {
@@ -585,10 +713,26 @@ impl Measurer<'_> {
                     .hides
                     .iter()
                     .map(|hide| hide.source.to_ascii_lowercase())
+                    // only such a name can be the name of a class
+                    .filter(|name| {
+                        !name.is_empty() && !name.contains(|c: char| c == '/' || c.is_whitespace())
+                    })
                     .collect()
             });
-            start = start_values(view, class);
-            start.retain(|name, value| *value != 0.0 && sources.contains(name));
+            if class.len() > MAX_TEXT || sources.iter().any(|name| name.len() > MAX_TEXT) {
+                return none("the name of the class or of an animation source is too long");
+            }
+            let Some(left) = self.lookups.checked_sub(sources.len()) else {
+                return none("too many animation sources to look up");
+            };
+            self.lookups = left;
+            for name in sources.iter() {
+                let path = format!("{class}/AnimationSources/{name}");
+                let value = nearest(view, &path, "initPhase").and_then(number);
+                if let Some(value) = value.filter(|value| *value != 0.0) {
+                    start.insert(name.clone(), value);
+                }
+            }
         }
         let state: Vec<(String, u32)> = start
             .iter()
@@ -637,7 +781,10 @@ impl Catalogue {
         language: &str,
     ) -> Self {
         let mut models = BTreeMap::new();
+        // by source: whether a limit cut its index
+        let mut indexed = BTreeMap::new();
         for index in shapes {
+            indexed.insert(index.source.clone(), index.left_out > 0);
             for entry in index.models {
                 if lookup.get(&entry.file.path) == Some(&entry.file) {
                     models
@@ -645,12 +792,13 @@ impl Catalogue {
                         .or_insert_with(|| Model {
                             path: entry.file.path,
                             source: entry.file.pbo.source,
+                            tags: entry.shape.as_ref().map(tags).unwrap_or_default(),
                             shape: entry.shape,
                         });
                 }
             }
         }
-        let mut entries = class_entries(lookup, &models, config, table, language);
+        let mut entries = class_entries(lookup, &indexed, &models, config, table, language);
         let used: BTreeSet<String> = entries
             .iter()
             .filter(|entry| entry.placeable)
@@ -666,8 +814,9 @@ impl Catalogue {
                     description: String::new(),
                     model: model.path.clone(),
                     source: model.source.clone(),
+                    model_source: model.source.clone(),
                     placeable: true,
-                    tags: model.shape.as_ref().map(tags).unwrap_or_default(),
+                    tags: model.tags.clone(),
                     start_values: BTreeMap::new(),
                     measurement: model.shape.as_ref().map(whole).map_err(Clone::clone),
                 }),
@@ -813,14 +962,15 @@ impl Catalogue {
     /// A proxy whose [`model_key`] is in `slots` is an attachment slot and is left out (see [`slot_proxies`]).
     /// For a class, a proxy that the start state hides is left out too; the proxies of a proxy use the start state 0.
     /// The transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy
-    /// is at `transform * (vertex + centre)`. The proxies of an MLOD model have no transform and are left out, and so
-    /// is a proxy that contains itself. The walk has a depth of 4 and looks at 1000 proxies.
+    /// is at `transform * (vertex + centre)`. A proxy that contains itself ends there.
     ///
-    /// The result is [`None`] when the entry has no visual box or no fixed proxy has a box.
+    /// [`WithParts`] names the fixed proxies that are not in the box, and says when a limit cut the walk: a
+    /// depth of 4, and 1000 proxies that it looks at.
     #[must_use]
-    pub fn with_parts(&self, entry: &CatalogueEntry, slots: &BTreeSet<String>) -> Option<Bounds> {
-        let own = entry.measurement.as_ref().ok()?.visual?;
-        let shape = self.shape(&entry.model)?;
+    pub fn with_parts(&self, entry: &CatalogueEntry, slots: &BTreeSet<String>) -> WithParts {
+        let (Ok(measurement), Some(shape)) = (&entry.measurement, self.shape(&entry.model)) else {
+            return WithParts::default();
+        };
         // without a class nothing is hidden
         let hidden = match entry.class {
             Some(_) => hidden_hides(shape, &entry.start_values),
@@ -833,10 +983,33 @@ impl Catalogue {
             ancestors: vec![model_key(&entry.model)],
             measured: BTreeMap::new(),
             found: None,
+            left_out: BTreeSet::new(),
+            cut: false,
         };
         walk.visit(shape, &hidden, &IDENTITY, 1);
-        walk.found.map(|found| own.union(found))
+        WithParts {
+            bounds: measurement
+                .visual
+                .zip(walk.found)
+                .map(|(own, found)| own.union(found)),
+            left_out: walk.left_out.into_iter().collect(),
+            cut: walk.cut,
+        }
     }
+}
+
+/// What [`Catalogue::with_parts`] gives.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct WithParts {
+    /// The box of the entry and its fixed proxies; [`None`] when the entry has no visual box or no fixed proxy
+    /// has a box.
+    pub bounds: Option<Bounds>,
+    /// The [`model_key`]s of the fixed proxies that are not in the box, sorted: the model is not found or does not
+    /// read, or the proxy has no transform (MLOD).
+    pub left_out: Vec<String>,
+    /// A limit of the depth or of the number of proxies cut the walk, so the box can be too small.
+    pub cut: bool,
 }
 
 /// Whether each hide of `shape` hides at the values `start`.
@@ -872,24 +1045,22 @@ fn apply(matrix: &Affine, [x, y, z]: [f32; 3]) -> [f32; 3] {
     matrix.map(|[a, b, c, t]| a * x + b * y + c * z + t)
 }
 
-/// The matrix that applies `inner` and then `outer`, with `inner` applied to `v + centre`.
+/// The matrix that applies `inner` to `v + centre` and then `outer`.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names of the elements of two matrices"
+)]
 fn compose(outer: &Affine, inner: &Affine, centre: [f32; 3]) -> Affine {
-    let origin = apply(outer, apply(inner, centre));
-    let column = |at: usize| {
-        let mut unit = [0.0; 3];
-        if let Some(value) = unit.get_mut(at) {
-            *value = 1.0;
-        }
-        let end = apply(outer, apply(inner, unit));
-        let start = apply(outer, apply(inner, [0.0; 3]));
-        [end[0] - start[0], end[1] - start[1], end[2] - start[2]]
-    };
-    let (x, y, z) = (column(0), column(1), column(2));
-    [
-        [x[0], y[0], z[0], origin[0]],
-        [x[1], y[1], z[1], origin[1]],
-        [x[2], y[2], z[2], origin[2]],
-    ]
+    let [x, y, z] = apply(inner, centre);
+    let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = *inner;
+    outer.map(|[p, q, r, t]| {
+        [
+            p * a + q * d + r * g,
+            p * b + q * e + r * h,
+            p * c + q * f + r * i,
+            p * x + q * y + r * z + t,
+        ]
+    })
 }
 
 /// The box of the eight corners of `bounds` after `matrix`; [`None`] when a corner is not finite.
@@ -925,6 +1096,8 @@ struct Proxies<'a> {
     ancestors: Vec<String>,
     measured: BTreeMap<String, Child>,
     found: Option<Bounds>,
+    left_out: BTreeSet<String>,
+    cut: bool,
 }
 
 impl Proxies<'_> {
@@ -932,12 +1105,10 @@ impl Proxies<'_> {
     fn visit(&mut self, shape: &ModelShape, hidden: &[bool], place: &Affine, depth: usize) {
         for proxy in &shape.proxies {
             let Some(left) = self.left.checked_sub(1) else {
+                self.cut = true;
                 return;
             };
             self.left = left;
-            let Some(transform) = proxy.transform else {
-                continue;
-            };
             if proxy
                 .hides
                 .iter()
@@ -949,8 +1120,13 @@ impl Proxies<'_> {
             if self.slots.contains(&key) || self.ancestors.contains(&key) {
                 continue;
             }
+            if depth > MAX_PROXY_DEPTH {
+                self.cut = true;
+                return;
+            }
             let catalogue = self.catalogue;
-            let Some(child) = catalogue.shape(&key) else {
+            let (Some(transform), Some(child)) = (proxy.transform, catalogue.shape(&key)) else {
+                self.left_out.insert(key);
                 continue;
             };
             let measured = Rc::clone(self.measured.entry(key.clone()).or_insert_with(|| {
@@ -964,11 +1140,9 @@ impl Proxies<'_> {
             if let Some(bounds) = measured.0.and_then(|bounds| placed(&place, bounds)) {
                 self.found = Some(self.found.map_or(bounds, |found| found.union(bounds)));
             }
-            if depth < MAX_PROXY_DEPTH {
-                self.ancestors.push(key);
-                self.visit(child, &measured.1, &place, depth + 1);
-                self.ancestors.pop();
-            }
+            self.ancestors.push(key);
+            self.visit(child, &measured.1, &place, depth + 1);
+            self.ancestors.pop();
         }
     }
 }
@@ -990,6 +1164,7 @@ fn in_root(entry: &CatalogueEntry, root: &str) -> bool {
 /// The entries of the classes of each top-level class that have a `model`.
 fn class_entries(
     lookup: &FileLookup,
+    indexed: &BTreeMap<String, bool>,
     models: &BTreeMap<String, Model>,
     config: &ConfigLayer,
     table: &Stringtable,
@@ -1001,6 +1176,7 @@ fn class_entries(
         sources: BTreeMap::new(),
         measured: BTreeMap::new(),
         work: MAX_MEASURE_WORK,
+        lookups: MAX_SOURCE_LOOKUPS,
     };
     let mut entries = Vec::new();
     for (class, node) in &config.nodes {
@@ -1010,26 +1186,30 @@ fn class_entries(
         if node.deleted || name.contains('/') || config.live(root).is_none() {
             continue;
         }
-        let Some(written) = text(&mut view, class, "model").map(|model| bounded(&model)) else {
+        let Some(written) = text(&mut view, class, "model").map(bounded) else {
             continue;
         };
         let key = model_key(&written);
         let found = models.get(&key);
-        let (start_values, measurement) = if found.is_none() && lookup.get(&key).is_some() {
-            (
-                BTreeMap::new(),
-                Err("the file is not a model, or it is past the model limit".to_string()),
-            )
-        } else {
-            measurer.of(&mut view, class, &key)
+        let unread = found
+            .is_none()
+            .then(|| lookup.get(&key))
+            .flatten()
+            .map(|file| match indexed.get(&file.pbo.source) {
+                None => "the models of its source are not read",
+                Some(true) => "the model is past the model limit",
+                Some(false) => "not a model: it is neither ODOL nor MLOD",
+            });
+        let (start_values, measurement) = match unread {
+            Some(why) => (BTreeMap::new(), Err(why.to_string())),
+            None => measurer.of(&mut view, class, &key),
         };
-        let placeable = view
-            .property(class, "scope")
-            .and_then(|value| number(&value))
+        let placeable = nearest(&mut view, class, "scope")
+            .and_then(number)
             .is_some_and(|scope| scope != 0.0);
         let mut shown = |property: &str| {
             text(&mut view, class, property)
-                .map(|value| bounded(resolve(table, &bounded(&value), language)))
+                .map(|value| bounded(resolve(table, &bounded(value), language)))
                 .unwrap_or_default()
         };
         let display_name = shown("displayName");
@@ -1045,15 +1225,86 @@ fn class_entries(
             display_name,
             description,
             model: found.map_or(written, |model| model.path.clone()),
+            model_source: found.map(|model| model.source.clone()).unwrap_or_default(),
             source,
             placeable,
-            tags: found
-                .and_then(|model| model.shape.as_ref().ok())
-                .map(tags)
-                .unwrap_or_default(),
+            tags: found.map(|model| model.tags.clone()).unwrap_or_default(),
             start_values,
             measurement,
         });
     }
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reader that the system fails.
+    struct Broken;
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(Error::new(ErrorKind::PermissionDenied, "broken disk"))
+        }
+    }
+
+    impl Seek for Broken {
+        fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    const STORED: Stored = Stored {
+        offset: 0,
+        size: 8,
+        original_size: 0,
+        compressed: false,
+        len: 8,
+    };
+
+    #[test]
+    fn an_error_of_the_system_is_not_the_reason_of_a_model() {
+        let outcome = read_model(&mut Watched::new(Broken), STORED);
+        assert!(matches!(outcome, Outcome::Failed(why) if why.contains("broken disk")));
+        // data that ends too soon is a matter of the model
+        let short = std::io::Cursor::new(b"ODOL".to_vec());
+        let outcome = read_model(&mut Watched::new(short), STORED);
+        assert!(matches!(outcome, Outcome::Shape(Err(_))));
+    }
+
+    #[test]
+    fn a_class_past_the_limit_of_look_ups_has_a_reason() {
+        let shape: ModelShape = serde_json::from_str(
+            r#"{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{"source":"hide",
+                "source_address":0,"min_phase":0,"max_phase":1,"min_value":0,"max_value":1,"hide_value":0.5}],
+                "land_contact":false,"roadway_heights":[],"memory_points":[],"proxies":[],"animations":[],
+                "properties":[]}"#,
+        )
+        .unwrap();
+        let models = BTreeMap::from([(
+            "a.p3d".to_string(),
+            Model {
+                path: "a.p3d".into(),
+                source: "vanilla".into(),
+                shape: Ok(shape),
+                tags: Vec::new(),
+            },
+        )]);
+        let layer = ConfigLayer::new("merged", "test");
+        let mut view = ClassView::new(&layer);
+        let mut measurer = Measurer {
+            models: &models,
+            sources: BTreeMap::new(),
+            measured: BTreeMap::new(),
+            work: MAX_MEASURE_WORK,
+            lookups: 1,
+        };
+        assert!(measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1.is_ok());
+        let why = measurer.of(&mut view, "cfgvehicles/b", "a.p3d").1;
+        assert_eq!(
+            why,
+            Err("too many animation sources to look up".to_string())
+        );
+    }
 }

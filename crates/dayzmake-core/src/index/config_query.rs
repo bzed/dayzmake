@@ -540,10 +540,21 @@ impl<'a> ClassView<'a> {
     /// The value of the property `name` of the class at `class`, from the class or from a base class. `+=` adds
     /// to the array of the base classes. `None` when there is no such class or property.
     pub fn property(&mut self, class: &str, name: &str) -> Option<PropValue> {
-        let keys = self.chain_of(class)?;
+        self.definitions(class, name)
+            .into_iter()
+            .rev()
+            .fold(None, |have, prop| Some(inherit(have, prop)))
+    }
+
+    /// The definitions that make the value of the property `name` of the class at `class`, the nearest first:
+    /// up to the first one that does not add with `+=`. Nothing is copied. The first item alone gives the value of
+    /// a string or a number.
+    pub(super) fn definitions(&mut self, class: &str, name: &str) -> Vec<&'a Prop> {
+        let Some(keys) = self.chain_of(class) else {
+            return Vec::new();
+        };
         let lower = name.to_ascii_lowercase();
         let layer = self.resolver.layer;
-        // from the nearest class to the first definition that does not add with `+=`
         let mut definitions = Vec::new();
         for prop in keys
             .iter()
@@ -555,9 +566,6 @@ impl<'a> ClassView<'a> {
             }
         }
         definitions
-            .into_iter()
-            .rev()
-            .fold(None, |have, prop| Some(inherit(have, prop)))
     }
 
     /// The classes declared inside the class at `class` and inside its base classes. Each item is a key of
