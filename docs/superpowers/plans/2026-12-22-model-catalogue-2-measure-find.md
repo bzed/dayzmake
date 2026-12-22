@@ -17,6 +17,9 @@ into entries; `find` filters entries. The CLI and MCP only load, call and print.
 - All rules of `AGENTS.md`, and the constraints of part 1 (4 jobs, synthetic fixtures, additive API, STE docs).
 - Never invent a value: unreadable is `unreadable: <reason>`, missing is `none`. Metres everywhere, y is up.
 - Same input, same output: sorted results, no `HashMap` order.
+- Cache: one file for each source through `index::cache::cached`, which compares path, size and modification time of every PBO, the format and the program version before each use.
+  Only what comes from the PBOs of that one source goes into its file; everything that depends on the selection of mods (class names, start states, which file wins) is computed at each run.
+  A loose `.p3d` file is always read, never cached.
 - `To place` is shown only for a placement method that Task 4 verified.
 - The main user is Náves, which links core with `default-features = false`: `measure` needs no feature, all logic is in core, and core stays
   compatible with 0.6. No API name or text mentions Náves. JSON output has `"schema": 1`.
@@ -135,7 +138,9 @@ Rules: classes come from every top-level class with children that have a non-emp
   - `a_file_that_is_not_a_model_is_counted_not_listed`: `not_models == 1`, no entry.
   - `a_mod_model_replaces_the_game_model`; `init_phase_hides_a_part_of_the_class_only` (the bare model keeps the full size).
   - `resolve_prefers_cfgvehicles_and_accepts_a_root`: `Gate`, `CfgWeapons/Gate`, and a model path that lists all its classes; an unknown name is an error with up to 5 suggestions.
-  - `threads_do_not_change_the_result`: 1 and 4 threads give equal JSON. `the_cache_is_used_and_renewed`: a changed PBO rebuilds.
+  - `threads_do_not_change_the_result`: 1 and 4 threads give equal JSON. 
+  - Cache, each with a counter of `build` calls: `an_unchanged_source_is_not_read_again`; `a_changed_pbo_is_read_again` (other size; and same size with a newer time);
+    `an_added_or_removed_pbo_is_noticed`; `a_change_in_one_mod_does_not_rebuild_the_others`; `another_version_or_format_rebuilds`; `a_damaged_cache_file_is_replaced`; `refresh_always_rebuilds`.
 - [ ] **Step 2:** Run `cargo test -p dayzmake-core --features index --test index_catalogue` (FAIL), implement (batches of 40 entries for each worker, results put back in file order), run again (PASS).
 - [ ] **Step 3:** Commit: `feat(core): a catalogue of models and classes`.
 

@@ -162,6 +162,15 @@ only after the game check below.)
 The three commands take the source options of the `api` commands (`--dayz`, `--experimental`, `-m`, `--refresh`, `--json`).
 The game and mod lookup follows `index::files::FileLookup`, so a mod that replaces a model wins as in the engine.
 
+## Cache
+
+- Measurements: one cache file for each source (the game, each mod). Before each use dayzmake compares path, size and
+  modification time of every PBO of the source, and its own version. A difference rebuilds that source only.
+- Pictures: kept under a key that covers the same stamps for all selected sources, the object and the options. So an
+  outdated picture is never found; the size limit removes it later.
+- `--refresh` ignores the cache. A file that changes without a new size or time is not noticed; `--refresh` is for that case.
+- The caller of the library gives the cache folder, so Náves has the same cache.
+
 ## Parts, in order
 
 Each part is useful alone and is its own pull request.

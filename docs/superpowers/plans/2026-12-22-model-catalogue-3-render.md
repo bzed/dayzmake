@@ -82,10 +82,19 @@ pub fn model_scene(model: &[u8], assets: &mut dyn Assets, options: &SceneOptions
 
 ### Task 3: command, MCP tool, picture cache, documentation
 
-**Files:** Create `src/api/pictures.rs`; modify `src/commands/model.rs`, `src/run.rs`, `src/mcp.rs`, `Cargo.toml` (core feature `render`, `base64`), `tests/{model_cli,mcp}.rs`, snapshots, READMEs,
+**Files:** Create `crates/dayzmake-core/src/render/cache.rs`, `crates/dayzmake-core/tests/render_cache.rs`; modify `src/commands/model.rs`, `src/run.rs`, `src/mcp.rs`, `Cargo.toml` (core feature `render`, `base64`), `tests/{model_cli,mcp}.rs`, snapshots, READMEs,
 `docs/book/src/{reference/model.md,reference/mcp.md,reference/warnings.md,reference/environment.md,guides/place-objects.md}`
 
 **Interfaces — Consumes:** `load_catalogue`, `start_values`, `slot_proxies` (part 2), `model_scene`, `render`. **Produces:**
+
+```rust
+// core, features render + index; the caller gives the folder, so a library user has the same cache
+#[non_exhaustive] pub struct PictureCache { pub dir: PathBuf, pub max_bytes: u64, pub tool_version: String } // new(dir, version), 256 MiB
+#[non_exhaustive] pub struct PictureKey { pub object: String, pub options: RenderOptions, pub inputs: Vec<InputStamp> }
+impl PictureCache {
+    pub fn get_or_draw(&self, key: &PictureKey, refresh: bool, warnings: &mut dyn WarningSink, draw: impl FnOnce(&mut dyn WarningSink) -> Result<Vec<u8>, Error>) -> Result<(PathBuf, Vec<u8>), Error>;
+}
+```
 
 ```
 dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
@@ -95,10 +104,12 @@ dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--r
 `{"type": "image", "mimeType": "image/png", "data": <base64>}`. Tools return `ToolOutput { text: String, image: Option<Vec<u8>> }` inside `mcp.rs`; `From<String>` keeps the other tools as they are.
 
 - [ ] **Step 1:** Failing tests: `render_writes_a_png` (PNG magic, 1,024 x 1,024); `two_runs_give_the_same_bytes`; `a_class_and_its_model_differ_in_colour` (`hiddenSelections` with `hiddenSelectionsTextures`);
-  `an_existing_target_needs_force`; `an_unreadable_model_is_an_error_with_its_reason`; `a_picture_is_kept_and_renewed_when_a_pbo_changes`; `the_picture_cache_drops_the_oldest` (limit as a function argument);
+  `an_existing_target_needs_force`; `an_unreadable_model_is_an_error_with_its_reason`; `a_picture_is_drawn_again_when_a_pbo_changes` (the PBO of the texture, not of the model); `a_picture_of_a_loose_file_follows_the_file`.
+  In `tests/render_cache.rs`, with a counter of `draw` calls: `an_unchanged_picture_is_not_drawn_again`; `other_options_version_or_stamps_draw_again`; `refresh_draws_again`;
+  `a_damaged_picture_is_drawn_again` (no PNG magic or no `IEND`); `the_oldest_pictures_are_dropped`; `a_folder_that_cannot_be_written_is_a_warning` (`api-cache`);
   in `tests/mcp.rs` `model_render_returns_an_image` (the decoded data equals the file).
-- [ ] **Step 2:** Run `cargo test --test model_cli --test mcp` (FAIL), implement, run again (PASS). Pictures are in `<cache>/pictures/<sha1>.png`, limit 256 MiB. The key covers the class or model, options, dayzmake version and the stamps of all PBOs of the
-  selected sources. Writes are atomic. Without `target`, MCP names the cached file.
+- [ ] **Step 2:** Run `cargo test --test model_cli --test mcp` and `cargo test -p dayzmake-core --features render,index --test render_cache` (FAIL), implement, run again (PASS). Pictures are in `<cache>/pictures/<sha1>.png`, limit 256 MiB. The hash covers all of `PictureKey` and the version. `inputs` are the stamps of all PBOs of the
+  selected sources, because a texture can come from any of them, plus the stamp of a loose model file. Writes are atomic. Without `target`, MCP names the cached file.
 - [ ] **Step 3:** Pages, READMEs, USAGE. `cargo test --test book_sources` passes.
 - [ ] **Step 4 (controller):** Draw 20 real models: house, gate, sign, tree, rock, wreck, weapon, clothing, a red and a green variant, a fence with build stages, five mod models. Measure the time. Show the sheets to the maintainer and wait for their yes. Do not commit them.
 - [ ] **Step 5:** `CARGO_BUILD_JOBS=4 make check` passes. Commit: `feat: model render`. Open the pull request.
