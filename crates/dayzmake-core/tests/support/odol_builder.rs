@@ -894,16 +894,21 @@ pub fn build_mesh_with(knobs: Knobs, lod0: &Mesh<'_>, lod1: &Mesh<'_>) -> Vec<u8
 /// A model whose LODs are the `(resolution, mesh)` pairs given, in that order, without textures and
 /// materials.
 pub fn build_lods(lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
+    build_lods_with(Knobs::default(), lods)
+}
+
+/// [`build_lods`] with the version, the model info and the animations of `knobs`.
+pub fn build_lods_with(knobs: Knobs, lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
     let mut o = Out::default();
     o.bytes(b"ODOL");
-    o.u32(56);
+    o.u32(knobs.header_version.unwrap_or(knobs.version));
     o.u32(u32_of(lods.len()));
     for (resolution, _) in lods {
         o.f32(*resolution);
     }
-    model_info(&mut o, Knobs::default());
+    model_info(&mut o, knobs);
     o.u8(1); // has_animations
-    animations(&mut o, lods.len(), Knobs::default());
+    animations(&mut o, lods.len(), knobs);
     let table = o.pos();
     o.zeros(8 * lods.len()); // lod_start, then lod_end
     o.u8(0);
@@ -911,7 +916,7 @@ pub fn build_lods(lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
     let mut starts = Vec::new();
     for (_, mesh) in lods {
         starts.push(o.pos());
-        lod_from_mesh(&mut o, mesh, 0, 0, Knobs::default());
+        lod_from_mesh(&mut o, mesh, 0, 0, knobs);
     }
     for (index, start) in starts.iter().enumerate() {
         o.patch_u32(table + 4 * index, u32_of(*start));

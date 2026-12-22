@@ -198,37 +198,118 @@ pub struct OdolHide {
 impl OdolHide {
     /// Whether the bones are hidden when the source has the value `value`.
     fn hides_at(&self, value: f32) -> bool {
-        let (value, min, max) = (
-            f64::from(value),
-            f64::from(self.min_value),
-            f64::from(self.max_value),
-        );
-        if !(value.is_finite() && min.is_finite() && max.is_finite()) {
-            return false;
-        }
-        let (low, high) = (min.min(max), min.max(max));
-        let range = high - low;
-        let phase = if range > 0.0 {
-            // the source address says what happens outside the limits, not on them
-            let value = if value >= low && value <= high {
-                value
-            } else {
-                match self.source_address {
-                    1 => low + (value - low).rem_euclid(range),
-                    2 => {
-                        let way = (value - low).rem_euclid(2.0 * range);
-                        low + way.min(2.0 * range - way)
-                    }
-                    _ => value.clamp(low, high),
-                }
-            };
-            (value - min) / (max - min)
-        } else if value >= low {
-            1.0
+        hides_at(
+            value,
+            (self.min_value, self.max_value),
+            self.source_address,
+            self.hide_value,
+        )
+    }
+}
+
+/// Whether a hide animation hides its bones when its source has the value `value`; see
+/// [`Odol::hidden_selections`] for the rule.
+pub(crate) fn hides_at(
+    value: f32,
+    (min_value, max_value): (f32, f32),
+    source_address: u32,
+    hide_value: f32,
+) -> bool {
+    let (value, min, max) = (f64::from(value), f64::from(min_value), f64::from(max_value));
+    if !(value.is_finite() && min.is_finite() && max.is_finite()) {
+        return false;
+    }
+    let (low, high) = (min.min(max), min.max(max));
+    let range = high - low;
+    let phase = if range > 0.0 {
+        // the source address says what happens outside the limits, not on them
+        let value = if value >= low && value <= high {
+            value
         } else {
-            0.0
+            match source_address {
+                1 => low + (value - low).rem_euclid(range),
+                2 => {
+                    let way = (value - low).rem_euclid(2.0 * range);
+                    low + way.min(2.0 * range - way)
+                }
+                _ => value.clamp(low, high),
+            }
         };
-        phase >= f64::from(self.hide_value)
+        (value - min) / (max - min)
+    } else if value >= low {
+        1.0
+    } else {
+        0.0
+    };
+    phase >= f64::from(hide_value)
+}
+
+/// The bones of a model as a graph, for the hide animations. A bone is known by the rank of its lower-case
+/// name, so the walk over the graph compares no names.
+pub(crate) struct BoneTree {
+    /// The names of the bones, their parents and the bones of the hides; lower-case, sorted, no duplicates.
+    names: Vec<String>,
+    /// The ranks of the child bones of each bone, sorted, no duplicates.
+    children: Vec<Vec<usize>>,
+}
+
+impl BoneTree {
+    pub(crate) fn new(model: &Odol) -> Self {
+        let mut names: Vec<String> = model
+            .bones
+            .iter()
+            .flat_map(|bone| [&bone.name, &bone.parent])
+            .chain(model.hides.iter().flat_map(|hide| &hide.bones))
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let mut tree = Self {
+            children: vec![Vec::new(); names.len()],
+            names,
+        };
+        for bone in model.bones.iter().filter(|bone| !bone.parent.is_empty()) {
+            let parent = tree.rank(&bone.parent.to_ascii_lowercase());
+            let child = tree.rank(&bone.name.to_ascii_lowercase());
+            if let (Some(parent), Some(child)) = (parent, child)
+                && let Some(children) = tree.children.get_mut(parent)
+            {
+                children.push(child);
+            }
+        }
+        for children in &mut tree.children {
+            children.sort_unstable();
+            children.dedup();
+        }
+        tree
+    }
+
+    /// The rank of the bone with the lower-case name `name`.
+    pub(crate) fn rank(&self, name: &str) -> Option<usize> {
+        self.names
+            .binary_search_by(|other| other.as_str().cmp(name))
+            .ok()
+    }
+
+    /// The bones `bones` (lower-case names) and all their child bones, as ranks. Each step of the walk
+    /// takes 1 from `budget`; [`None`] if it does not suffice.
+    pub(crate) fn with_children<'a>(
+        &self,
+        bones: impl Iterator<Item = &'a str>,
+        budget: &mut usize,
+    ) -> Option<BTreeSet<usize>> {
+        let mut found = BTreeSet::new();
+        let mut open: Vec<usize> = bones.filter_map(|name| self.rank(name)).collect();
+        // A bone is expanded only when it enters the set, so a cycle of parents ends.
+        while let Some(rank) = open.pop() {
+            *budget = budget.checked_sub(1)?;
+            if found.insert(rank)
+                && let Some(children) = self.children.get(rank)
+            {
+                open.extend(children);
+            }
+        }
+        Some(found)
     }
 }
 
@@ -578,7 +659,7 @@ fn same_resolution(a: f32, b: f32) -> bool {
 
 /// Whether `resolution` is `lowest` or more. The files store 10¹³ as 9.99…·10¹², so a value a little below
 /// `lowest` counts too.
-fn at_least(resolution: f32, lowest: f32) -> bool {
+pub(crate) fn at_least(resolution: f32, lowest: f32) -> bool {
     resolution >= lowest || same_resolution(resolution, lowest)
 }
 
@@ -719,15 +800,8 @@ impl Odol {
     /// below the limit and 1 from the limit on. A value or a limit that is not finite hides nothing.
     #[must_use]
     pub fn hidden_selections(&self, value: &dyn Fn(&str) -> f32) -> BTreeSet<String> {
-        let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for bone in self.bones.iter().filter(|bone| !bone.parent.is_empty()) {
-            children
-                .entry(bone.parent.to_ascii_lowercase())
-                .or_default()
-                .push(bone.name.to_ascii_lowercase());
-        }
-        let mut hidden = BTreeSet::new();
-        let mut open: Vec<&str> = self
+        let tree = BoneTree::new(self);
+        let bones = self
             .hides
             .iter()
             .filter(|hide| {
@@ -735,18 +809,14 @@ impl Odol {
                     .get(hide.animation)
                     .is_some_and(|animation| hide.hides_at(value(&animation.source)))
             })
-            .flat_map(|hide| hide.bones.iter().map(String::as_str))
-            .collect();
-        // A bone is expanded only when it enters the set, so a cycle of parents ends.
-        while let Some(name) = open.pop() {
-            if !hidden.contains(name) {
-                hidden.insert(name.to_owned());
-                if let Some(names) = children.get(name) {
-                    open.extend(names.iter().map(String::as_str));
-                }
-            }
-        }
-        hidden
+            .flat_map(|hide| hide.bones.iter().map(String::as_str));
+        // no budget: the walk visits each bone and each child entry at most once per start
+        let mut budget = usize::MAX;
+        tree.with_children(bones, &mut budget)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|rank| tree.names.get(rank).cloned())
+            .collect()
     }
 
     /// The memory points of the model: the named selections of the memory LOD, with the position of each

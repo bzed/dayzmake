@@ -22,7 +22,8 @@ limits recursion.
 | `index` | no | the `index` module: the config index of an install and of mods, the file index of an install or a mod (with a path lookup and the models of an install), the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
-write PBOs, configs, MLOD P3D models and PAA textures, and read ODOL models and `.rvmat` materials. The `index` feature is off by
+write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
+models (the `measure` module). The `index` feature is off by
 default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
 JSON cache.
 
@@ -72,6 +73,10 @@ The API only adds items: the existing API does not change.
   selections of the game models have faces and no vertices, so use this field together with `vertices`. A face
   index past the faces of the LOD is a mesh error. So are selections of one LOD with more than 2²³ triangle
   entries.
+- New module `measure`. `ModelShape::read` reads the shape of an ODOL or MLOD model: the visual and collision
+  parts with the hide animations that own them, the bounding centre, proxies, memory points, Roadway heights,
+  animations and properties. `measure` gives the boxes and the position of the ground for the values of the
+  animation sources. `placement_height` gives no height yet, because no placement method is checked in the game.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
   the hide animations hide for the values of their sources.

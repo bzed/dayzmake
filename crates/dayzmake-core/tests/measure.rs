@@ -1,0 +1,566 @@
+//! Shapes and measurements of models.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "tests; a failure is the point"
+)]
+
+#[cfg(test)]
+#[path = "support/odol_builder.rs"]
+mod odol_builder;
+
+use std::io::Cursor;
+
+use dayzmake_core::measure::{
+    Anchor, Bounds, Ground, Measurement, ModelFormat, ModelShape, Placement, measure,
+    placement_height,
+};
+use dayzmake_core::odol::{MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_MEMORY, ReadOptions};
+use dayzmake_core::p3d::{P3D, Tagg};
+use odol_builder::{HideAnimation, Knobs, Mesh, build_lods, build_lods_with};
+
+const LAND_CONTACT: f32 = 2.0e15;
+const ROADWAY: f32 = 3.0e15;
+const NO_PROPERTIES: Option<&[(&str, &str)]> = Some(&[]);
+
+/// Two opposite corners of a box, as the vertices of a mesh.
+fn corners(min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 2] {
+    [min, max]
+}
+
+/// The faces for 2 and for 4 vertices: every vertex is a corner.
+const FACES_2: &[&[u16]] = &[&[0, 1, 1]];
+const FACES_4: &[&[u16]] = &[&[0, 1, 2], &[1, 2, 3]];
+
+/// A mesh with these vertices (2 or 4, or any number without faces) and no properties.
+fn points(positions: &[[f32; 3]]) -> Mesh<'_> {
+    Mesh {
+        positions,
+        faces: match positions.len() {
+            2 => FACES_2,
+            4 => FACES_4,
+            _ => &[],
+        },
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    }
+}
+
+fn shape(bytes: &[u8]) -> ModelShape {
+    ModelShape::read(bytes).unwrap()
+}
+
+/// The measurement with every source at `value`.
+fn measured(shape: &ModelShape, value: f32) -> Measurement {
+    measure(shape, &|_| value)
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the measurements to compare with are options"
+)]
+fn bounds(min: [f32; 3], max: [f32; 3]) -> Option<Bounds> {
+    Some(Bounds::new(min, max))
+}
+
+/// The box of the gate: y from -1.18 to 1.18.
+const GATE: [[f32; 3]; 2] = [[-2.0, -1.18, -0.1], [2.0, 1.18, 0.1]];
+
+/// The gate with the centre at `centre_y` and the LODs `extra` after the visual LOD.
+fn gate(centre_y: f32, properties: &[(&str, &str)], extra: &[(f32, Mesh<'_>)]) -> ModelShape {
+    let knobs = Knobs {
+        centre: Some([0.0, centre_y, 0.0]),
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    let visual = Mesh {
+        positions: &GATE,
+        faces: FACES_2,
+        properties: Some(properties),
+        ..Mesh::default()
+    };
+    let mut lods = vec![(1.0, visual)];
+    lods.extend_from_slice(extra);
+    shape(&build_lods_with(knobs, &lods))
+}
+
+#[test]
+fn bounds_give_size_and_union() {
+    let a = Bounds::new([0.0, 1.0, 2.0], [1.0, 3.0, 5.0]);
+    assert_eq!(a.size(), [1.0, 2.0, 3.0]);
+    let b = Bounds::new([-1.0, 2.0, 2.0], [0.0, 4.0, 4.0]);
+    assert_eq!(a.union(b), Bounds::new([-1.0, 1.0, 2.0], [1.0, 4.0, 5.0]));
+}
+
+#[test]
+fn the_first_visual_lod_gives_the_size() {
+    let first = corners([0.0; 3], [1.0, 2.0, 3.0]);
+    let second = corners([0.0; 3], [7.0, 7.0, 7.0]);
+    let geometry = corners([0.0; 3], [0.5, 1.5, 2.5]);
+    // the first visual LOD is the one with the lowest resolution, not the first in the file
+    let shape = shape(&build_lods(&[
+        (2.0, points(&second)),
+        (1.0, points(&first)),
+        (RESOLUTION_GEOMETRY, points(&geometry)),
+    ]));
+    assert_eq!(shape.format, ModelFormat::Odol(56));
+    assert_eq!(shape.center, Some([0.0; 3]));
+    let result = measured(&shape, 0.0);
+    assert_eq!(result.visual, bounds([0.0; 3], [1.0, 2.0, 3.0]));
+    assert_eq!(result.collision, bounds([0.0; 3], [0.5, 1.5, 2.5]));
+}
+
+#[test]
+fn the_wooden_gate_can_sink_one_metre() {
+    let contact = [(LAND_CONTACT, points(&[]))];
+    let result = measured(
+        &gate(0.18, &[("placement", "SlopeLandContact")], &contact),
+        0.0,
+    );
+    let Some(Ground::CanSink {
+        depth,
+        follows_slope,
+    }) = result.ground
+    else {
+        panic!("{:?}", result.ground);
+    };
+    assert!((depth - 1.0).abs() < 1e-4, "{depth}");
+    assert!(follows_slope);
+}
+
+/// The offset of a gate that only has an offset.
+fn offset(shape: &ModelShape) -> f32 {
+    match measured(shape, 0.0).ground {
+        Some(Ground::Offset(offset)) => offset,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_lamp_built_around_its_centre_only_has_an_offset() {
+    assert!((offset(&gate(0.18, &[], &[])) - 1.0).abs() < 1e-4);
+    // an empty `placement` is no sign
+    assert!((offset(&gate(0.18, &[("placement", "")], &[])) - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn land_contact_or_class_house_allows_sinking() {
+    let land_contact = gate(0.18, &[], &[(LAND_CONTACT, points(&[]))]);
+    assert!(land_contact.land_contact);
+    for shape in [
+        land_contact,
+        gate(0.18, &[("class", "House")], &[]),
+        gate(0.18, &[("placement", "vertical")], &[]),
+    ] {
+        assert!(matches!(
+            measured(&shape, 0.0).ground,
+            Some(Ground::CanSink {
+                follows_slope: false,
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn which_models_follow_the_slope() {
+    let follows = |placement: &str, land_contact: bool| {
+        let contact = [(LAND_CONTACT, points(&[]))];
+        let extra = if land_contact { &contact[..] } else { &[] };
+        let shape = gate(0.18, &[("placement", placement)], extra);
+        match measured(&shape, 0.0).ground {
+            Some(Ground::CanSink { follows_slope, .. }) => follows_slope,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(follows("slope", false));
+    assert!(follows("SlopeZ", false));
+    // the engine ignores `slopelandcontact` without a Land Contact LOD
+    assert!(!follows("slopelandcontact", false));
+    assert!(follows("slopelandcontact", true));
+    assert!(!follows("landcontact", true));
+    assert!(!follows("", true));
+}
+
+#[test]
+fn a_zero_at_or_below_the_lowest_point_never_sinks() {
+    let house = [("class", "house")];
+    assert_eq!(offset(&gate(1.18, &house, &[])), 0.0);
+    assert!((offset(&gate(1.99, &house, &[])) + 0.81).abs() < 1e-4);
+}
+
+/// A base of 1 m and a part of 3 m in the selection `bone_b`, in the visual and in the Geometry LOD.
+/// The triangle 0 is the base, 1 is the part, 2 is a proxy triangle far outside. The vertices 2 and 3 of
+/// the selection `bone_b` are those of the part and of the proxy; it lists no face.
+fn model_with_a_part(knobs: Knobs) -> Vec<u8> {
+    const POSITIONS: [[f32; 3]; 4] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        [0.0, 3.0, 0.0],
+        [9.0, 9.0, 9.0],
+    ];
+    let mesh = Mesh {
+        positions: &POSITIONS,
+        faces: &[&[0, 1, 1], &[2, 2, 2], &[3, 3, 3]],
+        selections: &[("Bone_B", &[2, 3]), ("Proxy:\\dz\\proxy\\thing.001", &[3])],
+        proxy: Some((
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 4.0, 5.0, 6.0],
+            1,
+        )),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh), (RESOLUTION_GEOMETRY, mesh)])
+}
+
+#[test]
+fn a_hidden_part_does_not_count() {
+    let shape = shape(&model_with_a_part(Knobs::default()));
+    let shown = measured(&shape, 0.0);
+    assert_eq!(shown.visual, bounds([0.0; 3], [1.0, 3.0, 1.0]));
+    assert_eq!(shown.collision, bounds([0.0; 3], [1.0, 3.0, 1.0]));
+    let hidden = measure(&shape, &|source| {
+        assert_eq!(source, "hide");
+        1.0
+    });
+    assert_eq!(hidden.visual, bounds([0.0; 3], [1.0, 1.0, 1.0]));
+    assert_eq!(hidden.collision, bounds([0.0; 3], [1.0, 1.0, 1.0]));
+    assert_eq!(shape.hides.len(), 1);
+    assert_eq!(shape.hides[0].source, "hide");
+    assert_eq!(shape.hides[0].hide_value, 0.01);
+}
+
+#[test]
+fn a_hide_of_a_parent_bone_hides_the_child_bone() {
+    let knobs = Knobs {
+        hide: Some(HideAnimation {
+            bones: [0, 0],
+            ..HideAnimation::default()
+        }),
+        ..Knobs::default()
+    };
+    let shape = shape(&model_with_a_part(knobs));
+    assert_eq!(
+        measured(&shape, 1.0).visual,
+        bounds([0.0; 3], [1.0, 1.0, 1.0])
+    );
+}
+
+#[test]
+fn a_proxy_has_its_transform_and_hides_and_its_vertices_do_not_count() {
+    let shape = shape(&model_with_a_part(Knobs::default()));
+    assert_eq!(shape.proxies.len(), 1);
+    let proxy = &shape.proxies[0];
+    assert_eq!(proxy.model, "\\dz\\proxy\\thing.p3d");
+    assert_eq!(
+        proxy.transform,
+        Some([
+            [1.0, 0.0, 0.0, 4.0],
+            [0.0, 1.0, 0.0, 5.0],
+            [0.0, 0.0, 1.0, 6.0],
+        ])
+    );
+    // the vertex of the proxy selection is also in `bone_b`
+    assert_eq!(proxy.hides, [0]);
+}
+
+#[test]
+fn a_hide_selection_with_faces_and_no_vertices_hides_its_part() {
+    let mesh = Mesh {
+        positions: &[[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [0.0, 3.0, 0.0]],
+        faces: &[&[0, 1, 1], &[0, 1, 2]],
+        selections: &[("bone_b", &[])],
+        selection_faces: &[("bone_b", &[1])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let shape = shape(&build_lods(&[(1.0, mesh)]));
+    assert_eq!(
+        measured(&shape, 0.0).visual,
+        bounds([0.0; 3], [1.0, 3.0, 1.0])
+    );
+    assert_eq!(
+        measured(&shape, 1.0).visual,
+        bounds([0.0; 3], [1.0, 1.0, 1.0])
+    );
+}
+
+#[test]
+fn a_vertex_without_a_triangle_does_not_count() {
+    let mesh = Mesh {
+        positions: &[[0.0; 3], [1.0; 3], [9.0; 3]],
+        faces: FACES_2,
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let shape = shape(&build_lods(&[(1.0, mesh), (RESOLUTION_GEOMETRY, mesh)]));
+    let result = measured(&shape, 0.0);
+    assert_eq!(result.visual, bounds([0.0; 3], [1.0; 3]));
+    assert_eq!(result.collision, bounds([0.0; 3], [1.0; 3]));
+}
+
+#[test]
+fn too_much_work_for_selections_without_triangles_is_an_error() {
+    // 2,000 selections of one vertex that 10,000 triangles share
+    let faces: Vec<&[u16]> = vec![&[0, 1, 1]; 10_000];
+    let selections: Vec<(&str, &[u16])> = vec![("bone_b", &[0]); 2_000];
+    let mesh = Mesh {
+        positions: &[[0.0; 3], [1.0; 3]],
+        faces: &faces,
+        selections: &selections,
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let error = ModelShape::read(&build_lods(&[(1.0, mesh)])).unwrap_err();
+    assert!(error.to_string().contains("triangle visits"), "{error}");
+}
+
+#[test]
+fn everything_hidden_is_none_not_zero() {
+    let mesh = Mesh {
+        positions: &[[0.0; 3], [1.0; 3]],
+        faces: FACES_2,
+        selections: &[("bone_b", &[0, 1])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let shape = shape(&build_lods(&[(1.0, mesh)]));
+    let result = measured(&shape, 1.0);
+    assert_eq!((result.visual, result.ground), (None, None));
+}
+
+#[test]
+fn no_visual_lod_is_none_not_zero() {
+    let geometry = corners([0.0; 3], [1.0; 3]);
+    let shape = shape(&build_lods(&[(RESOLUTION_GEOMETRY, points(&geometry))]));
+    let result = measured(&shape, 0.0);
+    assert_eq!(result.visual, None);
+    assert_eq!(result.ground, None);
+    assert!(result.collision.is_some());
+}
+
+#[test]
+fn a_position_that_is_not_finite_is_left_out() {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [f32::NAN, 5.0, 5.0],
+        [5.0, f32::INFINITY, 5.0],
+        [1.0, 1.0, 1.0],
+    ];
+    let shape = shape(&build_lods(&[
+        (1.0, points(&positions)),
+        (ROADWAY, points(&positions)),
+    ]));
+    // the two points that are not finite are corners of triangles
+    assert_eq!(measured(&shape, 0.0).visual, bounds([0.0; 3], [1.0; 3]));
+    assert_eq!(shape.roadway_heights, [0.0, 1.0]);
+}
+
+#[test]
+fn roadway_heights_are_the_lowest_32_in_steps_of_one_centimetre() {
+    let mut positions: Vec<[f32; 3]> = (0..40_u8).rev().map(|i| [0.0, f32::from(i), 0.0]).collect();
+    positions.push([0.0, 0.004, 0.0]);
+    positions.push([0.0, -0.004, 0.0]);
+    positions.push([0.0, 0.016, 0.0]);
+    let shape = shape(&build_lods(&[(ROADWAY, points(&positions))]));
+    let mut want = vec![0.0, 0.02];
+    want.extend((1..31_u8).map(f32::from));
+    assert_eq!(shape.roadway_heights, want);
+}
+
+#[test]
+fn memory_points_properties_and_animations_are_listed() {
+    let memory = Mesh {
+        positions: &[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+        selections: &[("Zed", &[1, 0]), ("axis", &[0, 1]), ("empty", &[])],
+        properties: Some(&[("Map", "house")]),
+        ..Mesh::default()
+    };
+    let shape = shape(&build_lods(&[(RESOLUTION_MEMORY, memory)]));
+    assert_eq!(
+        shape.memory_points,
+        [
+            ("axis".to_string(), [1.0, 2.0, 3.0]),
+            ("zed".to_string(), [4.0, 5.0, 6.0]),
+        ]
+    );
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    // `class` and `damage` of the model info fill in what no LOD says
+    assert_eq!(
+        shape.properties,
+        [
+            pair("class", "ClassName"),
+            pair("damage", "DamageName"),
+            pair("map", "house"),
+        ]
+    );
+    assert_eq!(
+        shape.animations,
+        [pair("turn", "door"), pair("vanish", "hide")]
+    );
+}
+
+#[test]
+fn a_mesh_that_does_not_decode_is_an_error_only_if_the_lod_is_needed() {
+    let good = corners([0.0; 3], [1.0; 3]);
+    let bad = Mesh {
+        filled_normals: Some(7),
+        ..points(&good)
+    };
+    let error = ModelShape::read(&build_lods(&[(1.0, bad)])).unwrap_err();
+    assert!(error.to_string().contains("normals"), "{error}");
+    assert!(ModelShape::read(&build_lods(&[(1.0, points(&good)), (2.0, bad)])).is_ok());
+}
+
+#[test]
+fn a_shape_of_a_listing_without_meshes_is_an_error() {
+    let good = corners([0.0; 3], [1.0; 3]);
+    let bytes = build_lods(&[(1.0, points(&good))]);
+    let listing = Odol::read(&mut Cursor::new(&bytes)).unwrap();
+    assert!(ModelShape::of_odol(&listing).is_err());
+    let options = ReadOptions::new().meshes(MeshLods::All);
+    let model = Odol::read_with(&mut Cursor::new(&bytes), &options).unwrap();
+    assert_eq!(ModelShape::of_odol(&model).unwrap(), shape(&bytes));
+}
+
+#[test]
+fn too_many_hides_over_the_bones_are_an_error() {
+    // 20 child bones of the hidden bone, and 65,000 hides: more than 2^20 entries
+    const BONES: &[(&str, &str)] = &[
+        ("r", ""),
+        ("c00", "r"),
+        ("c01", "r"),
+        ("c02", "r"),
+        ("c03", "r"),
+        ("c04", "r"),
+        ("c05", "r"),
+        ("c06", "r"),
+        ("c07", "r"),
+        ("c08", "r"),
+        ("c09", "r"),
+        ("c10", "r"),
+        ("c11", "r"),
+        ("c12", "r"),
+        ("c13", "r"),
+        ("c14", "r"),
+        ("c15", "r"),
+        ("c16", "r"),
+        ("c17", "r"),
+        ("c18", "r"),
+        ("c19", "r"),
+    ];
+    let knobs = Knobs {
+        bones: Some(BONES),
+        hide: Some(HideAnimation {
+            bones: [0, 0],
+            ..HideAnimation::default()
+        }),
+        extra_hides: 65_000,
+        ..Knobs::default()
+    };
+    let good = corners([0.0; 3], [1.0; 3]);
+    let error = ModelShape::read(&build_lods_with(knobs, &[(1.0, points(&good))])).unwrap_err();
+    assert!(error.to_string().contains("hide"), "{error}");
+}
+
+fn small_mlod() -> Vec<u8> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/mlod/small.p3d"
+    );
+    std::fs::read(path).unwrap()
+}
+
+#[test]
+fn an_mlod_has_no_centre() {
+    let shape = shape(&small_mlod());
+    assert_eq!(shape.format, ModelFormat::Mlod);
+    assert_eq!(shape.center, None);
+    let result = measured(&shape, 0.0);
+    assert_eq!(result.visual, bounds([0.0; 3], [1.0, 1.0, 0.0]));
+    assert_eq!(result.ground, None);
+    assert_eq!(result.collision, None);
+    // the selection `start` of the fixture selects no point
+    assert_eq!(shape.memory_points, []);
+}
+
+#[test]
+fn an_mlod_proxy_has_no_transform_and_its_points_do_not_count() {
+    // 4 points and the faces (0, 1, 2), (0, 1, 3, 2) and (0, 1, 2); the proxy lists the quad
+    let proxy = |weights: [u8; 7]| {
+        let mut model = P3D::read(&mut Cursor::new(small_mlod())).unwrap();
+        model.lods[0].taggs.push(Tagg::new(
+            1,
+            "proxy:\\dz\\proxy\\thing.001",
+            weights.to_vec(),
+        ));
+        ModelShape::of_mlod(&model)
+    };
+    let shape = proxy([1, 1, 1, 1, 0, 1, 0]);
+    let all = bounds([0.0; 3], [1.0, 1.0, 0.0]);
+    assert_eq!(measured(&shape, 0.0).visual, all);
+    // without a face list the faces with all their points in the selection are the proxy
+    assert_eq!(measured(&proxy([1, 1, 0, 0, 0, 0, 0]), 0.0).visual, all);
+    assert_eq!(measured(&proxy([1, 1, 1, 0, 0, 0, 0]), 0.0).visual, all);
+    assert_eq!(measured(&proxy([1, 1, 1, 1, 0, 0, 0]), 0.0).visual, None);
+    assert_eq!(shape.proxies.len(), 1);
+    assert_eq!(shape.proxies[0].model, "\\dz\\proxy\\thing");
+    assert_eq!(shape.proxies[0].transform, None);
+}
+
+#[test]
+fn read_rejects_what_is_not_a_model() {
+    for bytes in [b"//*int".as_slice(), b"", b"OD"] {
+        let error = ModelShape::read(bytes).unwrap_err();
+        assert!(error.to_string().contains("not a model"), "{error}");
+    }
+}
+
+#[test]
+fn a_method_that_is_not_verified_gives_no_height() {
+    let shape = gate(0.18, &[("class", "house")], &[]);
+    let measurement = measured(&shape, 0.0);
+    for method in [
+        Placement::WorldFile,
+        Placement::ClassName,
+        Placement::ModelPath,
+    ] {
+        for anchor in [Anchor::AuthorZero, Anchor::LowestPoint] {
+            assert_eq!(
+                placement_height(&shape, &measurement, method, anchor, 1.0),
+                None
+            );
+        }
+    }
+}
+
+/// A shape goes into the cache of the catalogue as JSON, so a hostile number must not break it.
+#[cfg(feature = "index")]
+#[test]
+fn a_shape_survives_json_with_numbers_that_are_not_finite() {
+    for (min_value, hide_value) in [(f32::NAN, 0.5), (0.0, f32::NAN), (0.0, f32::NEG_INFINITY)] {
+        let knobs = Knobs {
+            hide: Some(HideAnimation {
+                min_value,
+                hide_value,
+                ..HideAnimation::default()
+            }),
+            ..Knobs::default()
+        };
+        let shape = shape(&model_with_a_part(knobs));
+        let json = serde_json::to_string(&shape).unwrap();
+        let back: ModelShape = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, shape);
+        // a hide that is not finite hides nothing; a `hide_value` of minus infinity always hides
+        let height = measured(&back, 1.0).visual.unwrap().max[1];
+        assert_eq!(
+            height,
+            if hide_value == f32::NEG_INFINITY {
+                1.0
+            } else {
+                3.0
+            }
+        );
+    }
+}

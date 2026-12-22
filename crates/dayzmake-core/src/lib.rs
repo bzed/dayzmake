@@ -14,6 +14,8 @@
 //! - [`p3d`]: MLOD model reading and inspection (ODOL is only detected there).
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
+//! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, and how
+//!   it stands on the ground.
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
 //! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).
@@ -121,6 +123,7 @@ pub(crate) mod lzss;
 #[cfg(feature = "navmesh-testing")]
 extern crate self as dayzmake_core;
 
+pub mod measure;
 #[cfg(feature = "navmesh")]
 #[cfg_attr(docsrs, doc(cfg(feature = "navmesh")))]
 pub mod navmesh;
