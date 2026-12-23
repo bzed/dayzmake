@@ -88,6 +88,12 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
+### Unreleased
+
+- Bug fix: the option `skip_mod_folders` of `index::files::FileIndexOptions` and `index::catalogue::ShapeOptions` also
+  leaves out the `addons` folders deeper than `<folder>/addons`, such as the workshop items in `steamapps/workshop` of
+  a server (#166). `index::config::vanilla_config_pbos` follows the same rule.
+
 ### 0.7.0
 
 The API only adds items: no existing item changes its signature.

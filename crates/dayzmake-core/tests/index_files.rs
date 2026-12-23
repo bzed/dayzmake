@@ -962,7 +962,13 @@ fn the_mod_folders_of_a_game_folder_are_left_out_on_request() {
     let tmp = tempfile::tempdir().expect("a temporary directory");
     let root = tmp.path().join("@Game");
     plant_root(&root);
-    for folder in ["@Mod/addons", "!dzsl/@Other/addons"] {
+    // SteamCMD can put the workshop items of a server into the server folder (#166)
+    let mods = [
+        "@Mod/addons",
+        "!dzsl/@Other/addons",
+        "steamapps/workshop/content/221100/1/addons",
+    ];
+    for folder in mods {
         write_pbo(
             &root.join(folder),
             "m.pbo",
@@ -983,7 +989,7 @@ fn the_mod_folders_of_a_game_folder_are_left_out_on_request() {
     let listed = files(&root, "vanilla", &all, &mut warnings).expect("the index builds");
     assert_eq!(
         listed.iter().filter(|e| e.path == "dz\\mod\\m.p3d").count(),
-        2
+        3
     );
     let listed = files(&root, "vanilla", &game, &mut warnings).expect("the index builds");
     assert!(
@@ -993,7 +999,7 @@ fn the_mod_folders_of_a_game_folder_are_left_out_on_request() {
     );
     assert!(paths(&listed).contains(&"dz\\sakhal\\rock.p3d"));
 
-    assert_eq!(pbo_files(&root, &mut warnings).expect("listed").len(), 5);
+    assert_eq!(pbo_files(&root, &mut warnings).expect("listed").len(), 6);
     assert_eq!(
         pbo_files_with(&root, &game, &mut warnings)
             .expect("listed")

@@ -27,6 +27,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- Bug fix: `api config`, `model` and the stringtables do not read the workshop items in `steamapps/workshop` of a
+  server folder as part of the game (#166). Name these mods with `-m`.
+
 ### 3.3.0
 
 With dayzmake-core 0.7.0.
