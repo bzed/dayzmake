@@ -30,6 +30,8 @@ pub mod config;
 pub mod config_query;
 pub mod files;
 pub mod find;
+#[cfg(feature = "render")]
+pub(crate) mod headers;
 pub mod models;
 pub mod mods;
 pub mod steam;

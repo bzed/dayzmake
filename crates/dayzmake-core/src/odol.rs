@@ -46,6 +46,7 @@ use std::io::{BufReader, Cursor, Error, ErrorKind, Read, Seek, SeekFrom};
 use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::error::ErrorExt;
+use crate::rvmat::UvTransform;
 
 /// The oldest ODOL version this reader understands.
 const OLDEST_VERSION: u32 = 53;
@@ -55,6 +56,9 @@ const NEWEST_VERSION: u32 = 56;
 const MAX_STRING: usize = 64 * 1024;
 /// Most LODs, proxies, textures, materials, sections, selections, properties and similar lists.
 const MAX_ITEMS: u32 = 1 << 16;
+/// The number of stages (and transforms) of a material that are kept. A material of the game files has
+/// at most 16.
+const MAX_STAGES: usize = 32;
 /// Largest decompressed array.
 const MAX_ARRAY_BYTES: usize = 64 * 1024 * 1024;
 /// Arrays of at least this many bytes are LZO compressed.
@@ -347,6 +351,22 @@ pub struct OdolMaterial {
     pub name: String,
     /// Texture paths of the stages, empty entries left out.
     pub textures: Vec<String>,
+    /// The id of the pixel shader, for example 102 (`Super`) or 103 (`Multi`).
+    pub pixel_shader: u32,
+    /// The first 32 stages by position (the `StageN` of the `.rvmat`), with the empty ones.
+    pub stages: Vec<OdolStage>,
+}
+
+/// A stage of an embedded material.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct OdolStage {
+    /// The texture of the stage: a path or a procedural texture; empty if the stage has none.
+    pub texture: String,
+    /// The UV source: 1 is UV set 0 (`tex`), 5 is UV set 1 (`tex1`); 0 is none.
+    pub uv_source: u32,
+    /// The UV transform of the stage.
+    pub transform: UvTransform,
 }
 
 /// Which LOD meshes a reader decodes.
@@ -397,6 +417,8 @@ pub struct OdolMesh {
     pub normals: Vec<[f32; 3]>,
     /// The UV coordinate of each vertex in UV set 0; empty if the LOD has none.
     pub uvs: Vec<[f32; 2]>,
+    /// The UV coordinate of each vertex in UV set 1; empty if the LOD has only one set.
+    pub second_uvs: Vec<[f32; 2]>,
     /// The faces as triangles: a quad `a b c d` is the triangles `a b c` and `a c d`, in file order.
     pub triangles: Vec<[u32; 3]>,
     /// The sections, in file order; their triangle ranges count triangles after the split.
@@ -1516,14 +1538,7 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
     // icon color, selected color, special, the bone-ref flag and the size of the rest
     rd.skip(12 + 1 + 4)?;
     skip_condensed(rd, 4)?; // clip flags
-    let uvs = read_uv_set(rd)?;
-    let uv_sets = rd.u32()?;
-    if uv_sets > MAX_ITEMS {
-        return Err(error!("too many UV sets: {uv_sets}"));
-    }
-    for _ in 1..uv_sets {
-        read_uv_set(rd)?; // the other sets are not needed
-    }
+    let (uvs, second_uvs) = read_uv_sets(rd)?;
     let count = rd.array_count("vertices", MAX_VERTICES)?;
     let positions: Vec<[f32; 3]> = rd
         .array(count, 12)?
@@ -1534,6 +1549,10 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
         .collect();
     let normals = read_normals(rd)?.expand(positions.len(), "normals")?;
     let uvs = uvs.expand(positions.len(), "UV coordinates")?;
+    let second_uvs = match second_uvs {
+        Some(uvs) => uvs.expand(positions.len(), "coordinates of UV set 1")?,
+        None => Vec::new(),
+    };
 
     // The faces name vertices; a LOD without vertices has no faces to map.
     let mut triangles = drawing.triangles;
@@ -1605,6 +1624,7 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
         positions,
         normals,
         uvs,
+        second_uvs,
         triangles,
         sections,
         proxies: drawing.proxies,
@@ -1649,7 +1669,28 @@ fn decode_normal(packed: [u8; 4]) -> [f32; 3] {
     [axis(0), axis(10), axis(20)]
 }
 
-/// UV set 0 of a LOD: the range of the coordinates, then one `i16` pair per vertex, or one pair for all
+/// UV set 0, and UV set 1 if the LOD has one.
+type UvSets = (PerVertex<[f32; 2]>, Option<PerVertex<[f32; 2]>>);
+
+/// The UV sets of a LOD: set 0, the number of sets and the further sets. Sets after set 1 are read and
+/// dropped.
+fn read_uv_sets<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<UvSets, Error> {
+    let first = read_uv_set(rd)?;
+    let sets = rd.u32()?;
+    if sets > MAX_ITEMS {
+        return Err(error!("too many UV sets: {sets}"));
+    }
+    let mut second = None;
+    for set in 1..sets {
+        let uvs = read_uv_set(rd)?;
+        if set == 1 {
+            second = Some(uvs);
+        }
+    }
+    Ok((first, second))
+}
+
+/// One UV set of a LOD: the range of the coordinates, then one `i16` pair per vertex, or one pair for all
 /// of them.
 fn read_uv_set<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<PerVertex<[f32; 2]>, Error> {
     let min_u = rd.f32()?;
@@ -1735,12 +1776,24 @@ fn material_light_bytes(version: u32) -> Option<u64> {
     }
 }
 
-/// A stage texture: render flags, path, stage id, "use world environment" flag.
-fn read_stage<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<String, Error> {
+/// A stage texture: render flags, path, stage id, "use world environment" flag. Returns the path and the id.
+fn read_stage<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<(String, u32), Error> {
     rd.skip(4)?;
     let texture = rd.cstr()?;
-    rd.skip(4 + 1)?;
-    Ok(texture)
+    let id = rd.u32()?;
+    rd.skip(1)?;
+    Ok((texture, id))
+}
+
+/// A stage transform: the UV source and the matrix (aside, up, dir, pos).
+fn read_stage_transform<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<(u32, UvTransform), Error> {
+    let uv_source = rd.u32()?;
+    let mut vectors = [[0.0; 3]; 4];
+    for value in vectors.iter_mut().flatten() {
+        *value = rd.f32()?;
+    }
+    let [aside, up, dir, pos] = vectors;
+    Ok((uv_source, UvTransform::new(aside, up, dir, pos)))
 }
 
 fn read_material<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<OdolMaterial, Error> {
@@ -1749,22 +1802,54 @@ fn read_material<R: Read + Seek>(rd: &mut Rd<'_, R>) -> Result<OdolMaterial, Err
     let light_bytes = material_light_bytes(version).ok_or_else(|| {
         error!("material {name:?} has version {version}, only 15, 16 and 20 are supported")
     })?;
-    // colors and lighting values, specular power, pixel and vertex shader, main light, fog mode
-    rd.skip(light_bytes + 4 + 16)?;
+    // colors and lighting values, specular power
+    rd.skip(light_bytes + 4)?;
+    let pixel_shader = rd.u32()?;
+    rd.skip(12)?; // vertex shader, main light, fog mode
     rd.cstr()?; // surface
     rd.skip(8)?; // render flag count and flags
     let stages = rd.count("material stages", MAX_ITEMS, 10)?;
     let transforms = rd.count("material transforms", MAX_ITEMS, 52)?;
     let mut textures = Vec::new();
+    let mut first: Vec<(String, u32)> = Vec::new();
     for _ in 0..stages {
-        let texture = read_stage(rd)?;
+        let (texture, id) = read_stage(rd)?;
         if !texture.is_empty() {
-            textures.push(texture);
+            textures.push(texture.clone());
+        }
+        if first.len() < MAX_STAGES {
+            first.push((texture, id));
         }
     }
-    rd.skip_items(transforms, 52, "material transforms")?;
+    // a stage names a transform by its index
+    let kept = transforms.min(MAX_STAGES);
+    let mut read = Vec::with_capacity(kept);
+    for _ in 0..kept {
+        read.push(read_stage_transform(rd)?);
+    }
+    rd.skip_items(transforms - kept, 52, "material transforms")?;
     read_stage(rd)?; // the dummy stage after the transforms
-    Ok(OdolMaterial { name, textures })
+    let stages = first
+        .into_iter()
+        .map(|(texture, id)| {
+            let (uv_source, transform) = usize::try_from(id)
+                .ok()
+                .and_then(|id| read.get(id))
+                .copied()
+                .unwrap_or_default();
+            OdolStage {
+                texture,
+                uv_source,
+                transform,
+            }
+        })
+        .collect();
+    Ok(OdolMaterial {
+        name,
+        textures,
+        pixel_shader,
+        stages,
+    })
 }
 
 /// The synthetic model of the integration tests, for a test of the private limit.

@@ -134,7 +134,7 @@ Useful for `inspect`: the animation class names and sources.
 | clip flags | condensed array of `u32` (element size 4) |
 | UV set 0 | the default set (below); it has no count in front of it |
 | UV set count | u32. *(corrected)* It counts UV set 0 too, so `count - 1` further sets follow; 0 and 1 both mean no further set |
-| UV sets 1 … | `count - 1` UV sets, laid out as UV set 0 |
+| UV sets 1 … | `count - 1` UV sets, laid out as UV set 0. The reader keeps set 1 (see `2026-12-23-multi-materials.md`) |
 | vertex_count | u32, then a compressed array of `vec3` (element size 12): the positions |
 | normals | condensed array of `i32` (element size 4), packed as below |
 | tex coords | `u32 count`, then a compressed array of 8 bytes per entry (two fields packed as a normal) |

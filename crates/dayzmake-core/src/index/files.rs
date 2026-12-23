@@ -662,10 +662,7 @@ impl FileLookup {
 /// separator.
 #[must_use]
 pub fn lookup_key(path: &str) -> String {
-    path.to_lowercase()
-        .replace('/', "\\")
-        .trim_matches('\\')
-        .to_string()
+    crate::measure::path_key(path)
 }
 
 /// The noun of one entry, and the warning names of the index that raises them.
@@ -982,7 +979,7 @@ pub(crate) fn prefix_of(extensions: &[(String, String)]) -> Option<String> {
 /// `\`-separated.
 ///
 /// The answer is `None` when there is no value, or a value of separators only.
-fn trim_prefix(value: Option<&str>) -> Option<String> {
+pub(super) fn trim_prefix(value: Option<&str>) -> Option<String> {
     let value = value?.trim().trim_matches(['\\', '/']);
     (!value.is_empty()).then(|| value.replace('/', "\\"))
 }
@@ -1018,7 +1015,7 @@ fn separator(letter: char) -> char {
 }
 
 /// `name` with every separator as `\`.
-fn separators(name: &str) -> String {
+pub(super) fn separators(name: &str) -> String {
     name.chars().map(separator).collect()
 }
 

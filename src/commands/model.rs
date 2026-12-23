@@ -1,23 +1,29 @@
-//! `dayzmake model`: the text and JSON of the size, the ground and the placement of models. All that is known
-//! about a model comes from `dayzmake-core`; this module only prints it.
+//! `dayzmake model`: the text and JSON of the size, the ground and the placement of models, and their pictures.
+//! All that is known about a model comes from `dayzmake-core`; this module only prints it.
 
 use std::collections::BTreeMap;
-use std::io::Error;
-use std::path::Path;
+use std::io::{Cursor, Error};
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 use crate::api::ApiContext;
+use crate::api::cache::pictures;
 use crate::api::models::{Loaded, load_catalogue};
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
+use dayzmake_core::image::ImageFormat;
 use dayzmake_core::index::catalogue::{CatalogueEntry, model_key};
 use dayzmake_core::index::find::{Query, find, parse_size};
 use dayzmake_core::measure::{
     Anchor, Bounds, Ground, Measurement, ModelFormat, ModelShape, Placement, measure_whole,
-    placement_height, reversed_point,
+    placement_height, read_model_file, reversed_point,
 };
-use dayzmake_core::warning::WarningSink;
+use dayzmake_core::render::{
+    Assets, Drawing, LookupAssets, MAX_SIDE, MIN_SIDE, PictureKey, RenderOptions, SceneOptions,
+    View, entry_scene_options, model_scene, render as draw,
+};
+use dayzmake_core::warning::{Warning, WarningSink};
 
 /// The language of the in-game names and descriptions.
 const LANGUAGE: &str = "english";
@@ -471,6 +477,14 @@ fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
     Ok(vec![info])
 }
 
+/// True if `name` is a `.p3d` file on disk, which is read directly.
+fn is_loose(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("p3d"))
+        && Path::new(name).is_file()
+}
+
 /// `dayzmake model info`: the lines of the answer for a class, a model path or a loose `.p3d` file.
 ///
 /// # Errors
@@ -483,10 +497,7 @@ pub fn info(
     output: Output,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<String>, Error> {
-    let loose = Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("p3d"))
-        && Path::new(name).is_file();
+    let loose = is_loose(name);
     let mut header = Vec::new();
     let mut entries = if loose {
         let shape = ModelShape::open(Path::new(name))
@@ -513,6 +524,208 @@ pub fn info(
         render_info(entry, output, &mut lines);
     }
     Ok(lines)
+}
+
+/// The statement about a class that the game turns.
+fn turned_lines() -> [String; 2] {
+    [
+        "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are the \
+         game's."
+            .to_string(),
+        format!("{INDENT}An object in the world file or placed by its model path has the axes of the model."),
+    ]
+}
+
+/// The side of a picture without `--size`, in pixels.
+const PICTURE_SIDE: u32 = 1024;
+
+/// A picture of a model.
+pub struct Picture {
+    /// The PNG file.
+    pub png: Vec<u8>,
+    /// The file of the picture cache; [`None`] when the picture is not stored.
+    pub cached: Option<PathBuf>,
+    /// The width and the height in pixels.
+    pub side: u32,
+    /// What was read, one line for each source, as for `-v`.
+    pub header: Vec<String>,
+    /// The proxies of attachment slots, which are empty on a new object.
+    empty_slots: usize,
+    /// The picture has the axes of the game, turned against those of the file.
+    reversed: bool,
+}
+
+impl Picture {
+    /// The lines of the text answer: that the class is turned, as `model info` says it, and what the picture
+    /// leaves out.
+    #[must_use]
+    pub fn notes(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.reversed {
+            lines.extend(turned_lines());
+        }
+        match self.empty_slots {
+            0 => {}
+            1 => lines.push("Not drawn: 1 attachment (empty slot)".to_string()),
+            count => lines.push(format!("Not drawn: {count} attachments (empty slots)")),
+        }
+        lines
+    }
+}
+
+/// The size and the view as the user gives them.
+fn render_options(view: Option<&str>, size: Option<&str>) -> Result<RenderOptions, Error> {
+    let view = match view {
+        None => None,
+        Some("front") => Some(View::Front),
+        Some("side") => Some(View::Side),
+        Some("top") => Some(View::Top),
+        Some("angled") => Some(View::Angled),
+        Some(other) => {
+            return Err(error!(
+                "the view must be front, side, top or angled, not \"{}\"",
+                printable(other)
+            ));
+        }
+    };
+    let pixels = match size {
+        None => PICTURE_SIDE,
+        Some(size) => size
+            .parse()
+            .ok()
+            .filter(|side| (MIN_SIDE..=MAX_SIDE).contains(side))
+            .ok_or_else(|| {
+                error!(
+                    "the size must be {MIN_SIDE} to {MAX_SIDE} pixels, not \"{}\"",
+                    printable(size)
+                )
+            })?,
+    };
+    Ok(RenderOptions::new(pixels, pixels, view))
+}
+
+/// The one object that `name` names: the path of its model and what the renderer is told about it.
+///
+/// A class is drawn as it is in a new object; a model path is drawn whole, as `info` measures it.
+fn object(loaded: &Loaded, name: &str) -> Result<(Option<String>, SceneOptions), Error> {
+    let found = loaded.catalogue.resolve(name).map_err(|why| {
+        error!("{why}; search with \"dayzmake model find <word>\" (MCP tool model_find)")
+    })?;
+    let first = found.first().ok_or_else(|| error!("nothing found"))?;
+    let by_class = found.iter().all(|entry| names_class(name, entry));
+    let whole = if by_class {
+        None
+    } else {
+        loaded.catalogue.model(&first.model)
+    };
+    let entry = whole.as_ref().unwrap_or(first);
+    if let Err(why) = &entry.measurement {
+        return Err(error!(
+            "cannot draw {}: {}",
+            printable(&entry.model),
+            printable(why)
+        ));
+    }
+    let options = entry_scene_options(&loaded.catalogue, &loaded.config, entry);
+    // classes of one name in several roots give one picture only if they look the same
+    let differs = by_class
+        && found.iter().skip(1).any(|other| {
+            let other = entry_scene_options(&loaded.catalogue, &loaded.config, other);
+            format!("{other:?}") != format!("{options:?}")
+        });
+    if differs {
+        let classes: Vec<String> = found
+            .iter()
+            .filter_map(|entry| entry.class.as_deref())
+            .map(printable)
+            .collect();
+        return Err(error!(
+            "{} names several classes; give one of {}",
+            printable(name),
+            classes.join(", ")
+        ));
+    }
+    Ok((Some(entry.model.clone()), options))
+}
+
+/// `dayzmake model render`: the picture of a class, a model path or a loose `.p3d` file, from the picture
+/// cache or drawn.
+///
+/// # Errors
+///
+/// Returns an error for a bad view or size, an unknown name, a model that does not read and when the
+/// catalogue cannot be loaded.
+pub fn render(
+    ctx: &ApiContext,
+    name: &str,
+    view: Option<&str>,
+    size: Option<&str>,
+    verbose: bool,
+    warnings: &mut dyn WarningSink,
+) -> Result<Picture, Error> {
+    let options = render_options(view, size)?;
+    let loose = is_loose(name).then(|| Path::new(name));
+    let mut header = Vec::new();
+    let loaded = load_catalogue(ctx, LANGUAGE, verbose, &mut header, warnings)?;
+    let mut inputs = loaded.inputs.clone();
+    let (model, scene_options) = match loose {
+        Some(path) => {
+            let path = path
+                .canonicalize()
+                .map_err(|why| error!("{}: {why}", printable(name)))?;
+            inputs.add(path)?;
+            let mut options = SceneOptions::default();
+            options.skip_proxies.clone_from(loaded.catalogue.slots());
+            options.skip_seats.clone_from(loaded.catalogue.seats());
+            (None, options)
+        }
+        None => object(&loaded, name)?,
+    };
+    let key = PictureKey::new(format!("{scene_options:?}"), options, inputs.stamps());
+    let draw_picture = |warnings: &mut dyn WarningSink| {
+        let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+        let bytes = match (&model, loose) {
+            (Some(model), _) => assets
+                .read(model)
+                .unwrap_or_else(|| Err(error!("model not found"))),
+            (None, Some(path)) => read_model_file(path),
+            (None, None) => Err(error!("model not found")),
+        };
+        let shown = printable(model.as_deref().unwrap_or(name));
+        let scene = bytes
+            .and_then(|bytes| model_scene(&bytes, &mut assets, &scene_options, warnings))
+            .map_err(|why| error!("cannot draw {shown}: {why}"))?;
+        let picture = draw(&scene, &options)?;
+        let mut png = Cursor::new(Vec::new());
+        picture
+            .write_to(&mut png, ImageFormat::Png)
+            .map_err(|why| error!("cannot encode the picture: {why}"))?;
+        let mut drawing = Drawing::new(png.into_inner(), scene.empty_slots);
+        // a file that changed while it was read can give a picture that the key does not stand for
+        drawing.keep = inputs.unchanged();
+        Ok(drawing)
+    };
+    let (cached, drawing) = match pictures() {
+        Ok(cache) => {
+            let (path, drawing) = cache.get_or_draw(&key, ctx.refresh, warnings, draw_picture)?;
+            (path.is_file().then_some(path), drawing)
+        }
+        Err(why) => {
+            warnings.warn(Warning::new(
+                Some("api-cache"),
+                format!("{why}; the picture is drawn without a cache"),
+            ));
+            (None, draw_picture(warnings)?)
+        }
+    };
+    Ok(Picture {
+        png: drawing.png,
+        cached,
+        side: options.width,
+        header,
+        empty_slots: drawing.empty_slots,
+        reversed: scene_options.reversed,
+    })
 }
 
 fn json<T: Serialize>(value: &T) -> Result<Vec<String>, Error> {
@@ -821,14 +1034,7 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
         return;
     }
     if info.reversed {
-        lines.push(
-            "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are \
-             the game's."
-                .to_string(),
-        );
-        lines.push(format!(
-            "{INDENT}An object in the world file or placed by its model path has the axes of the model."
-        ));
+        lines.extend(turned_lines());
     }
     lines.push(match &info.size {
         Some(size) => format!("Size:       {}", sizes(size, true)),

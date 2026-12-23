@@ -16,6 +16,8 @@
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
+//! - `render`: scenes from models and their pictures, drawn on the processor (feature `render`). With `index`,
+//!   also the files and options of an object of an install, and a cache of the pictures.
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
 //! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).
@@ -50,6 +52,8 @@
 //! - `image` (default): `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
+//! - `render`: the `render` module. It makes a scene from a model, draws it into an image and enables `image`.
+//!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` too.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
 //! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with
@@ -136,6 +140,9 @@ pub mod p3d;
 pub mod paa;
 pub mod pbo;
 pub mod preprocess;
+#[cfg(feature = "render")]
+#[cfg_attr(docsrs, doc(cfg(feature = "render")))]
+pub mod render;
 pub mod rvmat;
 #[cfg(feature = "sign")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sign")))]

@@ -24,7 +24,7 @@ use dayzmake_core::index::catalogue::{
     Catalogue, CatalogueEntry, SHAPES_FORMAT, ShapeIndex, ShapeOptions, Whole, model_key,
     slot_proxies, start_values,
 };
-use dayzmake_core::index::config::{build_source, merge_sources};
+use dayzmake_core::index::config::{ConfigLayer, build_source, merge_sources};
 use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
@@ -150,6 +150,11 @@ fn game(root: &Path, config: &str, models: &[(&str, &[u8])]) {
 
 /// The catalogue of the game at `roots[0]` and the mods at `roots[1..]`, built with `threads`.
 fn catalogue_with(roots: &[&Path], threads: usize) -> Catalogue {
+    catalogue_and_config(roots, threads).0
+}
+
+/// [`catalogue_with`] and the config it was built from.
+fn catalogue_and_config(roots: &[&Path], threads: usize) -> (Catalogue, ConfigLayer) {
     let mut warnings = Warnings::new();
     let mut lists = Vec::new();
     let mut shapes = Vec::new();
@@ -178,7 +183,8 @@ fn catalogue_with(roots: &[&Path], threads: usize) -> Catalogue {
     }
     let lookup = FileLookup::new(lists);
     let config = merge_sources(sources, "test", &mut warnings);
-    Catalogue::new(&lookup, shapes, &config, &table, "english")
+    let catalogue = Catalogue::new(&lookup, shapes, &config, &table, "english");
+    (catalogue, config)
 }
 
 fn catalogue(roots: &[&Path]) -> Catalogue {
@@ -1084,6 +1090,172 @@ fn a_pbo_that_does_not_open_is_an_error() {
     .unwrap_err()
     .to_string();
     assert!(why.contains("m.pbo"), "{why}");
+}
+
+/// A model and its proxy models: file name and bytes.
+#[cfg(feature = "render")]
+type Game = (Vec<u8>, Vec<(String, Vec<u8>)>);
+
+/// The proxy walk of [`model_scene`] and that of [`CatalogueEntry::whole`] give the same parts and end at the same limits.
+#[cfg(feature = "render")]
+#[test]
+fn a_scene_has_the_parts_of_the_whole_object() {
+    use dayzmake_core::render::{SceneOptions, model_scene};
+
+    // a turn about y, then a move
+    let turn = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 10.0, 0.0, 0.0];
+    let to = |name, matrix| Some((name, matrix));
+    let step = moved(10.0, 0.0, 0.0);
+    let inner = linked(
+        [1.0, 0.0, 0.0],
+        to("\\dz\\proxy\\p2.p3d", moved(0.0, 20.0, 30.0)),
+        0,
+    );
+    let end = boxed([0.0; 3], [1.0, 1.0, 2.0], [0.0, 0.0, 3.0], &[]);
+    let chain = |length: usize| -> Vec<(String, Vec<u8>)> {
+        (1..=length)
+            .map(|at| {
+                let next = format!("\\dz\\proxy\\p{}.p3d", at + 1);
+                let proxy = (at < length).then_some((next.as_str(), step));
+                (format!("p{at}.p3d"), linked([0.0; 3], proxy, 0))
+            })
+            .collect()
+    };
+    let games: Vec<Game> = vec![
+        (
+            linked([0.0, 5.0, 0.0], to("\\dz\\proxy\\p1.p3d", turn), 0),
+            vec![("p1.p3d".to_owned(), inner), ("p2.p3d".to_owned(), end)],
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 0),
+            chain(4),
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 0),
+            chain(5),
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 999),
+            chain(1),
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 1000),
+            chain(1),
+        ),
+    ];
+    for (at, (parent, proxies)) in games.iter().enumerate() {
+        let entries: Vec<(&str, &[u8])> = proxies
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.as_slice()))
+            .collect();
+        let tmp = chain_game(parent, &entries);
+        let catalogue = catalogue(&[tmp.path()]);
+        let found = parts(class(&catalogue, "CfgVehicles/A"));
+
+        let mut files = Files(
+            proxies
+                .iter()
+                .map(|(name, data)| (format!("dz\\proxy\\{name}"), data.clone()))
+                .collect(),
+        );
+        let mut warnings = Warnings::new();
+        let scene =
+            model_scene(parent, &mut files, &SceneOptions::default(), &mut warnings).unwrap();
+        // the scene has the coordinates of the author: the centre of the model is added
+        let centre = if at == 0 { 5.0 } else { 0.0 };
+        let drawn = scene
+            .triangles
+            .iter()
+            .flat_map(|triangle| triangle.positions)
+            .map(|[x, y, z]| [x, y - centre, z])
+            .map(|point| Bounds::new(point, point))
+            .reduce(Bounds::union);
+        assert_eq!(drawn, found.measurement.visual, "{at}");
+        assert_eq!(!warnings.into_warnings().is_empty(), found.cut, "{at}");
+    }
+}
+
+/// The scene of the class `A` with [`entry_scene_options`] has the box of its whole object, when the class has a
+/// start state, a slot, a part turned by 45 degrees, or is turned by the game.
+#[cfg(feature = "render")]
+#[test]
+fn a_scene_of_a_class_has_the_box_of_its_whole_object() {
+    use dayzmake_core::render::{entry_scene_options, model_scene};
+
+    let rows = turn(1, 45.0);
+    let slot = r#"class CfgNonAIVehicles { class P { model = "\dz\proxy\thing.p3d"; inventorySlot = "S"; }; };"#;
+    let hidden = r#"class AnimationSources { class Hide { source = "user"; initPhase = 1; }; };"#;
+    let class = |more: &str| {
+        format!(
+            r#"class CfgVehicles {{ class A {{ scope = 2; model = "\dz\x\a.p3d"; {more} }}; }};"#
+        )
+    };
+    let turned_part = linked(
+        [0.5, 0.25, -1.5],
+        Some(("\\dz\\proxy\\thing.p3d", matrix(rows, [10.0, 0.0, 3.0]))),
+        0,
+    );
+    let (lopsided, ..) = lopsided();
+    let games = [
+        ("a turned part", class(""), &turned_part),
+        ("a slot", class("") + slot, &turned_part),
+        ("start values", class(hidden), &lopsided),
+        (
+            "a turned class",
+            class(&format!("reversed = 1; {hidden}")),
+            &lopsided,
+        ),
+    ];
+    let thing = solid(&OCTAHEDRON);
+    for (what, config, parent) in games {
+        let tmp = tempfile::tempdir().unwrap();
+        game(tmp.path(), &config, &[("a.p3d", parent)]);
+        write_pbo(
+            tmp.path(),
+            "proxy.pbo",
+            "dz\\proxy",
+            &[("thing.p3d", &thing)],
+        );
+        let (catalogue, config) = catalogue_and_config(&[tmp.path()], 4);
+        let entry = self::class(&catalogue, "CfgVehicles/A");
+        let centre = catalogue.shape(&entry.model).unwrap().center.unwrap();
+        let centre = if entry.reversed {
+            reversed_point(centre)
+        } else {
+            centre
+        };
+        let mut files = Files([("dz\\proxy\\thing.p3d".to_owned(), thing.clone())].into());
+        let options = entry_scene_options(&catalogue, &config, entry);
+        let scene = model_scene(parent, &mut files, &options, &mut Warnings::new()).unwrap();
+        // the scene has the coordinates of the author: the centre of the model is added
+        let drawn = scene
+            .triangles
+            .iter()
+            .flat_map(|triangle| triangle.positions)
+            .map(|point| std::array::from_fn(|axis| point[axis] - centre[axis]))
+            .map(|point| Bounds::new(point, point))
+            .reduce(Bounds::union);
+        let whole = entry.whole.measurement.visual.unwrap();
+        assert!(drawn.is_some(), "{what}");
+        assert_box(drawn, whole);
+        // the entry of the model file is not turned
+        let file = catalogue.model("dz/x/a").unwrap();
+        assert!(
+            !entry_scene_options(&catalogue, &config, &file).reversed,
+            "{what}"
+        );
+    }
+}
+
+/// The proxy models of a scene, by path.
+#[cfg(feature = "render")]
+struct Files(std::collections::BTreeMap<String, Vec<u8>>);
+
+#[cfg(feature = "render")]
+impl dayzmake_core::render::Assets for Files {
+    fn read(&mut self, path: &str) -> Option<Result<Vec<u8>, std::io::Error>> {
+        self.0.get(path).map(|bytes| Ok(bytes.clone()))
+    }
 }
 
 /// The entry of the file itself, also when classes use it: no part is hidden.

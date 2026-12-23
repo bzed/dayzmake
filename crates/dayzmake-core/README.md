@@ -19,13 +19,32 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
+| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
 models (the `measure` module). The `index` feature is off by
 default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
-JSON cache.
+JSON cache. The `render` feature is off by default too.
+
+## Pictures of models
+
+The `render` feature draws a `render::Scene` into an image. Without a view, the picture is a sheet of four: front,
+side, top and an angled view. The first three have one scale and a grid in metres. Front and side show the height of
+the ground. The same scene gives the same bytes on every machine. The [API documentation](https://docs.rs/dayzmake-core)
+of the module gives the directions of the views and the limits.
+
+`render::model_scene` makes the scene from the bytes of an ODOL or MLOD model. It takes the textures, the materials
+and the proxy models from your `render::Assets`. It shows the triangles that `measure::measure` counts, and the
+fixed proxies.
+
+With the `index` feature, `render::LookupAssets` reads these files from the game and the mods.
+`render::entry_scene_options` gives the options of an entry of the catalogue, so that the picture shows what the
+catalogue measures. `render::PictureCache` keeps the pictures in a folder that you name, with the warnings of each one.
+`render::Scene::empty_slots` says how many attachments the picture leaves out; seats are empty too and do not count.
+A class that the game turns is drawn turned (`SceneOptions::reversed`). Macro maps of `Multi` materials are not
+applied, so some vehicle parts look white.
 
 ## The index
 
@@ -71,8 +90,28 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ### Unreleased
 
-The API only adds items: the existing API does not change.
+The API only adds items: no existing item changes its signature.
 
+**Change of behaviour** of a released item: `rvmat::RvmatStage::uv_source` was the `uvSource` of the stage itself.
+It now also gives the `uvSource` of the `TexGen` class that the `texGen` of the stage names, so a stage that gave
+an empty string before can give a value.
+
+- New in `odol`: `OdolMesh::second_uvs` (UV set 1), `OdolMaterial::pixel_shader` and `OdolMaterial::stages` with
+  `OdolStage` (texture, UV source and transform of each stage).
+- New in `rvmat`: `Rvmat::pixel_shader`, `RvmatStage::transform` and `UvTransform`. The transform
+  also comes from the `TexGen` class that the stage names.
+- New module `render` (feature `render`, off by default, enables `image`). `render::render` draws a scene of
+  triangles and surfaces into an image: front, side, top and angled views, with a grid in metres and a ground line.
+  It draws on the processor and gives the same bytes on every machine.
+- New in `render`: `Surface::Layered` (`Layered`, `TextureMap`, `LayerImage`, `UvSet`) draws the colour layers of
+  a `Multi` material, and `Triangle::with_second_uvs` gives UV set 1. `model_scene` makes these surfaces and never
+  uses a normal map as a colour.
+- New in `render` (with `index`): `LookupAssets`, `entry_scene_options` and `PictureCache` with `PictureKey`
+  and `Drawing`.
+- New: `measure::read_model_file`, and `index::cache::InputStamp` is `Eq`.
+- New in `render`: `model_scene` builds a scene from an ODOL or MLOD model, with `Assets` for the files and
+  `SceneOptions` for the class. It raises `render-missing-texture`, `render-missing-proxy`,
+  `render-texture-budget` and `render-file-limit`.
 - Bug fix: `index::config::vanilla_config_pbos` also lists the `addons` folders of the maps, such as
   `sakhal/addons`, after `dta` and `addons` (#157). The new `vanilla_config_pbos_with_warnings` passes on the
   warnings of the folder walk.

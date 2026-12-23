@@ -168,12 +168,25 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
 - `--view <name>` gives one view, `--size <px>` its size.
 - Textured from the colour maps, with alpha cut-out, a fixed light and the smooth normals. Procedural `#(argb,...)color(...)`
   textures are drawn as their colour. A missing texture is grey and gives a warning.
+- One fixed tone curve applies to each colour channel of the model after the light: `v' = (v + sqrt(v)) / 2`, with `v`
+  from 0 to 1. Without it, dark materials such as rocks are nearly black; the exposure of the game shows them mid-grey.
+  It applies to each sample before the downsampling, so the page, the grid and the labels stay. Only `+ - * /` and
+  `sqrt` keep the pictures the same on every machine.
 - Fixed proxies (see *Measure*) are drawn with their own model, to a fixed depth. A missing proxy gives a warning.
+- One picture reads at most 4096 files. The triangles cover at most 2^31 samples, and these samples read at most 2^32
+  maps. Each PBO header is read once, and the kept headers take at most 256 MiB.
 - With a class name, the `hiddenSelectionsTextures` and `hiddenSelectionsMaterials` of the class apply, so a red and a green
   variant of one model look different. A path draws the model as it is.
 - MCP returns the picture as MCP image content together with the path of the file, so the agent sees it at once.
 - Pictures are kept in the dayzmake cache folder. The key covers the class, the files the picture was drawn from, the options and
-  the dayzmake version. The cache has a size limit and drops the oldest pictures.
+  the versions of dayzmake and of the core. The warnings and the number of empty slots are kept with the picture. The
+  cache has a size limit and drops the oldest pictures.
+- The picture of a class entry that the game turns (`reversed`) is turned by 180 degrees about the vertical axis, as
+  `model info` gives its points. A model path or a file is drawn as it is. The text answer has the `Turned:` lines of
+  `model info`.
+- Seats are empty like attachment slots. The text answer says how many attachment slots are empty in the picture;
+  seats do not count.
+- The macro maps of `Multi` materials are not applied, so some vehicle parts, such as bumpers and hubs, look white.
 
 The three commands take the source options of the `api` commands (`--dayz`, `--experimental`, `-m`, `--refresh`, `--json`).
 The game and mod lookup follows `index::files::FileLookup`, so a mod that replaces a model wins as in the engine.

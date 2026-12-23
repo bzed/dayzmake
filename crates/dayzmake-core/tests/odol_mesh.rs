@@ -12,10 +12,14 @@ mod odol_builder;
 
 use std::io::Cursor;
 
+use dayzmake_core::rvmat::UvTransform;
+
 use dayzmake_core::odol::{
     MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_MEMORY, RESOLUTION_ROADWAY, ReadOptions,
 };
-use odol_builder::{Knobs, Mesh, build, build_lods, build_mesh, build_mesh_with};
+use odol_builder::{
+    IDENTITY_UV, Knobs, MaterialSpec, Mesh, build, build_lods, build_mesh, build_mesh_with,
+};
 
 /// The options that decode the mesh of every LOD.
 fn all_meshes() -> ReadOptions {
@@ -685,4 +689,112 @@ fn the_limit_of_the_selection_triangles_is_one_for_all_lods() {
     );
     let error = model.lods[1].mesh_error.as_deref().expect("an error");
     assert!(error.contains("triangles"), "{error}");
+}
+
+/// A triangle with a second UV set and one material.
+fn two_sets<'a>(second: &'a [[f32; 2]], materials: &'a [MaterialSpec<'a>]) -> Mesh<'a> {
+    Mesh {
+        positions: &[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+        uvs: &[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]],
+        faces: &[&[0, 1, 2]],
+        second_uvs: Some(second),
+        materials: Some(materials),
+        ..Mesh::default()
+    }
+}
+
+#[test]
+fn the_second_uv_set_is_read_in_every_version() {
+    let second = [[0.25, 0.5], [0.75, 0.5], [0.25, 1.0]];
+    for version in 53..=56 {
+        let knobs = Knobs {
+            version,
+            ..Knobs::default()
+        };
+        let mesh = two_sets(&second, &[]);
+        let odol = read_all(&build_mesh_with(knobs, &mesh, &Mesh::default()));
+        let read = odol.lods[0].mesh.as_ref().expect("a mesh");
+        assert_eq!(read.second_uvs.len(), 3, "v{version}");
+        for (got, want) in read.second_uvs.iter().zip(&second) {
+            assert!(near(got[0], want[0]) && near(got[1], want[1]), "{got:?}");
+        }
+        assert!(near(read.uvs[2][0], 1.0));
+    }
+}
+
+#[test]
+fn one_uv_set_gives_no_second_set() {
+    let mesh = Mesh {
+        second_uvs: None,
+        ..two_sets(&[], &[])
+    };
+    let odol = read_all(&build_mesh(&mesh, &Mesh::default()));
+    let mesh = odol.lods[0].mesh.as_ref().expect("a mesh");
+    assert_eq!(mesh.second_uvs, [] as [[f32; 2]; 0]);
+}
+
+#[test]
+fn a_second_set_that_does_not_match_the_vertices_is_an_error() {
+    for (second, filled) in [(Some(&[[0.0, 0.0]; 2][..]), None), (None, Some(u32::MAX))] {
+        let mesh = Mesh {
+            second_uvs: second,
+            filled_second_uvs: filled,
+            ..two_sets(&[], &[])
+        };
+        let odol = read_all(&build_mesh(&mesh, &Mesh::default()));
+        assert!(odol.lods[0].mesh.is_none(), "{filled:?}");
+        assert!(odol.lods[0].mesh_error.is_some(), "{filled:?}");
+    }
+}
+
+#[test]
+fn a_hostile_uv_set_count_is_an_error() {
+    let mesh = Mesh {
+        uv_set_count: Some(u32::MAX),
+        ..two_sets(&[], &[])
+    };
+    let odol = read_all(&build_mesh(&mesh, &Mesh::default()));
+    assert!(odol.lods[0].mesh.is_none());
+}
+
+#[test]
+fn a_material_has_its_shader_stages_and_transforms() {
+    let mut matrix = IDENTITY_UV;
+    matrix[0] = 2.0;
+    matrix[10] = 0.25;
+    let stages = [("a_co.paa", 0), ("", 7), ("mask.paa", 1)];
+    let transforms = [(1, matrix), (5, IDENTITY_UV)];
+    let materials = [MaterialSpec {
+        name: "m.rvmat",
+        pixel_shader: 103,
+        stages: &stages,
+        transforms: &transforms,
+    }];
+    let odol = read_all(&build_mesh(&two_sets(&[], &materials), &Mesh::default()));
+    let material = &odol.lods[0].materials[0];
+    assert_eq!(material.pixel_shader, 103);
+    assert_eq!(material.textures, ["a_co.paa", "mask.paa"]);
+    assert_eq!(material.stages.len(), 3);
+    assert_eq!(material.stages[0].uv_source, 1);
+    assert_eq!(material.stages[0].transform.aside, [2.0, 0.0, 0.0]);
+    assert_eq!(material.stages[0].transform.pos, [0.0, 0.25, 0.0]);
+    // an id past the transforms: no source and the identity
+    assert_eq!(material.stages[1].uv_source, 0);
+    assert_eq!(material.stages[1].transform, UvTransform::IDENTITY);
+    assert_eq!(material.stages[2].uv_source, 5);
+}
+
+#[test]
+fn a_material_keeps_its_first_32_stages() {
+    let stages = [("a_co.paa", 0); 40];
+    let materials = [MaterialSpec {
+        name: "m.rvmat",
+        pixel_shader: 103,
+        stages: &stages,
+        transforms: &[],
+    }];
+    let odol = read_all(&build_mesh(&two_sets(&[], &materials), &Mesh::default()));
+    let material = &odol.lods[0].materials[0];
+    assert_eq!(material.stages.len(), 32);
+    assert_eq!(material.textures.len(), 40);
 }

@@ -2,7 +2,9 @@
 //!
 //! [`Rvmat::read`] reads a material, in text form or rapified, through the config
 //! reader. The root entries whose name starts with `Stage` are the stages of the material, in file order.
-//! Each stage gives its `texture` and its `uvSource`.
+//! Each stage gives its `texture`, its `uvSource` and its `uvTransform`. A stage that has no `uvSource` or
+//! `uvTransform` of its own takes it from the `TexGen` class that its `texGen` names, or from a class that
+//! this one inherits. [`Rvmat::pixel_shader`] is the `PixelShaderID`.
 //! [`procedural_colour`] gives the colour that a procedural texture such as
 //! `#(argb,8,8,3)color(0.5,0.5,0.5,1,CO)` names.
 //!
@@ -30,7 +32,7 @@
 
 use std::io::{Error, Read, Seek, SeekFrom};
 
-use crate::config::{Config, ConfigClass, ConfigEntry};
+use crate::config::{Config, ConfigArrayElement, ConfigClass, ConfigEntry};
 use crate::error::ErrorExt;
 use crate::preprocess::{IncludeFolders, MemoryIncludes};
 use crate::warning::Warnings;
@@ -47,11 +49,86 @@ const TEXTURE: &str = "texture";
 /// Name of the entry that holds the UV source of a stage.
 const UV_SOURCE: &str = "uvSource";
 
+/// Name of the entry that holds the pixel shader.
+const PIXEL_SHADER: &str = "PixelShaderID";
+
+/// Name of the entry of a stage that names its `TexGen` class.
+const TEX_GEN: &str = "texGen";
+
+/// Name of the class that holds the UV transform.
+const UV_TRANSFORM: &str = "uvTransform";
+
+/// Most classes of a `TexGen` that are looked at: its own and those it inherits.
+const MAX_TEX_GEN_DEPTH: usize = 8;
+
 /// Format tag of a procedural colour texture.
 const ARGB: &str = "argb";
 
 /// Name of a procedural colour texture.
 const COLOR: &str = "color";
+
+/// How a stage maps a UV set onto its texture: the matrix of `uvTransform`.
+///
+/// The texture coordinates are `u' = aside[0] u + up[0] v + pos[0]` and
+/// `v' = aside[1] u + up[1] v + pos[1]`. The vector `dir` multiplies a third coordinate, which is 0.
+///
+/// Two transforms are equal when their values have the same bits.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct UvTransform {
+    /// The image of the u axis.
+    pub aside: [f32; 3],
+    /// The image of the v axis.
+    pub up: [f32; 3],
+    /// The image of the third axis.
+    pub dir: [f32; 3],
+    /// The offset.
+    pub pos: [f32; 3],
+}
+
+impl UvTransform {
+    /// The transform that changes nothing.
+    pub const IDENTITY: UvTransform = UvTransform {
+        aside: [1.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        dir: [0.0, 0.0, 1.0],
+        pos: [0.0, 0.0, 0.0],
+    };
+
+    /// The transform of these four vectors.
+    #[must_use]
+    pub fn new(aside: [f32; 3], up: [f32; 3], dir: [f32; 3], pos: [f32; 3]) -> Self {
+        UvTransform {
+            aside,
+            up,
+            dir,
+            pos,
+        }
+    }
+
+    pub(crate) fn bits(&self) -> [u32; 12] {
+        let mut bits = [0; 12];
+        let values = [self.aside, self.up, self.dir, self.pos];
+        for (bit, value) in bits.iter_mut().zip(values.iter().flatten()) {
+            *bit = value.to_bits();
+        }
+        bits
+    }
+}
+
+impl Default for UvTransform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl PartialEq for UvTransform {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits() == other.bits()
+    }
+}
+
+impl Eq for UvTransform {}
 
 /// A material: the stages it runs, in file order.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -59,13 +136,18 @@ const COLOR: &str = "color";
 pub struct Rvmat {
     /// The stages of the material, in file order: the `Stage1`, `Stage2`, … classes.
     pub stages: Vec<RvmatStage>,
+    /// The `PixelShaderID`, for example `Super` or `Multi`; empty if the file has none.
+    pub pixel_shader: String,
 }
 
 impl Rvmat {
     /// A material with no stages.
     #[must_use]
     pub fn new() -> Self {
-        Rvmat { stages: Vec::new() }
+        Rvmat {
+            stages: Vec::new(),
+            pixel_shader: String::new(),
+        }
     }
 
     /// Reads a material from `input`, in text form or rapified.
@@ -105,14 +187,22 @@ impl Rvmat {
                 .get(..STAGE.len())
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case(STAGE));
             if is_stage {
-                stages.push(RvmatStage::new(
-                    name,
-                    string_field(class, TEXTURE),
-                    string_field(class, UV_SOURCE),
-                ));
+                let chain = tex_gen_chain(config.root(), class);
+                let classes = || std::iter::once(class).chain(chain.iter().copied());
+                let uv_source = classes()
+                    .map(|class| string_field(class, UV_SOURCE))
+                    .find(|source| !source.is_empty())
+                    .unwrap_or_default();
+                let transform = classes().find_map(uv_transform).unwrap_or_default();
+                let mut stage = RvmatStage::new(name, string_field(class, TEXTURE), uv_source);
+                stage.transform = transform;
+                stages.push(stage);
             }
         }
-        Ok(Rvmat { stages })
+        Ok(Rvmat {
+            stages,
+            pixel_shader: string_field(config.root(), PIXEL_SHADER),
+        })
     }
 }
 
@@ -124,8 +214,11 @@ pub struct RvmatStage {
     pub name: String,
     /// The texture of the stage: a file name or a procedural texture; empty if the stage has none.
     pub texture: String,
-    /// The UV source of the stage, for example `tex` or `uvSet1`; empty if the stage has none.
+    /// The UV source of the stage, for example `tex` or `tex1`, from the stage or its `texGen`; empty if
+    /// neither has one.
     pub uv_source: String,
+    /// The UV transform of the stage, from the stage or its `texGen`.
+    pub transform: UvTransform,
 }
 
 impl RvmatStage {
@@ -140,6 +233,7 @@ impl RvmatStage {
             name: name.into(),
             texture: texture.into(),
             uv_source: uv_source.into(),
+            transform: UvTransform::IDENTITY,
         }
     }
 }
@@ -150,6 +244,61 @@ fn string_field(class: &ConfigClass, name: &str) -> String {
         Some(ConfigEntry::StringEntry(text)) => text.clone(),
         _ => String::new(),
     }
+}
+
+/// The `TexGen` class that `stage` names, then the classes that it inherits.
+fn tex_gen_chain<'a>(root: &'a ConfigClass, stage: &ConfigClass) -> Vec<&'a ConfigClass> {
+    let number = match stage.get(TEX_GEN) {
+        Some(ConfigEntry::IntEntry(number)) => number.to_string(),
+        Some(ConfigEntry::StringEntry(text)) => text.trim().to_owned(),
+        _ => return Vec::new(),
+    };
+    let mut name = format!("TexGen{number}");
+    let mut chain = Vec::new();
+    while chain.len() < MAX_TEX_GEN_DEPTH {
+        let Some(ConfigEntry::ClassEntry(class)) = root.get(&name) else {
+            break;
+        };
+        chain.push(class);
+        let Some(parent) = class.parent() else {
+            break;
+        };
+        parent.clone_into(&mut name);
+    }
+    chain
+}
+
+/// The `uvTransform` of `class`; a vector that is missing or is not three finite numbers is that of the
+/// identity.
+fn uv_transform(class: &ConfigClass) -> Option<UvTransform> {
+    let Some(ConfigEntry::ClassEntry(class)) = class.get(UV_TRANSFORM) else {
+        return None;
+    };
+    let identity = UvTransform::IDENTITY;
+    let vector = |name: &str, other: [f32; 3]| vector_field(class, name).unwrap_or(other);
+    Some(UvTransform::new(
+        vector("aside", identity.aside),
+        vector("up", identity.up),
+        vector("dir", identity.dir),
+        vector("pos", identity.pos),
+    ))
+}
+
+/// The array `name` of `class` as three finite numbers.
+fn vector_field(class: &ConfigClass, name: &str) -> Option<[f32; 3]> {
+    let Some(ConfigEntry::ArrayEntry(array)) = class.get(name) else {
+        return None;
+    };
+    let [first, second, third] = array.elements() else {
+        return None;
+    };
+    let number = |element: &ConfigArrayElement| match element {
+        ConfigArrayElement::FloatElement(value) => value.is_finite().then_some(*value),
+        ConfigArrayElement::IntElement(value) => value.to_string().parse().ok(),
+        ConfigArrayElement::StringElement(text) => finite_number(text),
+        _ => None,
+    };
+    Some([number(first)?, number(second)?, number(third)?])
 }
 
 /// The colour of the procedural texture `texture`, if it is `#(argb,W,H,M)color(r,g,b,a[,tag])`.

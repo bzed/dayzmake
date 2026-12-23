@@ -160,10 +160,11 @@ fn mcp_initialize_and_list_tools() {
         "navmesh_info",
         "model_info",
         "model_find",
+        "model_render",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 31);
+    assert_eq!(names.len(), 32);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -1983,4 +1984,149 @@ fn mcp_model_info_and_find() {
         rack.contains("1 proxy model is not measured (json names it)"),
         "{rack}"
     );
+}
+
+#[test]
+fn model_render_returns_an_image() {
+    use base64::Engine as _;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    let dayz = s(&game);
+    let cache = tmp.path().join("cache");
+    let target = tmp.path().join("box.png");
+    let replies = run_with(
+        &[],
+        lines(&[
+            call(
+                1,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "target": s(&target)}),
+            ),
+            call(
+                2,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "view": "top", "size": 128}),
+            ),
+            call(
+                3,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "target": s(&target)}),
+            ),
+            call(4, "model_render", &json!({"name": "nothing", "dayz": dayz})),
+            call(
+                5,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "view": "back"}),
+            ),
+            call(
+                6,
+                "model_render",
+                &json!({"name": "dz/x/rack", "dayz": dayz}),
+            ),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    let image = |reply: &Value| {
+        let content = &reply["result"]["content"][1];
+        assert_eq!(content["type"], "image", "{reply}");
+        assert_eq!(content["mimeType"], "image/png");
+        base64::engine::general_purpose::STANDARD
+            .decode(content["data"].as_str().expect("data"))
+            .expect("base64")
+    };
+    assert!(!is_error(&replies[0]), "{}", text(&replies[0]));
+    assert_eq!(
+        text(&replies[0]),
+        format!("wrote {} (1024 x 1024 px)", s(&target))
+    );
+    assert_eq!(image(&replies[0]), fs::read(&target).expect("the file"));
+    // without a target, the text names the file in the cache
+    let named = text(&replies[1]);
+    let path = named
+        .strip_prefix("picture ")
+        .and_then(|rest| rest.strip_suffix(" (128 x 128 px)"))
+        .expect("the path");
+    assert!(
+        Path::new(path).starts_with(cache.join("pictures")),
+        "{path}"
+    );
+    assert_eq!(image(&replies[1]), fs::read(path).expect("the file"));
+    // an existing target needs force; an error has no image
+    for reply in &replies[2..5] {
+        assert!(is_error(reply), "{}", text(reply));
+        assert_eq!(reply["result"]["content"].as_array().map(Vec::len), Some(1));
+    }
+    assert!(text(&replies[2]).contains("already exists"));
+    assert!(text(&replies[3]).contains("model_find"));
+    let rack = text(&replies[5]);
+    assert!(rack.contains("render-missing-proxy"), "{rack}");
+    image(&replies[5]);
+}
+
+#[test]
+fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    // a mesh with a proxy of an item that goes into a slot
+    let slot = {
+        use odol_builder::{Knobs, Mesh, build_lods_with};
+        build_lods_with(
+            Knobs {
+                empty_class_damage: true,
+                ..Knobs::default()
+            },
+            &[(
+                1.0,
+                Mesh {
+                    positions: &[[0.0; 3], [1.0; 3], [9.0; 3]],
+                    faces: &[&[0, 1, 1], &[2, 2, 2]],
+                    selections: &[("proxy:x.001", &[2])],
+                    proxy: Some((
+                        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+                        0,
+                    )),
+                    proxy_model: Some("\\dz\\y\\flag.p3d"),
+                    properties: Some(&[]),
+                    ..Mesh::default()
+                },
+            )],
+        )
+    };
+    let config = "class CfgPatches { class Y { requiredAddons[] = {}; }; };\nclass CfgVehicles { class Land_Slot { scope = 2; reversed = 1; model = \"\\dz\\y\\slot.p3d\"; }; };\nclass CfgNonAIVehicles { class ProxyFlag { model = \"\\dz\\y\\flag.p3d\"; inventorySlot[] = {\"Flag\"}; }; };\n";
+    fs::write(
+        game.join("addons/y.pbo"),
+        support::raw_pbo(
+            &[("config.cpp", config.as_bytes()), ("slot.p3d", &slot)],
+            &[("prefix", "dz\\y")],
+        ),
+    )
+    .expect("write");
+    let dayz = s(&game);
+    let cache = tmp.path().join("cache");
+    fs::write(&cache, b"").expect("write");
+    let replies = run_with(
+        &[],
+        lines(&[call(
+            1,
+            "model_render",
+            &json!({"name": "Land_Slot", "dayz": dayz}),
+        )]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    assert!(!is_error(&replies[0]), "{}", text(&replies[0]));
+    let answer = text(&replies[0]);
+    assert!(answer.contains("the picture is not stored"), "{answer}");
+    assert!(answer.contains("drawn without a cache"), "{answer}");
+    assert!(
+        answer.contains("\nTurned:     placed by class name")
+            && answer.contains("\nNot drawn: 1 attachment (empty slot)"),
+        "{answer}"
+    );
+    assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
 }

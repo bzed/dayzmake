@@ -1,4 +1,4 @@
-//! `dayzmake model info` and `dayzmake model find`: the size, the ground and the placement of models.
+//! `dayzmake model info`, `find` and `render`: the size, the ground, the placement and the pictures of models.
 #![cfg_attr(
     unix,
     expect(
@@ -15,6 +15,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use dayzmake::api::ApiContext;
+use dayzmake::api::models::load_catalogue;
+use dayzmake::api::steam::Branch;
+use dayzmake::commands::model::render;
+use dayzmake_core::paa::{Paa, PaaFormat};
+use dayzmake_core::warning::{Warning, WarningSink};
+use image::{DynamicImage, Rgba, RgbaImage};
 use serde_json::Value;
 
 #[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
@@ -22,7 +29,7 @@ mod odol_builder;
 #[path = "../crates/dayzmake-core/tests/support/mod.rs"]
 mod support;
 
-use odol_builder::{Knobs, Mesh, build_lods_with};
+use odol_builder::{Knobs, Mesh, build_lods_with, build_mesh_with};
 
 const GEOMETRY: f32 = 1.0e13;
 const LAND_CONTACT: f32 = 2.0e15;
@@ -1077,6 +1084,703 @@ fn info_json_has_the_size_of_the_whole_object_too() {
     assert_eq!(loose["whole_size"], Value::Null, "{loose}");
 }
 
+// ---- model render ----
+
+/// A model of `mesh` with its textures, and a geometry LOD of one triangle.
+fn textured(knobs: Knobs, mesh: &Mesh<'_>) -> Vec<u8> {
+    let geometry = Mesh {
+        positions: mesh.positions,
+        faces: &[&[0, 1, 2]],
+        ..Mesh::default()
+    };
+    build_mesh_with(
+        Knobs {
+            empty_class_damage: true,
+            ..knobs
+        },
+        mesh,
+        &geometry,
+    )
+}
+
+/// Two quads of 1 m next to each other in the xy plane, 1 m apart: the quad at x 0..1, and with `second`
+/// the one at x 2..3, which is the selection `bone_b`. The first quad is the selection `camo`.
+fn quads(second: bool, texture: &str, knobs: Knobs) -> Vec<u8> {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 1.0, 0.0],
+        [3.0, 0.0, 0.0],
+        [3.0, 1.0, 0.0],
+    ];
+    let faces: [&[u16]; 4] = [&[0, 1, 2], &[2, 1, 3], &[4, 5, 6], &[6, 5, 7]];
+    let count = if second { 8 } else { 4 };
+    let textures = [texture];
+    let mesh = Mesh {
+        positions: positions.get(..count).expect("positions"),
+        faces: faces.get(..count / 2).expect("faces"),
+        sections: &[(0, if second { 32 } else { 16 }, 0, 0)],
+        selections: if second {
+            &[("camo", &[0, 1, 2, 3]), ("bone_b", &[4, 5, 6, 7])]
+        } else {
+            &[("camo", &[0, 1, 2, 3])]
+        },
+        selection_faces: if second {
+            &[("camo", &[0, 1]), ("bone_b", &[2, 3])]
+        } else {
+            &[("camo", &[0, 1])]
+        },
+        textures: Some(&textures),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    textured(knobs, &mesh)
+}
+
+/// The quad of [`quads`] with a proxy of `model`, 2 m to the side.
+fn quad_with_proxy(model: &str) -> Vec<u8> {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0];
+    let textures = ["\\dz\\t\\a_co.paa"];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 2], &[2, 1, 3], &[0, 0, 0]],
+        sections: &[(0, 24, 0, 0)],
+        selections: &[("proxy:x.001", &[0])],
+        selection_faces: &[("proxy:x.001", &[2])],
+        proxy: Some((matrix, 0)),
+        proxy_model: Some(model),
+        textures: Some(&textures),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    textured(Knobs::default(), &mesh)
+}
+
+fn paa(colour: [u8; 4]) -> Vec<u8> {
+    let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(8, 8, Rgba(colour)));
+    let paa = Paa::from_dynamic_image(&image, PaaFormat::Rgba).expect("converts");
+    let mut bytes = Vec::new();
+    paa.write(&mut bytes).expect("writes");
+    bytes
+}
+
+const SIGNS: &str = r##"
+class CfgVehicles {
+    class Land_Sign { scope = 2; model = "\dz\s\sign.p3d"; };
+    class Land_Sign_Green: Land_Sign {
+        hiddenSelections[] = {"Camo"};
+        hiddenSelectionsTextures[] = {"#(argb,8,8,3)color(0,1,0,1,CO)"};
+    };
+    class Land_Sign_Child: Land_Sign_Green { displayName = "Child"; };
+    class Land_Plate_Blue {
+        scope = 2; model = "\dz\s\plate.p3d";
+        hiddenSelections[] = {"camo"};
+        hiddenSelectionsMaterials[] = {"\dz\s\blue.rvmat"};
+    };
+    class Land_Half {
+        scope = 2; model = "\dz\s\half.p3d";
+        class AnimationSources { class Wall { initPhase = 1; }; };
+    };
+    class Land_Kit {
+        scope = 2; model = "\dz\s\kit.p3d";
+        class AnimationSources { class Wall { initPhase = 1; }; };
+    };
+    class Land_Rack_Slot { scope = 2; model = "\dz\s\rack_slot.p3d"; };
+    class Land_Rack_Fixed { scope = 2; model = "\dz\s\rack_fixed.p3d"; };
+    class Land_Rack_Seat { scope = 2; model = "\dz\s\rack_seat.p3d"; };
+    class Land_Sign_Turned: Land_Sign { reversed = 1; };
+    class Land_Sign_Back: Land_Sign_Turned { reversed = 0; };
+};
+class CfgNonAIVehicles {
+    class ProxyFlag { model = "\dz\s\flag.p3d"; inventorySlot[] = {"Flag"}; };
+    class ProxyCrew_Driver: ProxyCrew { model = "\dz\s\seat.p3d"; };
+};
+class CfgWeapons { class Twin { scope = 2; model = "\dz\s\sign.p3d"; }; };
+class CfgMagazines { class Twin { scope = 2; model = "\dz\s\plate.p3d"; }; };
+"##;
+
+impl World {
+    /// Adds the signs: their models and config in one PBO, their texture in another.
+    fn signs(self) -> World {
+        let texture = "\\dz\\t\\a_co.paa";
+        let hide = || Knobs {
+            named_hides: Some(&[("Wall", "user", 1)]),
+            ..Knobs::default()
+        };
+        // the hide animation owns every face of the kit
+        let kit = {
+            let positions = [
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ];
+            let textures = [texture];
+            let mesh = Mesh {
+                positions: &positions,
+                faces: &[&[0, 1, 2], &[2, 1, 3]],
+                sections: &[(0, 16, 0, 0)],
+                selections: &[("bone_b", &[0, 1, 2, 3])],
+                selection_faces: &[("bone_b", &[0, 1])],
+                textures: Some(&textures),
+                properties: Some(&[]),
+                ..Mesh::default()
+            };
+            textured(hide(), &mesh)
+        };
+        let rvmat: &[u8] =
+            b"PixelShaderID=\"Normal\";\nclass Stage1 { texture=\"dz\\t\\blue_co.paa\"; };\n";
+        write(
+            &self.game.join("Addons/signs.pbo"),
+            &support::raw_pbo(
+                &[
+                    ("config.cpp", SIGNS.as_bytes()),
+                    ("sign.p3d", &quads(false, texture, Knobs::default())),
+                    ("plate.p3d", &quads(false, "", Knobs::default())),
+                    ("half.p3d", &quads(true, texture, hide())),
+                    ("kit.p3d", &kit),
+                    ("flag.p3d", &quads(false, texture, Knobs::default())),
+                    ("rack_slot.p3d", &quad_with_proxy("\\dz\\s\\flag.p3d")),
+                    ("rack_fixed.p3d", &quad_with_proxy("\\dz\\s\\sign.p3d")),
+                    ("seat.p3d", &quads(false, texture, Knobs::default())),
+                    ("rack_seat.p3d", &quad_with_proxy("\\dz\\s\\seat.p3d")),
+                    ("blue.rvmat", rvmat),
+                ],
+                &[("prefix", "dz\\s")],
+            ),
+        );
+        self.sign_texture([255, 0, 0, 255]);
+        self
+    }
+
+    fn sign_texture(&self, colour: [u8; 4]) {
+        write(
+            &self.game.join("Addons/textures.pbo"),
+            &support::raw_pbo(
+                &[
+                    ("a_co.paa", &paa(colour)),
+                    ("blue_co.paa", &paa([0, 0, 255, 255])),
+                ],
+                &[("prefix", "dz\\t")],
+            ),
+        );
+    }
+
+    /// `model render` of `name`; the call must succeed. Returns the bytes of the target.
+    fn render(&self, name: &str, args: &[&str]) -> Vec<u8> {
+        let target = self.home.join("out.png");
+        let mut all = vec!["-f"];
+        all.extend_from_slice(args);
+        all.push(name);
+        all.push(target.to_str().expect("utf-8"));
+        self.model("render", &all);
+        fs::read(target).expect("a picture")
+    }
+
+    /// The file of the only picture in the cache.
+    fn stored_picture(&self) -> PathBuf {
+        let mut found = fs::read_dir(self.cache.join("pictures"))
+            .expect("pictures")
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| path.extension().is_some_and(|x| x == "png"));
+        let one = found.next().expect("a picture");
+        assert_eq!(found.next(), None);
+        one
+    }
+
+    /// The number of the pictures in the cache.
+    fn pictures(&self) -> usize {
+        fs::read_dir(self.cache.join("pictures"))
+            .expect("pictures")
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .expect("entry")
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "png")
+            })
+            .count()
+    }
+}
+
+/// How many pixels of the picture are mostly red, green and blue.
+fn hues(png: &[u8]) -> [usize; 3] {
+    let picture = image::load_from_memory(png).expect("PNG").to_rgba8();
+    let mut found = [0; 3];
+    for pixel in picture.pixels() {
+        let [r, g, b, _] = pixel.0.map(u32::from);
+        let channels = [r, g, b];
+        for (at, count) in found.iter_mut().enumerate() {
+            let strong = channels[at];
+            if strong > 60 && (0..3).all(|other| other == at || channels[other] * 3 < strong) {
+                *count += 1;
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn render_writes_a_png() {
+    let world = World::new().signs();
+    let png = world.render("Land_Sign", &[]);
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let picture = image::load_from_memory(&png).expect("PNG");
+    assert_eq!((picture.width(), picture.height()), (1024, 1024));
+    let [red, green, blue] = hues(&png);
+    assert!(
+        red > 1000 && green < 500 && blue < 500,
+        "{red} {green} {blue}"
+    );
+    let small = world.render("Land_Sign", &["--view", "front", "--size", "200"]);
+    let picture = image::load_from_memory(&small).expect("PNG");
+    assert_eq!((picture.width(), picture.height()), (200, 200));
+    for view in ["side", "top", "angled"] {
+        assert_ne!(world.render("Land_Sign", &["--view", view]), png);
+    }
+}
+
+#[test]
+fn two_runs_give_the_same_bytes() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &[]);
+    assert_eq!(world.pictures(), 1);
+    assert_eq!(world.render("Land_Sign", &[]), first, "from the cache");
+    assert_eq!(
+        world.render("Land_Sign", &["--refresh"]),
+        first,
+        "drawn again"
+    );
+    assert_eq!(world.pictures(), 1);
+}
+
+#[test]
+fn a_class_and_its_model_differ_in_colour() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    for name in ["Land_Sign_Green", "Land_Sign_Child"] {
+        let [red, green, _] = hues(&world.render(name, &front));
+        assert!(green > 1000 && red == 0, "{name}: {red} {green}");
+    }
+    // the model path draws the model as it is
+    let [red, green, _] = hues(&world.render("dz/s/sign.p3d", &front));
+    assert!(red > 1000 && green == 0, "{red} {green}");
+    // the material of the class, for a part without a texture
+    let [_, _, blue] = hues(&world.render("Land_Plate_Blue", &front));
+    assert!(blue > 1000, "{blue}");
+    let [_, _, blue] = hues(&world.render("dz/s/plate.p3d", &front));
+    assert!(blue < 500, "{blue}");
+}
+
+#[test]
+fn a_picture_shows_the_parts_that_info_measures() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    // the start state of the class hides the second quad
+    let half = world.render("Land_Half", &front);
+    assert_eq!(half, world.render("Land_Sign", &front));
+    assert_ne!(half, world.render("dz/s/half.p3d", &front));
+    // a class whose start state hides all parts shows all of them
+    let kit = world.render("Land_Kit", &front);
+    assert!(hues(&kit)[0] > 1000);
+    assert_eq!(kit, world.render("dz/s/kit.p3d", &front));
+    // an attachment slot is empty, a fixed part is drawn
+    let slot = world.render("Land_Rack_Slot", &front);
+    assert_eq!(slot, world.render("Land_Sign", &front));
+    assert_ne!(world.render("Land_Rack_Fixed", &front), slot);
+}
+
+#[test]
+fn an_existing_target_needs_force() {
+    let world = World::new().signs();
+    let target = world.home.join("old.png");
+    fs::write(&target, b"old").expect("write");
+    let game = world.game.to_str().expect("utf-8");
+    let path = target.to_str().expect("utf-8");
+    let (code, _, err) = world.run(&["model", "render", "--dayz", game, "Land_Sign", path]);
+    assert_ne!(code, 0);
+    assert!(err.contains("already exists. Use --force"), "{err}");
+    assert_eq!(fs::read(&target).expect("read"), b"old");
+    world.model("render", &["-f", "Land_Sign", path]);
+    assert!(fs::read(&target).expect("read").starts_with(b"\x89PNG"));
+    // an error leaves the old file whole
+    let (code, _, _) = world.run(&["model", "render", "-f", "--dayz", game, "Land_Broken", path]);
+    assert_ne!(code, 0);
+    assert!(fs::read(&target).expect("read").starts_with(b"\x89PNG"));
+}
+
+#[test]
+fn an_unreadable_model_is_an_error_with_its_reason() {
+    let world = World::new().signs();
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    for (name, reason) in [
+        ("Land_Broken", "broken.p3d: "),
+        ("Land_Nothing", "dayzmake model find"),
+        ("Twin", "CfgWeapons/Twin"),
+    ] {
+        let (code, _, err) = world.run(&["model", "render", "--dayz", game, name, path]);
+        assert_ne!(code, 0, "{name}");
+        assert!(err.contains(reason), "{name}: {err}");
+        assert!(!target.exists());
+    }
+    // one of the two classes of the name
+    world.model("render", &["CfgWeapons/Twin", path]);
+}
+
+#[test]
+fn render_rejects_a_bad_view_and_size_before_it_reads_anything() {
+    let world = World::new();
+    let game = world.game.to_str().expect("utf-8");
+    for (option, value, reason) in [
+        ("--view", "back", "front, side, top or angled"),
+        ("--size", "63", "64 to 4096"),
+        ("--size", "4097", "64 to 4096"),
+        ("--size", "big", "64 to 4096"),
+    ] {
+        let (code, _, err) = world.run(&[
+            "model",
+            "render",
+            "--dayz",
+            game,
+            option,
+            value,
+            "Land_Gate",
+            "out.png",
+        ]);
+        assert_ne!(code, 0);
+        assert!(err.contains(reason), "{err}");
+    }
+    assert!(!world.cache.exists());
+}
+
+#[test]
+fn a_picture_is_drawn_again_when_a_pbo_changes() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &[]);
+    world.render("Land_Sign", &[]);
+    assert_eq!(world.pictures(), 1);
+    // the PBO of the texture, not the one of the model
+    world.sign_texture([0, 255, 0, 255]);
+    let second = world.render("Land_Sign", &[]);
+    assert_ne!(first, second);
+    assert!(hues(&second)[1] > 1000);
+    assert_eq!(world.pictures(), 2);
+}
+
+#[test]
+fn a_picture_of_a_loose_file_follows_the_file() {
+    let world = World::new().signs();
+    let file = world.home.join("loose.p3d");
+    write(&file, &quads(false, "\\dz\\t\\a_co.paa", Knobs::default()));
+    let first = world.render("loose.p3d", &["--view", "front"]);
+    // the texture comes from the game
+    assert!(hues(&first)[0] > 1000);
+    write(&file, &quads(true, "\\dz\\t\\a_co.paa", Knobs::default()));
+    assert_ne!(world.render("loose.p3d", &["--view", "front"]), first);
+    assert_eq!(world.pictures(), 2);
+}
+
+#[test]
+fn a_mod_texture_wins_and_a_missing_one_warns_each_time() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &["--view", "front"]);
+    let dir = world.tmp.path().join("@green");
+    write(
+        &dir.join("addons/t.pbo"),
+        &support::raw_pbo(
+            &[("a_co.paa", &paa([0, 255, 0, 255]))],
+            &[("prefix", "dz\\t")],
+        ),
+    );
+    let mods = dir.to_str().expect("utf-8");
+    let green = world.render("Land_Sign", &["--view", "front", "-m", mods]);
+    assert_ne!(green, first);
+    assert!(hues(&green)[1] > 1000);
+    write(
+        &world.game.join("Addons/textures.pbo"),
+        &support::raw_pbo(&[("x.paa", b"")], &[("prefix", "dz\\t")]),
+    );
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    for _ in 0..2 {
+        let (code, _, err) = world.run(&[
+            "model",
+            "render",
+            "-f",
+            "--dayz",
+            game,
+            "Land_Sign",
+            target.to_str().expect("utf-8"),
+        ]);
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("render-missing-texture"), "{err}");
+    }
+}
+
+#[test]
+fn the_order_of_the_mods_is_part_of_the_picture() {
+    let world = World::new().signs();
+    let folder = |name: &str, colour| {
+        let dir = world.tmp.path().join(name);
+        write(
+            &dir.join("addons/t.pbo"),
+            &support::raw_pbo(&[("a_co.paa", &paa(colour))], &[("prefix", "dz\\t")]),
+        );
+        dir.to_str().expect("utf-8").to_owned()
+    };
+    let green = folder("@green", [0, 255, 0, 255]);
+    let blue = folder("@blue", [0, 0, 255, 255]);
+    let draw = |order: String| hues(&world.render("Land_Sign", &["--view", "front", "-m", &order]));
+    // the later mod wins
+    let [_, first_green, first_blue] = draw(format!("{green},{blue}"));
+    assert!(
+        first_blue > 1000 && first_green == 0,
+        "{first_green} {first_blue}"
+    );
+    let [_, second_green, second_blue] = draw(format!("{blue},{green}"));
+    assert!(
+        second_green > 1000 && second_blue == 0,
+        "{second_green} {second_blue}"
+    );
+    assert_eq!(world.pictures(), 2);
+}
+
+#[test]
+fn refresh_replaces_the_stored_picture() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &["--view", "front"]);
+    let stored = world.stored_picture();
+    let other = world.render("Land_Sign_Green", &["--view", "front", "--size", "128"]);
+    // the other picture with its own side file: a stored pair that the cache serves
+    let other_notes = fs::read_dir(world.cache.join("pictures"))
+        .expect("pictures")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| {
+            path.extension().is_some_and(|x| x == "json") && *path != stored.with_extension("json")
+        })
+        .expect("the notes of the other picture");
+    fs::write(&stored, &other).expect("write");
+    fs::copy(other_notes, stored.with_extension("json")).expect("copy");
+    assert_eq!(world.render("Land_Sign", &["--view", "front"]), other);
+    // the answer of the command is the drawn picture, and the cache holds it again
+    assert_eq!(
+        world.render("Land_Sign", &["--view", "front", "--refresh"]),
+        first
+    );
+    assert_eq!(fs::read(&stored).expect("stored"), first);
+}
+
+#[test]
+fn a_cache_that_cannot_be_created_is_a_warning() {
+    let mut world = World::new().signs();
+    world.cache = world.tmp.path().join("no-folder");
+    fs::write(&world.cache, b"").expect("write");
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    let (code, out, err) = world.run(&[
+        "model",
+        "render",
+        "-v",
+        "--dayz",
+        game,
+        "Land_Sign",
+        target.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains("the picture is drawn without a cache") && err.contains("api-cache"),
+        "{err}"
+    );
+    assert!(!out.contains("# picture "), "{out}");
+    assert!(
+        fs::read(&target)
+            .expect("a picture")
+            .starts_with(b"\x89PNG")
+    );
+}
+
+#[test]
+fn a_picture_with_warnings_is_stored_and_warns_each_time() {
+    let world = World::new().signs();
+    write(
+        &world.game.join("Addons/textures.pbo"),
+        &support::raw_pbo(&[("x.paa", b"")], &[("prefix", "dz\\t")]),
+    );
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    let args = [
+        "model",
+        "render",
+        "-f",
+        "--dayz",
+        game,
+        "Land_Sign",
+        target.to_str().expect("utf-8"),
+    ];
+    let (code, _, first) = world.run(&args);
+    assert_eq!(code, 0, "{first}");
+    assert!(first.contains("render-missing-texture"), "{first}");
+    let stored = world.stored_picture();
+    let written = fs::metadata(&stored)
+        .expect("meta")
+        .modified()
+        .expect("time");
+    let (code, _, second) = world.run(&args);
+    assert_eq!(code, 0, "{second}");
+    assert_eq!(second, first);
+    assert_eq!(
+        fs::metadata(&stored)
+            .expect("meta")
+            .modified()
+            .expect("time"),
+        written,
+        "not drawn again"
+    );
+}
+
+#[test]
+fn the_answer_names_the_empty_slots() {
+    let world = World::new().signs();
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    // drawn, and then from the cache
+    for _ in 0..2 {
+        assert_eq!(
+            world.model("render", &["-f", "Land_Rack_Slot", path]),
+            "Not drawn: 1 attachment (empty slot)\n"
+        );
+    }
+    assert_eq!(world.model("render", &["-f", "Land_Rack_Fixed", path]), "");
+}
+
+/// Calls a function for each warning, so that a test can change a file in the middle of a call.
+struct OnWarning<F: FnMut(&Warning)>(F);
+
+impl<F: FnMut(&Warning)> WarningSink for OnWarning<F> {
+    fn warn(&mut self, warning: Warning) {
+        (self.0)(&warning);
+    }
+}
+
+/// The variable that names the game folder of a test that runs again in a child process.
+const CHILD_GAME: &str = "DAYZMAKE_TEST_GAME";
+
+/// The library reads the cache folder from the environment, so a test that calls it runs again in a child
+/// process with the folders of a `World`. The parent makes the world with `setup`, checks that the child
+/// passed and gets [`None`]; the child gets the context of the game folder.
+fn in_child(test: &str, setup: impl FnOnce() -> World) -> Option<(PathBuf, ApiContext)> {
+    if let Some(game) = std::env::var_os(CHILD_GAME) {
+        let game = PathBuf::from(game);
+        let ctx = ApiContext {
+            branch: Branch::Stable,
+            dayz: Some(game.clone()),
+            mods: String::new(),
+            refresh: false,
+        };
+        return Some((game, ctx));
+    }
+    let world = setup();
+    let out = Command::new(std::env::current_exe().expect("the test program"))
+        .args([test, "--exact", "--nocapture"])
+        .env(CHILD_GAME, &world.game)
+        .env("STEAM_ROOT", world.tmp.path().join("nosteam"))
+        .env("DAYZMAKE_CACHE", &world.cache)
+        .env("HOME", &world.home)
+        .env("XDG_CONFIG_HOME", world.home.join("config"))
+        .env("XDG_CACHE_HOME", world.home.join("cache"))
+        .env("XDG_DATA_HOME", world.home.join("data"))
+        .output()
+        .expect("run");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    None
+}
+
+/// Appends a byte to the file, which changes its size.
+fn grow(path: &Path) {
+    use std::io::Write as _;
+    fs::File::options()
+        .append(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(b"x"))
+        .expect("append");
+}
+
+#[test]
+fn a_pbo_that_changes_during_the_load_is_seen() {
+    let setup = || {
+        let world = World::new().signs();
+        write(&world.game.join("Addons/junk.pbo"), b"junk");
+        world
+    };
+    let Some((game, ctx)) = in_child("a_pbo_that_changes_during_the_load_is_seen", setup) else {
+        return;
+    };
+    let mut changed = false;
+    let mut sink = OnWarning(|_: &Warning| {
+        if !changed {
+            changed = true;
+            grow(&game.join("Addons/textures.pbo"));
+        }
+    });
+    let loaded = load_catalogue(&ctx, "english", false, &mut Vec::new(), &mut sink).expect("load");
+    assert!(changed, "no warning during the load");
+    assert!(!loaded.inputs.unchanged());
+}
+
+#[test]
+fn a_picture_of_a_pbo_that_changes_during_the_drawing_is_not_stored() {
+    let setup = || {
+        let world = World::new().signs();
+        write(
+            &world.game.join("Addons/gone.pbo"),
+            &support::raw_pbo(
+                &[("rack.p3d", &quad_with_proxy("\\dz\\g\\gone.p3d"))],
+                &[("prefix", "dz\\g")],
+            ),
+        );
+        world
+    };
+    let test = "a_picture_of_a_pbo_that_changes_during_the_drawing_is_not_stored";
+    let Some((game, ctx)) = in_child(test, setup) else {
+        return;
+    };
+    let draw = |change: bool| {
+        let mut seen = false;
+        let mut sink = OnWarning(|warning: &Warning| {
+            if warning.name == Some("render-missing-proxy") {
+                seen = true;
+                if change {
+                    grow(&game.join("Addons/signs.pbo"));
+                }
+            }
+        });
+        let picture =
+            render(&ctx, "dz/g/rack.p3d", None, None, false, &mut sink).expect("a picture");
+        assert!(seen, "the drawing gives a warning");
+        picture.cached
+    };
+    assert_eq!(draw(true), None);
+    // without a change the same picture is stored
+    assert!(draw(false).is_some_and(|path| path.is_file()));
+}
+
 #[test]
 fn a_seat_is_not_counted_and_is_not_called_a_slot() {
     let world = World::new();
@@ -1202,4 +1906,58 @@ fn a_turned_class_shows_the_axes_of_the_game() {
     let gate = world.json("find", &["land_straight"]);
     assert_eq!(found["results"][0]["size"], gate["results"][0]["size"]);
     assert_eq!(found["results"][0]["depth"], gate["results"][0]["depth"]);
+}
+
+/// The statement of a turned class, as `model info` has it.
+const TURNED_NOTE: &str = "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x \
+                           and z are the game's.\n            An object in the world file or placed by its model \
+                           path has the axes of the model.\n";
+
+#[test]
+fn the_picture_of_a_turned_class_has_the_axes_of_the_game() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    let straight = world.render("Land_Sign", &front);
+    let turned = world.render("Land_Sign_Turned", &front);
+    assert_ne!(turned, straight);
+    assert!(hues(&turned)[0] > 1000);
+    assert_eq!(world.render("Land_Sign_Back", &front), straight);
+    // the model path and the file are not turned
+    assert_eq!(world.render("dz/s/sign.p3d", &front), straight);
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    assert_eq!(
+        world.model("render", &["-f", "Land_Sign_Turned", path]),
+        TURNED_NOTE
+    );
+    for name in ["Land_Sign", "Land_Sign_Back", "dz/s/sign.p3d"] {
+        assert_eq!(world.model("render", &["-f", name, path]), "", "{name}");
+    }
+    // the same statement as that of info
+    assert!(
+        world
+            .model("info", &["Land_Sign_Turned"])
+            .contains(TURNED_NOTE)
+    );
+}
+
+#[test]
+fn the_seats_are_empty_and_not_called_attachments() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    assert_eq!(
+        world.render("Land_Rack_Seat", &front),
+        world.render("Land_Sign", &front)
+    );
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    for name in ["Land_Rack_Seat", "dz/s/rack_seat.p3d"] {
+        assert_eq!(world.model("render", &["-f", name, path]), "", "{name}");
+    }
+    let file = world.home.join("rack.p3d");
+    write(&file, &quad_with_proxy("\\dz\\s\\seat.p3d"));
+    assert_eq!(
+        world.render("rack.p3d", &front),
+        world.render("Land_Sign", &front)
+    );
 }

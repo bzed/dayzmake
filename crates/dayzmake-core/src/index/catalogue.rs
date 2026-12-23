@@ -115,8 +115,9 @@ use super::files::{
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
 use crate::measure::{
-    Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, ShapePart, ground, hidden_hides,
-    measure_hidden, measure_whole, shown_parts,
+    Affine, Bounds, IDENTITY, MAX_MODEL_BYTES, MAX_PROXIES, MAX_PROXY_DEPTH, Measurement,
+    ModelShape, ShapePart, apply, compose, ground, hidden_hides, is_hidden, measure_hidden,
+    measure_whole, shown_parts,
 };
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
 use crate::warning::{Warning, WarningSink, Warnings};
@@ -145,10 +146,6 @@ const MAX_SOURCE_LOOKUPS: usize = 1 << 18;
 const MAX_NUMBER: usize = 64;
 /// Most hide and part entries that all measurements of start states visit together.
 const MAX_MEASURE_WORK: usize = 1 << 26;
-/// Deepest proxy that the measurement of the whole object follows.
-const MAX_PROXY_DEPTH: usize = 4;
-/// Most proxies that the measurement of the whole object looks at for one entry.
-const MAX_PROXIES: usize = 1000;
 /// Most proxies and their hides that the measurements of all whole objects of a catalogue visit together.
 const MAX_PROXY_WORK: usize = 1 << 22;
 /// Most points of turned parts that the measurements of all whole objects of a catalogue place together. Past it
@@ -757,16 +754,7 @@ pub struct Catalogue {
 /// The key of a model path: [`lookup_key`], with `.p3d` added when the file name has no extension.
 #[must_use]
 pub fn model_key(model: &str) -> String {
-    let mut key = lookup_key(model);
-    if !key.is_empty()
-        && !key
-            .rsplit('\\')
-            .next()
-            .is_some_and(|name| name.contains('.'))
-    {
-        key.push_str(".p3d");
-    }
-    key
+    crate::measure::model_key(model)
 }
 
 /// The boxes of `measurement` in the axes of the game, for a class that the game turns.
@@ -1304,37 +1292,6 @@ fn hidden_at(shape: &ModelShape, start: &BTreeMap<String, f32>) -> Vec<bool> {
     hidden_hides(shape, &|key| start.get(key).copied().unwrap_or(0.0))
 }
 
-/// The rows of a 3×4 matrix.
-type Affine = [[f32; 4]; 3];
-
-const IDENTITY: Affine = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-];
-
-fn apply(matrix: &Affine, [x, y, z]: [f32; 3]) -> [f32; 3] {
-    matrix.map(|[a, b, c, t]| a * x + b * y + c * z + t)
-}
-
-/// The matrix that applies `inner` to `v + centre` and then `outer`.
-#[expect(
-    clippy::many_single_char_names,
-    reason = "the names of the elements of two matrices"
-)]
-fn compose(outer: &Affine, inner: &Affine, centre: [f32; 3]) -> Affine {
-    let [x, y, z] = apply(inner, centre);
-    let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = *inner;
-    outer.map(|[p, q, r, t]| {
-        [
-            p * a + q * d + r * g,
-            p * b + q * e + r * h,
-            p * c + q * f + r * i,
-            p * x + q * y + r * z + t,
-        ]
-    })
-}
-
 /// The box of `points` after `matrix`; [`None`] when there is no point or a point is not finite after it.
 fn placed(matrix: &Affine, points: impl IntoIterator<Item = [f32; 3]>) -> Option<Bounds> {
     let mut found: Option<Bounds> = None;
@@ -1614,11 +1571,7 @@ impl Proxies<'_, '_> {
             };
             self.left = left;
             self.work = work;
-            if proxy
-                .hides
-                .iter()
-                .any(|hide| hidden.get(*hide).copied().unwrap_or(false))
-            {
+            if is_hidden(&proxy.hides, hidden) {
                 continue;
             }
             let key = model_key(&proxy.model);

@@ -45,6 +45,7 @@ See also: [Using dayzmake from an MCP client](../guides/mcp.md), [Script API: ap
 
 A successful `tools/call` returns `{"content": [{"type": "text", "text": "..."}], "isError": false}`. A tool that
 fails returns the same shape with `isError: true` and the error message as the text. The server keeps running.
+[`model_render`](#model_render) adds a content item with the picture.
 
 - The warnings of the call come first: `warnings:` and one line for each warning, then a blank line, then the output.
   A cut never removes them. Each call has its own limit of ten warnings for each name.
@@ -243,6 +244,42 @@ model. `whole_size` is the whole object with its fixed parts, the size that `mod
 | `refresh` | boolean | no | Read all models and configs again. |
 
 Result: The object, as [`dayzmake model info`](model.md#dayzmake-model-info).
+
+### model_render
+
+A picture of one object, so that the agent can look at it.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | A class name, `CfgWeapons/M4A1`, a model path, or a `.p3d` file on disk. |
+| `target` | string | no | Write the picture to this file. Without it, the picture is only in the cache. |
+| `view` | string | no | `front`, `side`, `top` or `angled`. Without it the sheet of four views. |
+| `size` | integer (&ge; 0) | no | Width and height, 64 to 4096 pixels; 1024 without it. Large pictures make large answers. |
+| `force` | boolean | no | Replace an existing target. |
+| `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
+| `experimental` | boolean | no | Use the experimental branch instead of stable. |
+| `mods` | string | no | Also read these mods, comma separated, as for [api_config](#api_config). Without it only vanilla is read. |
+| `refresh` | boolean | no | Read all models and configs again, and draw the picture again. |
+
+Result: two content items. The first is a text with the file of the picture and its size. The second is the picture
+as MCP image content. A call that fails has only the text.
+
+```text
+{"content":[{"text":"picture /home/user/.cache/dayzmake/api/pictures/d63982510092194dbcbf5fe9e3a8d49dbb5cc8e1.png (1024 x 1024 px)","type":"text"},{"data":"iVBORw0KGgo…","mimeType":"image/png","type":"image"}],"isError":false}
+```
+
+With `target`, the text is `wrote <target> (1024 x 1024 px)`. When the picture is not stored, the text is
+`the picture is not stored (1024 x 1024 px)`.
+
+The text can have more lines after the first one:
+
+- For a [turned class](model.md#turned-classes), the two `Turned:` lines of `model info`. The picture of a class has
+  the axes of the game.
+- When attachment slots are empty, for example `Not drawn: 14 attachments (empty slots)`.
+
+When the drawing gives warnings, the text starts with `warnings:`, one line for each warning and a blank line (see
+[Results and errors](#results-and-errors)). [`model render`](model.md#dayzmake-model-render) says what the picture
+shows and how to read it.
 
 ### model_find
 

@@ -48,7 +48,7 @@ use crate::odol::{
     BoneTree, MeshLods, Odol, OdolMesh, OdolSelection, RESOLUTION_GEOMETRY, ReadOptions, at_least,
     hides_at,
 };
-use crate::p3d::{LOD, P3D, lod_name};
+use crate::p3d::{LOD, P3D, Tagg, lod_name};
 
 /// Most bytes of one model file, stored or decompressed.
 pub(crate) const MAX_MODEL_BYTES: u64 = 1 << 28;
@@ -58,7 +58,7 @@ pub(crate) const MAX_MODEL_BYTES: u64 = 1 << 28;
 const MAX_HIDE_OWNERSHIP: usize = 1 << 20;
 /// Most triangle visits to find the triangles of selections that list none. Many selections that share a
 /// vertex with many triangles would otherwise need time that grows with selections times triangles.
-const MAX_SELECTION_WORK: usize = 1 << 24;
+pub(crate) const MAX_SELECTION_WORK: usize = 1 << 24;
 /// Most points of [`ShapePart::hull`] of all parts of a model. It limits the size of the cache and the time of a
 /// measurement.
 const MAX_HULL_POINTS: usize = 1024;
@@ -71,6 +71,74 @@ const MAX_ROADWAY_HEIGHTS: usize = 32;
 const SINK_THRESHOLD: f32 = 0.001;
 /// Resolutions below this value are visual LODs.
 const VISUAL_RESOLUTIONS: f32 = 1000.0;
+
+/// Deepest proxy that the walk over the proxies of a model follows.
+#[cfg(any(feature = "index", feature = "render"))]
+pub(crate) const MAX_PROXY_DEPTH: usize = 4;
+/// Most proxies that the walk over the proxies of one model looks at.
+#[cfg(any(feature = "index", feature = "render"))]
+pub(crate) const MAX_PROXIES: usize = 1000;
+
+/// The rows of a 3×4 matrix.
+#[cfg(any(feature = "index", feature = "render"))]
+pub(crate) type Affine = [[f32; 4]; 3];
+
+#[cfg(any(feature = "index", feature = "render"))]
+pub(crate) const IDENTITY: Affine = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+];
+
+/// The point `matrix` * (x, y, z, 1).
+#[cfg(any(feature = "index", feature = "render"))]
+pub(crate) fn apply(matrix: &Affine, [x, y, z]: [f32; 3]) -> [f32; 3] {
+    matrix.map(|[a, b, c, t]| a * x + b * y + c * z + t)
+}
+
+/// The matrix that applies `inner` to `v + centre` and then `outer`: the transform of a proxy places the
+/// coordinates of the author of the proxy model, which are `v + centre`.
+#[cfg(any(feature = "index", feature = "render"))]
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the names of the elements of two matrices"
+)]
+pub(crate) fn compose(outer: &Affine, inner: &Affine, centre: [f32; 3]) -> Affine {
+    let [x, y, z] = apply(inner, centre);
+    let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = *inner;
+    outer.map(|[p, q, r, t]| {
+        [
+            p * a + q * d + r * g,
+            p * b + q * e + r * h,
+            p * c + q * f + r * i,
+            p * x + q * y + r * z + t,
+        ]
+    })
+}
+
+/// The key of a game path: see `index::files::lookup_key`.
+#[cfg(any(feature = "index", feature = "render"))]
+pub(crate) fn path_key(path: &str) -> String {
+    path.to_lowercase()
+        .replace('/', "\\")
+        .trim_matches('\\')
+        .to_string()
+}
+
+/// The key of a model path: [`path_key`], with `.p3d` added when the file name has no extension.
+#[cfg(any(feature = "index", feature = "render"))]
+pub(crate) fn model_key(model: &str) -> String {
+    let mut key = path_key(model);
+    if !key.is_empty()
+        && !key
+            .rsplit('\\')
+            .next()
+            .is_some_and(|name| name.contains('.'))
+    {
+        key.push_str(".p3d");
+    }
+    key
+}
 
 /// A box along the axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -399,8 +467,12 @@ pub fn placement_height(
 /// that the caller does not know. A hide without a key has the value 0.
 #[must_use]
 pub fn hidden_hides(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Vec<bool> {
-    shape
-        .hides
+    hidden_of(&shape.hides, value)
+}
+
+/// [`hidden_hides`] for the hides of a model that has no [`ModelShape`].
+pub(crate) fn hidden_of(hides: &[ShapeHide], value: &dyn Fn(&str) -> f32) -> Vec<bool> {
+    hides
         .iter()
         .map(|hide| {
             hides_at(
@@ -443,6 +515,19 @@ pub fn measure_whole(shape: &ModelShape) -> Measurement {
     measure_hidden(shape, &[])
 }
 
+/// Whether one of the hides `owners` is one that `hidden` (see [`hidden_hides`]) says hides.
+pub(crate) fn is_hidden(owners: &[usize], hidden: &[bool]) -> bool {
+    owners
+        .iter()
+        .any(|hide| hidden.get(*hide).copied().unwrap_or(false))
+}
+
+/// The index of the LOD that a measurement and a picture show: the visual LOD with the lowest resolution.
+#[cfg(feature = "render")]
+pub(crate) fn visual_lod(resolutions: impl Iterator<Item = f32>) -> Option<usize> {
+    Needed::of(resolutions).visual
+}
+
 /// The ground of a shape with the visible box `visual`.
 pub(crate) fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
     let [_, center, _] = shape.center?;
@@ -462,6 +547,25 @@ pub(crate) fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
     } else {
         Ground::Offset(offset)
     })
+}
+
+/// The bytes of the model file at `path`.
+///
+/// # Errors
+/// Fails when the file cannot be read and when it has more than 256 MiB.
+pub fn read_model_file(path: &Path) -> Result<Vec<u8>, Error> {
+    let too_large = || error!("the model file has more than {MAX_MODEL_BYTES} bytes");
+    let file = File::open(path)?;
+    if file.metadata()?.len() > MAX_MODEL_BYTES {
+        return Err(too_large());
+    }
+    let mut data = Vec::new();
+    // the file can grow after the check
+    file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut data)?;
+    if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_MODEL_BYTES {
+        return Err(too_large());
+    }
+    Ok(data)
 }
 
 impl ModelShape {
@@ -494,21 +598,9 @@ impl ModelShape {
     /// Reads the shape of the model file at `path`, as [`ModelShape::read`] does with its bytes.
     ///
     /// # Errors
-    /// Fails when the file cannot be read, when it has more than 256 MiB and for the errors of
-    /// [`ModelShape::read`].
+    /// Fails for the errors of [`read_model_file`] and of [`ModelShape::read`].
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let too_large = || error!("the model file has more than {MAX_MODEL_BYTES} bytes");
-        let file = File::open(path)?;
-        if file.metadata()?.len() > MAX_MODEL_BYTES {
-            return Err(too_large());
-        }
-        let mut data = Vec::new();
-        // the file can grow after the check
-        file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut data)?;
-        if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_MODEL_BYTES {
-            return Err(too_large());
-        }
-        Self::read(&data)
+        Self::read(&read_model_file(path)?)
     }
 
     /// Reads the shape of an ODOL or MLOD model. It decodes only the meshes that the shape needs.
@@ -719,7 +811,7 @@ impl Needed {
 }
 
 /// The hide of a shape for the hide animation `hide`, with finite numbers only.
-fn shape_hide(model: &Odol, hide: &crate::odol::OdolHide) -> ShapeHide {
+pub(crate) fn shape_hide(model: &Odol, hide: &crate::odol::OdolHide) -> ShapeHide {
     let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
     let source = model.animations.get(hide.animation);
     // A limit that is not finite hides nothing, and so does a hide without an animation.
@@ -753,7 +845,7 @@ fn too_many_hides() -> Error {
 
 /// The triangles of the selections of a mesh. A selection without a triangle list has the triangles whose
 /// vertices are all in it.
-struct Selected<'a> {
+pub(crate) struct Selected<'a> {
     mesh: &'a OdolMesh,
     /// The triangles of each vertex; built when a selection without a triangle list needs it.
     by_vertex: Vec<Vec<usize>>,
@@ -762,7 +854,7 @@ struct Selected<'a> {
 }
 
 impl<'a> Selected<'a> {
-    fn new(mesh: &'a OdolMesh, work: &'a mut usize) -> Self {
+    pub(crate) fn new(mesh: &'a OdolMesh, work: &'a mut usize) -> Self {
         Self {
             mesh,
             by_vertex: Vec::new(),
@@ -771,7 +863,7 @@ impl<'a> Selected<'a> {
     }
 
     /// The triangles of `selection`, ascending.
-    fn of(&mut self, selection: &OdolSelection) -> Result<Vec<usize>, Error> {
+    pub(crate) fn of(&mut self, selection: &OdolSelection) -> Result<Vec<usize>, Error> {
         if !selection.triangles.is_empty() {
             return Ok(selection
                 .triangles
@@ -805,6 +897,24 @@ impl<'a> Selected<'a> {
         Ok(found.into_iter().collect())
     }
 
+    /// Whether each triangle of the mesh is in a `proxy:` selection. Such a triangle only marks where a
+    /// proxy stands: it is not measured and not drawn.
+    pub(crate) fn proxy_markers(&mut self) -> Result<Vec<bool>, Error> {
+        let mesh = self.mesh;
+        let mut markers = vec![false; mesh.triangles.len()];
+        for selection in &mesh.selections {
+            if proxy_path(&selection.name).is_none() {
+                continue;
+            }
+            for triangle in self.of(selection)? {
+                if let Some(marker) = markers.get_mut(triangle) {
+                    *marker = true;
+                }
+            }
+        }
+        Ok(markers)
+    }
+
     fn index_vertices(&mut self) {
         if !self.by_vertex.is_empty() {
             return;
@@ -824,11 +934,11 @@ impl<'a> Selected<'a> {
 }
 
 /// Which hides own which part of a model. A set of hides is known by its index in `sets`; set 0 is empty.
-struct Hides {
+pub(crate) struct Hides {
     tree: BoneTree,
     /// For each bone rank, the hides that own it, ascending.
     owners: BTreeMap<usize, Vec<usize>>,
-    sets: Vec<Vec<usize>>,
+    pub(crate) sets: Vec<Vec<usize>>,
     ids: BTreeMap<Vec<usize>, usize>,
     /// The set that a set and the owners of a bone give together.
     unions: BTreeMap<(usize, usize), usize>,
@@ -837,7 +947,7 @@ struct Hides {
 }
 
 impl Hides {
-    fn new(model: &Odol) -> Result<Self, Error> {
+    pub(crate) fn new(model: &Odol) -> Result<Self, Error> {
         let tree = BoneTree::new(model);
         let mut budget = MAX_HIDE_OWNERSHIP;
         let mut owners: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -909,7 +1019,7 @@ impl Hides {
 
     /// The set of hides of each triangle. The cost grows with the entries of the selections, not with
     /// triangles times hides.
-    fn groups(&mut self, triangles: &mut Selected<'_>) -> Result<Vec<usize>, Error> {
+    pub(crate) fn groups(&mut self, triangles: &mut Selected<'_>) -> Result<Vec<usize>, Error> {
         let mesh = triangles.mesh;
         let mut groups = vec![0; mesh.triangles.len()];
         for selection in &mesh.selections {
@@ -935,17 +1045,7 @@ impl Hides {
         mut budget: Option<&mut Budget>,
     ) -> Result<Vec<ShapePart>, Error> {
         let mesh = triangles.mesh;
-        let mut excluded = vec![false; mesh.triangles.len()];
-        for selection in &mesh.selections {
-            if proxy_path(&selection.name).is_none() {
-                continue;
-            }
-            for triangle in triangles.of(selection)? {
-                if let Some(excluded) = excluded.get_mut(triangle) {
-                    *excluded = true;
-                }
-            }
-        }
+        let excluded = triangles.proxy_markers()?;
         let mut boxes: BTreeMap<usize, Bounds> = BTreeMap::new();
         // the vertices of each set of hides, for the hulls; `seen` has the last set that each vertex is in, so
         // a vertex is in a list only once unless the sets of its triangles alternate
@@ -1001,7 +1101,7 @@ impl Hides {
     }
 
     /// The proxies of the mesh with the hides that own their selection.
-    fn proxies(
+    pub(crate) fn proxies(
         &mut self,
         triangles: &mut Selected<'_>,
         groups: &[usize],
@@ -1092,22 +1192,17 @@ pub(crate) fn shown_parts<'a>(
     parts: &'a [ShapePart],
     hidden: &'a [bool],
 ) -> impl Iterator<Item = &'a ShapePart> {
-    parts.iter().filter(|part| {
-        !part
-            .hides
-            .iter()
-            .any(|hide| hidden.get(*hide).copied().unwrap_or(false))
-    })
+    parts.iter().filter(|part| !is_hidden(&part.hides, hidden))
 }
 
 /// The path of a `proxy:` selection, without the prefix.
-fn proxy_path(selection: &str) -> Option<&str> {
+pub(crate) fn proxy_path(selection: &str) -> Option<&str> {
     let (prefix, path) = selection.split_at_checked(6)?;
     prefix.eq_ignore_ascii_case("proxy:").then_some(path)
 }
 
 /// A proxy path without the number of its instance (`.001`).
-fn without_number(path: &str) -> &str {
+pub(crate) fn without_number(path: &str) -> &str {
     match path.rsplit_once('.') {
         Some((model, number)) if number.bytes().all(|byte| byte.is_ascii_digit()) => model,
         _ => path,
@@ -1129,33 +1224,57 @@ fn position(point: &crate::p3d::Point) -> [f32; 3] {
     point.coords.into()
 }
 
+/// Whether each face of `lod` is in the selection `tagg`: the faces that it lists, or, when it lists none,
+/// the faces whose points are all in it. [`None`] for a tagg that is off or has not one byte for each point
+/// and each face. The work is then not more than its data.
+pub(crate) fn mlod_selection_faces(lod: &LOD, tagg: &Tagg) -> Option<Vec<bool>> {
+    let size = lod.points.len().saturating_add(lod.faces.len());
+    if tagg.active == 0 || tagg.data.len() != size {
+        return None;
+    }
+    let (points, faces) = tagg.data.split_at_checked(lod.points.len())?;
+    let listed = faces.iter().any(|weight| *weight != 0);
+    Some(
+        lod.faces
+            .iter()
+            .zip(faces)
+            .map(|(face, weight)| {
+                if listed {
+                    *weight != 0
+                } else {
+                    face.vertices.iter().all(|vertex| {
+                        usize::try_from(vertex.point_index)
+                            .ok()
+                            .and_then(|index| points.get(index))
+                            .is_some_and(|weight| *weight != 0)
+                    })
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Whether each face of `lod` is in a `proxy:` selection: it is not measured and not drawn.
+pub(crate) fn mlod_proxy_markers(lod: &LOD) -> Vec<bool> {
+    let mut markers = vec![false; lod.faces.len()];
+    for tagg in &lod.taggs {
+        if proxy_path(&tagg.name).is_none() {
+            continue;
+        }
+        let Some(faces) = mlod_selection_faces(lod, tagg) else {
+            continue;
+        };
+        for (marker, face) in markers.iter_mut().zip(faces) {
+            *marker |= face;
+        }
+    }
+    markers
+}
+
 /// The part of an MLOD LOD: the points of the faces that no `proxy:` selection has. MLOD has no hide
 /// animations, so there is at most one part.
 fn mlod_parts(lod: &LOD, budget: Option<&mut Budget>) -> Vec<ShapePart> {
-    let mut excluded = vec![false; lod.faces.len()];
-    let size = lod.points.len().saturating_add(lod.faces.len());
-    for tagg in &lod.taggs {
-        // only data of the right size: then the work for each tagg is not more than its data
-        if tagg.active == 0 || proxy_path(&tagg.name).is_none() || tagg.data.len() != size {
-            continue;
-        }
-        let Some((points, faces)) = tagg.data.split_at_checked(lod.points.len()) else {
-            continue;
-        };
-        let listed = faces.iter().any(|weight| *weight != 0);
-        for ((excluded, face), weight) in excluded.iter_mut().zip(&lod.faces).zip(faces) {
-            *excluded |= if listed {
-                *weight != 0
-            } else {
-                face.vertices.iter().all(|vertex| {
-                    usize::try_from(vertex.point_index)
-                        .ok()
-                        .and_then(|index| points.get(index))
-                        .is_some_and(|weight| *weight != 0)
-                })
-            };
-        }
-    }
+    let excluded = mlod_proxy_markers(lod);
     let mut boxes = BTreeMap::new();
     let mut vertices = Vec::new();
     let mut seen = vec![false; lod.points.len()];

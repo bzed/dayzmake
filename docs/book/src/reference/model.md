@@ -1,7 +1,7 @@
 # Models: model
 
 `dayzmake model` tells you the size of an object, how it stands on the ground and at which height you place it.
-It reads the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
+It also draws a picture of the object. It reads the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
 shows how to use the answers.
 
 All lengths are in metres. The axes are x (width), y (height, up) and z (length). The zero of the author is the
@@ -250,6 +250,121 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `proxies` | A list of `{model, count, slot, seat}`. `slot` marks an attachment slot and `seat` a seat of a vehicle. Both are `null` for a file. |
 | `classes` | For a model path: a list of `{class, source, placeable}`. |
 | `truncated` | The number of list items that `--max` left out. |
+
+## dayzmake model render
+
+Draw a picture of one object into a PNG file.
+
+<div class="synopsis">
+
+```text
+dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-v`, `--verbose` | off | Print one line for each source that was read, and the file of the picture in the cache, if it is stored. |
+| `-f`, `--force` | off | Replace an existing target. |
+| `--experimental` | off | Use the experimental branch. |
+| `--dayz <dir>` | the Steam install | A DayZ client or server folder. |
+| `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
+| `--refresh` | off | Read all models and configs again, and draw the picture again. |
+| `--view <view>` | all four | One view: `front`, `side`, `top` or `angled`. |
+| `--size <px>` | 1024 | The width and height of the picture, 64 to 4096 pixels. |
+
+`<name>` is as for [`model info`](#dayzmake-model-info): a class name, a model path or a `.p3d` file on disk.
+`<target>` is the PNG file to write. The command keeps an existing target when you do not give `-f`, and also when
+the command fails.
+
+Without `-v`, the command prints only what you must know about the picture. It prints the `Turned:` lines of
+`model info` for a [turned class](#turned-classes). It prints how many attachment slots are empty, for example
+`Not drawn: 14 attachments (empty slots)`. Else it prints nothing. The picture does not show these texts.
+
+```text
+$ dayzmake model render -v Land_Wall_Gate_Wood1 gate.png
+# config vanilla: 133219 classes, stable build 27408730
+# models vanilla: 10623 models, 0 .p3d entries that are not models
+# picture /home/user/.cache/dayzmake/api/pictures/d63982510092194dbcbf5fe9e3a8d49dbb5cc8e1.png
+```
+
+### The picture
+
+Without `--view`, the picture is a sheet of four views:
+
+| Part of the sheet | View | Looks along | Right on the page | Up on the page |
+|---|---|---|---|---|
+| Top left | `front` | +z | +x | +y |
+| Top right | `side` | +x | -z | +y |
+| Bottom left | `top` | -y | +x | +z |
+| Bottom right | `angled` | 45 degrees round, 30 degrees down | +x and -z | +y |
+
+"Front" is the view along the z axis. A model does not store which side is its front.
+
+- `front`, `side` and `top` have one scale, so you can compare their lengths.
+- They have a grid in metres. The label at the top of a view, such as `0.2m`, is the distance between two lines.
+  The numbers at the lines are metres from the zero of the author.
+- `front` and `side` show a brown ground line at the zero of the author. All that is below the line is below the
+  ground when you put the zero of the author on the ground.
+- `angled` has its own scale. It shows the sizes of the drawn model in metres, and a marker of the axes.
+- A view that is too small has no labels.
+
+The light is a fixed light, not the light of the game. Animations are not played.
+
+One fixed tone curve lifts the colours of the model, because the game shows dark materials lighter. Each colour
+channel `v` (0 to 1) of a lit sample becomes `(v + sqrt(v)) / 2`. Black and white stay. The page, the grid, the
+ground line and the labels do not change.
+
+### What the picture shows
+
+The picture shows the parts that [`model info`](#dayzmake-model-info) measures for the same name:
+
+- A class is drawn in its [start state](#the-start-state), with its `hiddenSelectionsTextures` and
+  `hiddenSelectionsMaterials`. So a red and a green variant of one model look different. The start state of some
+  classes hides all parts. dayzmake then draws all parts.
+- A model path or a file is drawn whole, with its own textures.
+- The picture of a [turned class](#turned-classes) has the axes of the game: dayzmake turns it by 180 degrees. The
+  picture of a model path or a file has the axes of the model.
+- Fixed proxies are drawn with their own model. Attachment slots are empty on a new object, so they are not drawn,
+  and the command says how many. The seats of a vehicle are also empty; the command does not count them.
+- A loose `.p3d` file takes its textures and proxy models from the game and the mods. Thus it needs an install.
+
+dayzmake does not apply the macro maps of `Multi` materials. So some parts of a vehicle, such as bumpers and hubs,
+look white.
+
+A texture that is not found gives the warning [`render-missing-texture`](warnings.md#render-missing-texture), and
+the part is grey. A missing layer or mask of a `Multi` material is left out. A proxy model that is not drawn gives [`render-missing-proxy`](warnings.md#render-missing-proxy).
+
+### Limits
+
+A model from a mod can ask for much time and memory. So each picture has limits:
+
+| Limit | Value | Past the limit |
+|---|---|---|
+| Triangles | 4,000,000 | The command fails. |
+| Files that the picture reads | 4096 | [`render-file-limit`](warnings.md#render-file-limit) |
+| Decoded textures | 512 MiB | [`render-texture-budget`](warnings.md#render-texture-budget) |
+| Samples that the triangles cover (4 samples for each pixel) | 2^31 | The command fails. |
+| Texture maps that these samples read (a `Multi` material reads each of its maps) | 2^32 | The command fails. |
+| Headers of the PBOs that are read | 256 MiB | The files of the other PBOs do not load. |
+
+A drawing at the limit of the samples or of the maps takes about one to one and a half minutes. At all limits, a
+picture takes about 2 to 2.5 GiB of memory. The vanilla models that we tried are far below the limits of files and
+textures. A large building from above at 4096 pixels reads about 3.7 * 10^9 texture maps.
+
+### The picture cache
+
+dayzmake keeps each picture in the folder `pictures` of the [cache](environment.md). It draws a picture again when
+one of these changes: the object, the view, the size, the version of dayzmake, the list or the order of the mods,
+a PBO of one of them, or the loose file. It does not keep a picture when a file changes while it draws. It keeps
+the warnings of a picture with the picture, and each call gives them again. The pictures have a limit of 256 MiB
+together. Past the limit, dayzmake removes the oldest ones.
+
+If dayzmake cannot create the cache folder, it draws the picture without a cache and gives the warning
+[`api-cache`](warnings.md#api-cache).
+
+Like `model info`, each call reads the catalogue first. For a small model this takes most of the time.
 
 ## dayzmake model find
 

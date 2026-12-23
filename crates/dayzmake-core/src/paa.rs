@@ -165,6 +165,37 @@ fn unpack16(data: &[u8], (w, h): (u16, u16), budget: usize) -> Result<Vec<u8>, E
     Ok(pixels)
 }
 
+/// The taggs of a texture, without the offset tagg. The section ends with a zero byte, which is not
+/// consumed: it is the low byte of the palette size that follows.
+fn read_taggs<I: Read + Seek>(input: &mut I) -> Result<LinkedHashMap<String, Vec<u8>>, Error> {
+    let mut taggs = LinkedHashMap::new();
+    loop {
+        let mut next_byte = [0u8; 1];
+        if input.read(&mut next_byte)? == 0 {
+            break;
+        }
+        if next_byte[0] == 0 {
+            input.seek(SeekFrom::Current(-1))?;
+            break;
+        }
+        input.seek(SeekFrom::Current(-1))?;
+
+        let mut tagg_name_bytes = [0u8; 8];
+        input.read_exact(&mut tagg_name_bytes)?;
+        let tagg_name = String::from_utf8_lossy(&tagg_name_bytes)
+            .trim_end_matches('\0')
+            .to_string();
+
+        let data = read_tagg_data(input, &tagg_name)?;
+
+        // the writer regenerates the offset tagg; keeping it would write it twice
+        if tagg_name != OFFS_TAGG {
+            taggs.insert(tagg_name, data);
+        }
+    }
+    Ok(taggs)
+}
+
 /// Reads one mipmap of `size` stored bytes (LZO compressed if bit 15 of the width is set).
 /// `budget` is what is left of the total mipmap size allowed for the file. A compressed mipmap is
 /// decompressed once to check it against the budget; the result is its stored form and the size it
@@ -439,6 +470,29 @@ impl Paa {
     ///
     /// Returns an error if the input is not a supported PAA file or is malformed.
     pub fn read<I: Read + Seek>(input: &mut I) -> Result<Paa, Error> {
+        Ok(Paa::read_selected(input, &mut |_| true)?.0)
+    }
+
+    /// The width and height of each mipmap, in file order, without the data of any.
+    #[cfg(feature = "render")]
+    pub(crate) fn mipmap_dimensions<I: Read + Seek>(
+        input: &mut I,
+    ) -> Result<Vec<(u16, u16)>, Error> {
+        Ok(Paa::read_selected(input, &mut |_| false)?.1)
+    }
+
+    /// Reads the mipmap at `wanted` and no other: the data of the other mipmaps is not decompressed. The
+    /// mipmap has the index 0 in the result.
+    #[cfg(feature = "render")]
+    pub(crate) fn read_one<I: Read + Seek>(input: &mut I, wanted: usize) -> Result<Paa, Error> {
+        Ok(Paa::read_selected(input, &mut |index| index == wanted)?.0)
+    }
+
+    /// Reads the mipmaps that `keep` wants, by their index in the file, and gives the dimensions of all.
+    fn read_selected<I: Read + Seek>(
+        input: &mut I,
+        keep: &mut dyn FnMut(usize) -> bool,
+    ) -> Result<(Paa, Vec<(u16, u16)>), Error> {
         // The top-level read function. We seek to the beginning to ensure consistent state,
         // as this might be called on a stream that has been partially read (e.g. by another
         // part of the program trying to determine file type).
@@ -469,38 +523,12 @@ impl Paa {
         }
         .to_string();
 
-        let mut taggs = LinkedHashMap::new();
+        let taggs = read_taggs(input)?;
         let mut mipmaps = Vec::new();
+        let mut sizes = Vec::new();
         let mut width = 0;
         let mut height = 0;
         let mut total = 0usize;
-
-        // Taggs. The section is terminated by a zero byte, which is not
-        // consumed: it is the low byte of the palette size that follows.
-        loop {
-            let mut next_byte = [0u8; 1];
-            if input.read(&mut next_byte)? == 0 {
-                break;
-            }
-            if next_byte[0] == 0 {
-                input.seek(SeekFrom::Current(-1))?;
-                break;
-            }
-            input.seek(SeekFrom::Current(-1))?;
-
-            let mut tagg_name_bytes = [0u8; 8];
-            input.read_exact(&mut tagg_name_bytes)?;
-            let tagg_name = String::from_utf8_lossy(&tagg_name_bytes)
-                .trim_end_matches('\0')
-                .to_string();
-
-            let data = read_tagg_data(input, &tagg_name)?;
-
-            // the writer regenerates the offset tagg; keeping it would write it twice
-            if tagg_name != OFFS_TAGG {
-                taggs.insert(tagg_name, data);
-            }
-        }
 
         let palette_len = input.read_u16::<LittleEndian>()? as usize;
         let palette = if palette_len > 0 {
@@ -540,8 +568,14 @@ impl Paa {
                 height = h;
             }
 
-            if mipmaps.len() >= MAX_MIPMAPS {
+            if sizes.len() >= MAX_MIPMAPS {
                 return Err(error!("PAA has more than {MAX_MIPMAPS} mipmaps."));
+            }
+            sizes.push((w & 0x7FFF, h));
+            if !keep(sizes.len() - 1) {
+                // a size of 3 bytes, so it fits
+                input.seek(SeekFrom::Current(i64::try_from(size).unwrap_or(i64::MAX)))?;
+                continue;
             }
             let budget = MAX_PAA_TOTAL.saturating_sub(total);
             let mip = read_mipmap(input, &compression, (w, h), size, budget)?;
@@ -549,18 +583,19 @@ impl Paa {
             mipmaps.push(mip.0);
         }
 
-        if mipmaps.is_empty() {
+        if sizes.is_empty() {
             return Err(error!("PAA contains no mipmap data."));
         }
 
-        Ok(Paa {
+        let paa = Paa {
             taggs,
             palette,
             mipmaps,
             width,
             height,
             compression,
-        })
+        };
+        Ok((paa, sizes))
     }
 
     /// Decodes the largest mipmap into an image.
@@ -588,8 +623,26 @@ impl Paa {
         } else {
             &first.data
         };
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
+        if is_packed16(&self.compression) {
+            let pixels = unpack16(main_mipmap, (self.width, self.height), MAX_PAA_TOTAL)?;
+            return self.decode(&pixels, (self.width, self.height));
+        }
+        self.decode(main_mipmap, (self.width, self.height))
+    }
+
+    /// The image of the mipmap at `index`; see [`Paa::mipmap`].
+    #[cfg(feature = "render")]
+    pub(crate) fn mipmap_image(&self, index: usize) -> Result<DynamicImage, Error> {
+        let mipmap = self.mipmap(index)?;
+        self.decode(&mipmap.bytes, (mipmap.width, mipmap.height))
+    }
+
+    /// The image of the decoded bytes of a mipmap of `width` x `height` pixels: the DXT blocks, the
+    /// palette indices or the pixels.
+    #[cfg(feature = "image")]
+    fn decode(&self, bytes: &[u8], (width, height): (u16, u16)) -> Result<DynamicImage, Error> {
+        let width = usize::from(width);
+        let height = usize::from(height);
         // the decoded RGBA image is 4 bytes per pixel; hold it to the same bound as the mipmaps
         // (at most 8192 x 8192 pixels)
         if width.saturating_mul(height).saturating_mul(4) > MAX_PAA_TOTAL {
@@ -599,8 +652,7 @@ impl Paa {
         }
 
         if is_packed16(&self.compression) {
-            let pixels = unpack16(main_mipmap, (self.width, self.height), MAX_PAA_TOTAL)?;
-            let rgba = unpack_pixels(&self.compression, &pixels);
+            let rgba = unpack_pixels(&self.compression, bytes);
             return Ok(DynamicImage::ImageRgba8(Self::rgba_image(
                 width, height, rgba,
             )?));
@@ -616,7 +668,7 @@ impl Paa {
                     .as_ref()
                     .ok_or_else(|| error!("Paletted PAA without palette data"))?;
                 let mut rgba_data = Vec::with_capacity(width * height * 4);
-                for &index in main_mipmap {
+                for &index in bytes {
                     let i = usize::from(index) * 4;
                     // Palette is BGRA
                     let Some(&[blue, green, red, alpha]) = palette.get(i..i + 4) else {
@@ -631,8 +683,8 @@ impl Paa {
                 return Ok(DynamicImage::ImageRgba8(img));
             }
             "RGBA" => {
-                if main_mipmap.len() == width * height * 4 {
-                    let img = Self::rgba_image(width, height, main_mipmap.to_vec())?;
+                if bytes.len() == width * height * 4 {
+                    let img = Self::rgba_image(width, height, bytes.to_vec())?;
                     return Ok(DynamicImage::ImageRgba8(img));
                 }
                 return Err(error!("Invalid uncompressed RGBA data size"));
@@ -649,16 +701,16 @@ impl Paa {
             return Err(error!("PAA has no image data"));
         }
         // the block decoder indexes the data by the dimensions, so it must hold every block
-        if main_mipmap.len() < format.compressed_size(width, height) {
+        if bytes.len() < format.compressed_size(width, height) {
             return Err(error!(
                 "PAA mipmap holds {} bytes, but {width} x {height} {} needs {}.",
-                main_mipmap.len(),
+                bytes.len(),
                 self.compression,
                 format.compressed_size(width, height)
             ));
         }
         let mut decompressed = vec![0u8; width * height * 4];
-        format.decompress(main_mipmap, width, height, &mut decompressed);
+        format.decompress(bytes, width, height, &mut decompressed);
 
         let img = Self::rgba_image(width, height, decompressed)?;
         Ok(DynamicImage::ImageRgba8(img))

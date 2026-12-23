@@ -8,7 +8,7 @@
 use std::io::Cursor;
 
 use dayzmake_core::config::Config;
-use dayzmake_core::rvmat::{Rvmat, RvmatStage, procedural_colour};
+use dayzmake_core::rvmat::{Rvmat, RvmatStage, UvTransform, procedural_colour};
 use dayzmake_core::warning::Warnings;
 
 /// A synthetic material: two ambient terms, then two stages.
@@ -197,4 +197,78 @@ fn other_procedurals_are_none() {
         procedural_colour("#(argb,8,8,3)colour(0.5,0.5,0.5,1)"),
         None
     );
+}
+
+/// A multi material in the form of the game files: the stages name a `TexGen`, and one inherits another.
+const MULTI: &str = r#"PixelShaderID = "Multi";
+class TexGen0
+{
+    uvSource = "tex";
+    class uvTransform
+    {
+        aside[] = {1.75, 0, 0};
+        up[] = {0, 1.75, 0};
+        dir[] = {0, -1, 0};
+        pos[] = {0, 0.15, 0};
+    };
+};
+class TexGen4 : TexGen0
+{
+    uvSource = "tex1";
+};
+class TexGen5 : TexGen4 {};
+class Stage0 { texture = "a_co.paa"; texGen = "0"; };
+class Stage1 { texture = "b_co.paa"; texGen = 5; };
+class Stage2
+{
+    texture = "c_co.paa";
+    uvSource = "tex";
+    class uvTransform { aside[] = {2, 0, 0}; pos[] = {"0.5", 0, 0}; };
+};
+class Stage3 { texture = "d_co.paa"; texGen = "9"; };
+"#;
+
+#[test]
+fn the_shader_and_the_uv_of_each_stage_are_read() {
+    let identity = UvTransform::IDENTITY;
+    let scaled = UvTransform::new(
+        [1.75, 0.0, 0.0],
+        [0.0, 1.75, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.15, 0.0],
+    );
+    let inline = UvTransform::new([2.0, 0.0, 0.0], identity.up, identity.dir, [0.5, 0.0, 0.0]);
+    for bytes in [MULTI.as_bytes().to_vec(), rapified(MULTI)] {
+        let rvmat = Rvmat::read(&mut Cursor::new(&bytes)).expect("reads");
+        assert_eq!(rvmat.pixel_shader, "Multi");
+        let uv: Vec<_> = rvmat
+            .stages
+            .iter()
+            .map(|stage| (stage.uv_source.as_str(), stage.transform))
+            .collect();
+        // Stage1 takes its source from TexGen4 and its transform from TexGen0, over two parents
+        assert_eq!(
+            uv,
+            [
+                ("tex", scaled),
+                ("tex1", scaled),
+                ("tex", inline),
+                ("", identity)
+            ]
+        );
+    }
+}
+
+#[test]
+fn tex_gens_that_inherit_each_other_end() {
+    let text = r#"class TexGen0;
+class TexGen1 : TexGen1 {};
+class Stage0 { texGen = 1; };
+class Stage1 { texGen = -5; };
+class Stage2 { texGen = "x"; };
+"#;
+    let rvmat = Rvmat::read(&mut Cursor::new(text.as_bytes()));
+    if let Ok(rvmat) = rvmat {
+        assert!(rvmat.stages.iter().all(|stage| stage.uv_source.is_empty()));
+    }
 }

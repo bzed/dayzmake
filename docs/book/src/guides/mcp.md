@@ -1,7 +1,7 @@
 # Using dayzmake from an MCP client
 
 The Model Context Protocol (MCP) lets an AI assistant call tools on your machine. `dayzmake mcp` is an MCP server.
-It offers the script API index, the sizes and placement of models and the file commands of dayzmake as tools. An assistant can use them to look up real
+It offers the script API index, the sizes, pictures and placement of models and the file commands of dayzmake as tools. An assistant can use them to look up real
 DayZ classes and members, so it does not guess. It can also inspect, build and sign PBOs for you.
 
 ## Register the server
