@@ -32,6 +32,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - New commands `model info` and `model find` (MCP tools `model_info` and `model_find`). `info` gives the size, the
   ground and the height to place a class, a model path or a `.p3d` file. `find` searches all models of the game and
   of the mods by words and by size. See *Sizes and placement of objects*.
+- Bug fix: `api config`, `model` and the stringtables now read the `addons` folders of the maps, such as
+  `sakhal/addons`. Before, the classes of the maps were missing (#157).
 - dayzmake-core: `measure` measures models, and `index::catalogue` and `index::find` list and search them.
 - `inspect` and `pbo_inspect` list ODOL models of versions 53, 54 and 55 in addition to 56. Many mod models have these
   versions. Before, they showed only the format and version.
@@ -155,7 +157,7 @@ With dayzmake-core 0.3.0.
 - Config errors raised while parsing a value (a failing `__EVAL`/`__EXEC`, nesting too deep) carry the `In line <file>:<line>:` context of a parse error (#94).
 - `api config <path>` looks up a config class such as `CfgVehicles/Hatchback_02`: its inheritance chain, its own and
   inherited properties each tagged with the class they come from, the classes inside it, its subclasses and the PBOs
-  that define it. It indexes every `config.bin` and `config.cpp` of the `dta` and `addons` PBOs of the game (also the
+  that define it. It indexes every `config.bin` and `config.cpp` of the PBOs of the game in `dta` and in each `addons` folder (the maps too, also the
   ones in folders of a PBO) and of the `-m` mods, loads the PBOs of all sources by
   `CfgPatches` `requiredAddons` (ties: vanilla, the mods in order, sorted path), and merges like the engine: a class defined again extends the
   earlier one, properties overwrite, the base class becomes what the last definition names (none included; the lookup prints `Base changed: A -> (none) by [<source>] <pbo>` and a mod's change raises `api-config-base-changed`), `delete` removes, `+=` appends, `class X;` creates nothing. `--max` cuts the

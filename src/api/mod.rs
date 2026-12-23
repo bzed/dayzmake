@@ -920,7 +920,7 @@ fn config_of(
     lines: &mut Vec<String>,
     warnings: &mut dyn WarningSink,
 ) -> Result<config_index::ConfigLayer, Error> {
-    let pbos = config_index::vanilla_config_pbos(&found.game)?;
+    let pbos = config_index::vanilla_config_pbos_with_warnings(&found.game, warnings)?;
     let inputs: Vec<PathBuf> = pbos.iter().map(|(p, _)| p.clone()).collect();
     let key = format!("config-vanilla-{}", ctx.branch.name());
     let vanilla = cache::cached(&key, &inputs, ctx.refresh, warnings, |w| {

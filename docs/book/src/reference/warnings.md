@@ -127,6 +127,8 @@ Raised by: `api config`, `model`, `mcp`.
 
 The config of one source (the game or a mod) has more than 2 million classes or 10 million properties. The merge of the selected sources can also exceed these limits. dayzmake skips the rest. You can still look up the classes that it read before.
 
+The search for the addons folders of the game (the folders of the maps) also gives this warning. This occurs when it cannot list a folder, or when it stops at one of its limits.
+
 ```text
 In file …/mod/addons/huge.pbo: warning: the config of mod is too large (more than 2000000 classes or 10000000 properties); the rest is skipped [api-config-limit]   (the message format; no synthetic file in this manual triggers it)
 ```

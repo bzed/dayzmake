@@ -771,7 +771,7 @@ struct Skipped {
 /// # Errors
 ///
 /// Returns an error when `root` cannot be listed.
-fn walked_pbos(
+pub(crate) fn walked_pbos(
     root: &Path,
     names: &WarningNames,
     warnings: &mut dyn WarningSink,

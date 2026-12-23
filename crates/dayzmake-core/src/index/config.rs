@@ -25,6 +25,7 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::cache::{Cacheable, InputStamp};
+use super::files::WarningNames;
 use super::mods::child_ignore_case;
 use crate::config::{
     Config, ConfigArray, ConfigArrayElement, ConfigClass, ConfigEntry, is_rapified,
@@ -33,6 +34,13 @@ use crate::error::printable;
 use crate::pbo::{EntryFilter, PBO, SelectedEntry, TolerantRead};
 use crate::preprocess::{IncludeFolders, MemoryIncludes};
 use crate::warning::{Warning, WarningSink, Warnings};
+
+/// The texts and the warning names of the folder walk of [`vanilla_config_pbos_with_warnings`].
+const CONFIG_NAMES: WarningNames = WarningNames {
+    capped: "api-config-limit",
+    unsafe_path: "api-bad-config",
+    noun: "config",
+};
 
 /// Version of the config index layout. Bump it on every change of the model; the cache treats other values as
 /// stale.
@@ -1216,14 +1224,34 @@ fn merge_flat(
     merged
 }
 
-/// The PBOs of the game that can hold a config: every `*.pbo` of `dta` and `addons` (any case), as (file, name
-/// relative to the game directory), sorted by name.
+/// [`vanilla_config_pbos_with_warnings`] for a caller that does not show the warnings of the folder walk.
 ///
 /// # Errors
 ///
-/// Returns an error when there is neither a `dta` nor an `addons` folder with PBOs.
+/// As [`vanilla_config_pbos_with_warnings`].
 pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error> {
+    vanilla_config_pbos_with_warnings(game, &mut Warnings::new())
+}
+
+/// The PBOs of the game that can hold a config, as (file, name relative to the game directory).
+///
+/// The list starts with every `*.pbo` of `dta` and `addons` (any case), sorted by name. The `*.pbo` files of
+/// the other addons folders follow, also sorted by name: the folders of the maps, such as `sakhal/addons`. The
+/// sequence is the tie-break of [`merge_sources`], so a map config without a load order stays behind the
+/// configs of `dta` and `addons`. [`super::files::pbo_files`] uses the same folder walk, with the same limits.
+/// A folder whose name starts with `@` or `!` holds mods, so the list does not include it.
+///
+/// A folder that the walk cannot list, or a limit of the walk, gives the warning `api-config-limit`.
+///
+/// # Errors
+///
+/// Returns an error when the list is empty, or when the game directory cannot be listed.
+pub fn vanilla_config_pbos_with_warnings(
+    game: &Path,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<(PathBuf, String)>, Error> {
     let mut out: Vec<(PathBuf, String)> = Vec::new();
+    // these two folders are looked up by name, so that a symbolic link to one of them is followed
     for folder in ["dta", "addons"] {
         let Some(dir) = child_ignore_case(game, folder).filter(|d| d.is_dir()) else {
             continue;
@@ -1246,18 +1274,53 @@ pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error>
             }
         }
     }
+    sort_by_name(&mut out);
+    let mut maps = map_config_pbos(game, warnings)?;
+    sort_by_name(&mut maps);
+    out.append(&mut maps);
     if out.is_empty() {
         return Err(error!(
-            "no PBOs found in the dta or addons folder of \"{}\"",
+            "no PBOs found in the dta or addons folders of \"{}\"",
             printable(&game.display().to_string())
         ));
     }
-    out.sort_by(|a, b| {
-        a.1.to_lowercase()
-            .cmp(&b.1.to_lowercase())
-            .then(a.1.cmp(&b.1))
-    });
     Ok(out)
+}
+
+/// The PBOs of the addons folders of the maps below `game`: every walked PBO that is not in the top `addons`
+/// folder and not below a mod folder.
+fn map_config_pbos(
+    game: &Path,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<(PathBuf, String)>, Error> {
+    if !game.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for path in super::files::walked_pbos(game, &CONFIG_NAMES, warnings)? {
+        let Ok(relative) = path.strip_prefix(game) else {
+            continue;
+        };
+        let parts: Vec<String> = relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let top = parts.len() == 2
+            && parts
+                .first()
+                .is_some_and(|p| p.eq_ignore_ascii_case("addons"));
+        if top || parts.iter().any(|p| p.starts_with(['@', '!'])) {
+            continue;
+        }
+        let name = parts.join("/");
+        out.push((path, name));
+    }
+    Ok(out)
+}
+
+/// Sorts `(file, name)` pairs by the name without regard to case, then by the name.
+fn sort_by_name(pbos: &mut [(PathBuf, String)]) {
+    pbos.sort_by_cached_key(|(_, name)| (name.to_lowercase(), name.clone()));
 }
 
 /// The `stringtable.csv` entries of the PBOs of a source, in load order.

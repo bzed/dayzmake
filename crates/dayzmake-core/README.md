@@ -73,6 +73,9 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 The API only adds items: the existing API does not change.
 
+- Bug fix: `index::config::vanilla_config_pbos` also lists the `addons` folders of the maps, such as
+  `sakhal/addons`, after `dta` and `addons` (#157). The new `vanilla_config_pbos_with_warnings` passes on the
+  warnings of the folder walk.
 - New `index::config_query`: `lookup` gives one class of the merged config with its inheritance chain, properties,
   subclasses and PBOs. `ClassView` gives the own and inherited properties and nested classes of many classes. The
   lookup was in the `dayzmake` CLI before. A base class name with a `/` is now an unknown base.
