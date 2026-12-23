@@ -56,7 +56,7 @@
 //! minutes on a current processor.
 //!
 //! [`model_scene`] has limits for the triangles, the bytes of the textures and the number of files
-//! (the fields of [`SceneOptions`]). At all limits, a scene and its drawing take about 2 GiB of memory.
+//! (the fields of [`SceneOptions`]). At all limits, a scene and its drawing take about 2 to 2.5 GiB of memory.
 //! The triangles take about 500 MiB, and the parts of the proxy models can take as much again. The textures
 //! take 512 MiB, and the mipmaps of the layer textures a third more. The headers that `LookupAssets` keeps
 //! take at most 256 MiB.
@@ -94,19 +94,23 @@
 //! use std::path::PathBuf;
 //!
 //! use dayzmake_core::image::ImageFormat;
-//! use dayzmake_core::index::cache::stamps;
+//! use dayzmake_core::index::cache::{InputStamp, stamps};
 //! use dayzmake_core::index::catalogue::{Catalogue, CatalogueEntry};
 //! use dayzmake_core::index::config::ConfigLayer;
-//! use dayzmake_core::index::files::{FileLookup, pbo_files};
+//! use dayzmake_core::index::files::FileLookup;
 //! use dayzmake_core::render::{
 //!     Assets, Drawing, LookupAssets, PictureCache, PictureKey, RenderOptions, entry_scene_options,
 //!     model_scene, render,
 //! };
 //! use dayzmake_core::warning::Warnings;
 //!
+//! // `pbos` are the PBOs of the install. Take `inputs`, their `stamps`, before you list the files for `lookup`
+//! // and read the config: else a PBO that changes in between gives an old picture with a new stamp.
 //! fn picture(
 //!     lookup: &FileLookup,
 //!     game: PathBuf,
+//!     pbos: &[PathBuf],
+//!     inputs: &[InputStamp],
 //!     catalogue: &Catalogue,
 //!     config: &ConfigLayer,
 //!     entry: &CatalogueEntry,
@@ -115,10 +119,8 @@
 //!     let size = RenderOptions::new(1024, 1024, None);
 //!     let mut warnings = Warnings::new();
 //!     // the key names all that decides the picture, also the stamps of the files that can be read
-//!     let pbos = pbo_files(&game, &mut warnings)?;
-//!     let inputs = stamps(&pbos)?;
 //!     let object = format!("{} {options:?}", entry.model);
-//!     let key = PictureKey::new(object, size, inputs.clone());
+//!     let key = PictureKey::new(object, size, inputs.to_vec());
 //!     let cache = PictureCache::new(PathBuf::from("/var/tmp/pictures"), "my tool 1.0");
 //!     let (path, _drawing) = cache.get_or_draw(&key, false, &mut warnings, |warnings| {
 //!         let mut assets = LookupAssets::new(lookup, [("vanilla".to_owned(), game)]);
@@ -132,7 +134,7 @@
 //!             .map_err(std::io::Error::other)?;
 //!         let mut drawing = Drawing::new(png.into_inner(), scene.empty_slots);
 //!         // a picture of files that changed during the drawing is not stored
-//!         drawing.keep = stamps(&pbos)? == inputs;
+//!         drawing.keep = stamps(pbos)? == inputs;
 //!         Ok(drawing)
 //!     })?;
 //!     Ok(path)

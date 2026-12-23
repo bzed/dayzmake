@@ -350,7 +350,7 @@ A model from a mod can ask for much time and memory. So each picture has limits:
 | Headers of the PBOs that are read | 256 MiB | The files of the other PBOs do not load. |
 
 A drawing at the limit of the samples or of the maps takes about one to one and a half minutes. At all limits, a
-picture takes about 2 GiB of memory. The vanilla models that we tried are far below the limits of files and
+picture takes about 2 to 2.5 GiB of memory. The vanilla models that we tried are far below the limits of files and
 textures. A large building from above at 4096 pixels reads about 3.7 * 10^9 texture maps.
 
 ### The picture cache

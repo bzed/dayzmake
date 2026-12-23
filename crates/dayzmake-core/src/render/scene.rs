@@ -28,13 +28,15 @@ const MIPMAP_WIDTH: u16 = 512;
 const MAX_PATH_BYTES: usize = 1024;
 /// The colour of a surface without a texture.
 const GREY: [u8; 4] = [128, 128, 128, 255];
-/// The warning of a texture or material that is missing or does not read.
+/// The most different files that a scene looks for, unless [`SceneOptions::max_files`] says otherwise.
 const MAX_FILES: usize = 4096;
+/// The warning of a texture or material that is missing or does not read.
 pub(super) const MISSING_TEXTURE: &str = "render-missing-texture";
 /// The warning of a proxy model that is not drawn.
 pub(super) const MISSING_PROXY: &str = "render-missing-proxy";
 /// The warning of textures that are over the budget.
 pub(super) const TEXTURE_BUDGET: &str = "render-texture-budget";
+/// The warning of files that are over the limit of their number.
 pub(super) const FILE_LIMIT: &str = "render-file-limit";
 
 /// The files that a scene needs besides the model: textures, materials and proxy models.
