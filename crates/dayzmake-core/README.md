@@ -82,7 +82,10 @@ The API only adds items: the existing API does not change.
 - The function `index::config::nonfinite_text` is now public.
 - New `index::catalogue`: `ShapeIndex` holds the shapes of all models of one source for the cache. `Catalogue`
   joins these indexes with the merged config and the stringtables. It gives one entry for each class with a model
-  and for each model that no placeable class uses, with the measurement of the start state. `Catalogue::resolve`
+  and for each model that no placeable class uses, with the measurement of the start state. `start_values` gives
+  the values of the animations in a new object of a class, with the rule of the engine.
+  `CatalogueEntry::all_parts_hidden` marks a class whose start state hides all parts; its size is that of all
+  parts. `Catalogue::resolve`
   finds a class or a model by name. `Catalogue::model` gives the entry
   of a model file itself. `CatalogueEntry::whole` has the measurement of the whole object: the mesh with its fixed
   proxies, the ground that follows from it, and what is missing in it. `Catalogue::slots` gives the proxies that
@@ -97,14 +100,15 @@ The API only adds items: the existing API does not change.
 - New module `measure`. `ModelShape::read` reads the shape of an ODOL or MLOD model: the visual and collision
   parts with the hide animations that own them, the bounding centre, proxies, memory points, Roadway heights,
   animations and properties. `measure` gives the boxes and the position of the ground for the values of the
-  animation sources. `measure_whole` gives them for the whole model.
+  animations. `controller_key` names the value of an animation: its source, or its name for the source `user`.
+  `hidden_hides` tells which hides hide. `measure_whole` gives the boxes of the whole model.
   `ModelShape::follows_slope` and `ModelShape::placement` read the `placement` property. `ModelShape::open` reads a model file, with a
   size limit. `placement_height` gives the height to write for a world file, a class name or a model path,
   as checked in the game.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
   the hide animations hide for the values of their sources. A hide animation with reversed or equal limits has
-  the phase 0, as in the game.
+  the phase 0, as in the game. `Odol::hidden_selections_by` takes a value for each animation, not for each source.
 - The reader now refuses a model with a bounding box, a visual box or a bounding centre that is not finite. It also
   refuses a hide animation with a bone that is not in the skeleton, and a model in which the bone names of all hide
   animations together are more than 64 MiB.

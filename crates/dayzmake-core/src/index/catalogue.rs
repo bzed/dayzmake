@@ -10,6 +10,9 @@
 //!    state, not once for each class. It also measures the whole object of each entry, which is the mesh with its
 //!    fixed proxies ([`CatalogueEntry::whole`]).
 //!
+//! The start state of a class follows the rule of [`start_values`]. When it hides all parts of an object, the
+//! entry has the size of all of them and [`CatalogueEntry::all_parts_hidden`] is true.
+//!
 //! # Entries
 //!
 //! - Each class of a top-level class (`CfgVehicles`, `CfgWeapons`, ...) with a `model` that is a string and not
@@ -50,15 +53,14 @@ use super::files::{
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
 use crate::measure::{
-    Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, ground, measure, measure_whole,
+    Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, ground, hidden_hides, measure, measure_whole,
 };
-use crate::odol::hides_at;
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
 use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Version of the shape index layout. Bump it on every change of the model or of what a shape holds; the cache
 /// treats other values as stale.
-pub const SHAPES_FORMAT: u32 = 1;
+pub const SHAPES_FORMAT: u32 = 2;
 
 /// Models that one worker takes at a time.
 const BATCH: usize = 40;
@@ -540,14 +542,27 @@ pub struct CatalogueEntry {
     pub placeable: bool,
     /// The values of the model properties `class` and `map` that are not empty.
     pub tags: Vec<String>,
-    /// The animation sources of the start state that the hide animations of the model use and that are not 0,
-    /// with lower-case names. Empty for a model without a class.
+    /// The values of the hide animations of the model in a new object of the class, as [`start_values`] gives
+    /// them. An animation with the value 0 is not in the map. Empty for a model without a class.
+    ///
+    /// The keys are those of [`ShapeHide::controller`]: the lower-case source, or `user/<name>` and `/<name>` for
+    /// an animation with the source `user` or with an empty source. [`hidden_hides`] with these values gives the
+    /// hidden hides:
+    ///
+    /// ```text
+    /// hidden_hides(shape, &|key| entry.start_values.get(key).copied().unwrap_or(0.0))
+    /// ```
     pub start_values: BTreeMap<String, f32>,
     /// The measurement of the start state (of the whole model without a class), or why there is none. It is
     /// that of the mesh of the model; see [`CatalogueEntry::whole`].
     pub measurement: Result<Measurement, String>,
     /// The measurement of the whole object: the mesh and its fixed parts.
     pub whole: Whole,
+    /// The start state of the class hides all parts of the object, which scripts show later. Then
+    /// [`CatalogueEntry::measurement`] and [`CatalogueEntry::whole`] are those of all parts, so
+    /// [`CatalogueEntry::start_values`] hides what they measure.
+    #[serde(default)]
+    pub all_parts_hidden: bool,
 }
 
 /// The measurement of a whole object: the visible mesh and the visible meshes of its fixed proxies, and of
@@ -609,6 +624,7 @@ fn bare(model: &Model) -> CatalogueEntry {
             .map(measure_whole)
             .map_err(Clone::clone),
         whole: Whole::default(),
+        all_parts_hidden: false,
     }
 }
 
@@ -679,18 +695,83 @@ fn bounded(text: &str) -> String {
     text.get(..end).unwrap_or_default().to_string()
 }
 
-/// The value of `initPhase` of each animation source in `AnimationSources` of `class` (own or inherited), by
-/// lower-case name. A source without `initPhase` is not in the map: its value is 0. The call reads all sources of
-/// the class.
-pub fn start_values(view: &mut ClassView<'_>, class: &str) -> BTreeMap<String, f32> {
-    view.children(&format!("{class}/AnimationSources"))
-        .into_iter()
-        .filter_map(|source| {
-            let value = number(nearest(view, &source, "initPhase")?)?;
-            let name = source.rsplit('/').next()?;
-            Some((name.to_string(), value))
+/// True if `name` can be the name of a config class.
+fn is_class_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(|c: char| c == '/' || c.is_whitespace())
+}
+
+/// One animation of a model, as the look-up of its start value needs it: the name and the source.
+type Animation<'a> = (&'a str, &'a str);
+
+/// The animations of the hides of `shape`, one for each [`ShapeHide::controller`].
+fn animations(shape: &ModelShape) -> BTreeMap<String, Animation<'_>> {
+    shape
+        .hides
+        .iter()
+        .filter_map(|hide| {
+            let key = hide.controller()?;
+            Some((key, (hide.name.as_str(), hide.source.as_str())))
         })
         .collect()
+}
+
+/// The start value of an animation in a new object of `class`: the rule of the engine, checked in the game.
+///
+/// With `AS` as the `AnimationSources` of the class, the name `N` and the source `S` of the animation:
+///
+/// 1. `AS/S` exists: its `initPhase` when its own `source` is `user`, else 0.
+/// 2. `AS/S` does not exist and `S` is `user` or empty: the `initPhase` of `AS/N`, or 0.
+/// 3. Else 0.
+///
+/// No case counts.
+fn start_value(view: &mut ClassView<'_>, class: &str, (name, source): Animation<'_>) -> f32 {
+    let child = |name: &str| format!("{class}/AnimationSources/{name}");
+    let of_source = is_class_name(source).then(|| child(source));
+    let path = match of_source {
+        Some(path) if view.exists(&path) => {
+            let user = text(view, &path, "source")
+                .is_some_and(|source| source.eq_ignore_ascii_case("user"));
+            user.then_some(path)
+        }
+        _ => {
+            let own = source.is_empty() || source.eq_ignore_ascii_case("user");
+            (own && is_class_name(name)).then(|| child(name))
+        }
+    };
+    path.and_then(|path| nearest(view, &path, "initPhase").and_then(number))
+        .unwrap_or(0.0)
+}
+
+/// The start values of the animations that are not 0, by their keys.
+fn start_values_of(
+    view: &mut ClassView<'_>,
+    class: &str,
+    animations: &BTreeMap<String, Animation<'_>>,
+) -> BTreeMap<String, f32> {
+    animations
+        .iter()
+        .filter_map(|(key, animation)| {
+            let value = start_value(view, class, *animation);
+            (value != 0.0).then(|| (key.clone(), value))
+        })
+        .collect()
+}
+
+/// The values of the hide animations of `shape` in a new object of `class`, by [`ShapeHide::controller`]. An
+/// animation with the value 0 is not in the map.
+///
+/// The rule is that of the engine, checked in the game. With `AS` as the `AnimationSources` of the class (own or
+/// inherited), the name `N` and the source `S` of an animation, without regard to case:
+///
+/// 1. `AS/S` exists: its `initPhase` is the value when its own `source` is `user`, else the value is 0.
+/// 2. `AS/S` does not exist and `S` is `user` or empty: the `initPhase` of `AS/N`, or 0.
+/// 3. Else the value is 0.
+pub fn start_values(
+    view: &mut ClassView<'_>,
+    class: &str,
+    shape: &ModelShape,
+) -> BTreeMap<String, f32> {
+    start_values_of(view, class, &animations(shape))
 }
 
 /// The [`model_key`]s of the models of the `CfgNonAIVehicles` classes that have an `inventorySlot`: these proxies
@@ -733,8 +814,8 @@ type StateKey<'a> = (&'a str, Vec<(String, u32)>);
 /// The measurements of the classes, one for each pair of model and start state.
 struct Measurer<'a> {
     models: &'a BTreeMap<String, Model>,
-    /// The lower-case sources of the hides of a model.
-    sources: BTreeMap<&'a str, BTreeSet<String>>,
+    /// The [`animations`] of a model.
+    animations: BTreeMap<&'a str, BTreeMap<String, Animation<'a>>>,
     measured: BTreeMap<StateKey<'a>, Measurement>,
     /// What is left of [`MAX_MEASURE_WORK`].
     work: usize,
@@ -760,31 +841,20 @@ impl Measurer<'_> {
         };
         let mut start = BTreeMap::new();
         if !shape.hides.is_empty() {
-            let sources = self.sources.entry(key.as_str()).or_insert_with(|| {
-                shape
-                    .hides
-                    .iter()
-                    .map(|hide| hide.source.to_ascii_lowercase())
-                    // only such a name can be the name of a class
-                    .filter(|name| {
-                        !name.is_empty() && !name.contains(|c: char| c == '/' || c.is_whitespace())
-                    })
-                    .collect()
-            });
-            if class.len() > MAX_TEXT || sources.iter().any(|name| name.len() > MAX_TEXT) {
-                return none("the name of the class or of an animation source is too long");
+            let animations = self
+                .animations
+                .entry(key.as_str())
+                .or_insert_with(|| animations(shape));
+            let long =
+                |(name, source): &Animation<'_>| name.len() > MAX_TEXT || source.len() > MAX_TEXT;
+            if class.len() > MAX_TEXT || animations.values().any(long) {
+                return none("the name of the class or of an animation is too long");
             }
-            let Some(left) = self.lookups.checked_sub(sources.len()) else {
-                return none("too many animation sources to look up");
+            let Some(left) = self.lookups.checked_sub(animations.len()) else {
+                return none("too many animations to look up");
             };
             self.lookups = left;
-            for name in sources.iter() {
-                let path = format!("{class}/AnimationSources/{name}");
-                let value = nearest(view, &path, "initPhase").and_then(number);
-                if let Some(value) = value.filter(|value| *value != 0.0) {
-                    start.insert(name.clone(), value);
-                }
-            }
+            start = start_values_of(view, class, animations);
         }
         let state: Vec<(String, u32)> = start
             .iter()
@@ -807,12 +877,7 @@ impl Measurer<'_> {
             );
         };
         self.work = left;
-        let measurement = measure(shape, &|source| {
-            start
-                .get(&source.to_ascii_lowercase())
-                .copied()
-                .unwrap_or(0.0)
-        });
+        let measurement = measure(shape, &|key| start.get(key).copied().unwrap_or(0.0));
         self.measured.insert((key.as_str(), state), measurement);
         (start, Ok(measurement))
     }
@@ -1020,24 +1085,9 @@ impl Catalogue {
     }
 }
 
-/// Whether each hide of `shape` hides at the values `start`.
-fn hidden_hides(shape: &ModelShape, start: &BTreeMap<String, f32>) -> Vec<bool> {
-    shape
-        .hides
-        .iter()
-        .map(|hide| {
-            let value = start
-                .get(&hide.source.to_ascii_lowercase())
-                .copied()
-                .unwrap_or(0.0);
-            hides_at(
-                value,
-                (hide.min_value, hide.max_value),
-                hide.source_address,
-                hide.hide_value,
-            )
-        })
-        .collect()
+/// [`hidden_hides`] at the values `start`.
+fn hidden_at(shape: &ModelShape, start: &BTreeMap<String, f32>) -> Vec<bool> {
+    hidden_hides(shape, &|key| start.get(key).copied().unwrap_or(0.0))
 }
 
 /// The rows of a 3×4 matrix.
@@ -1123,7 +1173,8 @@ impl<'a> Wholes<'a> {
         }
     }
 
-    /// Sets [`CatalogueEntry::whole`] from the measurement of `entry`.
+    /// Sets [`CatalogueEntry::whole`] from the measurement of `entry`, and marks an entry whose start state
+    /// hides all parts.
     fn fill(&mut self, entry: &mut CatalogueEntry) {
         let key = model_key(&entry.model);
         let models = self.models;
@@ -1133,16 +1184,40 @@ impl<'a> Wholes<'a> {
         ) else {
             return;
         };
+        // without a class nothing is hidden
+        let hidden = match entry.class {
+            Some(_) => hidden_at(shape, &entry.start_values),
+            None => Vec::new(),
+        };
+        let starts_hidden = hidden.contains(&true);
+        let whole = self.whole(key.clone(), shape, *measurement, hidden);
+        if starts_hidden && whole.measurement.visual.is_none() {
+            let measurement = measure_whole(shape);
+            let all = self.whole(key, shape, measurement, Vec::new());
+            if all.measurement.visual.is_some() {
+                entry.measurement = Ok(measurement);
+                entry.whole = all;
+                entry.all_parts_hidden = true;
+                return;
+            }
+        }
+        entry.whole = whole;
+    }
+
+    /// The whole object of the model `key` without the parts that `hidden` marks; `measurement` is that of its
+    /// mesh.
+    fn whole(
+        &mut self,
+        key: String,
+        shape: &ModelShape,
+        measurement: Measurement,
+        hidden: Vec<bool>,
+    ) -> Whole {
         let mut whole = Whole {
-            measurement: *measurement,
+            measurement,
             ..Whole::default()
         };
         if !shape.proxies.is_empty() {
-            // without a class nothing is hidden
-            let hidden = match entry.class {
-                Some(_) => hidden_hides(shape, &entry.start_values),
-                None => Vec::new(),
-            };
             let walked = self.walk(key, shape, hidden);
             let visual = match (measurement.visual, walked.found) {
                 (Some(own), Some(found)) => Some(own.union(found)),
@@ -1160,7 +1235,7 @@ impl<'a> Wholes<'a> {
                 None => whole.cut = true,
             }
         }
-        entry.whole = whole;
+        whole
     }
 
     fn walk(&mut self, key: String, shape: &ModelShape, hidden: Vec<bool>) -> Rc<Walked> {
@@ -1231,7 +1306,7 @@ impl Proxies<'_, '_> {
             let measured = Rc::clone(self.measured.entry(key.clone()).or_insert_with(|| {
                 Rc::new((
                     measure(child, &|_| 0.0).visual,
-                    hidden_hides(child, &BTreeMap::new()),
+                    hidden_hides(child, &|_| 0.0),
                 ))
             }));
             // an MLOD model holds the coordinates of the author
@@ -1280,7 +1355,7 @@ fn class_entries(
     let mut view = ClassView::new(config);
     let mut measurer = Measurer {
         models,
-        sources: BTreeMap::new(),
+        animations: BTreeMap::new(),
         measured: BTreeMap::new(),
         work: MAX_MEASURE_WORK,
         lookups: MAX_SOURCE_LOOKUPS,
@@ -1339,6 +1414,7 @@ fn class_entries(
             start_values,
             measurement,
             whole: Whole::default(),
+            all_parts_hidden: false,
         });
     }
     entries
@@ -1394,7 +1470,7 @@ mod tests {
     #[test]
     fn a_class_past_the_limit_of_look_ups_has_a_reason() {
         let shape: ModelShape = serde_json::from_str(
-            r#"{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{"source":"hide",
+            r#"{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{"name":"a","source":"hide",
                 "source_address":0,"min_phase":0,"max_phase":1,"min_value":0,"max_value":1,"hide_value":0.5}],
                 "land_contact":false,"roadway_heights":[],"memory_points":[],"proxies":[],"animations":[],
                 "properties":[]}"#,
@@ -1413,16 +1489,13 @@ mod tests {
         let mut view = ClassView::new(&layer);
         let mut measurer = Measurer {
             models: &models,
-            sources: BTreeMap::new(),
+            animations: BTreeMap::new(),
             measured: BTreeMap::new(),
             work: MAX_MEASURE_WORK,
             lookups: 1,
         };
         assert!(measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1.is_ok());
         let why = measurer.of(&mut view, "cfgvehicles/b", "a.p3d").1;
-        assert_eq!(
-            why,
-            Err("too many animation sources to look up".to_string())
-        );
+        assert_eq!(why, Err("too many animations to look up".to_string()));
     }
 }

@@ -31,7 +31,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - New commands `model info` and `model find` (MCP tools `model_info` and `model_find`). `info` gives the size, the
   ground and the height to place a class, a model path or a `.p3d` file. `find` searches all models of the game and
-  of the mods by words and by size. See *Sizes and placement of objects*.
+  of the mods by words and by size. A class is measured in its start state, with the rule of the engine for the
+  values of the animations. See *Sizes and placement of objects*.
 - Bug fix: `api config`, `model` and the stringtables now read the `addons` folders of the maps, such as
   `sakhal/addons`. Before, the classes of the maps were missing (#157).
 - dayzmake-core: `measure` measures models, and `index::catalogue` and `index::find` list and search them.

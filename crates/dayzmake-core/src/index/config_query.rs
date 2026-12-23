@@ -600,6 +600,11 @@ impl<'a> ClassView<'a> {
         out
     }
 
+    /// Whether there is a class at `path`, own or inherited, with a sound inheritance chain.
+    pub(super) fn exists(&mut self, path: &str) -> bool {
+        self.chain_of(path).is_some()
+    }
+
     /// The keys of the class at `path` and of its bases, most derived first.
     fn chain_of(&mut self, path: &str) -> Option<Vec<String>> {
         let mut key = String::new();

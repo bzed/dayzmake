@@ -168,6 +168,8 @@ struct Info {
     collision_box: Option<Box3>,
     center: Option<Xyz>,
     parts_can_be_hidden: bool,
+    /// The start state of the class hides all parts, so the sizes are those of all of them.
+    all_parts_hidden: bool,
     ground: Option<GroundInfo>,
     placement: Vec<Place>,
     with_parts: Option<Parts>,
@@ -347,6 +349,7 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
         placeable: entry.class.is_some().then_some(entry.placeable),
         model: entry.model.clone(),
         model_source: (!entry.model_source.is_empty()).then(|| entry.model_source.clone()),
+        all_parts_hidden: entry.all_parts_hidden,
         ..Info::default()
     };
     let shape = loaded.catalogue.shape(&entry.model);
@@ -779,6 +782,12 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
     if info.parts_can_be_hidden {
         lines.push("Parts:      some parts can be hidden".to_string());
     }
+    if info.all_parts_hidden {
+        lines.push(
+            "Parts:      the start state hides all parts; this is the size of all of them"
+                .to_string(),
+        );
+    }
     render_origin(info, lines);
     render_ground(info, lines);
     render_placement(info, lines);
@@ -815,6 +824,8 @@ struct Hit {
     size: Option<Xyz>,
     /// False when a fixed part is not in the size and the depth.
     complete: bool,
+    /// The start state hides all parts, so the size and the depth are those of all of them.
+    all_parts_hidden: bool,
     /// How far the lowest point is below the zero of the author.
     depth: Option<f32>,
     error: Option<String>,
@@ -839,6 +850,7 @@ fn hit(entry: &CatalogueEntry) -> Hit {
         placeable: entry.placeable,
         size: whole.visual.map(|bounds| bounds.size().into()),
         complete: entry.whole.is_complete(),
+        all_parts_hidden: entry.all_parts_hidden,
         depth: offset(whole).map(|(value, _)| value.max(0.0)),
         error: entry.measurement.as_ref().err().cloned(),
     }
@@ -869,6 +881,11 @@ fn hit_line(hit: &Hit) -> String {
         && let Some(size) = parts.last_mut()
     {
         size.push_str(" (not complete)");
+    }
+    if hit.all_parts_hidden
+        && let Some(size) = parts.last_mut()
+    {
+        size.push_str(" (all parts hidden at start)");
     }
     if let Some(depth) = hit.depth.filter(|depth| *depth > SHOWN) {
         parts.push(format!("{} m below zero", number(depth)));

@@ -28,7 +28,7 @@ use dayzmake_core::index::config::{build_source, merge_sources};
 use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
-use dayzmake_core::measure::{Bounds, Ground};
+use dayzmake_core::measure::{Bounds, Ground, ModelShape};
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
@@ -468,7 +468,7 @@ fn init_phase_hides_a_part_of_the_class_only() {
     game(
         tmp.path(),
         r#"class CfgVehicles {
-            class Base { model = "\dz\x\a.p3d"; class AnimationSources { class Hide { initPhase = 1; }; }; };
+            class Base { model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
             class Closed: Base { scope = 2; };
             class Open: Base { scope = 2; class AnimationSources: AnimationSources { class Hide { initPhase = 0; }; }; };
         };"#,
@@ -499,7 +499,7 @@ fn start_values_and_slot_proxies_come_from_the_config() {
         &[(
             "config.cpp",
             br#"class CfgVehicles {
-                class A { class AnimationSources { class Door { initPhase = 0.5; }; class Lid {}; class Text { initPhase = "1"; }; }; };
+                class A { class AnimationSources { class Door { source = "user"; initPhase = 0.5; }; class Lid {}; class Text { initPhase = "1"; }; }; };
             };
             class CfgNonAIVehicles {
                 class ProxyThing { model = "\dz\proxy\thing"; inventorySlot[] = {"Slot"}; };
@@ -518,10 +518,17 @@ fn start_values_and_slot_proxies_come_from_the_config() {
     .unwrap();
     let layer = merge_sources(vec![source], "test", &mut Warnings::new());
     let mut view = ClassView::new(&layer);
-    let values = start_values(&mut view, "CfgVehicles/A");
+    let model = animated(&[
+        ("Open", "Door", 1),
+        ("Up", "lid", 1),
+        ("Sign", "user", 1),
+        ("Text", "", 1),
+    ]);
+    let shape = ModelShape::read(&model).unwrap();
+    let values = start_values(&mut view, "CfgVehicles/A", &shape);
     assert_eq!(
         values.into_iter().collect::<Vec<_>>(),
-        [("door".to_string(), 0.5), ("text".to_string(), 1.0)]
+        [("/text".to_string(), 1.0), ("door".to_string(), 0.5)]
     );
     let slots = slot_proxies(&mut view);
     assert_eq!(
@@ -802,7 +809,7 @@ fn with_parts_keeps_a_proxy_that_nothing_hides() {
 #[test]
 fn with_parts_leaves_out_a_hidden_proxy_of_the_class_only() {
     let config = r#"class CfgVehicles {
-        class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { initPhase = 1; }; }; };
+        class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
     };"#;
     let tmp = proxy_game(config, &with_proxy(AT_4_5_6, true));
     let catalogue = catalogue(&[tmp.path()]);
@@ -1022,7 +1029,7 @@ fn a_hide_source_after_many_others_counts() {
     }
     let config = format!(
         r#"class CfgVehicles {{ class A {{ scope = 2; model = "\dz\x\a.p3d";
-            class AnimationSources {{ {others} class Hide {{ initPhase = 1; }}; }}; }}; }};"#
+            class AnimationSources {{ {others} class Hide {{ source = "user"; initPhase = 1; }}; }}; }}; }};"#
     );
     let tmp = tempfile::tempdir().unwrap();
     game(tmp.path(), &config, &[("a.p3d", &with_a_part())]);
@@ -1085,7 +1092,7 @@ fn a_model_has_an_entry_of_its_own() {
     let tmp = tempfile::tempdir().unwrap();
     game(
         tmp.path(),
-        r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { initPhase = 1; }; }; }; };"#,
+        r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; }; };"#,
         &[("a.p3d", &with_a_part())],
     );
     let catalogue = catalogue(&[tmp.path()]);
@@ -1095,4 +1102,227 @@ fn a_model_has_an_entry_of_its_own() {
     assert!((height(&entry) - 3.0).abs() < 1e-6);
     assert!((height(class(&catalogue, "CfgVehicles/A")) - 1.0).abs() < 1e-6);
     assert_eq!(catalogue.model("dz/x/none"), None);
+}
+
+/// A box of 1 m and, in the part that the hide animation `hide` owns, a part up to 3 m.
+fn animated(hide: &'static [(&'static str, &'static str, i32)]) -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [0.0, 3.0, 0.0]];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections: &[("bone_b", &[2])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(hide),
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+/// The height of a class with the `AnimationSources` `sources` over a model with the one hide animation `hide`.
+fn height_with(hide: &'static [(&'static str, &'static str, i32)], sources: &str) -> f32 {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = format!(
+        r#"class CfgVehicles {{ class A {{ scope = 2; model = "\dz\x\a.p3d";
+            class AnimationSources {{ {sources} }}; }}; }};"#
+    );
+    game(tmp.path(), &config, &[("a.p3d", &animated(hide))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    height(class(&catalogue, "CfgVehicles/A"))
+}
+
+/// The part is hidden.
+fn hidden(height: f32) -> bool {
+    (height - 1.0).abs() < 1e-6
+}
+
+// The rule of the engine for the start state, checked in the game; see the design document.
+
+#[test]
+fn a_class_of_the_source_with_source_user_gives_the_start_value() {
+    let height = height_with(
+        &[("Wall", "Deployed", 1)],
+        r#"class DEPLOYED { source = "User"; initPhase = 1; };"#,
+    );
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn a_class_of_the_source_with_source_hit_gives_no_start_value() {
+    let height = height_with(
+        &[("Wall", "deployed", 1)],
+        r#"class Deployed { source = "hit"; initPhase = 1; };"#,
+    );
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn a_class_of_the_source_with_an_empty_source_gives_no_start_value() {
+    let height = height_with(
+        &[("Wall", "deployed", 1)],
+        r#"class Deployed { source = ""; initPhase = 1; }; class Wall { source = "user"; initPhase = 1; };"#,
+    );
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn an_animation_with_the_source_user_takes_the_class_of_its_name() {
+    let height = height_with(
+        &[("Wall", "user", 1)],
+        r#"class WALL { source = "hit"; initPhase = 1; };"#,
+    );
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn the_source_user_counts_without_regard_to_case() {
+    let height = height_with(&[("Wall", "USER", 1)], "class wall { initPhase = 1; };");
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn an_animation_with_an_empty_source_takes_the_class_of_its_name() {
+    let height = height_with(&[("Wall", "", 1)], "class Wall { initPhase = 1; };");
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn the_class_of_the_name_does_not_count_for_another_source() {
+    let height = height_with(
+        &[("Wall", "deployed", 1)],
+        r#"class Wall { source = "user"; initPhase = 1; };"#,
+    );
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn a_class_with_the_name_user_comes_before_the_class_of_the_animation() {
+    let shown = height_with(
+        &[("Wall", "user", 1)],
+        r#"class user { source = "user"; initPhase = 0; }; class Wall { initPhase = 1; };"#,
+    );
+    assert!(!hidden(shown), "{shown}");
+    let gone = height_with(
+        &[("Wall", "user", 1)],
+        r#"class user { source = "user"; initPhase = 1; }; class Wall { initPhase = 0; };"#,
+    );
+    assert!(hidden(gone), "{gone}");
+}
+
+#[test]
+fn an_animation_without_a_class_has_the_start_value_0() {
+    let height = height_with(&[("Wall", "user", 1)], "class Other { initPhase = 1; };");
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn two_animations_with_the_source_user_have_their_own_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    // two parts: up to 3 m in y and up to 5 m in x
+    let positions = [[0.0; 3], [1.0; 3], [0.0, 3.0, 0.0], [5.0, 0.0, 0.0]];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2], &[3, 3, 3]],
+        selections: &[("bone_a", &[3]), ("bone_b", &[2])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(&[("High", "user", 1), ("Wide", "user", 0)]),
+        bones: Some(&[("bone_a", ""), ("bone_b", "")]),
+        ..Knobs::default()
+    };
+    let model = build_lods_with(knobs, &[(1.0, mesh)]);
+    game(
+        tmp.path(),
+        r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d";
+            class AnimationSources { class High { initPhase = 1; }; class Wide { initPhase = 0; }; }; }; };"#,
+        &[("a.p3d", &model)],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    let size = entry.measurement.as_ref().unwrap().visual.unwrap().size();
+    assert!(
+        (size[0] - 5.0).abs() < 1e-6 && (size[1] - 1.0).abs() < 1e-6,
+        "{size:?}"
+    );
+}
+
+/// Parts up to 1 m and up to 3 m, both owned by the hide animation of `bone_b`, and a proxy of a box in them.
+fn all_in_one_part(proxy: bool) -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [9.0; 3], [0.0, 3.0, 0.0]];
+    let selections: &[(&str, &[u16])] = &[("bone_b", &[0, 1, 2, 3]), ("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[3, 3, 3], &[2, 2, 2]],
+        selections,
+        proxy: proxy.then_some((AT_4_5_6, 1)),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(&[("Wall", "user", 1)]),
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+/// A class that hides every part of its model at the start, and one that hides none.
+fn all_hidden_game(model: &[u8]) -> tempfile::TempDir {
+    proxy_game(
+        r#"class CfgVehicles {
+            class Kit { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Wall { initPhase = 1; }; }; };
+            class Built: Kit { class AnimationSources: AnimationSources { class Wall { initPhase = 0; }; }; };
+        };"#,
+        model,
+    )
+}
+
+#[test]
+fn a_start_state_that_hides_all_parts_gives_the_size_of_all_of_them() {
+    let tmp = all_hidden_game(&all_in_one_part(true));
+    let catalogue = catalogue(&[tmp.path()]);
+    let (kit, built) = (
+        class(&catalogue, "CfgVehicles/Kit"),
+        class(&catalogue, "CfgVehicles/Built"),
+    );
+    let visual = |entry: &CatalogueEntry| entry.measurement.as_ref().unwrap().visual;
+    assert!(visual(kit).is_some(), "no size");
+    assert_eq!(visual(kit), visual(built));
+    assert_eq!(kit.whole.measurement, built.whole.measurement);
+    assert_eq!(kit.start_values.get("user/wall"), Some(&1.0));
+    assert!(kit.all_parts_hidden);
+    assert!(!built.all_parts_hidden);
+}
+
+#[test]
+fn a_fixed_part_that_the_start_state_leaves_keeps_its_own_size() {
+    // the mesh is hidden, the proxy is not: the class has the size of the proxy alone
+    let tmp = all_hidden_game(&part_of_the_mesh_hidden());
+    let catalogue = catalogue(&[tmp.path()]);
+    let kit = class(&catalogue, "CfgVehicles/Kit");
+    assert!(!kit.all_parts_hidden);
+    assert!(kit.measurement.as_ref().unwrap().visual.is_none());
+    assert!(kit.whole.measurement.visual.is_some());
+}
+
+/// A box in the part that the hide animation owns, and a proxy of a box outside of it.
+fn part_of_the_mesh_hidden() -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [9.0; 3]];
+    let selections: &[(&str, &[u16])] = &[("bone_b", &[0, 1]), ("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections,
+        proxy: Some((AT_4_5_6, 1)),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(&[("Wall", "user", 1)]),
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
 }

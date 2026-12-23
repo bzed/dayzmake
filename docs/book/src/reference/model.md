@@ -113,14 +113,29 @@ Ground:     none
 | `Size:` | The box of the visible mesh of the model itself: the first visual LOD, without proxies. |
 | `Collision:` | The box of the Geometry LOD. `none` when there is none. |
 | `With parts:` | The size of the whole object (see below). It appears when it differs from `Size:`, also when `Size:` is `none`, or when it is not complete. |
-| `Parts:` | For a model path or a file: some parts can be hidden. |
+| `Parts:` | For a model path or a file: some parts can be hidden. For a class: the start state hides all parts (see below). |
 | `Origin:` | Where the zero of the model space is, and the box of the visible mesh in this space. |
 | `Ground:` | The offset between the lowest point of the whole object and the zero of the author. |
 | `To place:` | The height to write, for each way of placing the object. |
 | Lists | Roadway heights, memory points, animations (doors and other), proxies and, for a model path, classes. |
 
-A class is measured in its start state: parts that a `hide` animation hides at the `initPhase` of the class do
-not count. A model path or a file is measured as a whole, with every part.
+A class is measured in its start state. A model path or a file is measured as a whole, with every part.
+
+### The start state
+
+Parts that a `hide` animation hides in a new object of the class do not count. The start value of an animation
+follows the rule of the engine, which was checked in the game. An animation in a model has a name and a source.
+`AnimationSources` is the class of this name in the config class. Case does not count.
+
+1. `AnimationSources` has a class with the name of the source: its `initPhase` is the start value when its own
+   `source` is `user`. With another `source`, the start value is 0.
+2. There is no such class, and the source is `user` or empty: the class with the name of the animation gives the
+   `initPhase`. Without this class, the start value is 0.
+3. In all other cases, the start value is 0.
+
+The start state of some classes hides all parts, for example of a fence that you build step by step. Scripts
+show the parts later. `model info` then gives the size of all parts and prints the line `Parts: the start state
+hides all parts; this is the size of all of them`.
 
 ### The whole object
 
@@ -146,6 +161,7 @@ Model:      DZ\gear\camping\fence.p3d   ODOL v56
 Size:       none
 Collision:  W 0.01      H 0.01      L 0.01 m
 With parts: W 4.29      H 3.82      L 2.29 m
+Parts:      the start state hides all parts; this is the size of all of them
 …
 Ground:     author's zero is 0.51 m above the lowest point
             can sink up to 0.51 m; follows the slope (placement = slopelandcontact)
@@ -186,6 +202,7 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `box`, `collision_box` | `{min: {x, y, z}, max: {x, y, z}}` in model space. |
 | `center` | The bounding centre; `null` for MLOD. |
 | `parts_can_be_hidden` | `true` for a model path or file with hide animations. |
+| `all_parts_hidden` | `true` when the start state of the class hides all parts. The sizes are then those of all parts. |
 | `ground` | `offset` (zero of the author minus the lowest point of the whole object), `mesh_offset` (the same for the own mesh, or `null`), `can_sink`, `follows_slope`, `placement_property`. |
 | `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. |
 | `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |
@@ -227,6 +244,8 @@ A search needs a word, a regular expression or a size limit.
 
 - The size and the depth are those of the whole object (see [above](#the-whole-object)). A size that is not
   complete has `(not complete)` after it, and a size limit compares it as it is.
+- `(all parts hidden at start)` marks a class whose [start state](#the-start-state) hides all parts. The size is
+  that of all parts.
 - Each word must match somewhere: in the class name, the file name, a folder name, the in-game name, the
   description, or the model properties `class` and `map`. A word matches a part of a name. Case does not count.
 - `--regex` is matched against each of these texts on its own.
@@ -264,6 +283,6 @@ the last line says how many entries have no size. A search without a result prin
 
 `--json` prints one line: `{"schema": 1, "results": [...], "left_out": n, "without_size": n}`. Each result has
 `class`, `display_name`, `model`, `source`, `model_source`, `placeable`, `size` (`{x, y, z}` or `null`), `complete`
-(`false` when a part is not in the size), `depth` (how far the lowest point is below the zero of the author, or
+(`false` when a part is not in the size), `all_parts_hidden`, `depth` (how far the lowest point is below the zero of the author, or
 `null`) and `error`. `left_out` counts the results
 that `--max` cut. `without_size` counts the entries that have no size for the size limit.

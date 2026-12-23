@@ -124,6 +124,8 @@ pub struct ShapePart {
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ShapeHide {
+    /// The name of the animation class, as the file stores it.
+    pub name: String,
     /// The animation source, as the file stores it.
     pub source: String,
     /// What happens to a source value outside the limits: 0 clamp, 1 loop, 2 mirror.
@@ -138,6 +140,37 @@ pub struct ShapeHide {
     pub max_value: f32,
     /// The part is hidden from this part (0 to 1) of the way from `min_value` to `max_value`.
     pub hide_value: f32,
+}
+
+impl ShapeHide {
+    /// The key of the value that moves this hide, as [`controller_key`] gives it.
+    #[must_use]
+    pub fn controller(&self) -> Option<String> {
+        controller_key(&self.name, &self.source)
+    }
+}
+
+/// The key of the value that moves the animation with the name `name` and the source `source`, in lower case.
+///
+/// The value of an animation belongs to its source. An animation with the source `user`, or with an empty source,
+/// has a value of its own.
+///
+/// | Source | Key |
+/// |---|---|
+/// | `user` | `user/<name>` |
+/// | empty | `/<name>` |
+/// | `<source>` | `<source>` |
+///
+/// The result is [`None`] for another source that has a `/` or white space: no config class has such a name, so
+/// its value is always 0.
+#[must_use]
+pub fn controller_key(name: &str, source: &str) -> Option<String> {
+    let source = source.to_ascii_lowercase();
+    if source.is_empty() || source == "user" {
+        Some(format!("{source}/{}", name.to_ascii_lowercase()))
+    } else {
+        (!source.contains(|c: char| c == '/' || c.is_whitespace())).then_some(source)
+    }
 }
 
 /// A proxy of the first visual LOD: another model that the game places here.
@@ -305,22 +338,36 @@ pub fn placement_height(
     height.is_finite().then_some(height)
 }
 
-/// The measurements of `shape` when each animation source has the value `value(source)`. `value` gives 0
-/// for a source that the caller does not know.
+/// Whether each hide of `shape` hides at the given values: one flag for each item of [`ModelShape::hides`].
+///
+/// `value` gets the key of the hide ([`ShapeHide::controller`]) and gives the value of the animation, 0 for a key
+/// that the caller does not know. A hide without a key has the value 0.
 #[must_use]
-pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement {
-    let hidden: Vec<bool> = shape
+pub fn hidden_hides(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Vec<bool> {
+    shape
         .hides
         .iter()
         .map(|hide| {
             hides_at(
-                value(&hide.source),
+                hide.controller().map_or(0.0, |key| value(&key)),
                 (hide.min_value, hide.max_value),
                 hide.source_address,
                 hide.hide_value,
             )
         })
-        .collect();
+        .collect()
+}
+
+/// The measurements of `shape` when each animation has the value `value(key)`; the keys are those of
+/// [`controller_key`]. `value` gives 0 for a key that the caller does not know.
+#[must_use]
+pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement {
+    measure_hidden(shape, &hidden_hides(shape, value))
+}
+
+/// The measurements of `shape` without the parts of the hides that `hidden` marks, as [`hidden_hides`] gives
+/// them. A hide past the end of `hidden` hides nothing.
+pub(crate) fn measure_hidden(shape: &ModelShape, hidden: &[bool]) -> Measurement {
     let shown = |parts: &[ShapePart]| {
         parts
             .iter()
@@ -345,12 +392,7 @@ pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement {
 /// measurement of a model that no class uses.
 #[must_use]
 pub fn measure_whole(shape: &ModelShape) -> Measurement {
-    if shape.hides.is_empty() {
-        return measure(shape, &|_| 0.0);
-    }
-    let mut all = shape.clone();
-    all.hides.clear();
-    measure(&all, &|_| 0.0)
+    measure_hidden(shape, &[])
 }
 
 /// The ground of a shape with the visible box `visual`.
@@ -638,6 +680,9 @@ fn shape_hide(model: &Odol, hide: &crate::odol::OdolHide) -> ShapeHide {
         value => value.clamp(f32::MIN, f32::MAX),
     };
     ShapeHide {
+        name: source
+            .map(|animation| animation.name.clone())
+            .unwrap_or_default(),
         source: source
             .map(|animation| animation.source.clone())
             .unwrap_or_default(),

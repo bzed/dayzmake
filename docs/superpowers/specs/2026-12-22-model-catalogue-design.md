@@ -129,7 +129,8 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
   appears only with a sign that the model is made for the ground: a `placement` property, a Land Contact LOD, or the model
   property `class = house`. Without such a sign, a model built around its own centre (a small item, a lamp) shows only the offset.
 - **Parts.** A placed object does not show every part of its model: build stages, damage variants, attachments. For a
-  class, the start state of the config (`AnimationSources`, `initPhase`) applies to `hide` animations, for size and picture.
+  class, the start state of the config (`AnimationSources`, `initPhase`) applies to `hide` animations, for size and picture
+  (rule: *Result of the game check*, **Start state**). When the start state hides all parts, the size is that of all of them, with a mark.
   For a bare path the whole model counts, and the output says that some parts can be hidden.
 - **Proxies.** A proxy that is an attachment slot in the config is empty on a new object, so it is neither measured nor drawn. The other
   proxies are fixed parts of the object: they are drawn, and a second line `With parts:` gives the size that includes

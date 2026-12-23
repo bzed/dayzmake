@@ -929,3 +929,64 @@ fn a_mod_that_replaces_the_model_of_a_game_class_is_named() {
         "{out}"
     );
 }
+
+/// A model of 2 m whose one hide animation owns every face, and a class whose start state hides it.
+fn kit() -> World {
+    let world = World::new();
+    let positions = [[0.0; 3], [2.0; 3]];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1]],
+        selections: &[("bone_b", &[0, 1])],
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(&[("Wall", "user", 1)]),
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    let config = "class CfgVehicles { class Land_Kit { scope = 2; model = \"\\dz\\y\\kit.p3d\"; \
+                  class AnimationSources { class Wall { initPhase = 1; }; }; }; };";
+    write(
+        &world.game.join("Addons/kit.pbo"),
+        &support::raw_pbo(
+            &[
+                ("kit.p3d", &build_lods_with(knobs, &[(1.0, mesh)])),
+                ("config.cpp", config.as_bytes()),
+            ],
+            &[("prefix", "dz\\y")],
+        ),
+    );
+    world
+}
+
+#[test]
+fn a_start_state_that_hides_all_parts_is_marked() {
+    let world = kit();
+    let text = world.model("info", &["Land_Kit"]);
+    assert!(
+        text.contains("Size:       W 2.00 (x)  H 2.00 (y)  L 2.00 (z) m"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Parts:      the start state hides all parts; this is the size of all of them"
+        ),
+        "{text}"
+    );
+    let entry = &world.json("info", &["Land_Kit"])["entries"][0];
+    assert_eq!(entry["all_parts_hidden"], true);
+    let line = world.model("find", &["land_kit"]);
+    assert!(
+        line.contains("2.00 x 2.00 x 2.00 m (all parts hidden at start)"),
+        "{line}"
+    );
+    let hit = &world.json("find", &["land_kit"])["results"][0];
+    assert_eq!(hit["all_parts_hidden"], true);
+    // a model path is the whole model, not a start state
+    let entry = &world.json("info", &["dz/y/kit.p3d"])["entries"][0];
+    assert_eq!(entry["all_parts_hidden"], false);
+    let other = &world.json("info", &["Land_Gate"])["entries"][0];
+    assert_eq!(other["all_parts_hidden"], false);
+}
