@@ -27,7 +27,9 @@
 //! # Surfaces
 //!
 //! Both sides of a triangle are drawn. A sample with less than half opacity is not drawn; there
-//! is no other blending. Textures are bilinear and repeat; v points down. Of two triangles at
+//! is no other blending. Textures are bilinear and repeat; v points down. A [`Surface::Layered`]
+//! mixes up to four colour layers with a mask; its alpha values are not used, and each of its textures
+//! uses the mipmap that fits the size of its texels in the picture. Of two triangles at
 //! the same depth, the first one in the scene shows. The normals of a triangle are turned to
 //! the viewer together. A triangle with a position or a uv that is
 //! not finite is left out. A normal of zero or one that is not finite gives the face normal.
@@ -59,8 +61,11 @@
 //! ```
 
 use std::io::Error;
+use std::sync::Arc;
 
 use image::{Rgba, RgbaImage};
+
+use crate::rvmat::UvTransform;
 
 mod glyphs;
 mod raster;
@@ -84,8 +89,10 @@ pub struct Triangle {
     pub positions: [[f32; 3]; 3],
     /// The normals of the corners.
     pub normals: [[f32; 3]; 3],
-    /// The texture coordinates of the corners.
+    /// The texture coordinates of the corners (UV set 0).
     pub uvs: [[f32; 2]; 3],
+    /// The texture coordinates of the corners in UV set 1. Only a [`Surface::Layered`] reads them.
+    pub second_uvs: [[f32; 2]; 3],
     /// The index into [`Scene::surfaces`].
     pub surface: usize,
 }
@@ -103,8 +110,16 @@ impl Triangle {
             positions,
             normals,
             uvs,
+            second_uvs: uvs,
             surface,
         }
+    }
+
+    /// The same triangle with these coordinates in UV set 1. Without them, set 1 is set 0.
+    #[must_use]
+    pub fn with_second_uvs(mut self, second_uvs: [[f32; 2]; 3]) -> Self {
+        self.second_uvs = second_uvs;
+        self
     }
 }
 
@@ -116,6 +131,75 @@ pub enum Surface {
     Colour([u8; 4]),
     /// A colour map.
     Texture(RgbaImage),
+    /// Colour layers that a mask selects.
+    Layered(Box<Layered>),
+}
+
+/// Colour layers that a mask selects, as a `Multi` material has them.
+///
+/// The first layer is where the mask is black. The red channel of the mask blends to the second layer, then
+/// the green channel to the third and the blue channel to the fourth. A layer that is [`None`] is left out;
+/// if the first layer is [`None`], the first layer that is there takes its place. Without a mask only that
+/// layer shows, and without any layer the surface is grey. The alpha values are not used.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Layered {
+    /// The four layers.
+    pub layers: [Option<TextureMap>; 4],
+    /// The mask.
+    pub mask: Option<TextureMap>,
+}
+
+impl Layered {
+    /// The layers and the mask.
+    #[must_use]
+    pub fn new(layers: [Option<TextureMap>; 4], mask: Option<TextureMap>) -> Self {
+        Self { layers, mask }
+    }
+}
+
+/// An image of a [`Layered`] surface and how the triangles read it.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct TextureMap {
+    /// The image.
+    pub image: LayerImage,
+    /// The UV set of the triangles that the image uses.
+    pub uv_set: UvSet,
+    /// The transform from the UV set to the image.
+    pub transform: UvTransform,
+}
+
+impl TextureMap {
+    /// An image with its UV set and transform.
+    #[must_use]
+    pub fn new(image: LayerImage, uv_set: UvSet, transform: UvTransform) -> Self {
+        Self {
+            image,
+            uv_set,
+            transform,
+        }
+    }
+}
+
+/// The picture of a [`TextureMap`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum LayerImage {
+    /// One colour, as RGBA.
+    Colour([u8; 4]),
+    /// A texture. The renderer makes the smaller mipmaps that it needs.
+    Texture(Arc<RgbaImage>),
+}
+
+/// A UV set of a [`Triangle`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UvSet {
+    /// [`Triangle::uvs`].
+    First,
+    /// [`Triangle::second_uvs`].
+    Second,
 }
 
 /// The things to draw.
@@ -216,10 +300,19 @@ fn check(scene: &Scene, options: &RenderOptions) -> Result<(), Error> {
             "The scene has {count} triangles; the limit is {MAX_TRIANGLES}."
         ));
     }
+    let empty = |texture: &RgbaImage| texture.width() == 0 || texture.height() == 0;
     for surface in &scene.surfaces {
-        if let Surface::Texture(texture) = surface
-            && (texture.width() == 0 || texture.height() == 0)
-        {
+        let has_empty = match surface {
+            Surface::Colour(_) => false,
+            Surface::Texture(texture) => empty(texture),
+            Surface::Layered(layered) => layered
+                .layers
+                .iter()
+                .chain([&layered.mask])
+                .flatten()
+                .any(|map| matches!(&map.image, LayerImage::Texture(image) if empty(image))),
+        };
+        if has_empty {
             return Err(error!("A texture of the scene has no pixels."));
         }
     }
@@ -259,6 +352,12 @@ fn render_in_bands(
         }
     }
 
+    let mut mipmaps = raster::Mipmaps::default();
+    let paints: Vec<raster::Paint<'_>> = scene
+        .surfaces
+        .iter()
+        .map(|surface| raster::Paint::new(surface, &mut mipmaps))
+        .collect();
     let mut picture = sheet::page(options.width, options.height);
     for panel in &panels {
         let plot = panel.plot();
@@ -276,9 +375,9 @@ fn render_in_bands(
             for (triangle, &(first, end)) in scene.triangles.iter().zip(&rows) {
                 if first < top + height
                     && end > top
-                    && let Some(surface) = scene.surfaces.get(triangle.surface)
+                    && let Some(paint) = paints.get(triangle.surface)
                 {
-                    band.draw(&panel.frame, plot.height, triangle, surface);
+                    band.draw(&panel.frame, plot.height, triangle, paint);
                 }
             }
             band.resolve(plot, &mut picture);
@@ -304,7 +403,12 @@ fn put(picture: &mut RgbaImage, x: i64, y: i64, colour: Rgba<u8>) {
 mod tests {
     use image::{Rgba, RgbaImage};
 
-    use super::{RenderOptions, Scene, Surface, Triangle, View, glyphs, render, render_in_bands};
+    use std::sync::Arc;
+
+    use super::{
+        LayerImage, Layered, RenderOptions, Scene, Surface, TextureMap, Triangle, UvSet,
+        UvTransform, View, glyphs, render, render_in_bands,
+    };
 
     fn scene(size: f32) -> Scene {
         let triangle = |z: f32, surface| {
@@ -322,11 +426,21 @@ mod tests {
         let texture = RgbaImage::from_fn(4, 4, |x, y| {
             Rgba([if (x + y) % 2 == 0 { 220 } else { 30 }, 90, 160, 255])
         });
+        let map = |image: &RgbaImage| {
+            Some(TextureMap::new(
+                LayerImage::Texture(Arc::new(image.clone())),
+                UvSet::First,
+                UvTransform::new([3.0, 0.5, 0.0], [0.0, 2.0, 0.0], [0.0; 3], [0.2, 0.1, 0.0]),
+            ))
+        };
+        let layers = [map(&texture), None, map(&texture), None];
+        let layered = Layered::new(layers, map(&texture));
         let mut scene = Scene::new(
-            vec![triangle(0.5, 0), triangle(-0.4, 1)],
+            vec![triangle(0.5, 0), triangle(-0.4, 1), triangle(0.1, 2)],
             vec![
                 Surface::Texture(texture),
                 Surface::Colour([40, 180, 70, 255]),
+                Surface::Layered(Box::new(layered)),
             ],
         );
         scene.ground = Some(0.0);

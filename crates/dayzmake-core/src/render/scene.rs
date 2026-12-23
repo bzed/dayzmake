@@ -3,20 +3,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Error};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use image::RgbaImage;
 
-use super::{MAX_TRIANGLES, Scene, Surface, Triangle};
+use super::{LayerImage, Layered, MAX_TRIANGLES, Scene, Surface, TextureMap, Triangle, UvSet};
 use crate::error::printable;
 use crate::measure::{
     Affine, IDENTITY, MAX_PROXIES, MAX_PROXY_DEPTH, MAX_SELECTION_WORK, Selected, ShapeProxy,
     apply, compose, hidden_hides, is_hidden, mlod_proxy_markers, mlod_selection_faces, model_key,
     path_key, proxy_path, shape_hide, visual_lod, without_number,
 };
-use crate::odol::{MeshLods, Odol, OdolLod, OdolMesh, ReadOptions};
+use crate::odol::{MeshLods, Odol, OdolLod, OdolMaterial, OdolMesh, ReadOptions};
 use crate::p3d::{LOD, P3D};
 use crate::paa::Paa;
-use crate::rvmat::{Rvmat, procedural_colour};
+use crate::rvmat::{Rvmat, UvTransform, procedural_colour};
 use crate::warning::{Warning, WarningSink};
 
 /// Most bytes of the decoded textures of a scene.
@@ -65,7 +66,7 @@ pub struct SceneOptions {
     /// empty path keeps the texture of the model. The map applies to the model, not to its proxies.
     pub textures: BTreeMap<String, String>,
     /// The materials of the class (`hiddenSelectionsMaterials`), by the lower-case name of the selection. An
-    /// empty path keeps the material of the model. A material matters only for triangles without a texture.
+    /// empty path keeps the material of the model. A material matters only for triangles without a texture file.
     pub materials: BTreeMap<String, String>,
     /// The keys of the proxy models that are attachment slots, as `index::catalogue::slot_proxies` gives them:
     /// lower-case, `\`-separated, with `.p3d`. Such a proxy is not drawn, at any depth.
@@ -101,9 +102,19 @@ impl Default for SceneOptions {
 /// parts and the triangles that only mark a proxy are left out. See [`SceneOptions`] for what the caller can
 /// change.
 ///
-/// Each section has its colour texture. A section without one has the first texture of its material, and
-/// else is grey. A procedural `color` texture is its colour; every other procedural texture is grey. A
-/// texture is loaded once, at the smallest mipmap that is at least 512 px wide.
+/// Each section has its colour texture. A section whose texture is a file shows that file. The other sections
+/// (no texture, or a procedural colour in its place) take their look from the material:
+///
+/// - A `Multi` material gives [`Surface::Layered`]: stages 0 to 3 are the colours, stage 4 is the mask. Each has
+///   its own UV set and transform. A layer or a mask that does not load is left out.
+/// - Any other material: a section with a procedural `color` texture has that colour. A section without a
+///   texture has the first stage that is a colour map (suffix `_co` or `_ca`); a normal map or another map of
+///   the lighting is never a colour. For `Super`, `NormalMap…`, and `Skin` shaders no stage is a colour.
+///
+/// Without a colour the section is grey. Another procedural texture is grey. The material is the embedded one
+/// of the model; its `.rvmat` file is read if it has no stages, and for the materials of the class. A texture
+/// is loaded once, at the smallest mipmap that is at least 512 px wide; [`render`](super::render) makes the
+/// smaller mipmaps of the layers itself.
 ///
 /// The proxies are placed to a depth of 4, and the walk looks at not more than 1000 proxies. A proxy that
 /// contains itself ends there. An MLOD model stores no transform for its proxies, so they are not drawn.
@@ -183,6 +194,8 @@ pub fn model_scene(
         textures: BTreeMap::new(),
         colours: BTreeMap::new(),
         materials: BTreeMap::new(),
+        images: BTreeMap::new(),
+        layered: BTreeMap::new(),
         models: BTreeMap::new(),
         texture_bytes: 0,
         over_budget: false,
@@ -260,7 +273,10 @@ struct Builder<'a> {
     /// The surface of each colour.
     colours: BTreeMap<[u8; 4], usize>,
     /// The first texture of each material file.
-    materials: BTreeMap<String, String>,
+    materials: BTreeMap<String, Option<Rc<Info>>>,
+    /// The layer textures by key; [`None`] for one that is not used.
+    images: BTreeMap<String, Option<Arc<RgbaImage>>>,
+    layered: BTreeMap<LayerKey, usize>,
     /// The proxy models; [`None`] for one that does not read.
     models: BTreeMap<String, Option<Rc<Part>>>,
     texture_bytes: u64,
@@ -473,12 +489,19 @@ impl Builder<'_> {
             let surface = *surfaces
                 .entry(look)
                 .or_insert_with(|| self.surface(look, Some(lod), name));
-            part.triangles.push(Triangle::new(
+            let triangle = Triangle::new(
                 [first, second, third],
                 vertices.map(|v| mesh.normals.get(v).copied().unwrap_or_default()),
                 vertices.map(|v| mesh.uvs.get(v).copied().unwrap_or_default()),
                 surface,
-            ));
+            );
+            part.triangles.push(if mesh.second_uvs.is_empty() {
+                triangle
+            } else {
+                triangle.with_second_uvs(
+                    vertices.map(|v| mesh.second_uvs.get(v).copied().unwrap_or_default()),
+                )
+            });
         }
         Ok(part)
     }
@@ -511,6 +534,17 @@ impl Builder<'_> {
             center: [0.0; 3],
             name: name.to_owned(),
         };
+        let second_uvs = mlod_second_uvs(lod);
+        // the index of the first vertex of each face, counted over all faces
+        let first_corner: Vec<usize> = lod
+            .faces
+            .iter()
+            .scan(0_usize, |next, face| {
+                let first = *next;
+                *next = next.saturating_add(face.vertices.len());
+                Some(first)
+            })
+            .collect();
         let mut surfaces: BTreeMap<Look<'_>, usize> = BTreeMap::new();
         for (index, face) in lod.faces.iter().enumerate() {
             if markers.get(index) == Some(&true) || caller_hidden.get(index) == Some(&true) {
@@ -537,7 +571,7 @@ impl Builder<'_> {
                 let [Some(first), Some(second), Some(third)] = points else {
                     continue;
                 };
-                part.triangles.push(Triangle::new(
+                let triangle = Triangle::new(
                     [first, second, third],
                     corners.map(|vertex| {
                         usize::try_from(vertex.normal_index)
@@ -547,59 +581,150 @@ impl Builder<'_> {
                     }),
                     corners.map(|vertex| <[f32; 2]>::from(vertex.uv)),
                     surface,
-                ));
+                );
+                part.triangles.push(match &second_uvs {
+                    Some(uvs) => {
+                        let start = first_corner.get(index).copied().unwrap_or(usize::MAX);
+                        triangle.with_second_uvs(split.map(|at| {
+                            start
+                                .checked_add(at)
+                                .and_then(|corner| uvs.get(corner))
+                                .copied()
+                                .unwrap_or_default()
+                        }))
+                    }
+                    None => triangle,
+                });
             }
         }
         Ok(part)
     }
 
     /// The surface of a triangle with the look `look`.
+    ///
+    /// A texture file of the section is its colour. A section without one, or with a procedural colour in its
+    /// place, takes the layers of a `Multi` material. Else it has the procedural colour, or the colour map of
+    /// its material, or it is grey.
     fn surface(&mut self, look: Look<'_>, lod: Option<&OdolLod>, model: &str) -> usize {
+        if !look.texture.is_empty() && !look.texture.starts_with('#') {
+            return self.texture(look.texture, model);
+        }
+        let material = self.material(look.material, lod, model);
+        if let Some(material) = &material
+            && material.shader == Shader::Multi
+        {
+            return self.layered(material, model);
+        }
         if !look.texture.is_empty() {
             return self.texture(look.texture, model);
         }
-        let texture = match look.material {
-            Material::None => String::new(),
-            Material::Embedded(index) => lod
-                .and_then(|lod| lod.materials.get(index))
-                .and_then(|material| material.textures.first())
-                .cloned()
-                .unwrap_or_default(),
-            Material::File(path) => self.material(path, model),
-        };
-        if texture.is_empty() {
-            self.colour(GREY)
-        } else {
-            self.texture(&texture, model)
+        match material.as_deref().and_then(Info::colour_map) {
+            Some(texture) => self.texture(texture, model),
+            None => self.colour(GREY),
         }
     }
 
-    /// The first texture of the material file at `path`; empty if it has none.
-    fn material(&mut self, path: &str, model: &str) -> String {
-        let key = path_key(path);
-        if let Some(texture) = self.materials.get(&key) {
-            return texture.clone();
+    /// The material of a look: the embedded one, or the file that it names if it has no stages.
+    fn material(
+        &mut self,
+        material: Material<'_>,
+        lod: Option<&OdolLod>,
+        model: &str,
+    ) -> Option<Rc<Info>> {
+        match material {
+            Material::None => None,
+            Material::Embedded(index) => {
+                let embedded = lod.and_then(|lod| lod.materials.get(index))?;
+                if embedded.stages.iter().all(|stage| stage.texture.is_empty())
+                    && !embedded.name.is_empty()
+                {
+                    self.material_file(&embedded.name, model)
+                } else {
+                    Some(Rc::new(Info::embedded(embedded)))
+                }
+            }
+            Material::File(path) => self.material_file(path, model),
         }
-        let texture = match self.assets.read(&key) {
+    }
+
+    /// The material file at `path`; [`None`] with a warning if it does not read.
+    fn material_file(&mut self, path: &str, model: &str) -> Option<Rc<Info>> {
+        let key = path_key(path);
+        if let Some(material) = self.materials.get(&key) {
+            return material.clone();
+        }
+        let material = match self.assets.read(&key) {
             None => Err("it is not found".to_owned()),
             Some(Err(error)) => Err(error.to_string()),
             Some(Ok(bytes)) => Rvmat::read(&mut Cursor::new(bytes))
-                .map(|rvmat| {
-                    rvmat
-                        .stages
-                        .into_iter()
-                        .map(|stage| stage.texture)
-                        .find(|texture| !texture.is_empty())
-                        .unwrap_or_default()
-                })
+                .map(|rvmat| Rc::new(Info::file(&rvmat)))
                 .map_err(|error| error.to_string()),
         };
-        let texture = texture.unwrap_or_else(|reason| {
-            self.missing("material", &key, model, &reason);
-            String::new()
+        let material = match material {
+            Ok(material) => Some(material),
+            Err(reason) => {
+                self.missing("material", &key, model, &reason);
+                None
+            }
+        };
+        self.materials.insert(key, material.clone());
+        material
+    }
+
+    /// The layered surface of a `Multi` material: stages 0 to 3 are the colours, stage 4 is the mask. A layer
+    /// or a mask that does not load is left out; without any layer the surface is grey.
+    fn layered(&mut self, material: &Info, model: &str) -> usize {
+        let wanted: [Option<&Stage>; 5] = [0, 1, 2, 3, 4].map(|number| material.stage(number));
+        let key: LayerKey = wanted.map(|stage| {
+            stage.map(|stage| {
+                (
+                    path_key(&stage.texture),
+                    stage.uv_set == UvSet::Second,
+                    stage.transform.bits(),
+                )
+            })
         });
-        self.materials.insert(key, texture.clone());
-        texture
+        if let Some(surface) = self.layered.get(&key) {
+            return *surface;
+        }
+        let [first, second, third, fourth, mask] = wanted.map(|stage| {
+            let stage = stage?;
+            let image = self.layer_image(&stage.texture, model)?;
+            Some(TextureMap::new(image, stage.uv_set, stage.transform))
+        });
+        let layers = [first, second, third, fourth];
+        let surface = if layers.iter().all(Option::is_none) {
+            self.colour(GREY)
+        } else {
+            let layered = Layered::new(layers, mask);
+            self.scene
+                .surfaces
+                .push(Surface::Layered(Box::new(layered)));
+            self.scene.surfaces.len() - 1
+        };
+        self.layered.insert(key, surface);
+        surface
+    }
+
+    /// The image of a layer; [`None`] for an unknown procedural texture, and for a texture that does not load
+    /// or is over the budget.
+    fn layer_image(&mut self, path: &str, model: &str) -> Option<LayerImage> {
+        if path.starts_with('#') {
+            return procedural_colour(path).map(|colour| LayerImage::Colour(bytes_of(colour)));
+        }
+        let key = path_key(path);
+        if let Some(image) = self.images.get(&key) {
+            return image.clone().map(LayerImage::Texture);
+        }
+        let image = match self.load(&key) {
+            Ok(image) => image.map(Arc::new),
+            Err(reason) => {
+                self.missing("texture", &key, model, &reason);
+                None
+            }
+        };
+        self.images.insert(key, image.clone());
+        image.map(LayerImage::Texture)
     }
 
     fn missing(&mut self, what: &str, path: &str, model: &str, reason: &str) {
@@ -679,6 +804,160 @@ impl Builder<'_> {
         self.texture_bytes += size;
         Ok(Some(image.into_rgba8()))
     }
+}
+
+/// The textures that a [`Layered`] surface uses: path, whether it uses UV set 1 and the transform.
+type LayerKey = [Option<(String, bool, [u32; 12])>; 5];
+
+/// What the scene needs to know about a pixel shader.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shader {
+    /// Stages 0 to 3 are colours and stage 4 selects them.
+    Multi,
+    /// No stage is a colour: the colour comes from the texture of the model.
+    NoColour,
+    /// Another shader, or none: a stage with the name of a colour map is one.
+    Other,
+}
+
+/// A stage of a material with a texture.
+struct Stage {
+    /// The `N` of `StageN`.
+    number: usize,
+    texture: String,
+    uv_set: UvSet,
+    transform: UvTransform,
+}
+
+/// A material, embedded in a model or read from its file.
+struct Info {
+    shader: Shader,
+    /// The stages that have a texture.
+    stages: Vec<Stage>,
+}
+
+impl Info {
+    fn embedded(material: &OdolMaterial) -> Self {
+        // the ids of the game files; 103 is Multi, 102 Super
+        let shader = match material.pixel_shader {
+            103 => Shader::Multi,
+            5 | 18 | 19 | 22..=25 | 102 | 110 | 129 => Shader::NoColour,
+            _ => Shader::Other,
+        };
+        let stages = material
+            .stages
+            .iter()
+            .enumerate()
+            .filter(|(_, stage)| !stage.texture.is_empty())
+            .map(|(number, stage)| Stage {
+                number,
+                texture: stage.texture.clone(),
+                // 5 is the UV source `tex1`
+                uv_set: uv_set(stage.uv_source == 5),
+                transform: finite(stage.transform),
+            })
+            .collect();
+        Self { shader, stages }
+    }
+
+    fn file(rvmat: &Rvmat) -> Self {
+        let name = rvmat.pixel_shader.to_ascii_lowercase();
+        let shader = if name == "multi" {
+            Shader::Multi
+        } else if ["super", "normalmap", "skin"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            Shader::NoColour
+        } else {
+            Shader::Other
+        };
+        let stages = rvmat
+            .stages
+            .iter()
+            .filter(|stage| !stage.texture.is_empty())
+            .filter_map(|stage| {
+                Some(Stage {
+                    number: stage.name.get("Stage".len()..)?.parse().ok()?,
+                    texture: stage.texture.clone(),
+                    uv_set: uv_set(stage.uv_source.eq_ignore_ascii_case("tex1")),
+                    transform: finite(stage.transform),
+                })
+            })
+            .collect();
+        Self { shader, stages }
+    }
+
+    fn stage(&self, number: usize) -> Option<&Stage> {
+        self.stages.iter().find(|stage| stage.number == number)
+    }
+
+    /// The first stage that is a colour map by the meaning of the stage for the shader and by its name. A
+    /// normal map or another map of the lighting is never a colour.
+    fn colour_map(&self) -> Option<&str> {
+        if self.shader == Shader::NoColour {
+            return None;
+        }
+        self.stages
+            .iter()
+            .map(|stage| stage.texture.as_str())
+            .find(|texture| is_colour_map(texture))
+    }
+}
+
+/// Whether the name of a texture says that it is a colour: the suffix `_co` or `_ca`, or the tag `CO` or
+/// `CA` of a procedural texture.
+fn is_colour_map(texture: &str) -> bool {
+    let name = texture.trim().to_ascii_lowercase();
+    if name.starts_with('#') {
+        [",co)", ",ca)"].iter().any(|tag| name.ends_with(tag))
+    } else {
+        ["_co.paa", "_ca.paa"].iter().any(|end| name.ends_with(end))
+    }
+}
+
+fn uv_set(second: bool) -> UvSet {
+    if second { UvSet::Second } else { UvSet::First }
+}
+
+/// The transform, or the identity if one of its values is not finite.
+fn finite(transform: UvTransform) -> UvTransform {
+    if transform
+        .bits()
+        .iter()
+        .all(|bits| f32::from_bits(*bits).is_finite())
+    {
+        transform
+    } else {
+        UvTransform::IDENTITY
+    }
+}
+
+/// The UV coordinates of the `#UVSet#` tagg of set 1: one for each vertex of each face, in the order of the
+/// faces. [`None`] if the LOD has no such set; a set that is too short gives fewer values.
+fn mlod_second_uvs(lod: &LOD) -> Option<Vec<[f32; 2]>> {
+    let data = lod
+        .taggs
+        .iter()
+        .filter(|tagg| tagg.name == "#UVSet#")
+        .find_map(|tagg| {
+            tagg.data
+                .split_first_chunk::<4>()
+                .filter(|(set, _)| u32::from_le_bytes(**set) == 1)
+                .map(|(_, data)| data)
+        })?;
+    let values = data.as_chunks::<8>().0;
+    Some(
+        values
+            .iter()
+            .map(|[a, b, c, d, e, f, g, h]| {
+                [
+                    f32::from_le_bytes([*a, *b, *c, *d]),
+                    f32::from_le_bytes([*e, *f, *g, *h]),
+                ]
+            })
+            .collect(),
+    )
 }
 
 /// Whether `set` names `selection`, in any case.

@@ -4,9 +4,13 @@
 //! All arithmetic uses `+ - * /` and `sqrt` only, so the pictures are the same bytes on every
 //! machine.
 
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use image::{Rgba, RgbaImage};
 
-use super::{Surface, Triangle};
+use super::{LayerImage, Layered, Surface, TextureMap, Triangle, UvSet};
 
 /// Samples in each direction of a pixel.
 const SAMPLES: u32 = 2;
@@ -280,29 +284,34 @@ fn shade_of(frame: &Frame, triangle: &Triangle, light: Vector) -> Shade {
     }
 }
 
-/// The colour of a texture at `(u, v)`: bilinear, repeated, v downwards. `None` where the
-/// texture is less than half opaque.
-fn sample(texture: &RgbaImage, uv: [f64; 2]) -> Option<Vector> {
-    // The two texels on one axis and the weight of the second.
-    let place = |along: f64, size: u32| {
-        let at = (along - along.floor()) * f64::from(size) - 0.5;
-        // `at` is in -0.5..size - 0.5, so no division is necessary to repeat the texture.
-        let floor = at.floor();
-        let first = u32::try_from(floor_i64(at)).unwrap_or(size.saturating_sub(1));
-        let first = first.min(size.saturating_sub(1));
-        let second = if first + 1 < size { first + 1 } else { 0 };
-        (first, second, at - floor)
-    };
+/// The two texels on one axis and the weight of the second.
+fn place(along: f64, size: u32) -> (u32, u32, f64) {
+    let at = (along - along.floor()) * f64::from(size) - 0.5;
+    // `at` is in -0.5..size - 0.5, so no division is necessary to repeat the texture.
+    let floor = at.floor();
+    let first = u32::try_from(floor_i64(at)).unwrap_or(size.saturating_sub(1));
+    let first = first.min(size.saturating_sub(1));
+    let second = if first + 1 < size { first + 1 } else { 0 };
+    (first, second, at - floor)
+}
+
+/// The four texels round `(u, v)` with their weights: bilinear, repeated, v downwards.
+fn texels(texture: &RgbaImage, uv: [f64; 2]) -> [(u32, u32, f64); 4] {
     let (x0, x1, fx) = place(uv[0], texture.width());
     let (y0, y1, fy) = place(uv[1], texture.height());
-    let mut colour = [0.0; 3];
-    let mut alpha = 0.0;
-    for (column, row, weight) in [
+    [
         (x0, y0, (1.0 - fx) * (1.0 - fy)),
         (x1, y0, fx * (1.0 - fy)),
         (x0, y1, (1.0 - fx) * fy),
         (x1, y1, fx * fy),
-    ] {
+    ]
+}
+
+/// The colour of a texture at `(u, v)`. `None` where the texture is less than half opaque.
+fn sample(texture: &RgbaImage, uv: [f64; 2]) -> Option<Vector> {
+    let mut colour = [0.0; 3];
+    let mut alpha = 0.0;
+    for (column, row, weight) in texels(texture, uv) {
         let texel = texture.get_pixel_checked(column, row)?.0.map(f64::from);
         // Weigh the colours with their alpha: clear texels give no dark rim.
         let weight = weight * texel[3];
@@ -312,6 +321,242 @@ fn sample(texture: &RgbaImage, uv: [f64; 2]) -> Option<Vector> {
         }
     }
     (alpha >= 127.5).then(|| colour.map(|c| c / alpha))
+}
+
+/// The colour of a texture at `(u, v)`, without its alpha values.
+fn sample_solid(texture: &RgbaImage, uv: [f64; 2]) -> Vector {
+    let mut colour = [0.0; 3];
+    for (column, row, weight) in texels(texture, uv) {
+        let Some(texel) = texture.get_pixel_checked(column, row) else {
+            continue;
+        };
+        for (total, &value) in colour.iter_mut().zip(&texel.0) {
+            *total += weight * f64::from(value);
+        }
+    }
+    colour
+}
+
+/// A mipmap half as wide and half as high: each texel is the rounded mean of up to four.
+fn half(image: &RgbaImage) -> RgbaImage {
+    let (width, height) = image.dimensions();
+    RgbaImage::from_fn((width / 2).max(1), (height / 2).max(1), |x, y| {
+        let mut sum = [2_u16; 4];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let column = (2 * x + dx).min(width.saturating_sub(1));
+            let row = (2 * y + dy).min(height.saturating_sub(1));
+            if let Some(texel) = image.get_pixel_checked(column, row) {
+                for (total, &value) in sum.iter_mut().zip(&texel.0) {
+                    *total += u16::from(value);
+                }
+            }
+        }
+        Rgba(sum.map(|total| u8::try_from(total / 4).unwrap_or(u8::MAX)))
+    })
+}
+
+/// The smaller mipmaps of the layer textures of a scene, one chain for each texture.
+#[derive(Default)]
+pub(super) struct Mipmaps(BTreeMap<usize, Rc<Vec<RgbaImage>>>);
+
+impl Mipmaps {
+    fn of(&mut self, image: &Arc<RgbaImage>) -> Rc<Vec<RgbaImage>> {
+        // the scene owns the images while this cache lives, so the address names the image
+        let key = Arc::as_ptr(image).addr();
+        Rc::clone(self.0.entry(key).or_insert_with(|| {
+            let mut chain: Vec<RgbaImage> = Vec::new();
+            loop {
+                let last = chain.last().unwrap_or(image);
+                if last.width() <= 1 && last.height() <= 1 {
+                    break;
+                }
+                let next = half(last);
+                chain.push(next);
+            }
+            Rc::new(chain)
+        }))
+    }
+}
+
+/// How the samples of one surface get their colour.
+pub(super) enum Paint<'a> {
+    Colour([u8; 4]),
+    Texture(&'a RgbaImage),
+    Layers(Box<Layers<'a>>),
+}
+
+impl<'a> Paint<'a> {
+    pub(super) fn new(surface: &'a Surface, mipmaps: &mut Mipmaps) -> Self {
+        match surface {
+            Surface::Colour(colour) => Paint::Colour(*colour),
+            Surface::Texture(texture) => Paint::Texture(texture),
+            Surface::Layered(layered) => Paint::Layers(Box::new(Layers::new(layered, mipmaps))),
+        }
+    }
+}
+
+/// The maps of a [`Layered`] surface.
+pub(super) struct Layers<'a> {
+    layers: [Option<Map<'a>>; 4],
+    mask: Option<Map<'a>>,
+}
+
+struct Map<'a> {
+    map: &'a TextureMap,
+    /// The smaller mipmaps of a texture.
+    smaller: Option<Rc<Vec<RgbaImage>>>,
+}
+
+impl<'a> Layers<'a> {
+    fn new(layered: &'a Layered, mipmaps: &mut Mipmaps) -> Self {
+        let mut map = |map: &'a TextureMap| Map {
+            map,
+            smaller: match &map.image {
+                LayerImage::Colour(_) => None,
+                LayerImage::Texture(image) => Some(mipmaps.of(image)),
+            },
+        };
+        Self {
+            layers: layered
+                .layers
+                .each_ref()
+                .map(|layer| layer.as_ref().map(&mut map)),
+            mask: layered.mask.as_ref().map(map),
+        }
+    }
+}
+
+/// A [`Map`] on one triangle.
+struct Placed<'a> {
+    source: Source<'a>,
+    /// The texture coordinates of the corners, after the transform.
+    uvs: [[f64; 2]; 3],
+}
+
+enum Source<'a> {
+    Colour(Vector),
+    Texture(&'a RgbaImage),
+}
+
+impl<'a> Placed<'a> {
+    fn new(map: &'a Map<'_>, triangle: &Triangle, edges: &Edges) -> Self {
+        let uvs = match map.map.uv_set {
+            UvSet::First => triangle.uvs,
+            UvSet::Second => triangle.second_uvs,
+        };
+        let transform = map.map.transform;
+        let [a, b] = [transform.aside, transform.up].map(|v| [f64::from(v[0]), f64::from(v[1])]);
+        let offset = [f64::from(transform.pos[0]), f64::from(transform.pos[1])];
+        let uvs = uvs.map(|uv| {
+            let [u, v] = uv.map(f64::from);
+            [
+                a[0] * u + b[0] * v + offset[0],
+                a[1] * u + b[1] * v + offset[1],
+            ]
+        });
+        // Take a whole number from the uvs: large values then keep their fractions.
+        let base = uvs[0].map(f64::floor);
+        let uvs = uvs.map(|uv| [uv[0] - base[0], uv[1] - base[1]]);
+        let source = match (&map.map.image, &map.smaller) {
+            (LayerImage::Colour(colour), _) => {
+                Source::Colour([colour[0], colour[1], colour[2]].map(f64::from))
+            }
+            (LayerImage::Texture(image), smaller) => {
+                let smaller = smaller.as_deref().map_or(&[][..], Vec::as_slice);
+                Source::Texture(mipmap(image, smaller, &uvs, edges))
+            }
+        };
+        Self { source, uvs }
+    }
+
+    fn colour(&self, weights: [f64; 3]) -> Vector {
+        match self.source {
+            Source::Colour(colour) => colour,
+            Source::Texture(texture) => {
+                let [first, second, third] = self.uvs;
+                sample_solid(
+                    texture,
+                    [
+                        dot(weights, [first[0], second[0], third[0]]),
+                        dot(weights, [first[1], second[1], third[1]]),
+                    ],
+                )
+            }
+        }
+    }
+}
+
+/// The mipmap whose texels are at most about one and a half samples apart.
+fn mipmap<'a>(
+    image: &'a RgbaImage,
+    smaller: &'a [RgbaImage],
+    uvs: &[[f64; 2]; 3],
+    edges: &Edges,
+) -> &'a RgbaImage {
+    let size = [f64::from(image.width()), f64::from(image.height())];
+    // The squared number of texels for one sample to the right and one sample down.
+    let step = |slope: [f64; 3]| {
+        let along = |axis: usize| {
+            let values = uvs.map(|uv| uv.get(axis).copied().unwrap_or(0.0));
+            dot(slope, values) / edges.area * size.get(axis).copied().unwrap_or(0.0)
+        };
+        let (u, v) = (along(0), along(1));
+        u * u + v * v
+    };
+    let mut spread = step(edges.a).max(step(edges.b));
+    let mut chosen = image;
+    for next in smaller {
+        // false for a value that is not a number, too
+        if spread <= 2.0 || spread.is_nan() {
+            break;
+        }
+        chosen = next;
+        spread /= 4.0;
+    }
+    chosen
+}
+
+/// The layers of one triangle.
+struct PlacedLayers<'a> {
+    layers: [Option<Placed<'a>>; 4],
+    mask: Option<Placed<'a>>,
+}
+
+impl<'a> PlacedLayers<'a> {
+    fn new(layers: &'a Layers<'_>, triangle: &Triangle, edges: &Edges) -> Self {
+        let placed = |map: &'a Map<'_>| Placed::new(map, triangle, edges);
+        Self {
+            layers: layers
+                .layers
+                .each_ref()
+                .map(|layer| layer.as_ref().map(placed)),
+            mask: layers.mask.as_ref().map(placed),
+        }
+    }
+
+    fn colour(&self, weights: [f64; 3]) -> Vector {
+        let mut layers = self.layers.iter();
+        let Some(first) = layers.find_map(Option::as_ref) else {
+            return [128.0; 3];
+        };
+        let mut colour = first.colour(weights);
+        let Some(mask) = &self.mask else {
+            return colour;
+        };
+        let mask = mask.colour(weights);
+        for (layer, share) in self.layers.iter().skip(1).zip(mask) {
+            if let Some(layer) = layer
+                && share > 0.0
+            {
+                let other = layer.colour(weights);
+                let share = share / 255.0;
+                for (channel, other) in colour.iter_mut().zip(other) {
+                    *channel += (other - *channel) * share;
+                }
+            }
+        }
+        colour
+    }
 }
 
 /// The samples of one band of rows of a plot.
@@ -355,7 +600,7 @@ impl Band {
         frame: &Frame,
         plot_rows: u32,
         triangle: &Triangle,
-        surface: &Surface,
+        paint: &Paint<'_>,
     ) {
         let corners = triangle.positions.map(|p| frame.project(p));
         let (first, end) = sample_rows(&corners, i64::from(plot_rows * SAMPLES));
@@ -375,6 +620,10 @@ impl Band {
             .uvs
             .map(|uv| [f64::from(uv[0]) - base[0], f64::from(uv[1]) - base[1]]);
         let width = self.width;
+        let layers = match paint {
+            Paint::Layers(layers) => Some(PlacedLayers::new(layers, triangle, &edges)),
+            _ => None,
+        };
 
         for row in first..end {
             #[expect(clippy::cast_precision_loss, reason = "rows are at most 8192")]
@@ -407,17 +656,18 @@ impl Band {
                 if near >= *depth {
                     continue;
                 }
-                let texel = match surface {
-                    Surface::Colour(rgba) => {
+                let texel = match paint {
+                    Paint::Colour(rgba) => {
                         (rgba[3] >= 128).then(|| [rgba[0], rgba[1], rgba[2]].map(f64::from))
                     }
-                    Surface::Texture(texture) => sample(
+                    Paint::Texture(texture) => sample(
                         texture,
                         [
                             mix([uvs[0][0], uvs[1][0], uvs[2][0]]),
                             mix([uvs[0][1], uvs[1][1], uvs[2][1]]),
                         ],
                     ),
+                    Paint::Layers(_) => layers.as_ref().map(|layers| layers.colour(weights)),
                 };
                 let Some(texel) = texel else {
                     continue;

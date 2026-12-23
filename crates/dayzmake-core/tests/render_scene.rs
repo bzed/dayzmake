@@ -20,10 +20,14 @@ use dayzmake_core::measure::{Bounds, ModelShape, measure};
 use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::render::{
-    Assets, MAX_TRIANGLES, RenderOptions, Scene, SceneOptions, Surface, model_scene, render,
+    Assets, LayerImage, Layered, MAX_TRIANGLES, RenderOptions, Scene, SceneOptions, Surface,
+    TextureMap, UvSet, model_scene, render,
 };
 use dayzmake_core::warning::{Warning, Warnings};
-use odol_builder::{HideAnimation, Knobs, Mesh, build_lods, build_lods_with, build_mesh_with};
+use odol_builder::{
+    HideAnimation, IDENTITY_UV, Knobs, MaterialSpec, Mesh, build_lods, build_lods_with,
+    build_mesh_with,
+};
 
 const GREY: [u8; 4] = [128, 128, 128, 255];
 const TEX_A: &str = "dz\\tex_a_co.paa";
@@ -634,4 +638,277 @@ fn a_scene_from_a_model_renders() {
     let (scene, _) = scene(&model(&base()), &mut files);
     let picture = render(&scene, &RenderOptions::default()).expect("draws");
     assert_eq!(picture.dimensions(), (1024, 1024));
+}
+
+// Layered materials.
+
+const BROWN: [u8; 4] = [120, 80, 40, 255];
+const MASK: &str = "dz\\mask.paa";
+const LAYERS: [&str; 4] = [
+    "dz\\l0_co.paa",
+    "dz\\l1_co.paa",
+    "dz\\l2_co.paa",
+    "dz\\l3_co.paa",
+];
+const LAYER_COLOURS: [[u8; 4]; 4] = [RED, GREEN, BLUE, BROWN];
+const MULTI_SHADER: i32 = 103;
+const SUPER_SHADER: i32 = 102;
+
+fn layer_files() -> Files {
+    let mut files = Files::default().textures().with(MASK, paa(RED, 8));
+    for (path, colour) in LAYERS.iter().zip(LAYER_COLOURS) {
+        files = files.with(path, paa(colour, 8));
+    }
+    files
+}
+
+/// Stage 0 to 3 are the layers with the transform 0, stage 4 is the mask with the transform 1.
+const MULTI_STAGES: [(&str, u32); 5] = [
+    (LAYERS[0], 0),
+    (LAYERS[1], 0),
+    (LAYERS[2], 0),
+    (LAYERS[3], 0),
+    (MASK, 1),
+];
+
+/// `u' = 2 u + 0.25` with UV set 0, and UV set 1 as it is.
+const TRANSFORMS: [(u32, [f32; 12]); 2] = [
+    (
+        1,
+        [2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.25, 0.0, 0.0],
+    ),
+    (5, IDENTITY_UV),
+];
+
+fn multi<'a>(stages: &'a [(&'a str, u32)]) -> MaterialSpec<'a> {
+    MaterialSpec {
+        name: "dz\\multi.rvmat",
+        pixel_shader: MULTI_SHADER,
+        stages,
+        transforms: &TRANSFORMS,
+    }
+}
+
+const SECOND: [[f32; 2]; 9] = [[0.5, 0.75]; 9];
+
+/// The base model whose third section has this material and this texture (-1: none).
+fn layered_model(materials: &[MaterialSpec<'_>], texture: Option<&str>) -> Vec<u8> {
+    let textures = [TEX_A, texture.unwrap_or(TEX_B)];
+    let sections: [(u32, u32, i16, i32); 3] = [
+        (0, 8, 0, -1),
+        (8, 16, 0, -1),
+        (16, 24, if texture.is_some() { 1 } else { -1 }, 0),
+    ];
+    model(&Mesh {
+        sections: &sections,
+        second_uvs: Some(&SECOND),
+        materials: Some(materials),
+        textures: Some(&textures),
+        ..base()
+    })
+}
+
+/// The layered surface of the last triangle.
+fn layered(scene: &Scene) -> &Layered {
+    match &scene.surfaces[scene.triangles.last().expect("triangles").surface] {
+        Surface::Layered(layered) => layered,
+        other => panic!("not layered: {other:?}"),
+    }
+}
+
+/// The colour, UV set and transform of a map: its `aside` and `pos`.
+type Seen = ([u8; 4], UvSet, [f32; 3], [f32; 3]);
+
+fn map(map: Option<&TextureMap>) -> Option<Seen> {
+    map.map(|map| {
+        let colour = match &map.image {
+            LayerImage::Colour(colour) => *colour,
+            LayerImage::Texture(texture) => texture.get_pixel(0, 0).0,
+            _ => panic!("another image"),
+        };
+        (colour, map.uv_set, map.transform.aside, map.transform.pos)
+    })
+}
+
+fn layer_colours(layered: &Layered) -> Vec<Option<[u8; 4]>> {
+    layered
+        .layers
+        .iter()
+        .map(|layer| map(layer.as_ref()).map(|layer| layer.0))
+        .collect()
+}
+
+#[test]
+fn a_multi_material_gives_layers_and_a_mask() {
+    let mut files = layer_files();
+    let (scene, warnings) = scene(&layered_model(&[multi(&MULTI_STAGES)], None), &mut files);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let surface = layered(&scene);
+    assert_eq!(layer_colours(surface), LAYER_COLOURS.map(Some));
+    let transformed = (UvSet::First, [2.0, 0.0, 0.0], [0.25, 0.0, 0.0]);
+    let layer = map(surface.layers[1].as_ref()).expect("a layer");
+    assert_eq!((layer.1, layer.2, layer.3), transformed);
+    let mask = map(surface.mask.as_ref()).expect("a mask");
+    assert_eq!(mask, (RED, UvSet::Second, [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]));
+    let uvs = scene.triangles[2].second_uvs;
+    assert!(
+        (uvs[0][0] - 0.5).abs() < 1e-3 && (uvs[0][1] - 0.75).abs() < 1e-3,
+        "{uvs:?}"
+    );
+}
+
+#[test]
+fn a_placeholder_texture_does_not_hide_the_layers_but_a_file_does() {
+    let mut files = layer_files();
+    let placeholder = "#(argb,8,8,3)color(0.2,0.2,0.2,1,CO)";
+    let bytes = layered_model(&[multi(&MULTI_STAGES)], Some(placeholder));
+    let (drawn, _) = scene(&bytes, &mut files);
+    assert_eq!(layer_colours(layered(&drawn)), LAYER_COLOURS.map(Some));
+    let bytes = layered_model(&[multi(&MULTI_STAGES)], Some(STAGE));
+    let (drawn, _) = scene(&bytes, &mut files);
+    assert_eq!(colour(&drawn, 2), BLUE);
+}
+
+#[test]
+fn a_missing_layer_or_mask_is_left_out_with_a_warning() {
+    let mut stages = MULTI_STAGES;
+    stages[1].0 = "dz\\gone_co.paa";
+    stages[4].0 = "dz\\gone_mask.paa";
+    let mut files = layer_files();
+    let (drawn, warnings) = scene(&layered_model(&[multi(&stages)], None), &mut files);
+    assert_eq!(names(&warnings), ["render-missing-texture"; 2]);
+    let surface = layered(&drawn);
+    assert_eq!(
+        layer_colours(surface),
+        [Some(RED), None, Some(BLUE), Some(BROWN)]
+    );
+    assert!(surface.mask.is_none());
+    // no layer at all: grey
+    let gone = [("dz\\gone_co.paa", 0)];
+    let (drawn, _) = scene(&layered_model(&[multi(&gone)], None), &mut files);
+    assert_eq!(colour(&drawn, 2), GREY);
+}
+
+#[test]
+fn the_layers_share_the_texture_budget() {
+    let mut options = SceneOptions::default();
+    // the model texture and two layers of 8 x 8 px fit
+    options.max_texture_bytes = 3 * 256;
+    let bytes = layered_model(&[multi(&MULTI_STAGES)], None);
+    let (drawn, warnings) = scene_with(&bytes, &mut layer_files(), &options);
+    assert_eq!(names(&warnings), ["render-texture-budget"]);
+    assert_eq!(
+        layer_colours(layered(&drawn)),
+        [Some(RED), Some(GREEN), None, None]
+    );
+}
+
+#[test]
+fn an_embedded_material_without_stages_is_read_from_its_file() {
+    let rvmat = format!(
+        r#"PixelShaderID = "Multi";
+class TexGen4 {{ uvSource = "tex1"; }};
+class Stage0 {{ texture = "{}"; }};
+class Stage1 {{ texture = "{}"; }};
+class Stage4 {{ texture = "{MASK}"; texGen = "4"; }};
+"#,
+        LAYERS[0], LAYERS[1]
+    );
+    let mut files = layer_files().with("dz\\multi.rvmat", rvmat.into_bytes());
+    let empty = MaterialSpec {
+        stages: &[],
+        pixel_shader: 0,
+        ..multi(&[])
+    };
+    let (drawn, warnings) = scene(&layered_model(&[empty], None), &mut files);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let surface = layered(&drawn);
+    assert_eq!(layer_colours(surface), [Some(RED), Some(GREEN), None, None]);
+    assert_eq!(map(surface.mask.as_ref()).expect("a mask").1, UvSet::Second);
+}
+
+#[test]
+fn a_normal_map_is_never_used_as_colour() {
+    let textures = [
+        ("dz\\a_nohq.paa", SUPER_SHADER),
+        ("dz\\stage_co.paa", SUPER_SHADER),
+        ("dz\\a_nohq.paa", 1),
+        ("dz\\a_as.paa", 1),
+        ("dz\\a_mc.paa", 1),
+        ("dz\\a_smdi.paa", 1),
+        ("dz\\a_dt.paa", 1),
+        ("#(argb,8,8,3)color(0.5,0.5,1,1,NOHQ)", 1),
+        ("#(ai,64,64,1)fresnel(1.3,7)", 1),
+    ];
+    for (texture, shader) in textures {
+        let stages = [("", 0), (texture, 0)];
+        let spec = MaterialSpec {
+            pixel_shader: shader,
+            ..multi(&stages)
+        };
+        let mut files = layer_files()
+            .with("dz\\a_nohq.paa", paa(BLUE, 8))
+            .with("dz\\a_as.paa", paa(BLUE, 8))
+            .with("dz\\a_mc.paa", paa(BLUE, 8))
+            .with("dz\\a_smdi.paa", paa(BLUE, 8))
+            .with("dz\\a_dt.paa", paa(BLUE, 8));
+        let (drawn, warnings) = scene(&layered_model(&[spec], None), &mut files);
+        assert_eq!(colour(&drawn, 2), GREY, "{texture} {shader}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+    // a colour map that is not first in the list
+    let stages = [("dz\\a_nohq.paa", 0), ("dz\\stage_co.paa", 0)];
+    let spec = MaterialSpec {
+        pixel_shader: 1,
+        ..multi(&stages)
+    };
+    let (drawn, _) = scene(&layered_model(&[spec], None), &mut layer_files());
+    assert_eq!(colour(&drawn, 2), BLUE);
+}
+
+#[test]
+fn a_class_material_gives_no_normal_map_as_colour() {
+    let cases = [
+        "PixelShaderID = \"Super\"; class Stage1 { texture = \"dz\\stage_co.paa\"; };",
+        "class Stage1 { texture = \"dz\\a_nohq.paa\"; };",
+    ];
+    for text in cases {
+        let mut files = layer_files()
+            .with("a\\m.rvmat", text.as_bytes().to_vec())
+            .with("dz\\a_nohq.paa", paa(BLUE, 8));
+        let mut options = SceneOptions::default();
+        options.materials = textures(&[("camo", "a\\m.rvmat")]);
+        let mesh = Mesh {
+            sections: &[(0, 24, -1, -1)],
+            ..base()
+        };
+        let (drawn, _) = scene_with(&model(&mesh), &mut files, &options);
+        assert_eq!(colour(&drawn, 0), GREY, "{text}");
+    }
+}
+
+#[test]
+fn an_mlod_has_its_second_uv_set() {
+    let mut lod = LOD::new(1.0);
+    for coords in [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0)] {
+        let mut point = Point::new();
+        point.coords = coords;
+        lod.points.push(point);
+    }
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    lod.faces = vec![face(&[0, 1, 2], "")];
+    for (set, value) in [(0_u32, 0.25_f32), (1, 0.75)] {
+        let mut data = set.to_le_bytes().to_vec();
+        for _ in 0..3 {
+            data.extend(value.to_le_bytes());
+            data.extend(0.5_f32.to_le_bytes());
+        }
+        lod.taggs.push(Tagg::new(1, "#UVSet#", data));
+    }
+    let mut mlod = P3D::new(257);
+    mlod.lods.push(lod);
+    let mut bytes = Vec::new();
+    mlod.write(&mut bytes).expect("writes");
+    let (drawn, _) = scene(&bytes, &mut Files::default());
+    assert_eq!(drawn.triangles[0].second_uvs, [[0.75, 0.5]; 3]);
 }

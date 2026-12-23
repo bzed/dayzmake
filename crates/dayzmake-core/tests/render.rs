@@ -9,9 +9,14 @@
 )]
 
 use std::path::Path;
+use std::sync::Arc;
 
 use dayzmake_core::image::{self, Rgba, RgbaImage};
-use dayzmake_core::render::{MAX_TRIANGLES, RenderOptions, Scene, Surface, Triangle, View, render};
+use dayzmake_core::render::{
+    LayerImage, Layered, MAX_TRIANGLES, RenderOptions, Scene, Surface, TextureMap, Triangle, UvSet,
+    View, render,
+};
+use dayzmake_core::rvmat::UvTransform;
 
 const RED: [u8; 4] = [230, 20, 20, 255];
 const GREEN: [u8; 4] = [20, 200, 20, 255];
@@ -903,4 +908,232 @@ fn golden_view_of_a_textured_gate() {
         "gate-angled.png",
         &draw(&textured_gate(), 384, Some(View::Angled)),
     );
+}
+
+const LAYERS: [[u8; 4]; 4] = [RED, GREEN, BLUE, [220, 200, 20, 255]];
+
+fn image(width: u32, height: u32, pixels: &[[u8; 4]]) -> LayerImage {
+    LayerImage::Texture(Arc::new(RgbaImage::from_fn(width, height, |x, y| {
+        Rgba(pixels[(y * width + x) as usize])
+    })))
+}
+
+/// An image of `columns` x `rows` blocks of 8 x 8 texels, one colour each.
+fn blocks(columns: u32, rows: u32, colours: &[[u8; 4]]) -> LayerImage {
+    LayerImage::Texture(Arc::new(RgbaImage::from_fn(
+        columns * 8,
+        rows * 8,
+        |x, y| Rgba(colours[(y / 8 * columns + x / 8) as usize]),
+    )))
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a layer of a surface is an Option"
+)]
+fn plain(image: LayerImage) -> Option<TextureMap> {
+    Some(TextureMap::new(image, UvSet::First, UvTransform::IDENTITY))
+}
+
+fn solid_layers() -> [Option<TextureMap>; 4] {
+    LAYERS.map(|colour| plain(LayerImage::Colour(colour)))
+}
+
+/// A mask of 2 x 2 texels: black, red, green, blue.
+fn four_mask() -> Option<TextureMap> {
+    plain(blocks(
+        2,
+        2,
+        &[
+            [0, 0, 0, 255],
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+        ],
+    ))
+}
+
+/// The front view of a wall of 1 m with the surface.
+fn wall_of(surface: Surface, second: Option<[[f32; 2]; 2]>) -> RgbaImage {
+    let mut triangles = wall([0.0, 1.0], [0.0, 1.0], 0.0, 0).to_vec();
+    if let Some([scale, offset]) = second {
+        for triangle in &mut triangles {
+            let uvs = triangle
+                .uvs
+                .map(|uv| [uv[0] * scale[0] + offset[0], uv[1] * scale[1] + offset[1]]);
+            *triangle = triangle.with_second_uvs(uvs);
+        }
+    }
+    draw(
+        &Scene::new(triangles, vec![surface]),
+        256,
+        Some(View::Front),
+    )
+}
+
+fn layered(layers: [Option<TextureMap>; 4], mask: Option<TextureMap>) -> Surface {
+    Surface::Layered(Box::new(Layered::new(layers, mask)))
+}
+
+/// The pixel of the wall at `(u, v)`.
+fn at_uv(picture: &RgbaImage, u: f64, v: f64) -> [u8; 4] {
+    let white = wall_of(Surface::Colour(WHITE), None);
+    let empty = draw(
+        &Scene::new(
+            wall([0.0, 1.0], [0.0, 1.0], 0.0, 0).to_vec(),
+            vec![Surface::Colour([0; 4])],
+        ),
+        256,
+        Some(View::Front),
+    );
+    let inside: Vec<(u32, u32)> = white
+        .enumerate_pixels()
+        .filter(|(x, y, pixel)| empty.get_pixel(*x, *y) != *pixel)
+        .map(|(x, y, _)| (x, y))
+        .collect();
+    let min_x = inside.iter().map(|p| p.0).min().expect("a wall");
+    let max_x = inside.iter().map(|p| p.0).max().expect("a wall");
+    let min_y = inside.iter().map(|p| p.1).min().expect("a wall");
+    let max_y = inside.iter().map(|p| p.1).max().expect("a wall");
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a place in the picture, between low and high"
+    )]
+    let place = |low: u32, high: u32, at: f64| low + (f64::from(high - low) * at).round() as u32;
+    picture
+        .get_pixel(place(min_x, max_x, u), place(min_y, max_y, v))
+        .0
+}
+
+/// The colour of a wall of this colour, as drawn.
+fn shade(colour: [u8; 4]) -> [u8; 4] {
+    at_uv(&wall_of(Surface::Colour(colour), None), 0.5, 0.5)
+}
+
+fn close(got: [u8; 4], want: [u8; 4]) -> bool {
+    got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 3)
+}
+
+#[test]
+fn the_four_mask_colours_pick_the_four_layers() {
+    let picture = wall_of(layered(solid_layers(), four_mask()), None);
+    for (index, (u, v)) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+        .into_iter()
+        .enumerate()
+    {
+        let got = at_uv(&picture, u, v);
+        assert!(close(got, shade(LAYERS[index])), "{index}: {got:?}");
+    }
+}
+
+#[test]
+fn a_mask_between_two_channels_blends_the_layers() {
+    let mask = plain(image(1, 1, &[[128, 0, 0, 255]]));
+    let picture = wall_of(layered(solid_layers(), mask), None);
+    let mixed = [125, 110, 20, 255]; // red towards green by 128/255
+    let got = at_uv(&picture, 0.5, 0.5);
+    assert!(close(got, shade(mixed)), "{got:?} {:?}", shade(mixed));
+}
+
+#[test]
+fn a_layer_has_its_scale_and_offset() {
+    let texture = blocks(2, 1, &[RED, GREEN]);
+    let moved = |scale: f32, offset: f32| {
+        let transform = UvTransform::new(
+            [scale, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [offset, 0.0, 0.0],
+        );
+        let layers = [
+            Some(TextureMap::new(texture.clone(), UvSet::First, transform)),
+            None,
+            None,
+            None,
+        ];
+        at_uv(&wall_of(layered(layers, None), None), 0.25, 0.5)
+    };
+    assert!(close(moved(1.0, 0.0), shade(RED)));
+    assert!(close(moved(3.0, 0.0), shade(GREEN)), "scale");
+    assert!(close(moved(1.0, 0.5), shade(GREEN)), "offset");
+}
+
+#[test]
+fn the_mask_can_use_the_second_uv_set() {
+    let mask = Some(TextureMap::new(
+        blocks(2, 1, &[[0, 0, 0, 255], [255, 0, 0, 255]]),
+        UvSet::Second,
+        UvTransform::IDENTITY,
+    ));
+    // set 1 runs backwards
+    let second = Some([[-1.0, 1.0], [1.0, 0.0]]);
+    let picture = wall_of(layered(solid_layers(), mask), second);
+    assert!(close(at_uv(&picture, 0.25, 0.5), shade(GREEN)));
+    assert!(close(at_uv(&picture, 0.75, 0.5), shade(RED)));
+}
+
+#[test]
+fn without_a_mask_or_a_layer_the_rest_shows() {
+    let centre = |layers, mask| at_uv(&wall_of(layered(layers, mask), None), 0.75, 0.25);
+    // the pixel is red in the mask: the second layer
+    assert!(close(centre(solid_layers(), four_mask()), shade(GREEN)));
+    assert!(close(centre(solid_layers(), None), shade(RED)));
+    let mut without_second = solid_layers();
+    without_second[1] = None;
+    assert!(close(centre(without_second, four_mask()), shade(RED)));
+    let mut without_first = solid_layers();
+    without_first[0] = None;
+    assert!(close(centre(without_first, None), shade(GREEN)));
+    let none = [None, None, None, None];
+    assert!(close(
+        centre(none, four_mask()),
+        shade([128, 128, 128, 255])
+    ));
+}
+
+#[test]
+fn a_tiled_layer_has_no_grain() {
+    let pixels: Vec<[u8; 4]> = (0..256 * 256)
+        .map(|n| {
+            if (n % 256 + n / 256) % 2 == 0 {
+                [0, 0, 0, 255]
+            } else {
+                WHITE
+            }
+        })
+        .collect();
+    let transform = UvTransform::new(
+        [7.3, 0.0, 0.0],
+        [0.0, 7.3, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0],
+    );
+    let layers = [
+        Some(TextureMap::new(
+            image(256, 256, &pixels),
+            UvSet::First,
+            transform,
+        )),
+        None,
+        None,
+        None,
+    ];
+    let picture = wall_of(layered(layers, None), None);
+    let mean = at_uv(&picture, 0.5, 0.5);
+    assert!(close(mean, shade([128, 128, 128, 255])), "{mean:?}");
+    for step in 1..20 {
+        let got = at_uv(&picture, f64::from(step) / 20.0, f64::from(step) / 21.0);
+        assert!(close(got, mean), "{got:?} {mean:?}");
+    }
+}
+
+#[test]
+fn an_empty_layer_texture_is_an_error() {
+    let layers = [plain(image(0, 0, &[])), None, None, None];
+    let scene = Scene::new(
+        wall([0.0, 1.0], [0.0, 1.0], 0.0, 0).to_vec(),
+        vec![layered(layers, None)],
+    );
+    assert!(render(&scene, &RenderOptions::new(128, 128, None)).is_err());
 }

@@ -92,6 +92,9 @@ The API only adds items: the existing API does not change.
 - New module `render` (feature `render`, off by default, enables `image`). `render::render` draws a scene of
   triangles and surfaces into an image: front, side, top and angled views, with a grid in metres and a ground line.
   It draws on the processor and gives the same bytes on every machine.
+- New in `render`: `Surface::Layered` (`Layered`, `TextureMap`, `LayerImage`, `UvSet`) draws the colour layers of
+  a `Multi` material, and `Triangle::with_second_uvs` gives UV set 1. `model_scene` makes these surfaces and never
+  uses a normal map as a colour.
 - New in `render`: `model_scene` builds a scene from an ODOL or MLOD model, with `Assets` for the files and
   `SceneOptions` for the class. It raises `render-missing-texture`, `render-missing-proxy` and
   `render-texture-budget`.
