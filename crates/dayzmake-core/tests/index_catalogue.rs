@@ -28,11 +28,11 @@ use dayzmake_core::index::config::{build_source, merge_sources};
 use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
-use dayzmake_core::measure::{Bounds, Ground, ModelShape};
+use dayzmake_core::measure::{Bounds, Ground, ModelShape, measure_whole, reversed_point};
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
-use odol_builder::{Knobs, Mesh, build_lods_with};
+use odol_builder::{HideAnimation, Knobs, Mesh, build_lods_with};
 
 /// A PBO with `prefix` and `entries` in `<root>/addons/<name>`.
 fn write_pbo(root: &Path, name: &str, prefix: &str, entries: &[(&str, &[u8])]) {
@@ -683,7 +683,7 @@ fn a_proxy_at_a_position_that_is_not_finite_is_named() {
 }
 
 #[test]
-fn with_parts_turns_the_eight_corners() {
+fn with_parts_turns_a_part() {
     // a turn about y: (x, y, z) -> (z, y, -x)
     let turn = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let tmp = proxy_game(PROXY_CONFIG, &with_proxy(turn, false));
@@ -1428,4 +1428,441 @@ fn many_classes_of_one_model_with_many_hides() {
     let catalogue = catalogue(&[tmp.path()]);
     assert_eq!(classes_of(&catalogue).count(), 20_000);
     assert!(classes_of(&catalogue).all(|entry| (height(entry) - 3.0).abs() < 1e-6));
+}
+
+/// The corners of an octahedron: they are 1 from the centre on each axis. The box of an octahedron has
+/// corners that are far from the octahedron, so a turn shows what is measured.
+const OCTAHEDRON: [[f32; 3]; 6] = [
+    [1.0, 0.0, 0.0],
+    [-1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, -1.0, 0.0],
+    [0.0, 0.0, 1.0],
+    [0.0, 0.0, -1.0],
+];
+
+/// A model of `positions` with a triangle for each three of them, and the centre zero.
+fn solid(positions: &[[f32; 3]]) -> Vec<u8> {
+    let count = u16::try_from(positions.len()).unwrap();
+    let faces: Vec<[u16; 3]> = (0..count.div_ceil(3))
+        .map(|at| [0, 1, 2].map(|corner| (at * 3 + corner) % count))
+        .collect();
+    let faces: Vec<&[u16]> = faces.iter().map(<[u16; 3]>::as_slice).collect();
+    let mesh = Mesh {
+        positions,
+        faces: &faces,
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        centre: Some([0.0; 3]),
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+/// The matrix with the rows `rows` and the position `position`, as the file stores it.
+fn matrix(rows: [[f32; 3]; 3], position: [f32; 3]) -> [f32; 12] {
+    let values: Vec<f32> = rows.into_iter().flatten().chain(position).collect();
+    values.try_into().unwrap()
+}
+
+/// The rows of a turn about the axis `axis` (0: x, 1: y) by `degrees`.
+fn turn(axis: usize, degrees: f32) -> [[f32; 3]; 3] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    match axis {
+        0 => [[1.0, 0.0, 0.0], [0.0, cos, -sin], [0.0, sin, cos]],
+        _ => [[cos, 0.0, sin], [0.0, 1.0, 0.0], [-sin, 0.0, cos]],
+    }
+}
+
+/// The box of `points` after `rows` and `position`.
+fn box_of(points: &[[f32; 3]], rows: [[f32; 3]; 3], position: [f32; 3]) -> Bounds {
+    let moved = points.iter().map(|point| {
+        let mut at = position;
+        for (at, row) in at.iter_mut().zip(&rows) {
+            *at += row.iter().zip(point).map(|(a, b)| a * b).sum::<f32>();
+        }
+        Bounds::new(at, at)
+    });
+    moved.reduce(Bounds::union).unwrap()
+}
+
+/// Asserts that `found` is `expected` within 1 mm.
+#[track_caller]
+fn assert_box(found: Option<Bounds>, expected: Bounds) {
+    let found = found.unwrap();
+    let pairs = found
+        .min
+        .iter()
+        .zip(expected.min)
+        .chain(found.max.iter().zip(expected.max));
+    for (a, b) in pairs {
+        assert!((a - b).abs() <= 0.001, "{found:?}, expected {expected:?}");
+    }
+}
+
+/// The whole box of the class `A` whose model places `thing` by `transform`.
+fn turned(transform: [f32; 12], thing: &[u8]) -> (Option<Bounds>, Option<Ground>) {
+    let tmp = chain_game(&with_proxy(transform, false), &[("thing.p3d", thing)]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert!(parts(entry).is_complete(), "{entry:?}");
+    (whole_box(entry), parts(entry).measurement.ground)
+}
+
+#[test]
+fn a_turned_part_is_measured_by_its_vertices() {
+    for axis in [0, 1] {
+        let rows = turn(axis, 45.0);
+        let at = [5.0, -3.0, 5.0];
+        let (found, ground) = turned(matrix(rows, at), &solid(&OCTAHEDRON));
+        let expected = own().union(box_of(&OCTAHEDRON, rows, at));
+        assert_box(found, expected);
+        let Some(Ground::Offset(offset)) = ground else {
+            panic!("{ground:?}");
+        };
+        assert!(
+            (offset + expected.min[1]).abs() <= 0.001,
+            "{offset} {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn a_turned_part_inside_a_turned_part_is_measured_by_its_vertices() {
+    let rows = turn(1, 22.5);
+    let parent = linked(
+        [0.0; 3],
+        Some(("\\dz\\proxy\\p1.p3d", matrix(rows, [10.0, 0.0, 0.0]))),
+        0,
+    );
+    let first = linked(
+        [0.0; 3],
+        Some(("\\dz\\proxy\\p2.p3d", matrix(rows, [0.0, 20.0, 0.0]))),
+        0,
+    );
+    let tmp = chain_game(
+        &parent,
+        &[("p1.p3d", &first), ("p2.p3d", &solid(&OCTAHEDRON))],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    let first_at = [10.0, 0.0, 0.0];
+    let segment = box_of(&[[0.0; 3], [1.0; 3]], rows, first_at);
+    let second = box_of(&OCTAHEDRON, turn(1, 45.0), [10.0, 20.0, 0.0]);
+    assert_box(whole_box(entry), own().union(segment).union(second));
+}
+
+#[test]
+fn a_mirrored_and_scaled_part_is_measured_by_its_vertices() {
+    let [a, b, c] = turn(1, 45.0);
+    let rows = [a.map(|v| v * -2.0), b, c.map(|v| v * 3.0)];
+    let at = [7.0, 0.0, -4.0];
+    let (found, _) = turned(matrix(rows, at), &solid(&OCTAHEDRON));
+    assert_box(found, own().union(box_of(&OCTAHEDRON, rows, at)));
+}
+
+/// The octahedron has a far point in a part that its hide animation hides in the start state.
+#[test]
+fn a_hidden_part_of_a_turned_part_does_not_count() {
+    let mut positions = OCTAHEDRON.to_vec();
+    positions.push([50.0, 50.0, 50.0]);
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 2], &[3, 4, 5], &[6, 6, 6]],
+        selections: &[("bone_b", &[6])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        centre: Some([0.0; 3]),
+        hide: Some(HideAnimation {
+            min_value: -1.0,
+            ..HideAnimation::default()
+        }),
+        ..Knobs::default()
+    };
+    let thing = build_lods_with(knobs, &[(1.0, mesh)]);
+    let rows = turn(1, 45.0);
+    let (found, _) = turned(matrix(rows, [5.0, 0.0, 0.0]), &thing);
+    assert_box(
+        found,
+        own().union(box_of(&OCTAHEDRON, rows, [5.0, 0.0, 0.0])),
+    );
+}
+
+/// `count` points on the sphere of radius 1: each of them is a corner of the hull.
+fn sphere(count: u16) -> Vec<[f32; 3]> {
+    (0..count)
+        .map(|at| {
+            let y = 1.0 - 2.0 * (f32::from(at) + 0.5) / f32::from(count);
+            let ring = (1.0 - y * y).sqrt();
+            let (sin, cos) = (f32::from(at) * 2.399_963).sin_cos();
+            [ring * cos, y, ring * sin]
+        })
+        .collect()
+}
+
+/// A model that needs more than 1,024 points gives the box of the corners of its box.
+#[test]
+fn a_very_detailed_turned_part_gives_an_upper_bound() {
+    let rows = turn(1, 45.0);
+    let at = [5.0, 0.0, 0.0];
+    for (count, detailed) in [(600, false), (1500, true)] {
+        let points = sphere(count);
+        let (found, _) = turned(matrix(rows, at), &solid(&points));
+        let exact = box_of(&points, rows, at);
+        let cube = box_of(&points, turn(1, 0.0), [0.0; 3]);
+        let corners: Vec<[f32; 3]> = (0..8)
+            .map(|corner| {
+                std::array::from_fn(|axis| {
+                    if corner >> axis & 1 == 0 {
+                        cube.min[axis]
+                    } else {
+                        cube.max[axis]
+                    }
+                })
+            })
+            .collect();
+        let bound = box_of(&corners, rows, at);
+        assert_box(found, own().union(if detailed { bound } else { exact }));
+    }
+}
+
+/// The start state of the class hides a part of the model itself; the turned proxy stays.
+#[test]
+fn a_class_with_start_values_measures_a_turned_part_by_its_vertices() {
+    let rows = turn(1, 45.0);
+    let at = [5.0, 0.0, 0.0];
+    let positions = [[0.0; 3], [1.0; 3], [9.0; 3], [0.0, 30.0, 0.0]];
+    let selections: &[(&str, &[u16])] = &[("bone_b", &[3]), ("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2], &[3, 3, 3]],
+        selections,
+        proxy: Some((matrix(rows, at), 1)),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let model = build_lods_with(Knobs::default(), &[(1.0, mesh)]);
+    let config = r#"class CfgVehicles {
+        class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
+    };"#;
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), config, &[("a.p3d", &model)]);
+    write_pbo(
+        tmp.path(),
+        "proxy.pbo",
+        "dz\\proxy",
+        &[("thing.p3d", &solid(&OCTAHEDRON))],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert!(!entry.start_values.is_empty(), "{entry:?}");
+    assert_box(whole_box(entry), own().union(box_of(&OCTAHEDRON, rows, at)));
+}
+
+/// A turned part that has an attachment slot of its own: the attachment adds nothing.
+#[test]
+fn a_slot_next_to_a_turned_part_adds_nothing() {
+    let rows = turn(1, 45.0);
+    let first = linked(
+        [0.0; 3],
+        Some(("\\dz\\proxy\\thing.p3d", moved(0.0, 40.0, 0.0))),
+        0,
+    );
+    let parent = linked(
+        [0.0; 3],
+        Some(("\\dz\\proxy\\p1.p3d", matrix(rows, [5.0, 0.0, 0.0]))),
+        0,
+    );
+    let config = r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; }; };
+    class CfgNonAIVehicles { class P { model = "\dz\proxy\thing.p3d"; inventorySlot = "S"; }; };"#;
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), config, &[("a.p3d", &parent)]);
+    write_pbo(
+        tmp.path(),
+        "proxy.pbo",
+        "dz\\proxy",
+        &[("p1.p3d", &first), ("thing.p3d", &solid(&OCTAHEDRON))],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    let segment = box_of(&[[0.0; 3], [1.0; 3]], rows, [5.0, 0.0, 0.0]);
+    assert_box(whole_box(entry), own().union(segment));
+}
+
+/// An index of format 2 has no hull points, so the cache builds it again.
+#[test]
+fn a_cache_without_hull_points_is_rebuilt() {
+    let tmp = simple_game();
+    let dir = tempfile::tempdir().unwrap();
+    let options = CacheOptions::new(dir.path().to_path_buf(), "test");
+    let inputs = [tmp.path().join("addons/models.pbo")];
+    let builds = Cell::new(0);
+    let load = || {
+        cached(
+            &options,
+            "shapes",
+            &inputs,
+            false,
+            &mut Warnings::new(),
+            |warnings| {
+                builds.set(builds.get() + 1);
+                ShapeIndex::build(tmp.path(), "vanilla", &ShapeOptions::default(), warnings)
+            },
+        )
+        .unwrap()
+    };
+    load();
+    load();
+    assert_eq!(builds.get(), 1);
+    let file = dir.path().join("shapes.json");
+    let text = fs::read_to_string(&file).unwrap();
+    let current = format!("\"format\":{SHAPES_FORMAT}");
+    assert!(text.contains(&current));
+    fs::write(&file, text.replace(&current, "\"format\":2")).unwrap();
+    load();
+    assert_eq!(builds.get(), 2);
+}
+
+/// The seats of a vehicle are proxies of classes with the base class `ProxyCrew`. The game's config names this
+/// base class but has no class of this name.
+#[test]
+fn a_seat_is_empty_like_a_slot() {
+    let config = r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; }; };
+    class CfgNonAIVehicles {
+        class ProxyCrew_Driver: ProxyCrew { model = "\dz\proxy\thing.p3d"; };
+        class MySeat: ProxyCrew_Driver { model = "\dz\proxy\mine"; };
+        class Other: ProxyCrewless { model = "\dz\proxy\other.p3d"; };
+        class Slot { model = "\dz\proxy\slot.p3d"; inventorySlot = "S"; };
+    };"#;
+    let tmp = proxy_game(config, &with_proxy(AT_4_5_6, false));
+    let catalogue = catalogue(&[tmp.path()]);
+    assert_eq!(
+        catalogue.slots().iter().collect::<Vec<_>>(),
+        [
+            "dz\\proxy\\mine.p3d",
+            "dz\\proxy\\slot.p3d",
+            "dz\\proxy\\thing.p3d"
+        ]
+    );
+    assert_eq!(
+        catalogue.seats().iter().collect::<Vec<_>>(),
+        ["dz\\proxy\\mine.p3d", "dz\\proxy\\thing.p3d"]
+    );
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert_eq!(whole_box(entry), Some(own()));
+    assert!(parts(entry).is_complete(), "{entry:?}");
+}
+
+/// The models of the tests of turned classes: a box from (1, 0, 2) to (3, 1, 5) with the proxy `thing`, turned
+/// by 45 degrees, at x = 6, and a part that the source `hide` hides.
+fn lopsided() -> (Vec<u8>, Bounds, Bounds) {
+    let rows = turn(1, 45.0);
+    let at = [6.0, 0.0, 7.0];
+    let positions = [
+        [1.0, 0.0, 2.0],
+        [3.0, 1.0, 5.0],
+        [9.0; 3],
+        [-20.0, 0.0, -30.0],
+    ];
+    let selections: &[(&str, &[u16])] = &[("bone_b", &[3]), ("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2], &[3, 3, 3]],
+        selections,
+        proxy: Some((matrix(rows, at), 1)),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let model = build_lods_with(Knobs::default(), &[(1.0, mesh)]);
+    let own = Bounds::new([1.0, 0.0, 2.0], [3.0, 1.0, 5.0]);
+    (model, own, own.union(box_of(&OCTAHEDRON, rows, at)))
+}
+
+#[test]
+fn a_reversed_class_has_the_axes_of_the_game() {
+    // `Turned` sets it, `Child` inherits it, `Back` sets it back and `Plain` has no value
+    let config = r#"class CfgVehicles {
+        class Turned { scope = 2; model = "\dz\x\a.p3d"; reversed = 1; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
+        class Child: Turned {};
+        class Back: Turned { reversed = 0; };
+        class Plain { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
+    };"#;
+    let (model, own, whole) = lopsided();
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), config, &[("a.p3d", &model)]);
+    write_pbo(
+        tmp.path(),
+        "proxy.pbo",
+        "dz\\proxy",
+        &[("thing.p3d", &solid(&OCTAHEDRON))],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let turned_about_y = |b: Bounds| {
+        Bounds::new(
+            [-b.max[0], b.min[1], -b.max[2]],
+            [-b.min[0], b.max[1], -b.min[2]],
+        )
+    };
+    for (name, reversed) in [
+        ("Turned", true),
+        ("Child", true),
+        ("Back", false),
+        ("Plain", false),
+    ] {
+        let entry = class(&catalogue, &format!("CfgVehicles/{name}"));
+        assert_eq!(entry.reversed, reversed, "{name}");
+        assert!(!entry.start_values.is_empty(), "{name}");
+        let (own, whole) = if reversed {
+            (turned_about_y(own), turned_about_y(whole))
+        } else {
+            (own, whole)
+        };
+        assert_box(entry.measurement.as_ref().unwrap().visual, own);
+        assert_box(whole_box(entry), whole);
+        // sizes and heights do not change
+        assert_eq!(height(entry), 1.0, "{name}");
+    }
+    // the model file and its shape stay as the file is
+    let file = catalogue.model("dz/x/a").unwrap();
+    assert!(!file.reversed);
+    let [x0, _, z0] = file.measurement.as_ref().unwrap().visual.unwrap().min;
+    assert_eq!([x0, z0], [-20.0, -30.0]);
+    let shape = catalogue.shape("dz/x/a").unwrap();
+    assert_eq!(
+        measure_whole(shape).visual.unwrap().min,
+        [-20.0, 0.0, -30.0]
+    );
+}
+
+/// The collision box turns with the class; a number other than 0, also in a string, turns it.
+#[test]
+fn a_reversed_value_is_a_number_that_is_not_zero() {
+    let config = r#"class CfgVehicles {
+        class One { scope = 2; model = "\dz\x\a.p3d"; reversed = "1"; };
+        class Half { scope = 2; model = "\dz\x\a.p3d"; reversed = 0.5; };
+        class Text { scope = 2; model = "\dz\x\a.p3d"; reversed = "yes"; };
+    };"#;
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), config, &[("a.p3d", &cube(1.0))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    for (name, reversed) in [("One", true), ("Half", true), ("Text", false)] {
+        let entry = class(&catalogue, &format!("CfgVehicles/{name}"));
+        assert_eq!(entry.reversed, reversed, "{name}");
+    }
+}
+
+#[test]
+fn a_point_of_a_turned_class() {
+    assert_eq!(reversed_point([1.0, 2.0, -3.0]), [-1.0, 2.0, 3.0]);
+    // no negative zero
+    assert!(
+        reversed_point([0.0; 3])
+            .iter()
+            .all(|v| v.is_sign_positive())
+    );
 }

@@ -66,6 +66,7 @@ The table above tells you which point the position moves. This section gives the
 object in all three directions. Take these values from `model info`:
 
 - `centre`, from the `Origin:` line (`center` in JSON). A model that is not centred has the centre zero.
+  Run `model info` with the name that you place: the class name, or the model path.
 - `v`, a point of the model space, for example a corner of the box on the `Origin:` line. The zero of the author
   is at `v = -centre`.
 
@@ -73,8 +74,11 @@ object in all three directions. Take these values from `model info`:
 
 | Way of placing | The point `v` is at |
 |---|---|
-| World file, class name | `position + s * turn(v)` |
+| Class name | `position + s * turn(v)` |
+| World file | `position + s * turn(v)` |
 | Model path | `position + centre + s * turn(v)` |
+
+For a [turned class](#which-way-an-object-looks), the values of `v` and `centre` are not the same for all rows.
 
 By path, the engine adds the centre without a turn and without a scale. So a turned object does not stand on the
 position with the zero of its author. In many models, the centre is not on the zero of the author in x and z.
@@ -93,7 +97,7 @@ In a spawner file, write 90 for a class name and 1.5708 for a model path.
 The examples use the gate `Land_Wall_Gate_Wood1`. It has the centre (-0.10, 0.18, -0.01) and a box that starts at
 (-0.61, -1.18, -0.09). The position is (1000, 50, 2000), the scale is 1 and the yaw is 90 degrees.
 
-By class name or in a world file:
+By class name or in a world file (the gate is not a turned class):
 
 ```text
 corner:          position + turn(-0.61, -1.18, -0.09) = ( 999.91, 48.82, 2000.61)
@@ -109,6 +113,28 @@ zero of author:  position + centre + turn( 0.10, -0.18,  0.01) = (999.91, 50.00,
 
 To put the zero of the author on a wanted point, solve the rule for the position. By class name, the position is
 `point + s * turn(centre)`. By path, it is `point - centre + s * turn(centre)`.
+
+### Which way an object looks
+
+The game turns the model of a class with `reversed = 1` by 180 degrees about the vertical axis. `model info`
+marks such a class with a `Turned:` line. Vehicles, most items and the infected are turned. Buildings, walls and
+weapons are not.
+
+Take `v` and `centre` of a turned class as follows:
+
+| Way of placing | Turned | Take `v` and `centre` from |
+|---|---|---|
+| Class name | yes | `model info <class>` |
+| World file, the game gives the object the turned class | yes | `model info <class>` |
+| World file, all other objects | no | `model info <model path>` |
+| Model path | no | `model info <model path>` |
+
+The game gives an object of a world file a class only when two conditions are true. The model has a `class`
+property (tested: `house`), and the config has a class `Land_<file name without .p3d>`. In the game, the `Land_*`
+and `StaticObj_*` classes have `reversed = 0`. So the usual objects of a world are not turned.
+
+To make an object that is not turned look like an object of the turned class, add 180 degrees to its yaw. The
+yaw examples above are for a class that is not turned, such as the gate.
 
 ### Scales other than 1
 

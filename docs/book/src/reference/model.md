@@ -117,12 +117,36 @@ Ground:     none
 | `Collision:` | The box of the Geometry LOD. `none` when there is none. |
 | `With parts:` | The size of the whole object (see below). It appears when it differs from `Size:`, also when `Size:` is `none`, or when it is not complete. |
 | `Parts:` | For a model path or a file: some parts can be hidden. For a class: the start state hides all parts (see below). |
+| `Turned:` | The game turns an object of this class name, so x and z have the other sign than in the file (see [below](#turned-classes)). |
 | `Origin:` | Where the zero of the model space is, the centre of a centred model, and the box of the visible mesh in this space. [Where the object is](../guides/place-objects.md#where-the-object-is) uses them. |
 | `Ground:` | The offset between the lowest point of the whole object and the zero of the author. |
 | `To place:` | The height to write, for each way of placing the object. |
 | Lists | Roadway heights, memory points, animations (doors and other), proxies and, for a model path, classes. |
 
 A class is measured in its start state. A model path or a file is measured as a whole, with every part.
+
+### Turned classes
+
+The game turns the model of a class with `reversed = 1` by 180 degrees about the vertical axis. Vehicles, most
+items and the infected are such classes. `reversed` counts when it is a number that is not 0. A class can inherit
+it. dayzmake takes a class without the value as not turned; this was not checked in the game.
+
+For such a class, `model info` gives x and z in the axes of the game: the box, the centre, the memory points and
+the box of the whole object. The sizes, the heights and `model find` do not change. The answer says so:
+
+```text
+Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are the game's.
+            An object in the world file or placed by its model path has the axes of the model.
+```
+
+The memory points `boundingbox_min` and `boundingbox_max` keep their names. So `boundingbox_max` can have the
+smaller x and z.
+
+An object that you place by its model path has no class, so the game does not turn it. An object of a world file
+is turned only when the game gives it a turned class. That happens when the model has a `class` property (tested:
+`house`) and the config has a class `Land_<file name without .p3d>`. In the game, the `Land_*` and `StaticObj_*`
+classes have `reversed = 0`, so the usual objects of a world are not turned. Run `model info` with the model path
+to get the axes of the file.
 
 ### The start state
 
@@ -142,10 +166,15 @@ hides all parts; this is the size of all of them`.
 
 ### The whole object
 
-A proxy that is an attachment slot in the config is empty on a new object. dayzmake does not count it, and marks
-it in the list. The other proxies are fixed parts of the object. The whole object is the visible mesh and the
-visible meshes of these parts. Some objects, such as a fence, have no visible mesh of their own: `Size:` is then
-`none`, and `With parts:` gives the size.
+A proxy that is an attachment slot in the config is empty on a new object. The seats of a vehicle are also empty:
+these are the proxies of classes with the base class `ProxyCrew`. dayzmake does not count these proxies, and marks
+them in the list with `(attachment slot)` or `(seat)`. The other proxies are fixed parts of the object. The whole
+object is the visible mesh and the visible meshes of these parts. Some objects, such as a fence, have no visible
+mesh of their own: `Size:` is then `none`, and `With parts:` gives the size.
+
+A part can be turned, scaled or mirrored. dayzmake measures the vertices of the part after that, within 1 mm.
+For a very detailed part it uses the box of the part instead, so the size can be too large. This limit is
+1,024 corners of the convex hull for one model. No object of the game is different because of it.
 
 `Ground:`, the lowest point in `To place:` and `model find` use the whole object. When a part is lower than the
 own mesh, `Ground:` has the line `a part reaches lower than the mesh`. A `.p3d` file on disk is measured alone:
@@ -163,6 +192,8 @@ $ dayzmake model info Fence
 Class:      Fence (CfgVehicles, vanilla)
 Name:       Fence
 Model:      DZ\gear\camping\fence.p3d   ODOL v56
+Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are the game's.
+            An object in the world file or placed by its model path has the axes of the model.
 Size:       none
 Collision:  W 0.01      H 0.01      L 0.01 m
 With parts: W 4.29      H 3.82      L 2.29 m
@@ -209,13 +240,14 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `center` | The bounding centre; `null` for MLOD. |
 | `parts_can_be_hidden` | `true` for a model path or file with hide animations. |
 | `all_parts_hidden` | `true` when the start state of the class hides all parts. The sizes are then those of all parts. |
+| `reversed` | `true` when the game turns the class by 180 degrees. `box`, `collision_box`, `center`, `memory_points` and `with_parts.box` are then in the axes of the game. |
 | `ground` | `offset` (zero of the author minus the lowest point of the whole object), `mesh_offset` (the same for the own mesh, or `null`), `can_sink`, `follows_slope`, `placement_property`. |
 | `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. Only ways with exactly equal heights share an item. The text also merges heights that show the same. |
 | `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
 | `memory_points` | A list of `{name, x, y, z}`. |
 | `animations` | A list of `{name, source}`. |
-| `proxies` | A list of `{model, count, slot}`; `slot` is `null` for a file. |
+| `proxies` | A list of `{model, count, slot, seat}`. `slot` marks an attachment slot and `seat` a seat of a vehicle. Both are `null` for a file. |
 | `classes` | For a model path: a list of `{class, source, placeable}`. |
 | `truncated` | The number of list items that `--max` left out. |
 

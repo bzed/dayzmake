@@ -93,7 +93,11 @@ The API only adds items: the existing API does not change.
   finds a class or a model by name. `Catalogue::model` gives the entry
   of a model file itself. `CatalogueEntry::whole` has the measurement of the whole object: the mesh with its fixed
   proxies, the ground that follows from it, and what is missing in it. `Catalogue::slots` gives the proxies that
-  are attachment slots. `ShapeIndex::build` fails when the system cannot read a
+  are empty on a new object: attachment slots and the seats of vehicles (`Catalogue::seats`).
+  `CatalogueEntry::reversed` marks a class that the game turns by 180 degrees when it is placed by its name; its
+  boxes are in the axes of the game (`measure::reversed_point`). `measure::ShapePart::hull` has the corners of the
+  convex hull of a part, so the box of a turned part is that of its vertices. It is empty for a collision part and
+  past a limit; the box of a turned part is then an upper bound. `ShapeIndex::build` fails when the system cannot read a
   PBO. An index that the model limit cut is not used from the cache. The catalogue finds the hidden parts once for
   each model and start state, and the texts that all entries copy have a limit (see the module documentation).
 - New `index::find`: `find` searches the catalogue by words, a regular expression and size limits, with the best
