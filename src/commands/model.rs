@@ -526,6 +526,16 @@ pub fn info(
     Ok(lines)
 }
 
+/// The statement about a class that the game turns.
+fn turned_lines() -> [String; 2] {
+    [
+        "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are the \
+         game's."
+            .to_string(),
+        format!("{INDENT}An object in the world file or placed by its model path has the axes of the model."),
+    ]
+}
+
 /// The side of a picture without `--size`, in pixels.
 const PICTURE_SIDE: u32 = 1024;
 
@@ -541,17 +551,25 @@ pub struct Picture {
     pub header: Vec<String>,
     /// The proxies of attachment slots, which are empty on a new object.
     empty_slots: usize,
+    /// The picture has the axes of the game, turned against those of the file.
+    reversed: bool,
 }
 
 impl Picture {
-    /// The line that says what the picture leaves out; [`None`] when it has all.
+    /// The lines of the text answer: that the class is turned, as `model info` says it, and what the picture
+    /// leaves out.
     #[must_use]
-    pub fn not_drawn(&self) -> Option<String> {
-        match self.empty_slots {
-            0 => None,
-            1 => Some("Not drawn: 1 attachment (empty slot)".to_string()),
-            count => Some(format!("Not drawn: {count} attachments (empty slots)")),
+    pub fn notes(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if self.reversed {
+            lines.extend(turned_lines());
         }
+        match self.empty_slots {
+            0 => {}
+            1 => lines.push("Not drawn: 1 attachment (empty slot)".to_string()),
+            count => lines.push(format!("Not drawn: {count} attachments (empty slots)")),
+        }
+        lines
     }
 }
 
@@ -658,6 +676,7 @@ pub fn render(
             inputs.add(path)?;
             let mut options = SceneOptions::default();
             options.skip_proxies.clone_from(loaded.catalogue.slots());
+            options.skip_seats.clone_from(loaded.catalogue.seats());
             (None, options)
         }
         None => object(&loaded, name)?,
@@ -705,6 +724,7 @@ pub fn render(
         side: options.width,
         header,
         empty_slots: drawing.empty_slots,
+        reversed: scene_options.reversed,
     })
 }
 
@@ -1014,14 +1034,7 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
         return;
     }
     if info.reversed {
-        lines.push(
-            "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are \
-             the game's."
-                .to_string(),
-        );
-        lines.push(format!(
-            "{INDENT}An object in the world file or placed by its model path has the axes of the model."
-        ));
+        lines.extend(turned_lines());
     }
     lines.push(match &info.size {
         Some(size) => format!("Size:       {}", sizes(size, true)),

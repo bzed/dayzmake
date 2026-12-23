@@ -1327,3 +1327,39 @@ fn each_face_of_an_mlod_has_its_own_second_uvs() {
         ]
     );
 }
+
+/// A seat is empty like a slot, but it is not one of the empty slots.
+#[test]
+fn a_seat_is_skipped_and_not_counted() {
+    let mut files = Files::default().with(CHILD, child([0.0; 3]));
+    let mut options = SceneOptions::default();
+    options.skip_proxies = BTreeSet::from([CHILD.to_owned()]);
+    options.skip_seats = BTreeSet::from([CHILD.to_owned()]);
+    let (scene, _) = scene_with(&parent(IDENTITY, [0.0; 3], 2), &mut files, &options);
+    assert_eq!(scene.triangles.len(), 1);
+    assert_eq!(scene.empty_slots, 0);
+}
+
+/// A turn by 180 degrees about y, as the game turns a class: x and z change their sign, the triangles keep
+/// their order.
+#[test]
+fn a_reversed_scene_is_turned_about_y() {
+    let mut files = Files::default().with(CHILD, child([1.0, 0.0, 0.0]));
+    let bytes = parent(TURNED, [0.0, 100.0, 0.0], 0);
+    let (straight, _) = scene(&bytes, &mut files);
+    let mut options = SceneOptions::default();
+    options.reversed = true;
+    let (turned, _) = scene_with(&bytes, &mut files, &options);
+    assert_eq!(turned.triangles.len(), straight.triangles.len());
+    for (turned, straight) in turned.triangles.iter().zip(&straight.triangles) {
+        for (found, given) in turned
+            .positions
+            .iter()
+            .chain(&turned.normals)
+            .zip(straight.positions.iter().chain(&straight.normals))
+        {
+            assert_eq!(*found, [0.0 - given[0], given[1], 0.0 - given[2]]);
+        }
+        assert_eq!(turned.uvs, straight.uvs);
+    }
+}

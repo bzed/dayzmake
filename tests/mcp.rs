@@ -2096,7 +2096,7 @@ fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
             )],
         )
     };
-    let config = "class CfgPatches { class Y { requiredAddons[] = {}; }; };\nclass CfgVehicles { class Land_Slot { scope = 2; model = \"\\dz\\y\\slot.p3d\"; }; };\nclass CfgNonAIVehicles { class ProxyFlag { model = \"\\dz\\y\\flag.p3d\"; inventorySlot[] = {\"Flag\"}; }; };\n";
+    let config = "class CfgPatches { class Y { requiredAddons[] = {}; }; };\nclass CfgVehicles { class Land_Slot { scope = 2; reversed = 1; model = \"\\dz\\y\\slot.p3d\"; }; };\nclass CfgNonAIVehicles { class ProxyFlag { model = \"\\dz\\y\\flag.p3d\"; inventorySlot[] = {\"Flag\"}; }; };\n";
     fs::write(
         game.join("addons/y.pbo"),
         support::raw_pbo(
@@ -2124,7 +2124,8 @@ fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
     assert!(answer.contains("the picture is not stored"), "{answer}");
     assert!(answer.contains("drawn without a cache"), "{answer}");
     assert!(
-        answer.contains("\nNot drawn: 1 attachment (empty slot)"),
+        answer.contains("\nTurned:     placed by class name")
+            && answer.contains("\nNot drawn: 1 attachment (empty slot)"),
         "{answer}"
     );
     assert_eq!(replies[0]["result"]["content"][1]["type"], "image");

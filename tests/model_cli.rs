@@ -1196,9 +1196,13 @@ class CfgVehicles {
     };
     class Land_Rack_Slot { scope = 2; model = "\dz\s\rack_slot.p3d"; };
     class Land_Rack_Fixed { scope = 2; model = "\dz\s\rack_fixed.p3d"; };
+    class Land_Rack_Seat { scope = 2; model = "\dz\s\rack_seat.p3d"; };
+    class Land_Sign_Turned: Land_Sign { reversed = 1; };
+    class Land_Sign_Back: Land_Sign_Turned { reversed = 0; };
 };
 class CfgNonAIVehicles {
     class ProxyFlag { model = "\dz\s\flag.p3d"; inventorySlot[] = {"Flag"}; };
+    class ProxyCrew_Driver: ProxyCrew { model = "\dz\s\seat.p3d"; };
 };
 class CfgWeapons { class Twin { scope = 2; model = "\dz\s\sign.p3d"; }; };
 class CfgMagazines { class Twin { scope = 2; model = "\dz\s\plate.p3d"; }; };
@@ -1247,6 +1251,8 @@ impl World {
                     ("flag.p3d", &quads(false, texture, Knobs::default())),
                     ("rack_slot.p3d", &quad_with_proxy("\\dz\\s\\flag.p3d")),
                     ("rack_fixed.p3d", &quad_with_proxy("\\dz\\s\\sign.p3d")),
+                    ("seat.p3d", &quads(false, texture, Knobs::default())),
+                    ("rack_seat.p3d", &quad_with_proxy("\\dz\\s\\seat.p3d")),
                     ("blue.rvmat", rvmat),
                 ],
                 &[("prefix", "dz\\s")],
@@ -1900,4 +1906,58 @@ fn a_turned_class_shows_the_axes_of_the_game() {
     let gate = world.json("find", &["land_straight"]);
     assert_eq!(found["results"][0]["size"], gate["results"][0]["size"]);
     assert_eq!(found["results"][0]["depth"], gate["results"][0]["depth"]);
+}
+
+/// The statement of a turned class, as `model info` has it.
+const TURNED_NOTE: &str = "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x \
+                           and z are the game's.\n            An object in the world file or placed by its model \
+                           path has the axes of the model.\n";
+
+#[test]
+fn the_picture_of_a_turned_class_has_the_axes_of_the_game() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    let straight = world.render("Land_Sign", &front);
+    let turned = world.render("Land_Sign_Turned", &front);
+    assert_ne!(turned, straight);
+    assert!(hues(&turned)[0] > 1000);
+    assert_eq!(world.render("Land_Sign_Back", &front), straight);
+    // the model path and the file are not turned
+    assert_eq!(world.render("dz/s/sign.p3d", &front), straight);
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    assert_eq!(
+        world.model("render", &["-f", "Land_Sign_Turned", path]),
+        TURNED_NOTE
+    );
+    for name in ["Land_Sign", "Land_Sign_Back", "dz/s/sign.p3d"] {
+        assert_eq!(world.model("render", &["-f", name, path]), "", "{name}");
+    }
+    // the same statement as that of info
+    assert!(
+        world
+            .model("info", &["Land_Sign_Turned"])
+            .contains(TURNED_NOTE)
+    );
+}
+
+#[test]
+fn the_seats_are_empty_and_not_called_attachments() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    assert_eq!(
+        world.render("Land_Rack_Seat", &front),
+        world.render("Land_Sign", &front)
+    );
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    for name in ["Land_Rack_Seat", "dz/s/rack_seat.p3d"] {
+        assert_eq!(world.model("render", &["-f", name, path]), "", "{name}");
+    }
+    let file = world.home.join("rack.p3d");
+    write(&file, &quad_with_proxy("\\dz\\s\\seat.p3d"));
+    assert_eq!(
+        world.render("rack.p3d", &front),
+        world.render("Land_Sign", &front)
+    );
 }

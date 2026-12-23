@@ -179,7 +179,12 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
 - Pictures are kept in the dayzmake cache folder. The key covers the class, the files the picture was drawn from, the options and
   the versions of dayzmake and of the core. The warnings and the number of empty slots are kept with the picture. The
   cache has a size limit and drops the oldest pictures.
-- The text answer says how many attachment slots are empty in the picture.
+- The picture of a class entry that the game turns (`reversed`) is turned by 180 degrees about the vertical axis, as
+  `model info` gives its points. A model path or a file is drawn as it is. The text answer has the `Turned:` lines of
+  `model info`.
+- Seats are empty like attachment slots. The text answer says how many attachment slots are empty in the picture;
+  seats do not count.
+- The macro maps of `Multi` materials are not applied, so some vehicle parts, such as bumpers and hubs, look white.
 
 The three commands take the source options of the `api` commands (`--dayz`, `--experimental`, `-m`, `--refresh`, `--json`).
 The game and mod lookup follows `index::files::FileLookup`, so a mod that replaces a model wins as in the engine.

@@ -12,7 +12,7 @@ use crate::error::printable;
 use crate::measure::{
     Affine, IDENTITY, MAX_PROXIES, MAX_PROXY_DEPTH, MAX_SELECTION_WORK, Selected, ShapeProxy,
     apply, compose, hidden_of, is_hidden, mlod_proxy_markers, mlod_selection_faces, model_key,
-    path_key, proxy_path, shape_hide, visual_lod, without_number,
+    path_key, proxy_path, reversed_point, shape_hide, visual_lod, without_number,
 };
 use crate::odol::{MeshLods, Odol, OdolLod, OdolMaterial, OdolMesh, ReadOptions};
 use crate::p3d::{LOD, P3D};
@@ -76,8 +76,16 @@ pub struct SceneOptions {
     /// empty path keeps the material of the model. A material matters only for triangles without a texture file.
     pub materials: BTreeMap<String, String>,
     /// The keys of the proxy models that are attachment slots, as `index::catalogue::slot_proxies` gives them:
-    /// lower-case, `\`-separated, with `.p3d`. Such a proxy is not drawn, at any depth.
+    /// lower-case, `\`-separated, with `.p3d`. Such a proxy is not drawn, at any depth, and counts into
+    /// [`Scene::empty_slots`](super::Scene::empty_slots).
     pub skip_proxies: BTreeSet<String>,
+    /// The keys of the proxy models that are seats, as `index::catalogue::seat_proxies` gives them. Such a proxy
+    /// is not drawn and does not count, also when [`SceneOptions::skip_proxies`] has it too.
+    pub skip_seats: BTreeSet<String>,
+    /// The game turns the object by 180 degrees about the vertical axis through the zero of the author, as it
+    /// does with a class that has `reversed` (`CatalogueEntry::reversed` of `index::catalogue`): x and z of the
+    /// whole scene change their sign (see [`reversed_point`](crate::measure::reversed_point)).
+    pub reversed: bool,
     /// The game path of the model. A warning names it, and a proxy that names it again is not drawn. It can be
     /// empty.
     pub model_path: String,
@@ -97,6 +105,8 @@ impl Default for SceneOptions {
             textures: BTreeMap::new(),
             materials: BTreeMap::new(),
             skip_proxies: BTreeSet::new(),
+            skip_seats: BTreeSet::new(),
+            reversed: false,
             model_path: String::new(),
             max_triangles: MAX_TRIANGLES,
             max_texture_bytes: MAX_TEXTURE_BYTES,
@@ -229,7 +239,15 @@ pub fn model_scene(
     let origin = part.center;
     builder.add(&part, &IDENTITY, origin)?;
     builder.proxies(&part, &IDENTITY, origin, 1, &mut ancestors)?;
-    Ok(builder.scene)
+    let mut scene = builder.scene;
+    if options.reversed {
+        // a turn, so the order of the corners stays
+        for triangle in &mut scene.triangles {
+            triangle.positions = triangle.positions.map(reversed_point);
+            triangle.normals = triangle.normals.map(reversed_point);
+        }
+    }
+    Ok(scene)
 }
 
 /// What a model gives to the scene, in its model space.
@@ -346,6 +364,9 @@ impl Builder<'_> {
             };
             self.proxies_left = left;
             if proxy.hidden {
+                continue;
+            }
+            if self.options.skip_seats.contains(&proxy.model) {
                 continue;
             }
             if self.options.skip_proxies.contains(&proxy.model) {

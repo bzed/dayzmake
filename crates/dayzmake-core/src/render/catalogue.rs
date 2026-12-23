@@ -57,8 +57,9 @@ impl Assets for LookupAssets<'_> {
 ///
 /// A class has its start state ([`CatalogueEntry::start_values`], or all parts for a class with
 /// [`CatalogueEntry::all_parts_hidden`]) and its `hiddenSelectionsTextures` and
-/// `hiddenSelectionsMaterials`, also inherited ones. An entry without a class draws the whole model. The
-/// attachment slots of `catalogue` are not drawn.
+/// `hiddenSelectionsMaterials`, also inherited ones. A class with [`CatalogueEntry::reversed`] is turned as in
+/// the game. An entry without a class draws the whole model, with the axes of the file. The attachment slots and
+/// the seats of `catalogue` are not drawn.
 ///
 /// `config` is the config the catalogue was built from.
 #[must_use]
@@ -69,6 +70,8 @@ pub fn entry_scene_options(
 ) -> SceneOptions {
     let mut options = SceneOptions {
         skip_proxies: catalogue.slots().clone(),
+        skip_seats: catalogue.seats().clone(),
+        reversed: entry.reversed,
         model_path: entry.model.clone(),
         ..SceneOptions::default()
     };

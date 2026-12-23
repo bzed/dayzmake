@@ -31,7 +31,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - New command `model render` (MCP tool `model_render`): a picture of a class, a model path or a `.p3d` file, with
   its textures, a grid in metres and the ground line. The MCP tool returns the picture as image content. dayzmake
-  keeps the pictures in its cache, at most 256 MiB. It says how many attachment slots are empty in a picture.
+  keeps the pictures in its cache, at most 256 MiB. The picture of a class has the axes of the game. It says when the
+  class is turned and how many attachment slots are empty.
 - New commands `model info` and `model find` (MCP tools `model_info` and `model_find`). `info` gives the size, the
   ground and the height to place a class, a model path or a `.p3d` file. `find` searches all models of the game and
   of the mods by words and by size. A class is measured in its start state, with the rule of the engine for the
@@ -708,8 +709,9 @@ class names by 180 degrees, for example of the vehicles. `model info` then gives
 and says so.
 
 The picture shows the parts that `model info` measures, with the textures of the class. It has a metre grid and the
-ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels. Attachment slots are
-empty, and the command says how many.
+ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels. The picture of a class
+has the axes of the game, so a turned class is drawn turned, and the command says so. Attachment slots and seats are
+empty; the command says how many attachment slots. Macro maps are not applied, so some vehicle parts look white.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.

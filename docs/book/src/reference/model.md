@@ -278,8 +278,9 @@ dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--r
 `<target>` is the PNG file to write. The command keeps an existing target when you do not give `-f`, and also when
 the command fails.
 
-Without `-v`, the command prints only one line, and only when attachment slots are empty in the picture, for example
-`Not drawn: 14 attachments (empty slots)`. The picture does not show this text.
+Without `-v`, the command prints only what you must know about the picture. It prints the `Turned:` lines of
+`model info` for a [turned class](#turned-classes). It prints how many attachment slots are empty, for example
+`Not drawn: 14 attachments (empty slots)`. Else it prints nothing. The picture does not show these texts.
 
 ```text
 $ dayzmake model render -v Land_Wall_Gate_Wood1 gate.png
@@ -323,10 +324,14 @@ The picture shows the parts that [`model info`](#dayzmake-model-info) measures f
   `hiddenSelectionsMaterials`. So a red and a green variant of one model look different. The start state of some
   classes hides all parts. dayzmake then draws all parts.
 - A model path or a file is drawn whole, with its own textures.
+- The picture of a [turned class](#turned-classes) has the axes of the game: dayzmake turns it by 180 degrees. The
+  picture of a model path or a file has the axes of the model.
 - Fixed proxies are drawn with their own model. Attachment slots are empty on a new object, so they are not drawn,
-  and the command says how many.
-  A vehicle can show figures at its seats: these are proxies of the model that are not attachment slots.
+  and the command says how many. The seats of a vehicle are also empty; the command does not count them.
 - A loose `.p3d` file takes its textures and proxy models from the game and the mods. Thus it needs an install.
+
+dayzmake does not apply the macro maps of `Multi` materials. So some parts of a vehicle, such as bumpers and hubs,
+look white.
 
 A texture that is not found gives the warning [`render-missing-texture`](warnings.md#render-missing-texture), and
 the part is grey. A proxy model that is not drawn gives [`render-missing-proxy`](warnings.md#render-missing-proxy).

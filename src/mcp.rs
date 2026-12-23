@@ -1349,7 +1349,7 @@ fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<Tool
         ),
     };
     let mut text = format!("{what} ({pixels} x {pixels} px)");
-    if let Some(line) = picture.not_drawn() {
+    for line in picture.notes() {
         text.push('\n');
         text.push_str(&line);
     }

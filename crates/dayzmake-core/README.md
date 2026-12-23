@@ -42,7 +42,9 @@ fixed proxies.
 With the `index` feature, `render::LookupAssets` reads these files from the game and the mods.
 `render::entry_scene_options` gives the options of an entry of the catalogue, so that the picture shows what the
 catalogue measures. `render::PictureCache` keeps the pictures in a folder that you name, with the warnings of each one.
-`render::Scene::empty_slots` says how many attachments the picture leaves out.
+`render::Scene::empty_slots` says how many attachments the picture leaves out; seats are empty too and do not count.
+A class that the game turns is drawn turned (`SceneOptions::reversed`). Macro maps of `Multi` materials are not
+applied, so some vehicle parts look white.
 
 ## The index
 

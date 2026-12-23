@@ -718,7 +718,7 @@ fn run_render(
             )?;
         }
     }
-    if let Some(line) = picture.not_drawn() {
+    for line in picture.notes() {
         writeln!(out, "{line}")?;
     }
     Ok(())

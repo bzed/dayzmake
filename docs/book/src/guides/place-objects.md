@@ -70,6 +70,10 @@ The numbers on the grid count from the zero of the author. The box on the `Origi
 model space, which a centred model has around its centre. Add `centre` to a point of that box to get the number on
 the grid.
 
+The picture of a class that the game turns has the axes of the game; the picture of its model path does not. See
+[Which way an object looks](#which-way-an-object-looks). Some parts of a vehicle look white, because dayzmake does
+not apply the macro maps of its materials.
+
 The picture does not show the light of the game. See [`model render`](../reference/model.md#dayzmake-model-render).
 
 ## The placement rules
