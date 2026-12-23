@@ -125,6 +125,7 @@ pub(crate) mod lzss;
 #[cfg(feature = "navmesh-testing")]
 extern crate self as dayzmake_core;
 
+mod hull;
 pub mod measure;
 #[cfg(feature = "navmesh")]
 #[cfg_attr(docsrs, doc(cfg(feature = "navmesh")))]

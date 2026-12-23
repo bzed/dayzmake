@@ -13,6 +13,7 @@
 //! - The visual parts come from the first visual LOD: the LOD with the lowest resolution below 1000. The
 //!   collision parts come from the Geometry LOD.
 //! - A box holds the corners of triangles. A vertex without a triangle does not count.
+//! - A part of the visual LOD also has the corners that can be extreme after a turn: see [`ShapePart::hull`].
 //! - A selection has the triangles that it lists (in MLOD: its faces). A selection without such a list has
 //!   the triangles whose vertices are all in it.
 //! - The triangles of the `proxy:` selections do not count. They only mark where a proxy stands.
@@ -42,6 +43,7 @@ use std::io::{Cursor, Error, Read};
 use std::path::Path;
 
 use crate::error::ErrorExt;
+use crate::hull::{Budget, extreme_points};
 use crate::odol::{
     BoneTree, MeshLods, Odol, OdolMesh, OdolSelection, RESOLUTION_GEOMETRY, ReadOptions, at_least,
     hides_at,
@@ -57,6 +59,11 @@ const MAX_HIDE_OWNERSHIP: usize = 1 << 20;
 /// Most triangle visits to find the triangles of selections that list none. Many selections that share a
 /// vertex with many triangles would otherwise need time that grows with selections times triangles.
 const MAX_SELECTION_WORK: usize = 1 << 24;
+/// Most points of [`ShapePart::hull`] of all parts of a model. It limits the size of the cache and the time of a
+/// measurement.
+const MAX_HULL_POINTS: usize = 1024;
+/// Most tests of a point against a plane for the hulls of one model.
+const MAX_HULL_WORK: usize = 1 << 24;
 /// Most Roadway heights of a shape; a surface with a slope has a height for each centimetre.
 const MAX_ROADWAY_HEIGHTS: usize = 32;
 /// A model whose zero is this far above its lowest point, or less, stands on its zero: the rest is rounding
@@ -114,6 +121,17 @@ pub struct ShapePart {
     pub hides: Vec<usize>,
     /// The box of the corners of the triangles of the part.
     pub bounds: Bounds,
+    /// The corners of the triangles of the part that are on their convex hull: the box of these points after
+    /// any matrix is the box of all corners after that matrix. A part of [`ModelShape::visual`] has them.
+    ///
+    /// A point that is not in the list is at most 27 µm outside the hull of the list. So a matrix that scales by
+    /// `s` makes the box at most `s` × 27 µm too small.
+    ///
+    /// The list is empty for a part of [`ModelShape::collision`]. It is also empty when the part does not have
+    /// one because of a limit: 1024 points for all parts of a model, a limit of work, or a coordinate that is
+    /// farther than 16 384 m from the zero. Then the corners of [`ShapePart::bounds`] are the only
+    /// points to use, and the box of a turned part is an upper bound.
+    pub hull: Vec<[f32; 3]>,
 }
 
 /// A hide animation: its source and when it hides. The fields are those of [`crate::odol::OdolHide`].
@@ -382,14 +400,7 @@ pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement {
 /// them. A hide past the end of `hidden` hides nothing.
 pub(crate) fn measure_hidden(shape: &ModelShape, hidden: &[bool]) -> Measurement {
     let shown = |parts: &[ShapePart]| {
-        parts
-            .iter()
-            .filter(|part| {
-                !part
-                    .hides
-                    .iter()
-                    .any(|hide| hidden.get(*hide).copied().unwrap_or(false))
-            })
+        shown_parts(parts, hidden)
             .map(|part| part.bounds)
             .reduce(Bounds::union)
     };
@@ -548,7 +559,8 @@ impl ModelShape {
         if let Some(mesh) = visual {
             let mut triangles = Selected::new(mesh, &mut work);
             let groups = hides.groups(&mut triangles)?;
-            shape.visual = hides.parts(&mut triangles, &groups)?;
+            let mut budget = hull_budget();
+            shape.visual = hides.parts(&mut triangles, &groups, Some(&mut budget))?;
             shape.proxies = hides
                 .proxies(&mut triangles, &groups)
                 .prepend_error("proxies:")?;
@@ -556,7 +568,7 @@ impl ModelShape {
         if let Some(mesh) = collision {
             let mut triangles = Selected::new(mesh, &mut work);
             let groups = hides.groups(&mut triangles)?;
-            shape.collision = hides.parts(&mut triangles, &groups)?;
+            shape.collision = hides.parts(&mut triangles, &groups, None)?;
         }
         if let Some(mesh) = roadway {
             shape.roadway_heights = heights(mesh.positions.iter().copied());
@@ -587,7 +599,7 @@ impl ModelShape {
             [],
         );
         if let Some(lod) = lod(needed.visual) {
-            shape.visual = mlod_parts(lod);
+            shape.visual = mlod_parts(lod, Some(&mut hull_budget()));
             shape.proxies = lod
                 .selections()
                 .into_iter()
@@ -600,7 +612,7 @@ impl ModelShape {
                 .collect();
         }
         if let Some(lod) = lod(needed.geometry) {
-            shape.collision = mlod_parts(lod);
+            shape.collision = mlod_parts(lod, None);
         }
         if let Some(lod) = lod(needed.roadway) {
             shape.roadway_heights = heights(lod.points.iter().map(position));
@@ -890,11 +902,13 @@ impl Hides {
         Ok(groups)
     }
 
-    /// The parts of the mesh with the triangle sets `groups`, sorted by their hides.
+    /// The parts of the mesh with the triangle sets `groups`, sorted by their hides. With a `budget`, the parts
+    /// have their [`ShapePart::hull`].
     fn parts(
         &self,
         triangles: &mut Selected<'_>,
         groups: &[usize],
+        mut budget: Option<&mut Budget>,
     ) -> Result<Vec<ShapePart>, Error> {
         let mesh = triangles.mesh;
         let mut excluded = vec![false; mesh.triangles.len()];
@@ -909,6 +923,10 @@ impl Hides {
             }
         }
         let mut boxes: BTreeMap<usize, Bounds> = BTreeMap::new();
+        // the vertices of each set of hides, for the hulls; `seen` has the last set that each vertex is in, so
+        // a vertex is in a list only once unless the sets of its triangles alternate
+        let mut vertices: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
+        let mut seen = vec![usize::MAX; mesh.positions.len()];
         for ((corners, group), excluded) in mesh.triangles.iter().zip(groups).zip(excluded) {
             if excluded {
                 continue;
@@ -921,16 +939,41 @@ impl Hides {
                     add_point(&mut boxes, *group, *position);
                 }
             }
+            if budget.is_some() {
+                let list = vertices.entry(*group).or_default();
+                for corner in corners {
+                    let at = usize::try_from(*corner).ok();
+                    if let Some(last) = at.and_then(|at| seen.get_mut(at))
+                        && *last != *group
+                    {
+                        *last = *group;
+                        list.push(*corner);
+                    }
+                }
+            }
         }
-        let mut parts: Vec<ShapePart> = boxes
+        let mut parts: Vec<(usize, ShapePart)> = boxes
             .into_iter()
-            .map(|(group, bounds)| ShapePart {
-                hides: self.sets.get(group).cloned().unwrap_or_default(),
-                bounds,
+            .map(|(group, bounds)| {
+                let part = ShapePart {
+                    hides: self.sets.get(group).cloned().unwrap_or_default(),
+                    bounds,
+                    hull: Vec::new(),
+                };
+                (group, part)
             })
             .collect();
-        parts.sort_by(|a, b| a.hides.cmp(&b.hides));
-        Ok(parts)
+        parts.sort_by(|(_, a), (_, b)| a.hides.cmp(&b.hides));
+        // in the order of the parts, so the limit cuts the same parts each time
+        for (group, part) in &mut parts {
+            if let (Some(budget), Some(vertices)) = (budget.as_deref_mut(), vertices.remove(group))
+            {
+                part.hull = hull(vertices, budget, |vertex| {
+                    mesh.positions.get(vertex).copied()
+                });
+            }
+        }
+        Ok(parts.into_iter().map(|(_, part)| part).collect())
     }
 
     /// The proxies of the mesh with the hides that own their selection.
@@ -997,6 +1040,42 @@ impl Hides {
     }
 }
 
+/// The budget of the hulls of one model.
+fn hull_budget() -> Budget {
+    Budget {
+        points: MAX_HULL_POINTS,
+        work: MAX_HULL_WORK,
+    }
+}
+
+/// The [`ShapePart::hull`] of the vertices `vertices`, whose positions `position` gives; empty past a limit.
+fn hull(
+    vertices: Vec<u32>,
+    budget: &mut Budget,
+    position: impl Fn(usize) -> Option<[f32; 3]>,
+) -> Vec<[f32; 3]> {
+    let points: Vec<[f32; 3]> = vertices
+        .into_iter()
+        .filter_map(|vertex| position(usize::try_from(vertex).ok()?))
+        .filter(|point| point.iter().all(|value| value.is_finite()))
+        .collect();
+    extreme_points(&points, budget).unwrap_or_default()
+}
+
+/// The parts that are there when the hides that `hidden` marks hide their parts. A hide past the end of
+/// `hidden` hides nothing.
+pub(crate) fn shown_parts<'a>(
+    parts: &'a [ShapePart],
+    hidden: &'a [bool],
+) -> impl Iterator<Item = &'a ShapePart> {
+    parts.iter().filter(|part| {
+        !part
+            .hides
+            .iter()
+            .any(|hide| hidden.get(*hide).copied().unwrap_or(false))
+    })
+}
+
 /// The path of a `proxy:` selection, without the prefix.
 fn proxy_path(selection: &str) -> Option<&str> {
     let (prefix, path) = selection.split_at_checked(6)?;
@@ -1028,7 +1107,7 @@ fn position(point: &crate::p3d::Point) -> [f32; 3] {
 
 /// The part of an MLOD LOD: the points of the faces that no `proxy:` selection has. MLOD has no hide
 /// animations, so there is at most one part.
-fn mlod_parts(lod: &LOD) -> Vec<ShapePart> {
+fn mlod_parts(lod: &LOD, budget: Option<&mut Budget>) -> Vec<ShapePart> {
     let mut excluded = vec![false; lod.faces.len()];
     let size = lod.points.len().saturating_add(lod.faces.len());
     for tagg in &lod.taggs {
@@ -1054,6 +1133,8 @@ fn mlod_parts(lod: &LOD) -> Vec<ShapePart> {
         }
     }
     let mut boxes = BTreeMap::new();
+    let mut vertices = Vec::new();
+    let mut seen = vec![false; lod.points.len()];
     for (face, excluded) in lod.faces.iter().zip(excluded) {
         if excluded {
             continue;
@@ -1064,14 +1145,26 @@ fn mlod_parts(lod: &LOD) -> Vec<ShapePart> {
                 .and_then(|index| lod.points.get(index))
             {
                 add_point(&mut boxes, (), position(point));
+                if budget.is_some()
+                    && let Some(seen) = usize::try_from(vertex.point_index)
+                        .ok()
+                        .and_then(|at| seen.get_mut(at))
+                    && !std::mem::replace(seen, true)
+                {
+                    vertices.push(vertex.point_index);
+                }
             }
         }
     }
+    let hull = budget.map_or_else(Vec::new, |budget| {
+        hull(vertices, budget, |at| lod.points.get(at).map(position))
+    });
     boxes
         .into_values()
         .map(|bounds| ShapePart {
             hides: Vec::new(),
             bounds,
+            hull: hull.clone(),
         })
         .collect()
 }

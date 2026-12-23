@@ -134,7 +134,8 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
   For a bare path the whole model counts, and the output says that some parts can be hidden.
 - **Proxies.** A proxy that is an attachment slot in the config is empty on a new object, so it is neither measured nor drawn. The other
   proxies are fixed parts of the object: they are drawn, and a second line `With parts:` gives the size that includes
-  them when it differs.
+  them when it differs. The box of a turned part is that of its vertices: the shape cache keeps the corners of the convex hull of each
+  part (fix of issue #160; the box of the eight corners of a part was up to 2.3 m too large).
 - **MLOD** files store no centre. Their origin is shown as the author's coordinates, and `To place` stays hidden for them until
   the game check covers a binarized copy of the same model.
 - Also listed when present: the Roadway surfaces (heights a player can stand on), the memory points, the doors

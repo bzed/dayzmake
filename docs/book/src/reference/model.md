@@ -147,6 +147,10 @@ it in the list. The other proxies are fixed parts of the object. The whole objec
 visible meshes of these parts. Some objects, such as a fence, have no visible mesh of their own: `Size:` is then
 `none`, and `With parts:` gives the size.
 
+A part can be turned, scaled or mirrored. dayzmake measures the vertices of the part after that, within 1 mm.
+For a very detailed part it uses the box of the part instead, so the size can be too large. This limit is
+1,024 corners of the convex hull for one model. No object of the game is different because of it.
+
 `Ground:`, the lowest point in `To place:` and `model find` use the whole object. When a part is lower than the
 own mesh, `Ground:` has the line `a part reaches lower than the mesh`. A `.p3d` file on disk is measured alone:
 dayzmake does not read its parts.

@@ -111,15 +111,15 @@ use super::files::{
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
 use crate::measure::{
-    Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, ground, hidden_hides, measure_hidden,
-    measure_whole,
+    Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, ShapePart, ground, hidden_hides,
+    measure_hidden, measure_whole, shown_parts,
 };
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
 use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Version of the shape index layout. Bump it on every change of the model or of what a shape holds; the cache
 /// treats other values as stale.
-pub const SHAPES_FORMAT: u32 = 2;
+pub const SHAPES_FORMAT: u32 = 3;
 
 /// Models that one worker takes at a time.
 const BATCH: usize = 40;
@@ -147,6 +147,9 @@ const MAX_PROXY_DEPTH: usize = 4;
 const MAX_PROXIES: usize = 1000;
 /// Most proxies and their hides that the measurements of all whole objects of a catalogue visit together.
 const MAX_PROXY_WORK: usize = 1 << 22;
+/// Most points of turned parts that the measurements of all whole objects of a catalogue place together. Past it
+/// a part is measured by the corners of its box, which is an upper bound.
+const MAX_POINT_WORK: usize = 1 << 26;
 /// Most suggestions of a failed [`Catalogue::resolve`].
 const MAX_SUGGESTIONS: usize = 5;
 
@@ -657,6 +660,11 @@ pub struct CatalogueEntry {
 /// transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy is at
 /// `transform * (vertex + centre)`. A proxy model in MLOD format has no centre, so its centre is zero: its
 /// coordinates are those of the author. A proxy that contains itself ends there.
+///
+/// The box of a proxy is that of its vertices after the transform: of their
+/// [`ShapePart::hull`](crate::measure::ShapePart::hull), within 1 mm for a transform that scales by at most 37.
+/// It is an upper bound, from the corners of the box of a part, when the part has no hull and past 2²⁶ points
+/// for all entries together.
 ///
 /// An entry without a measurement has the default value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1273,28 +1281,68 @@ fn compose(outer: &Affine, inner: &Affine, centre: [f32; 3]) -> Affine {
     })
 }
 
-/// The box of the eight corners of `bounds` after `matrix`; [`None`] when a corner is not finite.
-fn placed(matrix: &Affine, bounds: Bounds) -> Option<Bounds> {
-    let [x0, y0, z0] = bounds.min;
-    let [x1, y1, z1] = bounds.max;
+/// The box of `points` after `matrix`; [`None`] when there is no point or a point is not finite after it.
+fn placed(matrix: &Affine, points: impl IntoIterator<Item = [f32; 3]>) -> Option<Bounds> {
     let mut found: Option<Bounds> = None;
-    for x in [x0, x1] {
-        for y in [y0, y1] {
-            for z in [z0, z1] {
-                let point = apply(matrix, [x, y, z]);
-                if !point.iter().all(|value| value.is_finite()) {
-                    return None;
-                }
-                let corner = Bounds::new(point, point);
-                found = Some(found.map_or(corner, |found| found.union(corner)));
-            }
+    for point in points {
+        let point = apply(matrix, point);
+        if !point.iter().all(|value| value.is_finite()) {
+            return None;
         }
+        let at = Bounds::new(point, point);
+        found = Some(found.map_or(at, |found| found.union(at)));
     }
     found
 }
 
-/// The box and the hidden hides of a proxy model at the start state 0.
-type Child = Rc<(Option<Bounds>, Vec<bool>)>;
+/// The eight corners of `bounds`.
+fn corners(bounds: Bounds) -> [[f32; 3]; 8] {
+    let [x0, y0, z0] = bounds.min;
+    let [x1, y1, z1] = bounds.max;
+    [
+        [x0, y0, z0],
+        [x0, y0, z1],
+        [x0, y1, z0],
+        [x0, y1, z1],
+        [x1, y0, z0],
+        [x1, y0, z1],
+        [x1, y1, z0],
+        [x1, y1, z1],
+    ]
+}
+
+/// The points that give the box of `part` after a matrix: its hull, or the corners of its box without one.
+fn outline(part: &ShapePart) -> impl Iterator<Item = [f32; 3]> + '_ {
+    let fallback = part.hull.is_empty().then(|| corners(part.bounds));
+    part.hull
+        .iter()
+        .copied()
+        .chain(fallback.into_iter().flatten())
+}
+
+/// A proxy model at the start state 0.
+struct Placed {
+    /// The box of its visible mesh.
+    bounds: Option<Bounds>,
+    /// The hidden hides.
+    hidden: Vec<bool>,
+    /// What it costs to place the outlines of its visible parts: their parts and points.
+    cost: usize,
+}
+
+impl Placed {
+    fn new(shape: &ModelShape) -> Self {
+        let hidden = hidden_hides(shape, &|_| 0.0);
+        let cost = shown_parts(&shape.visual, &hidden)
+            .map(|part| part.hull.len().max(8))
+            .fold(shape.visual.len(), usize::saturating_add);
+        Self {
+            bounds: measure_hidden(shape, &hidden).visual,
+            hidden,
+            cost,
+        }
+    }
+}
 
 /// What the walk over the proxies of a model gives.
 #[derive(Default)]
@@ -1320,12 +1368,14 @@ struct Fitted {
 struct Wholes<'a> {
     models: &'a BTreeMap<String, Model>,
     slots: &'a BTreeSet<String>,
-    measured: BTreeMap<String, Child>,
+    measured: BTreeMap<String, Rc<Placed>>,
     walked: BTreeMap<(String, Vec<bool>), Rc<Walked>>,
     /// By [`State::id`].
     fitted: BTreeMap<usize, Rc<Fitted>>,
     /// What is left of [`MAX_PROXY_WORK`].
     work: usize,
+    /// What is left of [`MAX_POINT_WORK`].
+    points: usize,
     /// What is left of [`MAX_LEFT_OUT_BYTES`].
     bytes: usize,
 }
@@ -1339,6 +1389,7 @@ impl<'a> Wholes<'a> {
             walked: BTreeMap::new(),
             fitted: BTreeMap::new(),
             work: MAX_PROXY_WORK,
+            points: MAX_POINT_WORK,
             bytes: MAX_LEFT_OUT_BYTES,
         }
     }
@@ -1449,6 +1500,7 @@ impl<'a> Wholes<'a> {
             slots: self.slots,
             left: MAX_PROXIES,
             work: self.work,
+            points: self.points,
             bytes: self.bytes,
             ancestors: vec![state.0.clone()],
             measured: &mut self.measured,
@@ -1456,6 +1508,7 @@ impl<'a> Wholes<'a> {
         };
         walk.visit(shape, &state.1, &IDENTITY, 1);
         self.work = walk.work;
+        self.points = walk.points;
         self.bytes = walk.bytes;
         let walked = Rc::new(walk.walked);
         self.walked.insert(state, Rc::clone(&walked));
@@ -1471,11 +1524,13 @@ struct Proxies<'a, 'm> {
     left: usize,
     /// What is left of [`MAX_PROXY_WORK`].
     work: usize,
+    /// What is left of [`MAX_POINT_WORK`].
+    points: usize,
     /// What is left of [`MAX_LEFT_OUT_BYTES`].
     bytes: usize,
     /// The model keys of the models on the path to the current one.
     ancestors: Vec<String>,
-    measured: &'m mut BTreeMap<String, Child>,
+    measured: &'m mut BTreeMap<String, Rc<Placed>>,
     walked: Walked,
 }
 
@@ -1526,14 +1581,22 @@ impl Proxies<'_, '_> {
                 self.leave_out(&key);
                 continue;
             };
-            let measured = Rc::clone(self.measured.entry(key.clone()).or_insert_with(|| {
-                let hidden = hidden_hides(child, &|_| 0.0);
-                Rc::new((measure_hidden(child, &hidden).visual, hidden))
-            }));
+            let measured = Rc::clone(
+                self.measured
+                    .entry(key.clone())
+                    .or_insert_with(|| Rc::new(Placed::new(child))),
+            );
             // an MLOD model holds the coordinates of the author
             let place = compose(place, &transform, child.center.unwrap_or_default());
-            if let Some(bounds) = measured.0 {
-                match placed(&place, bounds) {
+            if let Some(bounds) = measured.bounds {
+                let bounds = if let Some(left) = self.points.checked_sub(measured.cost) {
+                    self.points = left;
+                    let parts = shown_parts(&child.visual, &measured.hidden);
+                    placed(&place, parts.flat_map(outline))
+                } else {
+                    placed(&place, corners(bounds))
+                };
+                match bounds {
                     Some(bounds) => {
                         let found = self.walked.found;
                         self.walked.found = Some(found.map_or(bounds, |found| found.union(bounds)));
@@ -1544,7 +1607,7 @@ impl Proxies<'_, '_> {
                 }
             }
             self.ancestors.push(key);
-            self.visit(child, &measured.1, &place, depth + 1);
+            self.visit(child, &measured.hidden, &place, depth + 1);
             self.ancestors.pop();
         }
     }
@@ -1704,6 +1767,43 @@ mod tests {
         let short = std::io::Cursor::new(b"ODOL".to_vec());
         let outcome = read_model(&mut Watched::new(short), STORED);
         assert!(matches!(outcome, Outcome::Shape(Err(_))));
+    }
+
+    /// Past the limit of points, a part is measured by the corners of its box.
+    #[test]
+    fn past_the_limit_of_points_a_part_gives_an_upper_bound() {
+        let shape = |proxies: &str, visual: &str| -> Model {
+            let shape = serde_json::from_str(&format!(
+                r#"{{"format":"Mlod","visual":[{visual}],"collision":[],"center":null,"hides":[],
+                    "land_contact":false,"roadway_heights":[],"memory_points":[],"proxies":[{proxies}],
+                    "animations":[],"properties":[]}}"#,
+            ))
+            .unwrap();
+            Model {
+                path: "a.p3d".into(),
+                source: "vanilla".into(),
+                shape: Ok(shape),
+                tags: Vec::new(),
+            }
+        };
+        // a turn of 45 degrees about y
+        let proxy = r#"{"model":"b","transform":[[0.70710677,0,0.70710677,0],[0,1,0,0],
+            [-0.70710677,0,0.70710677,0]],"hides":[]}"#;
+        let segment =
+            r#"{"hides":[],"bounds":{"min":[0,0,0],"max":[1,0,1]},"hull":[[0,0,0],[1,0,1]]}"#;
+        let models = BTreeMap::from([
+            ("a.p3d".to_string(), shape(proxy, "")),
+            ("b.p3d".to_string(), shape("", segment)),
+        ]);
+        let slots = BTreeSet::new();
+        for (points, width) in [(MAX_POINT_WORK, 0.0), (0, 0.707_106_77)] {
+            let mut wholes = Wholes::new(&models, &slots);
+            wholes.points = points;
+            let mut entry = bare(&models["a.p3d"], &mut Texts(MAX_TEXT_BYTES));
+            wholes.fill(&mut entry, None);
+            let found = entry.whole.measurement.visual.unwrap();
+            assert!((found.min[2] + width).abs() < 0.001, "{found:?}");
+        }
     }
 
     #[test]
