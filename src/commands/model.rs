@@ -1,21 +1,27 @@
-//! `dayzmake model`: the text and JSON of the size, the ground and the placement of models. All that is known
-//! about a model comes from `dayzmake-core`; this module only prints it.
+//! `dayzmake model`: the text and JSON of the size, the ground and the placement of models, and their pictures.
+//! All that is known about a model comes from `dayzmake-core`; this module only prints it.
 
 use std::collections::BTreeMap;
-use std::io::Error;
-use std::path::Path;
+use std::io::{Cursor, Error};
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
 use crate::api::ApiContext;
+use crate::api::cache::{pictures, stamps};
 use crate::api::models::{Loaded, load_catalogue};
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
+use dayzmake_core::image::ImageFormat;
 use dayzmake_core::index::catalogue::{CatalogueEntry, model_key};
 use dayzmake_core::index::find::{Query, find, parse_size};
 use dayzmake_core::measure::{
     Anchor, Bounds, Ground, Measurement, ModelFormat, ModelShape, Placement, measure_whole,
-    placement_height,
+    placement_height, read_model_file,
+};
+use dayzmake_core::render::{
+    Assets, LookupAssets, MAX_SIDE, MIN_SIDE, PictureKey, RenderOptions, SceneOptions, View,
+    entry_scene_options, model_scene, render as draw,
 };
 use dayzmake_core::warning::WarningSink;
 
@@ -451,6 +457,14 @@ fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
     Ok(vec![info])
 }
 
+/// True if `name` is a `.p3d` file on disk, which is read directly.
+fn is_loose(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("p3d"))
+        && Path::new(name).is_file()
+}
+
 /// `dayzmake model info`: the lines of the answer for a class, a model path or a loose `.p3d` file.
 ///
 /// # Errors
@@ -463,10 +477,7 @@ pub fn info(
     output: Output,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<String>, Error> {
-    let loose = Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("p3d"))
-        && Path::new(name).is_file();
+    let loose = is_loose(name);
     let mut header = Vec::new();
     let mut entries = if loose {
         let shape = ModelShape::open(Path::new(name))
@@ -493,6 +504,157 @@ pub fn info(
         render_info(entry, output, &mut lines);
     }
     Ok(lines)
+}
+
+/// The side of a picture without `--size`, in pixels.
+const PICTURE_SIDE: u32 = 1024;
+
+/// A picture of a model.
+pub struct Picture {
+    /// The PNG file.
+    pub png: Vec<u8>,
+    /// The file of the picture cache. It does not exist when the cache cannot be written.
+    pub cached: PathBuf,
+    /// The width and the height in pixels.
+    pub side: u32,
+    /// What was read, one line for each source, as for `-v`.
+    pub header: Vec<String>,
+}
+
+/// The size and the view as the user gives them.
+fn render_options(view: Option<&str>, size: Option<&str>) -> Result<RenderOptions, Error> {
+    let view = match view {
+        None => None,
+        Some("front") => Some(View::Front),
+        Some("side") => Some(View::Side),
+        Some("top") => Some(View::Top),
+        Some("angled") => Some(View::Angled),
+        Some(other) => {
+            return Err(error!(
+                "the view must be front, side, top or angled, not \"{}\"",
+                printable(other)
+            ));
+        }
+    };
+    let pixels = match size {
+        None => PICTURE_SIDE,
+        Some(size) => size
+            .parse()
+            .ok()
+            .filter(|side| (MIN_SIDE..=MAX_SIDE).contains(side))
+            .ok_or_else(|| {
+                error!(
+                    "the size must be {MIN_SIDE} to {MAX_SIDE} pixels, not \"{}\"",
+                    printable(size)
+                )
+            })?,
+    };
+    Ok(RenderOptions::new(pixels, pixels, view))
+}
+
+/// The one object that `name` names: the path of its model and what the renderer is told about it.
+///
+/// A class is drawn as it is in a new object; a model path is drawn whole, as `info` measures it.
+fn object(loaded: &Loaded, name: &str) -> Result<(Option<String>, SceneOptions), Error> {
+    let found = loaded.catalogue.resolve(name).map_err(|why| {
+        error!("{why}; search with \"dayzmake model find <word>\" (MCP tool model_find)")
+    })?;
+    let first = found.first().ok_or_else(|| error!("nothing found"))?;
+    let by_class = found.iter().all(|entry| names_class(name, entry));
+    let whole = if by_class {
+        None
+    } else {
+        loaded.catalogue.model(&first.model)
+    };
+    let entry = whole.as_ref().unwrap_or(first);
+    if let Err(why) = &entry.measurement {
+        return Err(error!(
+            "cannot draw {}: {}",
+            printable(&entry.model),
+            printable(why)
+        ));
+    }
+    let options = entry_scene_options(&loaded.catalogue, &loaded.config, entry);
+    // classes of one name in several roots give one picture only if they look the same
+    let differs = by_class
+        && found.iter().skip(1).any(|other| {
+            let other = entry_scene_options(&loaded.catalogue, &loaded.config, other);
+            format!("{other:?}") != format!("{options:?}")
+        });
+    if differs {
+        let classes: Vec<String> = found
+            .iter()
+            .filter_map(|entry| entry.class.as_deref())
+            .map(printable)
+            .collect();
+        return Err(error!(
+            "{} names several classes; give one of {}",
+            printable(name),
+            classes.join(", ")
+        ));
+    }
+    Ok((Some(entry.model.clone()), options))
+}
+
+/// `dayzmake model render`: the picture of a class, a model path or a loose `.p3d` file, from the picture
+/// cache or drawn.
+///
+/// # Errors
+///
+/// Returns an error for a bad view or size, an unknown name, a model that does not read and when the
+/// catalogue cannot be loaded.
+pub fn render(
+    ctx: &ApiContext,
+    name: &str,
+    view: Option<&str>,
+    size: Option<&str>,
+    verbose: bool,
+    warnings: &mut dyn WarningSink,
+) -> Result<Picture, Error> {
+    let options = render_options(view, size)?;
+    let loose = is_loose(name).then(|| Path::new(name));
+    let mut header = Vec::new();
+    let loaded = load_catalogue(ctx, LANGUAGE, verbose, &mut header, warnings)?;
+    let mut inputs = loaded.pbos.clone();
+    let (model, scene_options) = match loose {
+        Some(path) => {
+            let path = path
+                .canonicalize()
+                .map_err(|why| error!("{}: {why}", printable(name)))?;
+            inputs.push(path);
+            let mut options = SceneOptions::default();
+            options.skip_proxies.clone_from(loaded.catalogue.slots());
+            (None, options)
+        }
+        None => object(&loaded, name)?,
+    };
+    let key = PictureKey::new(format!("{scene_options:?}"), options, stamps(&inputs)?);
+    let (cached, png) = pictures()?.get_or_draw(&key, ctx.refresh, warnings, |warnings| {
+        let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+        let bytes = match (&model, loose) {
+            (Some(model), _) => assets
+                .read(model)
+                .unwrap_or_else(|| Err(error!("model not found"))),
+            (None, Some(path)) => read_model_file(path),
+            (None, None) => Err(error!("model not found")),
+        };
+        let shown = printable(model.as_deref().unwrap_or(name));
+        let scene = bytes
+            .and_then(|bytes| model_scene(&bytes, &mut assets, &scene_options, warnings))
+            .map_err(|why| error!("cannot draw {shown}: {why}"))?;
+        let picture = draw(&scene, &options)?;
+        let mut png = Cursor::new(Vec::new());
+        picture
+            .write_to(&mut png, ImageFormat::Png)
+            .map_err(|why| error!("cannot encode the picture: {why}"))?;
+        Ok(png.into_inner())
+    })?;
+    Ok(Picture {
+        png,
+        cached,
+        side: options.width,
+        header,
+    })
 }
 
 fn json<T: Serialize>(value: &T) -> Result<Vec<String>, Error> {

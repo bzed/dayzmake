@@ -50,6 +50,7 @@ Usage:
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
+    dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -82,8 +83,9 @@ Commands:
                 with -m, from mods: class, find, sub, enum, chain, src, grep, defines, update;
                 config looks up a config class (inheritance chain, resolved properties);
                 mods lists the installed mods.
-    model       The size, the ground and the placement height of models: info for one class, model
-                path or .p3d file, find to search all models of the game and of the mods.
+    model       The size, the ground, the placement height and the pictures of models: info and render
+                for one class, model path or .p3d file, find to search all models of the game and
+                of the mods.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -128,6 +130,10 @@ Options:
                                       part is no limit (x2x limits the height).
     --max-size <WxHxL>          model find: the largest width, height and length.
     --source <name>             model find: only vanilla or one mod.
+    --view <view>               model render: one view (front, side, top or angled) in place of the
+                                      sheet of all four.
+    --size <px>                 model render: the width and height of the picture, 64 to 4096;
+                                      1024 without it.
     --ignore-case               api grep: match case-insensitively.
     --cat                       api src: print the full source files.
     --context <n>               api src: print n lines around each declaration, with line numbers.
@@ -183,6 +189,7 @@ pub struct Args {
     cmd_mcp: bool,
     cmd_navmesh: bool,
     cmd_model: bool,
+    cmd_render: bool,
     cmd_probe: bool,
     cmd_generate: bool,
     cmd_info: bool,
@@ -209,6 +216,8 @@ pub struct Args {
     flag_regex: Option<String>,
     flag_min_size: Option<String>,
     flag_max_size: Option<String>,
+    flag_view: Option<String>,
+    flag_size: Option<String>,
     flag_source: Option<String>,
     arg_word: Vec<String>,
     flag_cat: bool,
@@ -643,6 +652,9 @@ fn run_model(
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
     let ctx = api_context(args);
+    if args.cmd_render {
+        return run_render(args, &ctx, out, warnings);
+    }
     let output = model::Output {
         max: args
             .flag_max
@@ -667,6 +679,41 @@ fn run_model(
     };
     for line in lines {
         writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `dayzmake model render`: the picture goes to the target; with `-v` the sources and the cache file are
+/// printed.
+fn run_render(
+    args: &Args,
+    ctx: &api::ApiContext,
+    out: &mut dyn Write,
+    warnings: &mut dyn WarningSink,
+) -> Result<(), Error> {
+    // the target is checked first, and a failure leaves the old file whole
+    let mut target = AtomicTarget::create(&required_target(args)?, args.flag_force)?;
+    let picture = model::render(
+        ctx,
+        &args.arg_name,
+        args.flag_view.as_deref(),
+        args.flag_size.as_deref(),
+        args.flag_verbose,
+        warnings,
+    )?;
+    target
+        .write_all(&picture.png)
+        .prepend_error("Failed to write output:")?;
+    target.commit()?;
+    if args.flag_verbose {
+        for line in picture.header {
+            writeln!(out, "{line}")?;
+        }
+        writeln!(
+            out,
+            "# picture {}",
+            dayzmake_core::error::printable(&picture.cached.display().to_string())
+        )?;
     }
     Ok(())
 }

@@ -3,11 +3,13 @@
 //! The catalogue itself is [`dayzmake_core::index::catalogue`]; this module finds the sources, reads their
 //! caches and joins them.
 
+use std::collections::BTreeMap;
 use std::io::Error;
 use std::path::{Path, PathBuf};
 
 use dayzmake_core::error::printable;
 use dayzmake_core::index::catalogue::{Catalogue, ShapeIndex, ShapeOptions};
+use dayzmake_core::index::config::ConfigLayer;
 use dayzmake_core::index::files::{FileEntry, FileIndexOptions, FileLookup, files, pbo_files_with};
 use dayzmake_core::index::stringtable::{self, Stringtable};
 use dayzmake_core::warning::{Warning, WarningSink, Warnings};
@@ -21,9 +23,18 @@ pub struct Loaded {
     pub catalogue: Catalogue,
     /// The sources that are selected: `vanilla`, then the mods.
     pub sources: Vec<String>,
+    /// The file that wins for each path.
+    pub files: FileLookup,
+    /// The folder of each source, by its name.
+    pub roots: BTreeMap<String, PathBuf>,
+    /// The config of the sources.
+    pub config: ConfigLayer,
+    /// The PBOs of the sources, in the order in which the sources load. A picture can be drawn from any of
+    /// them.
+    pub pbos: Vec<PathBuf>,
 }
 
-/// The files and the shapes of one source.
+/// The files, the shapes and the PBOs of one source.
 fn source(
     root: &Path,
     name: &str,
@@ -31,7 +42,7 @@ fn source(
     game: bool,
     refresh: bool,
     warnings: &mut dyn WarningSink,
-) -> Result<(Vec<FileEntry>, ShapeIndex), Error> {
+) -> Result<(Vec<FileEntry>, ShapeIndex, Vec<PathBuf>), Error> {
     // the game folder can hold mods, which are not part of the game
     let (mut options, mut shape_options) = (FileIndexOptions::default(), ShapeOptions::default());
     if game {
@@ -56,7 +67,7 @@ fn source(
     for warning in listed.into_warnings() {
         warnings.warn(warning);
     }
-    Ok((list, shapes))
+    Ok((list, shapes, inputs))
 }
 
 /// The stringtable of `pbos`. The warnings about single rows (`api-stringtable-row`) are passed on only when
@@ -98,13 +109,18 @@ pub fn load_catalogue(
     let pbos = dayzmake_core::index::config::vanilla_config_pbos(&found.game)?;
     let mut table = Stringtable::new();
     table.merge(table_of(&pbos, verbose, warnings));
+    let mut roots = BTreeMap::from([("vanilla".to_string(), found.game.clone())]);
+    let mut inputs: Vec<PathBuf> = pbos.into_iter().map(|(file, _)| file).collect();
     let mut loaded = vec![vanilla];
     for m in &found.mods {
         let key = format!("shapes-{}", mod_key(m, ctx.branch));
         match source(&m.dir, &m.name, &key, false, ctx.refresh, warnings) {
             Ok(one) => {
                 loaded.push(one);
-                table.merge(table_of(&relative_pbos(m), verbose, warnings));
+                let pbos = relative_pbos(m);
+                table.merge(table_of(&pbos, verbose, warnings));
+                roots.insert(m.name.clone(), m.dir.clone());
+                inputs.extend(pbos.into_iter().map(|(file, _)| file));
             }
             Err(e) => warnings.warn(
                 Warning::new(
@@ -118,7 +134,8 @@ pub fn load_catalogue(
 
     let mut sources = Vec::new();
     let (mut lists, mut shapes) = (Vec::new(), Vec::new());
-    for (list, index) in loaded {
+    for (list, index, walked) in loaded {
+        inputs.extend(walked);
         sources.push(index.source.clone());
         lines.push(format!(
             "# models {}: {} models, {} .p3d {}",
@@ -136,5 +153,12 @@ pub fn load_catalogue(
     }
     let lookup = FileLookup::new(lists);
     let catalogue = Catalogue::new(&lookup, shapes, &config, &table, language);
-    Ok(Loaded { catalogue, sources })
+    Ok(Loaded {
+        catalogue,
+        sources,
+        files: lookup,
+        roots,
+        config,
+        pbos: inputs,
+    })
 }

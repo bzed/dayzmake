@@ -160,10 +160,11 @@ fn mcp_initialize_and_list_tools() {
         "navmesh_info",
         "model_info",
         "model_find",
+        "model_render",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 31);
+    assert_eq!(names.len(), 32);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -1983,4 +1984,84 @@ fn mcp_model_info_and_find() {
         rack.contains("1 proxy model is not measured (json names it)"),
         "{rack}"
     );
+}
+
+#[test]
+fn model_render_returns_an_image() {
+    use base64::Engine as _;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    let dayz = s(&game);
+    let cache = tmp.path().join("cache");
+    let target = tmp.path().join("box.png");
+    let replies = run_with(
+        &[],
+        lines(&[
+            call(
+                1,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "target": s(&target)}),
+            ),
+            call(
+                2,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "view": "top", "size": 128}),
+            ),
+            call(
+                3,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "target": s(&target)}),
+            ),
+            call(4, "model_render", &json!({"name": "nothing", "dayz": dayz})),
+            call(
+                5,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "view": "back"}),
+            ),
+            call(
+                6,
+                "model_render",
+                &json!({"name": "dz/x/rack", "dayz": dayz}),
+            ),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    let image = |reply: &Value| {
+        let content = &reply["result"]["content"][1];
+        assert_eq!(content["type"], "image", "{reply}");
+        assert_eq!(content["mimeType"], "image/png");
+        base64::engine::general_purpose::STANDARD
+            .decode(content["data"].as_str().expect("data"))
+            .expect("base64")
+    };
+    assert!(!is_error(&replies[0]), "{}", text(&replies[0]));
+    assert_eq!(
+        text(&replies[0]),
+        format!("wrote {} (1024 x 1024 px)", s(&target))
+    );
+    assert_eq!(image(&replies[0]), fs::read(&target).expect("the file"));
+    // without a target, the text names the file in the cache
+    let named = text(&replies[1]);
+    let path = named
+        .strip_prefix("picture ")
+        .and_then(|rest| rest.strip_suffix(" (128 x 128 px)"))
+        .expect("the path");
+    assert!(
+        Path::new(path).starts_with(cache.join("pictures")),
+        "{path}"
+    );
+    assert_eq!(image(&replies[1]), fs::read(path).expect("the file"));
+    // an existing target needs force; an error has no image
+    for reply in &replies[2..5] {
+        assert!(is_error(reply), "{}", text(reply));
+        assert_eq!(reply["result"]["content"].as_array().map(Vec::len), Some(1));
+    }
+    assert!(text(&replies[2]).contains("already exists"));
+    assert!(text(&replies[3]).contains("model_find"));
+    let rack = text(&replies[5]);
+    assert!(rack.contains("render-missing-proxy"), "{rack}");
+    image(&replies[5]);
 }

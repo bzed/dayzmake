@@ -77,9 +77,9 @@ In file …/badmod/addons/entry.pbo: warning: skipping the stringtable stringtab
 
 ## api-cache
 
-Raised by: `api`, `model`, `mcp`.
+Raised by: `api`, `model` (also the pictures of `model render`), `mcp` (also `model_render`).
 
-dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower.
+dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower. When `model_render` cannot store a picture, it still returns the picture.
 
 ```text
 warning: cannot create the cache directory /proc/nope/x: No such file or directory (os error 2); the index is built without a cache [api-cache]
@@ -454,35 +454,39 @@ In file data/pre.cpp: warning: File is already rapified; copying it as-is. [prer
 
 ## render-missing-proxy
 
-Raised by: the library function `render::model_scene` of `dayzmake-core`.
+Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
+`dayzmake-core`.
 
 A proxy model is not in the picture. The model is not found or does not read, or an editable (MLOD) model stores no
 transform for its proxies. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
 function raises one warning for each model.
 
 ```text
-warning: The proxy model "dz\proxy\thing.p3d" of "the model" is not drawn: it is not found [render-missing-proxy]   (the message format; no command raises it yet)
+$ dayzmake model render M4A1 m4a1.png
+warning: The proxy model "dz\trunk\dz\weapons\attachments\muzzle\bottle_suppressor.p3d" of "DZ\weapons\firearms\M4\m4a1.p3d" is not drawn: it is not found [render-missing-proxy]
 ```
 
 ## render-missing-texture
 
-Raised by: the library function `render::model_scene` of `dayzmake-core`.
+Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
+`dayzmake-core`.
 
 A texture (`.paa`) or a material (`.rvmat`) is not found or does not read. The part that needs it is grey. The
 function raises one warning for each file.
 
 ```text
-warning: The texture "dz\data\a_co.paa" of "the model" is not used: it is not found [render-missing-texture]   (the message format; no command raises it yet)
+warning: The texture "dz\t\a_co.paa" of "dz\s\sign.p3d" is not used: it is not found [render-missing-texture]   (the message format, from a test model)
 ```
 
 ## render-texture-budget
 
-Raised by: the library function `render::model_scene` of `dayzmake-core`.
+Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
+`dayzmake-core`.
 
 The decoded textures of one picture need more than 512 MiB. The textures that do not fit are grey.
 
 ```text
-warning: The textures need more than 536870912 bytes; "dz\data\a_co.paa" and the textures after it that do not fit are grey. [render-texture-budget]   (the message format; no command raises it yet)
+warning: The textures need more than 536870912 bytes; "dz\data\a_co.paa" and the textures after it that do not fit are grey. [render-texture-budget]   (the message format; no synthetic file in this manual triggers it)
 ```
 
 ## unquoted-string

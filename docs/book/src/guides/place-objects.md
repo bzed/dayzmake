@@ -1,6 +1,6 @@
 # Placing objects
 
-This guide shows how to get the size of an object and the height to place it at. The examples use the game. Add
+This guide shows how to get the size of an object, how it looks and the height to place it at. The examples use the game. Add
 `-m <mods>` for the objects of mods. [`model`](../reference/model.md) is the reference of both commands.
 
 ## You know the object
@@ -42,6 +42,35 @@ Land_Wall_Gate_Wood2  0.96 x 2.00 x 0.08 m  1.00 m below zero  DZ\structures\wal
 
 An agent does the same with the MCP tools `model_find` and `model_info`. See the [MCP server
 page](../reference/mcp.md#model_find).
+
+## Look at a candidate before you write a position
+
+`model find` gives names and sizes. A picture shows if the object is what you want, and which side is which.
+
+1. Run `dayzmake model find` and choose a result.
+2. Run `dayzmake model render <name> look.png`. An agent calls `model_render` and gets the picture in the answer.
+3. Read the views of the sheet. Compare them with your place: its width, its length and its height.
+4. Read the ground line to see which parts go into the ground.
+5. Note which side of the object points along +z. You need it to choose the yaw.
+6. Run `dayzmake model info <name>` and write the position with its `To place:` height.
+
+```text
+$ dayzmake model render Land_Wall_Gate_Wood1 gate.png
+```
+
+How to read the sheet:
+
+- Top left is the front view (along z), top right the side view (along x). Bottom left is the view from above,
+  bottom right an angled view.
+- In the front view, +x is right. In the side view, +z is left. In the view from above, +x is right and +z is up.
+- The grid is in metres. The label at the top of a view gives the distance between its lines.
+- The brown line in the front and side views is the height of the ground, when you put the zero of the author on it.
+
+The numbers on the grid count from the zero of the author. The box on the `Origin:` line of `model info` is in the
+model space, which a centred model has around its centre. Add `centre` to a point of that box to get the number on
+the grid.
+
+The picture does not show the light of the game. See [`model render`](../reference/model.md#dayzmake-model-render).
 
 ## The placement rules
 

@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New command `model render` (MCP tool `model_render`): a picture of a class, a model path or a `.p3d` file, with
+  its textures, a grid in metres and the ground line. The MCP tool returns the picture as image content. dayzmake
+  keeps the pictures in its cache, at most 256 MiB.
 - New commands `model info` and `model find` (MCP tools `model_info` and `model_find`). `info` gives the size, the
   ground and the height to place a class, a model path or a `.p3d` file. `find` searches all models of the game and
   of the mods by words and by size. A class is measured in its start state, with the rule of the engine for the
@@ -495,6 +498,7 @@ Usage:
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
+    dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -527,8 +531,9 @@ Commands:
                 with -m, from mods: class, find, sub, enum, chain, src, grep, defines, update;
                 config looks up a config class (inheritance chain, resolved properties);
                 mods lists the installed mods.
-    model       The size, the ground and the placement height of models: info for one class, model
-                path or .p3d file, find to search all models of the game and of the mods.
+    model       The size, the ground, the placement height and the pictures of models: info and render
+                for one class, model path or .p3d file, find to search all models of the game and
+                of the mods.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -573,6 +578,10 @@ Options:
                                       part is no limit (x2x limits the height).
     --max-size <WxHxL>          model find: the largest width, height and length.
     --source <name>             model find: only vanilla or one mod.
+    --view <view>               model render: one view (front, side, top or angled) in place of the
+                                      sheet of all four.
+    --size <px>                 model render: the width and height of the picture, 64 to 4096;
+                                      1024 without it.
     --ignore-case               api grep: match case-insensitively.
     --cat                       api src: print the full source files.
     --context <n>               api src: print n lines around each declaration, with line numbers.
@@ -681,17 +690,22 @@ dayzmake api update                           # rebuild the cache now
 
 ## Sizes and placement of objects
 
-`dayzmake model` answers two questions about objects: how large is it, and at which height do I place it? It reads
-the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are quick.
+`dayzmake model` answers three questions about objects: how large is it, how does it look, and at which height do
+I place it? It reads the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
+quick.
 
 ```
 dayzmake model info Land_Wall_Gate_Wood1      # size, ground, placement height, memory points, animations
 dayzmake model find wall gate wood            # search by words
 dayzmake model find --max-size x1.5x --regex fence   # search by size
+dayzmake model render Land_Wall_Gate_Wood1 gate.png  # a picture with front, side, top and angled views
 ```
 
 The size, the ground and `model find` include the fixed parts of an object. Attachment slots are empty on a new
 object, so they do not count.
+
+The picture shows the parts that `model info` measures, with the textures of the class. It has a metre grid and the
+ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.
@@ -716,6 +730,8 @@ Tools:
   `api_update` with `mods=all` warms the script indexes.
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
+- `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
+  takes `name`, `target`, `view`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
   `config_rapify`, `config_derapify`, `config_preprocess`, `paa_to_image`, `image_to_paa`, `binarize`: the file
   commands with the arguments of their CLI counterparts. No tool overwrites a file unless you set `force`.

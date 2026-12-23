@@ -36,7 +36,7 @@ impl CacheOptions {
 }
 
 /// Size and modification time of a file an index was built from.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct InputStamp {
     /// Path of the input file.
@@ -98,15 +98,21 @@ fn load<T: Cacheable>(file: &Path, want: &[InputStamp], tool_version: &str) -> O
     index.is_current(want, tool_version).then_some(index)
 }
 
-/// Write `index` through an exclusively created temp file in the same directory and a rename.
+/// Write `index` as JSON into `<key>.json` of `dir`, atomically.
 fn store<T: Serialize>(dir: &Path, key: &str, index: &T) -> Result<(), Error> {
     let json = serde_json::to_vec(index).map_err(|e| error!("cannot serialize the index: {e}"))?;
+    write_atomic(dir, &format!("{key}.json"), &json)
+}
+
+/// Write `bytes` to the file `name` of `dir` through an exclusively created temp file in the same directory
+/// and a rename.
+pub(crate) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
     let mut attempts = 0;
     let (tmp, mut file) = loop {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let tmp = dir.join(format!(".{key}.{}.{nanos}.tmp", std::process::id()));
+        let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
         match OpenOptions::new().write(true).create_new(true).open(&tmp) {
             Ok(f) => break (tmp, f),
             Err(e) if e.kind() == ErrorKind::AlreadyExists && attempts < 5 => attempts += 1,
@@ -115,12 +121,11 @@ fn store<T: Serialize>(dir: &Path, key: &str, index: &T) -> Result<(), Error> {
     };
     // Whatever fails from here on, do not leave the temp file behind. Its removal error adds nothing.
     let result = file
-        .write_all(&json)
+        .write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|e| error!("{}: {e}", tmp.display()))
         .and_then(|()| {
-            fs::rename(&tmp, dir.join(format!("{key}.json")))
-                .map_err(|e| error!("cannot store the index {key}: {e}"))
+            fs::rename(&tmp, dir.join(name)).map_err(|e| error!("cannot store {name}: {e}"))
         });
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -128,7 +133,7 @@ fn store<T: Serialize>(dir: &Path, key: &str, index: &T) -> Result<(), Error> {
     result
 }
 
-fn cache_warning(warnings: &mut dyn WarningSink, msg: &str) {
+pub(crate) fn cache_warning(warnings: &mut dyn WarningSink, msg: &str) {
     warnings.warn(Warning::new(Some("api-cache"), msg));
 }
 

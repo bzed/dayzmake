@@ -19,7 +19,7 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
-| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. It reads no files itself. It enables `image` |
+| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
@@ -38,6 +38,10 @@ of the module gives the directions of the views and the limits.
 `render::model_scene` makes the scene from the bytes of an ODOL or MLOD model. It takes the textures, the materials
 and the proxy models from your `render::Assets`. It shows the triangles that `measure::measure` counts, and the
 fixed proxies.
+
+With the `index` feature, `render::LookupAssets` reads these files from the game and the mods.
+`render::entry_scene_options` gives the options of an entry of the catalogue, so that the picture shows what the
+catalogue measures. `render::PictureCache` keeps the pictures in a folder that you name.
 
 ## The index
 
@@ -99,6 +103,8 @@ an empty string before can give a value.
 - New in `render`: `Surface::Layered` (`Layered`, `TextureMap`, `LayerImage`, `UvSet`) draws the colour layers of
   a `Multi` material, and `Triangle::with_second_uvs` gives UV set 1. `model_scene` makes these surfaces and never
   uses a normal map as a colour.
+- New in `render` (with `index`): `LookupAssets`, `entry_scene_options` and `PictureCache` with `PictureKey`.
+- New: `measure::read_model_file`, and `index::cache::InputStamp` is `Eq`.
 - New in `render`: `model_scene` builds a scene from an ODOL or MLOD model, with `Assets` for the files and
   `SceneOptions` for the class. It raises `render-missing-texture`, `render-missing-proxy` and
   `render-texture-budget`.

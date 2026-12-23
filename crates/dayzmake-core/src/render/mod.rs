@@ -2,8 +2,12 @@
 //!
 //! [`render()`] draws a [`Scene`] (triangles, their surfaces and the height of the ground) into an
 //! image. [`model_scene`] builds the scene from the bytes of an ODOL or MLOD model; it gets the textures, the
-//! materials and the proxy models from an [`Assets`] of the caller. The module reads no files itself. The same
-//! scene gives the same bytes on every machine.
+//! materials and the proxy models from an [`Assets`] of the caller. [`render()`] and [`model_scene`] read no files
+//! themselves. The same scene gives the same bytes on every machine.
+//!
+//! With the feature `index`, the module also has what a program needs to draw an object of an install:
+//! `LookupAssets` reads the files of the game and the mods, `entry_scene_options` gives the options of an entry
+//! of the catalogue, and `PictureCache` keeps the pictures.
 //!
 //! # Coordinates and views
 //!
@@ -67,11 +71,19 @@ use image::{Rgba, RgbaImage};
 
 use crate::rvmat::UvTransform;
 
+#[cfg(feature = "index")]
+mod cache;
+#[cfg(feature = "index")]
+mod catalogue;
 mod glyphs;
 mod raster;
 mod scene;
 mod sheet;
 
+#[cfg(feature = "index")]
+pub use cache::{PictureCache, PictureKey};
+#[cfg(feature = "index")]
+pub use catalogue::{LookupAssets, entry_scene_options};
 pub use scene::{Assets, SceneOptions, model_scene};
 
 /// The smallest side of a picture, in pixels.

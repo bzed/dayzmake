@@ -12,6 +12,8 @@ use std::io::{self, BufRead, Error, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
 
 use crate::api::query::Query;
@@ -21,7 +23,7 @@ use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
 use crate::commands::{binarize, config, extract, model, p3d, paa, pbo, sign};
 use dayzmake_core::error;
-use dayzmake_core::error::ErrorExt;
+use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::extract::ExtractOptions;
 use dayzmake_core::p3d::model_magic;
 use dayzmake_core::pbo::UnpackOptions;
@@ -44,6 +46,18 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 
 type Args = Map<String, Value>;
+
+/// What a tool gives back: text, and for a picture the bytes of the PNG.
+struct ToolOutput {
+    text: String,
+    image: Option<Vec<u8>>,
+}
+
+impl From<String> for ToolOutput {
+    fn from(text: String) -> Self {
+        Self { text, image: None }
+    }
+}
 
 /// One line read from the request stream.
 enum Line {
@@ -242,11 +256,15 @@ fn run_tool(name: &str, args: &Args, verbose: bool) -> Value {
             warnings.push(w.to_string());
         }
     }
+    let mut image = None;
     let (text, is_error) = match outcome {
-        Ok(Ok(out)) => (
-            with_warnings(&window(&out, offset, length), &warnings),
-            false,
-        ),
+        Ok(Ok(out)) => {
+            image = out.image;
+            (
+                with_warnings(&window(&out.text, offset, length), &warnings),
+                false,
+            )
+        }
         Ok(Err(e)) => (
             with_warnings(&window(&e.to_string(), 0, MAX_OUTPUT), &warnings),
             true,
@@ -256,7 +274,15 @@ fn run_tool(name: &str, args: &Args, verbose: bool) -> Value {
             true,
         ),
     };
-    json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+    let mut content = vec![json!({"type": "text", "text": text})];
+    if let Some(png) = image {
+        content.push(json!({
+            "type": "image",
+            "mimeType": "image/png",
+            "data": STANDARD.encode(png),
+        }));
+    }
+    json!({"content": content, "isError": is_error})
 }
 
 /// The captured warnings come first, so cutting the output never drops them.
@@ -559,6 +585,35 @@ fn tools() -> Value {
             )],
             &["name"],
             (true, true)
+        ),
+        api_tool(
+            "model_render",
+            "A picture of one object of DayZ, so you can see it: give a class name, a model path or a .p3d file, as for model_info. The picture (PNG) shows four views (front along z, side along x, top, angled) with a metre grid and the ground line at the zero of the author; view gives one of them. A class is drawn with its textures and start state. The light is not that of the game. The answer is the picture and the path of its file.",
+            &[
+                (
+                    "name",
+                    's',
+                    "Class name, Root/Class, model path, or a .p3d file on disk."
+                ),
+                (
+                    "target",
+                    's',
+                    "Write the picture to this file too. Without it, the answer names the file in the cache."
+                ),
+                (
+                    "view",
+                    's',
+                    "One view: front, side, top or angled. Without it all four."
+                ),
+                (
+                    "size",
+                    'i',
+                    "Width and height in pixels, 64 to 4096; 1024 without it."
+                ),
+                FORCE_ARG,
+            ],
+            &["name"],
+            (false, false)
         ),
         api_tool(
             "model_find",
@@ -1012,8 +1067,20 @@ fn include_folders(args: &Args) -> Result<IncludeFolders, Error> {
 
 // ---- tools ----
 
-/// Runs the named tool and returns its output text.
-fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<String, Error> {
+/// Runs the named tool and returns its output.
+fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {
+    if name == "model_render" {
+        return model_render_call(args, warnings);
+    }
+    text_tool_call(name, args, warnings).map(ToolOutput::from)
+}
+
+/// Runs a tool that gives text only.
+fn text_tool_call(
+    name: &str,
+    args: &Args,
+    warnings: &mut dyn WarningSink,
+) -> Result<String, Error> {
     match name {
         n if n.starts_with("api_") => api_tool_call(n, args, warnings),
         n if n.starts_with("model_") => model_tool_call(n, args, warnings),
@@ -1242,6 +1309,47 @@ fn model_tool_call(
         model::search(&ctx, &query, output, warnings)?
     };
     Ok(lines.join("\n"))
+}
+
+fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {
+    let ctx = api_context(args, false)?;
+    let name = str_arg(args, "name")?;
+    let size = match args.get("size") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(size)) => Some(size.to_string()),
+        Some(_) => opt_str(args, "size")?,
+    };
+    let path = opt_path(args, "target")?;
+    // the target is checked first, and a failure leaves the old file whole
+    let target = match &path {
+        Some(path) => Some(AtomicTarget::create(path, bool_arg(args, "force")?)?),
+        None => None,
+    };
+    let picture = model::render(
+        &ctx,
+        &name,
+        opt_str(args, "view")?.as_deref(),
+        size.as_deref(),
+        false,
+        warnings,
+    )?;
+    let pixels = picture.side;
+    let shown = |path: &Path| printable(&path.display().to_string());
+    let what = match (target, path) {
+        (Some(mut target), Some(path)) => {
+            target
+                .write_all(&picture.png)
+                .prepend_error("Failed to write output:")?;
+            target.commit()?;
+            format!("wrote {}", shown(&path))
+        }
+        _ if picture.cached.is_file() => format!("picture {}", shown(&picture.cached)),
+        _ => "the picture is not stored".to_string(),
+    };
+    Ok(ToolOutput {
+        text: format!("{what} ({pixels} x {pixels} px)"),
+        image: Some(picture.png),
+    })
 }
 
 fn api_tool_call(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<String, Error> {

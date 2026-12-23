@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use dayzmake_core::error;
 pub use dayzmake_core::index::cache::{CacheOptions, Cacheable, InputStamp, dir_hash, stamps};
+use dayzmake_core::render::PictureCache;
 use dayzmake_core::warning::{Warning, WarningSink};
 
 /// The version of this program; a cache of another version is stale.
@@ -47,6 +48,18 @@ pub fn cache_dir() -> Result<PathBuf, Error> {
         .create(&dir)
         .map_err(|e| error!("cannot create the cache directory {}: {e}", dir.display()))?;
     Ok(dir)
+}
+
+/// The cache of the pictures: the folder `pictures` of [`cache_dir`].
+///
+/// # Errors
+///
+/// As [`cache_dir`].
+pub fn pictures() -> Result<PictureCache, Error> {
+    Ok(PictureCache::new(
+        cache_dir()?.join("pictures"),
+        TOOL_VERSION,
+    ))
 }
 
 /// The key must be a plain file stem. The core checks it again; this check keeps a bad key from creating the

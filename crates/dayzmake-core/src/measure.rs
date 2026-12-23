@@ -509,6 +509,25 @@ pub(crate) fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
     })
 }
 
+/// The bytes of the model file at `path`.
+///
+/// # Errors
+/// Fails when the file cannot be read and when it has more than 256 MiB.
+pub fn read_model_file(path: &Path) -> Result<Vec<u8>, Error> {
+    let too_large = || error!("the model file has more than {MAX_MODEL_BYTES} bytes");
+    let file = File::open(path)?;
+    if file.metadata()?.len() > MAX_MODEL_BYTES {
+        return Err(too_large());
+    }
+    let mut data = Vec::new();
+    // the file can grow after the check
+    file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut data)?;
+    if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_MODEL_BYTES {
+        return Err(too_large());
+    }
+    Ok(data)
+}
+
 impl ModelShape {
     /// The value of the property `wanted`, without regard to case; empty without one.
     fn property(&self, wanted: &str) -> &str {
@@ -539,21 +558,9 @@ impl ModelShape {
     /// Reads the shape of the model file at `path`, as [`ModelShape::read`] does with its bytes.
     ///
     /// # Errors
-    /// Fails when the file cannot be read, when it has more than 256 MiB and for the errors of
-    /// [`ModelShape::read`].
+    /// Fails for the errors of [`read_model_file`] and of [`ModelShape::read`].
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let too_large = || error!("the model file has more than {MAX_MODEL_BYTES} bytes");
-        let file = File::open(path)?;
-        if file.metadata()?.len() > MAX_MODEL_BYTES {
-            return Err(too_large());
-        }
-        let mut data = Vec::new();
-        // the file can grow after the check
-        file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut data)?;
-        if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_MODEL_BYTES {
-            return Err(too_large());
-        }
-        Self::read(&data)
+        Self::read(&read_model_file(path)?)
     }
 
     /// Reads the shape of an ODOL or MLOD model. It decodes only the meshes that the shape needs.

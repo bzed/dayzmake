@@ -1,4 +1,4 @@
-//! `dayzmake model info` and `dayzmake model find`: the size, the ground and the placement of models.
+//! `dayzmake model info`, `find` and `render`: the size, the ground, the placement and the pictures of models.
 #![cfg_attr(
     unix,
     expect(
@@ -15,6 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use dayzmake_core::paa::{Paa, PaaFormat};
+use image::{DynamicImage, Rgba, RgbaImage};
 use serde_json::Value;
 
 #[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
@@ -22,7 +24,7 @@ mod odol_builder;
 #[path = "../crates/dayzmake-core/tests/support/mod.rs"]
 mod support;
 
-use odol_builder::{Knobs, Mesh, build_lods_with};
+use odol_builder::{Knobs, Mesh, build_lods_with, build_mesh_with};
 
 const GEOMETRY: f32 = 1.0e13;
 const LAND_CONTACT: f32 = 2.0e15;
@@ -1075,4 +1077,432 @@ fn info_json_has_the_size_of_the_whole_object_too() {
     write(&file, &with_proxy("\\dz\\x\\chair.p3d", [2.0, 0.0, 0.0]));
     let loose = &world.json("info", &[file.to_str().expect("utf-8")])["entries"][0];
     assert_eq!(loose["whole_size"], Value::Null, "{loose}");
+}
+
+// ---- model render ----
+
+/// A model of `mesh` with its textures, and a geometry LOD of one triangle.
+fn textured(knobs: Knobs, mesh: &Mesh<'_>) -> Vec<u8> {
+    let geometry = Mesh {
+        positions: mesh.positions,
+        faces: &[&[0, 1, 2]],
+        ..Mesh::default()
+    };
+    build_mesh_with(
+        Knobs {
+            empty_class_damage: true,
+            ..knobs
+        },
+        mesh,
+        &geometry,
+    )
+}
+
+/// Two quads of 1 m next to each other in the xy plane, 1 m apart: the quad at x 0..1, and with `second`
+/// the one at x 2..3, which is the selection `bone_b`. The first quad is the selection `camo`.
+fn quads(second: bool, texture: &str, knobs: Knobs) -> Vec<u8> {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 1.0, 0.0],
+        [3.0, 0.0, 0.0],
+        [3.0, 1.0, 0.0],
+    ];
+    let faces: [&[u16]; 4] = [&[0, 1, 2], &[2, 1, 3], &[4, 5, 6], &[6, 5, 7]];
+    let count = if second { 8 } else { 4 };
+    let textures = [texture];
+    let mesh = Mesh {
+        positions: positions.get(..count).expect("positions"),
+        faces: faces.get(..count / 2).expect("faces"),
+        sections: &[(0, if second { 32 } else { 16 }, 0, 0)],
+        selections: if second {
+            &[("camo", &[0, 1, 2, 3]), ("bone_b", &[4, 5, 6, 7])]
+        } else {
+            &[("camo", &[0, 1, 2, 3])]
+        },
+        selection_faces: if second {
+            &[("camo", &[0, 1]), ("bone_b", &[2, 3])]
+        } else {
+            &[("camo", &[0, 1])]
+        },
+        textures: Some(&textures),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    textured(knobs, &mesh)
+}
+
+/// The quad of [`quads`] with a proxy of `model`, 2 m to the side.
+fn quad_with_proxy(model: &str) -> Vec<u8> {
+    let positions = [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0];
+    let textures = ["\\dz\\t\\a_co.paa"];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 2], &[2, 1, 3], &[0, 0, 0]],
+        sections: &[(0, 24, 0, 0)],
+        selections: &[("proxy:x.001", &[0])],
+        selection_faces: &[("proxy:x.001", &[2])],
+        proxy: Some((matrix, 0)),
+        proxy_model: Some(model),
+        textures: Some(&textures),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    textured(Knobs::default(), &mesh)
+}
+
+fn paa(colour: [u8; 4]) -> Vec<u8> {
+    let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(8, 8, Rgba(colour)));
+    let paa = Paa::from_dynamic_image(&image, PaaFormat::Rgba).expect("converts");
+    let mut bytes = Vec::new();
+    paa.write(&mut bytes).expect("writes");
+    bytes
+}
+
+const SIGNS: &str = r##"
+class CfgVehicles {
+    class Land_Sign { scope = 2; model = "\dz\s\sign.p3d"; };
+    class Land_Sign_Green: Land_Sign {
+        hiddenSelections[] = {"Camo"};
+        hiddenSelectionsTextures[] = {"#(argb,8,8,3)color(0,1,0,1,CO)"};
+    };
+    class Land_Sign_Child: Land_Sign_Green { displayName = "Child"; };
+    class Land_Plate_Blue {
+        scope = 2; model = "\dz\s\plate.p3d";
+        hiddenSelections[] = {"camo"};
+        hiddenSelectionsMaterials[] = {"\dz\s\blue.rvmat"};
+    };
+    class Land_Half {
+        scope = 2; model = "\dz\s\half.p3d";
+        class AnimationSources { class Wall { initPhase = 1; }; };
+    };
+    class Land_Kit {
+        scope = 2; model = "\dz\s\kit.p3d";
+        class AnimationSources { class Wall { initPhase = 1; }; };
+    };
+    class Land_Rack_Slot { scope = 2; model = "\dz\s\rack_slot.p3d"; };
+    class Land_Rack_Fixed { scope = 2; model = "\dz\s\rack_fixed.p3d"; };
+};
+class CfgNonAIVehicles {
+    class ProxyFlag { model = "\dz\s\flag.p3d"; inventorySlot[] = {"Flag"}; };
+};
+class CfgWeapons { class Twin { scope = 2; model = "\dz\s\sign.p3d"; }; };
+class CfgMagazines { class Twin { scope = 2; model = "\dz\s\plate.p3d"; }; };
+"##;
+
+impl World {
+    /// Adds the signs: their models and config in one PBO, their texture in another.
+    fn signs(self) -> World {
+        let texture = "\\dz\\t\\a_co.paa";
+        let hide = || Knobs {
+            named_hides: Some(&[("Wall", "user", 1)]),
+            ..Knobs::default()
+        };
+        // the hide animation owns every face of the kit
+        let kit = {
+            let positions = [
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ];
+            let textures = [texture];
+            let mesh = Mesh {
+                positions: &positions,
+                faces: &[&[0, 1, 2], &[2, 1, 3]],
+                sections: &[(0, 16, 0, 0)],
+                selections: &[("bone_b", &[0, 1, 2, 3])],
+                selection_faces: &[("bone_b", &[0, 1])],
+                textures: Some(&textures),
+                properties: Some(&[]),
+                ..Mesh::default()
+            };
+            textured(hide(), &mesh)
+        };
+        let rvmat: &[u8] =
+            b"PixelShaderID=\"Normal\";\nclass Stage1 { texture=\"dz\\t\\blue_co.paa\"; };\n";
+        write(
+            &self.game.join("Addons/signs.pbo"),
+            &support::raw_pbo(
+                &[
+                    ("config.cpp", SIGNS.as_bytes()),
+                    ("sign.p3d", &quads(false, texture, Knobs::default())),
+                    ("plate.p3d", &quads(false, "", Knobs::default())),
+                    ("half.p3d", &quads(true, texture, hide())),
+                    ("kit.p3d", &kit),
+                    ("flag.p3d", &quads(false, texture, Knobs::default())),
+                    ("rack_slot.p3d", &quad_with_proxy("\\dz\\s\\flag.p3d")),
+                    ("rack_fixed.p3d", &quad_with_proxy("\\dz\\s\\sign.p3d")),
+                    ("blue.rvmat", rvmat),
+                ],
+                &[("prefix", "dz\\s")],
+            ),
+        );
+        self.sign_texture([255, 0, 0, 255]);
+        self
+    }
+
+    fn sign_texture(&self, colour: [u8; 4]) {
+        write(
+            &self.game.join("Addons/textures.pbo"),
+            &support::raw_pbo(
+                &[
+                    ("a_co.paa", &paa(colour)),
+                    ("blue_co.paa", &paa([0, 0, 255, 255])),
+                ],
+                &[("prefix", "dz\\t")],
+            ),
+        );
+    }
+
+    /// `model render` of `name`; the call must succeed. Returns the bytes of the target.
+    fn render(&self, name: &str, args: &[&str]) -> Vec<u8> {
+        let target = self.home.join("out.png");
+        let mut all = vec!["-f"];
+        all.extend_from_slice(args);
+        all.push(name);
+        all.push(target.to_str().expect("utf-8"));
+        self.model("render", &all);
+        fs::read(target).expect("a picture")
+    }
+
+    /// The number of the pictures in the cache.
+    fn pictures(&self) -> usize {
+        fs::read_dir(self.cache.join("pictures"))
+            .expect("pictures")
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .expect("entry")
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "png")
+            })
+            .count()
+    }
+}
+
+/// How many pixels of the picture are mostly red, green and blue.
+fn hues(png: &[u8]) -> [usize; 3] {
+    let picture = image::load_from_memory(png).expect("PNG").to_rgba8();
+    let mut found = [0; 3];
+    for pixel in picture.pixels() {
+        let [r, g, b, _] = pixel.0.map(u32::from);
+        let channels = [r, g, b];
+        for (at, count) in found.iter_mut().enumerate() {
+            let strong = channels[at];
+            if strong > 60 && (0..3).all(|other| other == at || channels[other] * 3 < strong) {
+                *count += 1;
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn render_writes_a_png() {
+    let world = World::new().signs();
+    let png = world.render("Land_Sign", &[]);
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let picture = image::load_from_memory(&png).expect("PNG");
+    assert_eq!((picture.width(), picture.height()), (1024, 1024));
+    let [red, green, blue] = hues(&png);
+    assert!(
+        red > 1000 && green < 500 && blue < 500,
+        "{red} {green} {blue}"
+    );
+    let small = world.render("Land_Sign", &["--view", "front", "--size", "200"]);
+    let picture = image::load_from_memory(&small).expect("PNG");
+    assert_eq!((picture.width(), picture.height()), (200, 200));
+    for view in ["side", "top", "angled"] {
+        assert_ne!(world.render("Land_Sign", &["--view", view]), png);
+    }
+}
+
+#[test]
+fn two_runs_give_the_same_bytes() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &[]);
+    assert_eq!(world.pictures(), 1);
+    assert_eq!(world.render("Land_Sign", &[]), first, "from the cache");
+    assert_eq!(
+        world.render("Land_Sign", &["--refresh"]),
+        first,
+        "drawn again"
+    );
+    assert_eq!(world.pictures(), 1);
+}
+
+#[test]
+fn a_class_and_its_model_differ_in_colour() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    for name in ["Land_Sign_Green", "Land_Sign_Child"] {
+        let [red, green, _] = hues(&world.render(name, &front));
+        assert!(green > 1000 && red == 0, "{name}: {red} {green}");
+    }
+    // the model path draws the model as it is
+    let [red, green, _] = hues(&world.render("dz/s/sign.p3d", &front));
+    assert!(red > 1000 && green == 0, "{red} {green}");
+    // the material of the class, for a part without a texture
+    let [_, _, blue] = hues(&world.render("Land_Plate_Blue", &front));
+    assert!(blue > 1000, "{blue}");
+    let [_, _, blue] = hues(&world.render("dz/s/plate.p3d", &front));
+    assert!(blue < 500, "{blue}");
+}
+
+#[test]
+fn a_picture_shows_the_parts_that_info_measures() {
+    let world = World::new().signs();
+    let front = ["--view", "front"];
+    // the start state of the class hides the second quad
+    let half = world.render("Land_Half", &front);
+    assert_eq!(half, world.render("Land_Sign", &front));
+    assert_ne!(half, world.render("dz/s/half.p3d", &front));
+    // a class whose start state hides all parts shows all of them
+    let kit = world.render("Land_Kit", &front);
+    assert!(hues(&kit)[0] > 1000);
+    assert_eq!(kit, world.render("dz/s/kit.p3d", &front));
+    // an attachment slot is empty, a fixed part is drawn
+    let slot = world.render("Land_Rack_Slot", &front);
+    assert_eq!(slot, world.render("Land_Sign", &front));
+    assert_ne!(world.render("Land_Rack_Fixed", &front), slot);
+}
+
+#[test]
+fn an_existing_target_needs_force() {
+    let world = World::new().signs();
+    let target = world.home.join("old.png");
+    fs::write(&target, b"old").expect("write");
+    let game = world.game.to_str().expect("utf-8");
+    let path = target.to_str().expect("utf-8");
+    let (code, _, err) = world.run(&["model", "render", "--dayz", game, "Land_Sign", path]);
+    assert_ne!(code, 0);
+    assert!(err.contains("already exists. Use --force"), "{err}");
+    assert_eq!(fs::read(&target).expect("read"), b"old");
+    world.model("render", &["-f", "Land_Sign", path]);
+    assert!(fs::read(&target).expect("read").starts_with(b"\x89PNG"));
+    // an error leaves the old file whole
+    let (code, _, _) = world.run(&["model", "render", "-f", "--dayz", game, "Land_Broken", path]);
+    assert_ne!(code, 0);
+    assert!(fs::read(&target).expect("read").starts_with(b"\x89PNG"));
+}
+
+#[test]
+fn an_unreadable_model_is_an_error_with_its_reason() {
+    let world = World::new().signs();
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    for (name, reason) in [
+        ("Land_Broken", "broken.p3d: "),
+        ("Land_Nothing", "dayzmake model find"),
+        ("Twin", "CfgWeapons/Twin"),
+    ] {
+        let (code, _, err) = world.run(&["model", "render", "--dayz", game, name, path]);
+        assert_ne!(code, 0, "{name}");
+        assert!(err.contains(reason), "{name}: {err}");
+        assert!(!target.exists());
+    }
+    // one of the two classes of the name
+    world.model("render", &["CfgWeapons/Twin", path]);
+}
+
+#[test]
+fn render_rejects_a_bad_view_and_size_before_it_reads_anything() {
+    let world = World::new();
+    let game = world.game.to_str().expect("utf-8");
+    for (option, value, reason) in [
+        ("--view", "back", "front, side, top or angled"),
+        ("--size", "63", "64 to 4096"),
+        ("--size", "4097", "64 to 4096"),
+        ("--size", "big", "64 to 4096"),
+    ] {
+        let (code, _, err) = world.run(&[
+            "model",
+            "render",
+            "--dayz",
+            game,
+            option,
+            value,
+            "Land_Gate",
+            "out.png",
+        ]);
+        assert_ne!(code, 0);
+        assert!(err.contains(reason), "{err}");
+    }
+    assert!(!world.cache.exists());
+}
+
+#[test]
+fn a_picture_is_drawn_again_when_a_pbo_changes() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &[]);
+    world.render("Land_Sign", &[]);
+    assert_eq!(world.pictures(), 1);
+    // the PBO of the texture, not the one of the model
+    world.sign_texture([0, 255, 0, 255]);
+    let second = world.render("Land_Sign", &[]);
+    assert_ne!(first, second);
+    assert!(hues(&second)[1] > 1000);
+    assert_eq!(world.pictures(), 2);
+}
+
+#[test]
+fn a_picture_of_a_loose_file_follows_the_file() {
+    let world = World::new().signs();
+    let file = world.home.join("loose.p3d");
+    write(&file, &quads(false, "\\dz\\t\\a_co.paa", Knobs::default()));
+    let first = world.render("loose.p3d", &["--view", "front"]);
+    // the texture comes from the game
+    assert!(hues(&first)[0] > 1000);
+    write(&file, &quads(true, "\\dz\\t\\a_co.paa", Knobs::default()));
+    assert_ne!(world.render("loose.p3d", &["--view", "front"]), first);
+    assert_eq!(world.pictures(), 2);
+}
+
+#[test]
+fn a_mod_texture_wins_and_a_missing_one_warns_each_time() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &["--view", "front"]);
+    let dir = world.tmp.path().join("@green");
+    write(
+        &dir.join("addons/t.pbo"),
+        &support::raw_pbo(
+            &[("a_co.paa", &paa([0, 255, 0, 255]))],
+            &[("prefix", "dz\\t")],
+        ),
+    );
+    let mods = dir.to_str().expect("utf-8");
+    let green = world.render("Land_Sign", &["--view", "front", "-m", mods]);
+    assert_ne!(green, first);
+    assert!(hues(&green)[1] > 1000);
+    write(
+        &world.game.join("Addons/textures.pbo"),
+        &support::raw_pbo(&[("x.paa", b"")], &[("prefix", "dz\\t")]),
+    );
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    for _ in 0..2 {
+        let (code, _, err) = world.run(&[
+            "model",
+            "render",
+            "-f",
+            "--dayz",
+            game,
+            "Land_Sign",
+            target.to_str().expect("utf-8"),
+        ]);
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("render-missing-texture"), "{err}");
+    }
 }

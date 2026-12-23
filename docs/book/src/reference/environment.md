@@ -79,6 +79,7 @@ there).
 | `<cache>/mod-<name>-<branch>-<hash>.json` | The index of one mod. |
 | `<cache>/config-vanilla-<branch>.json`, `<cache>/config-mod-<name>-<branch>-<hash>.json` | The config index of the game and of one mod (`api config` and `model`). |
 | `<cache>/shapes-vanilla-<branch>.json`, `<cache>/shapes-mod-<name>-<branch>-<hash>.json` | The sizes of the models of the game and of one mod (`model`). |
+| `<cache>/pictures/<sha1>.png`, `<sha1>.warned` | The pictures of `model render`, at most 256 MiB together. The empty file `.warned` marks a picture that gave a warning; dayzmake draws it again. |
 | `*.biprivatekey`, `*.bikey`, `*.bisign` | Keys and signatures. dayzmake writes private keys with mode `0600`. |
 
 dayzmake rebuilds a cache file when the size or the modification time of one of its PBOs changed, or when the
