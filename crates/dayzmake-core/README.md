@@ -90,7 +90,8 @@ The API only adds items: the existing API does not change.
   of a model file itself. `CatalogueEntry::whole` has the measurement of the whole object: the mesh with its fixed
   proxies, the ground that follows from it, and what is missing in it. `Catalogue::slots` gives the proxies that
   are attachment slots. `ShapeIndex::build` fails when the system cannot read a
-  PBO. An index that the model limit cut is not used from the cache.
+  PBO. An index that the model limit cut is not used from the cache. The catalogue finds the hidden parts once for
+  each model and start state, and the texts that all entries copy have a limit (see the module documentation).
 - New `index::find`: `find` searches the catalogue by words, a regular expression and size limits, with the best
   matches first. `parse_size` reads a size limit as `WxHxL`.
 - `odol::OdolSelection` has the new field `triangles`: the triangles of the faces of the selection. Many

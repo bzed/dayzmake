@@ -1326,3 +1326,106 @@ fn part_of_the_mesh_hidden() -> Vec<u8> {
     };
     build_lods_with(knobs, &[(1.0, mesh)])
 }
+
+// Limits: what one model and one long text cost must not grow with the number of classes.
+
+/// `count` classes that inherit from `Base` with the body `base`.
+fn many_classes(base: &str, count: usize) -> String {
+    let mut config = format!("class CfgVehicles {{ class Base {{ {base} }};");
+    for at in 0..count {
+        write!(config, "class C{at:05}: Base {{ scope = 2; }};").unwrap();
+    }
+    config.push_str("};");
+    config
+}
+
+fn classes_of(catalogue: &Catalogue) -> impl Iterator<Item = &CatalogueEntry> {
+    catalogue
+        .entries()
+        .iter()
+        .filter(|entry| entry.placeable && entry.class.is_some())
+}
+
+#[test]
+fn the_left_out_names_of_all_entries_have_a_limit() {
+    let name: &'static str =
+        Box::leak(format!("\\dz\\none\\{}.p3d", "n".repeat(5000)).into_boxed_str());
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes("model = \"\\dz\\x\\a.p3d\";", 5000);
+    let model = linked([0.0; 3], Some((name, moved(0.0, 0.0, 0.0))), 0);
+    game(tmp.path(), &config, &[("a.p3d", &model)]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let lengths =
+        || classes_of(&catalogue).flat_map(|entry| entry.whole.left_out.iter().map(String::len));
+    assert!(
+        lengths().all(|length| length <= 4096),
+        "a name is not bounded"
+    );
+    let total: usize = lengths().sum();
+    assert!(total <= 1 << 24, "{total} bytes of names");
+    // an entry without its names still says that its size is not complete
+    assert!(classes_of(&catalogue).all(|entry| !entry.whole.is_complete()));
+    assert_eq!(
+        class(&catalogue, "CfgVehicles/C00000").whole.left_out.len(),
+        1
+    );
+}
+
+#[test]
+fn the_texts_of_all_entries_have_a_limit() {
+    let long = "t".repeat(5000);
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes(
+        &format!(
+            "model = \"\\dz\\x\\a.p3d\"; displayName = \"{long}\"; descriptionShort = \"{long}\";"
+        ),
+        20_000,
+    );
+    game(tmp.path(), &config, &[("a.p3d", &cube(1.0))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let total: usize = classes_of(&catalogue)
+        .map(|entry| entry.display_name.len() + entry.description.len())
+        .sum();
+    // past the limit of 64 MiB a text keeps its first 64 bytes
+    assert!(total <= (1 << 26) + 20_001 * 128, "{total} bytes of texts");
+    let first = class(&catalogue, "CfgVehicles/C00000");
+    assert_eq!(first.display_name.len(), 4096);
+    let last = class(&catalogue, "CfgVehicles/C19999");
+    assert_eq!(last.display_name, "t".repeat(64));
+    assert_eq!(last.description, "t".repeat(64));
+}
+
+#[test]
+fn the_start_values_of_all_entries_have_a_limit() {
+    let name: &'static str = Box::leak("w".repeat(4000).into_boxed_str());
+    let hides: &'static [(&str, &str, i32)] = Box::leak(Box::new([(name, "user", 1)]));
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes(
+        "model = \"\\dz\\x\\a.p3d\"; class AnimationSources { class user { source = \"user\"; initPhase = 1; }; };",
+        5000,
+    );
+    game(tmp.path(), &config, &[("a.p3d", &animated(hides))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let total: usize = classes_of(&catalogue)
+        .flat_map(|entry| entry.start_values.keys().map(String::len))
+        .sum();
+    assert!(total <= 1 << 24, "{total} bytes of names");
+    assert!(class(&catalogue, "CfgVehicles/C00000").measurement.is_ok());
+    let why = class(&catalogue, "CfgVehicles/C04999")
+        .measurement
+        .as_ref()
+        .unwrap_err();
+    assert!(why.contains("animation"), "{why}");
+}
+
+#[test]
+fn many_classes_of_one_model_with_many_hides() {
+    // no class has a name with a space, so these hides need no look-up
+    let hides: &'static [(&str, &str, i32)] = vec![("Wall", "two words", 1); 20_000].leak();
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes("model = \"\\dz\\x\\a.p3d\";", 20_000);
+    game(tmp.path(), &config, &[("a.p3d", &animated(hides))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    assert_eq!(classes_of(&catalogue).count(), 20_000);
+    assert!(classes_of(&catalogue).all(|entry| (height(entry) - 3.0).abs() < 1e-6));
+}
