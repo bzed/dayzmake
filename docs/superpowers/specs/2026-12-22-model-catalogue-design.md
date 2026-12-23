@@ -262,10 +262,13 @@ The catalogue of the game against the data of Sam's Object Finder, 15,653 object
 | Objects | Number |
 |---|---|
 | the site has the placeholder 2.5 x 2.5 x 2.5 m | 3,966 |
-| not found here, because the config index did not read `sakhal/addons` and `nasdara/addons` (issue #157) | 399 |
-| no visible mesh of their own here (tents, fences: only proxies) | 79 |
-| within 5 cm | 9,725 of the 11,209 others (87 %) |
-| more than 5 cm apart | 1,484 |
+| not found here | 6 |
+| no visible mesh here, also not in the fixed parts | 51 |
+| within 5 cm | 9,913 of the 11,630 others (85 %) |
+| more than 5 cm apart | 1,717 |
+
+These are the numbers of the object with its fixed parts, after the fix of issue #157 (the config index did not read `sakhal/addons` and `nasdara/addons`,
+so 399 objects were not found). The mesh alone, before the fix, was within 5 cm for 9,725 of 11,209.
 
 The LODs of 20 of the objects that differ show these reasons:
 
