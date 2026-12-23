@@ -1196,3 +1196,114 @@ fn only_the_mipmap_that_is_used_is_decompressed() {
     let (_, warnings) = scene_with(&model(&base()), &mut files, &options);
     assert_eq!(names(&warnings), ["render-texture-budget"]);
 }
+
+/// The paint of a vehicle of the game (`Truck_01`): the section has the colour, the four layers are one grey
+/// placeholder and the mask is a constant.
+const TRUCK_PAINT: &str = "#(argb,8,8,3)color(0.192,0.439,0.643,1.0,co)";
+const TRUCK_LAYER: &str = "#(argb,8,8,3)color(0.25,0.25,0.25,1.0,co)";
+const TRUCK_MASK: &str = "#(argb,8,8,3)color(0,0.75,0,1,mask)";
+
+fn stages_of<'a>(layers: [&'a str; 4], mask: &'a str) -> [(&'a str, u32); 5] {
+    let [a, b, c, d] = layers;
+    [(a, 0), (b, 0), (c, 0), (d, 0), (mask, 1)]
+}
+
+fn third_colour(stages: &[(&str, u32)], texture: Option<&str>) -> Option<[u8; 4]> {
+    let bytes = layered_model(&[multi(stages)], texture);
+    let (drawn, _) = scene(&bytes, &mut layer_files());
+    match &drawn.surfaces[drawn.triangles[2].surface] {
+        Surface::Colour(colour) => Some(*colour),
+        _ => None,
+    }
+}
+
+#[test]
+fn layers_of_one_placeholder_leave_the_colour_to_the_section() {
+    let paint = Some([49, 112, 164, 255]);
+    let truck = stages_of([TRUCK_LAYER; 4], TRUCK_MASK);
+    assert_eq!(third_colour(&truck, Some(TRUCK_PAINT)), paint);
+    // Sedan_02: the layers differ and are the paint, the section is the placeholder
+    let sedan = stages_of(
+        [
+            "#(argb,8,8,3)color(0.0,0.0,0.0,1.0,co)",
+            TRUCK_LAYER,
+            "#(argb,8,8,3)color(0.3590,0.0065,0.0186,1.0,co)",
+            "#(argb,8,8,3)color(0.3590,0.0065,0.0186,1.0,co)",
+        ],
+        MASK,
+    );
+    assert_eq!(third_colour(&sedan, Some(TRUCK_LAYER)), None);
+    // one colour in all layers, but a mask file: the layers count
+    let masked = stages_of([TRUCK_LAYER; 4], MASK);
+    assert_eq!(third_colour(&masked, Some(TRUCK_PAINT)), None);
+    // one layer that differs
+    let mut other = truck;
+    other[3].0 = TRUCK_PAINT;
+    assert_eq!(third_colour(&other, Some(TRUCK_PAINT)), None);
+}
+
+#[test]
+fn the_colour_of_the_section_shows_when_no_layer_loads() {
+    let gone = stages_of(["dz\\gone_co.paa"; 4], TRUCK_MASK);
+    assert_eq!(
+        third_colour(&gone, Some(TRUCK_PAINT)),
+        Some([49, 112, 164, 255])
+    );
+    assert_eq!(third_colour(&gone, None), Some(GREY));
+}
+
+#[test]
+fn a_colour_map_is_no_colour_for_a_shader_of_lighting() {
+    for shader in [5, 18, 19, 22, 23, 24, 25, 102, 110, 129] {
+        let stages = [("", 0), (STAGE, 0)];
+        let spec = MaterialSpec {
+            pixel_shader: shader,
+            ..multi(&stages)
+        };
+        let (drawn, _) = scene(&layered_model(&[spec], None), &mut layer_files());
+        assert_eq!(colour(&drawn, 2), GREY, "shader {shader}");
+    }
+}
+
+#[test]
+fn each_face_of_an_mlod_has_its_own_second_uvs() {
+    let mut lod = LOD::new(1.0);
+    for coords in [
+        (0.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0),
+        (1.0, 1.0, 0.0),
+        (1.0, 0.0, 0.0),
+    ] {
+        let mut point = Point::new();
+        point.coords = coords;
+        lod.points.push(point);
+    }
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    // a quad before a triangle: the second face starts at the corner 4
+    lod.faces = vec![face(&[0, 1, 2, 3], ""), face(&[0, 1, 2], "")];
+    let mut data = 1_u32.to_le_bytes().to_vec();
+    for corner in 0_u8..7 {
+        data.extend(f32::from(corner).to_le_bytes());
+        data.extend((10.0 + f32::from(corner)).to_le_bytes());
+    }
+    lod.taggs.push(Tagg::new(1, "#UVSet#", data));
+    let mut mlod = P3D::new(257);
+    mlod.lods.push(lod);
+    let mut bytes = Vec::new();
+    mlod.write(&mut bytes).expect("writes");
+    let (drawn, _) = scene(&bytes, &mut Files::default());
+    let of = |corner: u8| [f32::from(corner), 10.0 + f32::from(corner)];
+    let second: Vec<_> = drawn
+        .triangles
+        .iter()
+        .map(|triangle| triangle.second_uvs)
+        .collect();
+    assert_eq!(
+        second,
+        [
+            [of(0), of(1), of(2)],
+            [of(0), of(2), of(3)],
+            [of(4), of(5), of(6)]
+        ]
+    );
+}

@@ -78,7 +78,9 @@ pub struct SceneOptions {
     pub model_path: String,
     /// Most triangles of the scene; at most [`MAX_TRIANGLES`], which is the default.
     pub max_triangles: usize,
-    /// Most bytes of decoded textures; the default is 512 MiB.
+    /// Most bytes of decoded textures; the default is 512 MiB. [`render`](super::render) makes smaller mipmaps of
+    /// the textures of layers, which are not counted: about one third on top, and at most the same again for
+    /// textures that are one texel wide.
     pub max_texture_bytes: u64,
 }
 
@@ -108,7 +110,9 @@ impl Default for SceneOptions {
 /// (no texture, or a procedural colour in its place) take their look from the material:
 ///
 /// - A `Multi` material gives [`Surface::Layered`]: stages 0 to 3 are the colours, stage 4 is the mask. Each has
-///   its own UV set and transform. A layer or a mask that does not load is left out.
+///   its own UV set and transform. A layer or a mask that does not load is left out. The section keeps its own
+///   procedural colour if no layer loads, or if all layers are one procedural colour and the mask is procedural
+///   too: vehicle paint is like this.
 /// - Any other material: a section with a procedural `color` texture has that colour. A section without a
 ///   texture has the first stage that is a colour map (suffix `_co` or `_ca`); a normal map or another map of
 ///   the lighting is never a colour. For `Super`, `NormalMap…`, and `Skin` shaders no stage is a colour.
@@ -276,11 +280,11 @@ struct Builder<'a> {
     textures: BTreeMap<String, usize>,
     /// The surface of each colour.
     colours: BTreeMap<[u8; 4], usize>,
-    /// The first texture of each material file.
+    /// Each material file; [`None`] for one that does not read.
     materials: BTreeMap<String, Option<Rc<Info>>>,
     /// The layer textures by key; [`None`] for one that is not used.
     images: BTreeMap<String, Option<Arc<RgbaImage>>>,
-    layered: BTreeMap<LayerKey, usize>,
+    layered: BTreeMap<LayerKey, Option<usize>>,
     /// The proxy models; [`None`] for one that does not read.
     models: BTreeMap<String, Option<Rc<Part>>>,
     texture_bytes: u64,
@@ -616,8 +620,9 @@ impl Builder<'_> {
     /// The surface of a triangle with the look `look`.
     ///
     /// A texture file of the section is its colour. A section without one, or with a procedural colour in its
-    /// place, takes the layers of a `Multi` material. Else it has the procedural colour, or the colour map of
-    /// its material, or it is grey.
+    /// place, takes the layers of a `Multi` material, unless the colour of the section is the paint (see
+    /// [`Info::layers_are_placeholders`]) or no layer loads. Else it has the procedural colour, or the colour map
+    /// of its material, or it is grey.
     fn surface(&mut self, look: Look<'_>, lod: Option<&OdolLod>, model: &str) -> usize {
         if !look.texture.is_empty() && !look.texture.starts_with('#') {
             return self.texture(look.texture, model);
@@ -626,7 +631,13 @@ impl Builder<'_> {
         if let Some(material) = &material
             && material.shader == Shader::Multi
         {
-            return self.layered(material, model);
+            let painted = !look.texture.is_empty() && material.layers_are_placeholders();
+            if !painted && let Some(surface) = self.layered(material, model) {
+                return surface;
+            }
+            if look.texture.is_empty() {
+                return self.colour(GREY);
+            }
         }
         if !look.texture.is_empty() {
             return self.texture(look.texture, model);
@@ -688,8 +699,8 @@ impl Builder<'_> {
     }
 
     /// The layered surface of a `Multi` material: stages 0 to 3 are the colours, stage 4 is the mask. A layer
-    /// or a mask that does not load is left out; without any layer the surface is grey.
-    fn layered(&mut self, material: &Info, model: &str) -> usize {
+    /// or a mask that does not load is left out; [`None`] without any layer.
+    fn layered(&mut self, material: &Info, model: &str) -> Option<usize> {
         let wanted: [Option<&Stage>; 5] = [0, 1, 2, 3, 4].map(|number| material.stage(number));
         let key: LayerKey = wanted.map(|stage| {
             stage.map(|stage| {
@@ -709,15 +720,13 @@ impl Builder<'_> {
             Some(TextureMap::new(image, stage.uv_set, stage.transform))
         });
         let layers = [first, second, third, fourth];
-        let surface = if layers.iter().all(Option::is_none) {
-            self.colour(GREY)
-        } else {
+        let surface = layers.iter().any(Option::is_some).then(|| {
             let layered = Layered::new(layers, mask);
             self.scene
                 .surfaces
                 .push(Surface::Layered(Box::new(layered)));
             self.scene.surfaces.len() - 1
-        };
+        });
         self.layered.insert(key, surface);
         surface
     }
@@ -929,6 +938,23 @@ impl Info {
 
     fn stage(&self, number: usize) -> Option<&Stage> {
         self.stages.iter().find(|stage| stage.number == number)
+    }
+
+    /// Whether the layers of this `Multi` material only hold the place of the colour of the section: all layers
+    /// are the same procedural colour and the mask is procedural too. Vehicle paint of the game is like this.
+    fn layers_are_placeholders(&self) -> bool {
+        if !self
+            .stage(4)
+            .is_some_and(|mask| mask.texture.starts_with('#'))
+        {
+            return false;
+        }
+        let colour = |stage: &Stage| procedural_colour(&stage.texture).map(bytes_of);
+        let mut layers = (0..4).filter_map(|number| self.stage(number));
+        let Some(first) = layers.next().and_then(colour) else {
+            return false;
+        };
+        layers.all(|layer| colour(layer) == Some(first))
     }
 
     /// The first stage that is a colour map by the meaning of the stage for the shader and by its name. A

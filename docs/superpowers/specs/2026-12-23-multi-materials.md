@@ -25,11 +25,17 @@ The sources are public documentation and the game files. No code of BI tools was
 
 - Stages 0 to 3 are colour layers. The mask of stage 4 selects them: black is stage 0. The red channel blends to
   stage 1, then the green channel to stage 2, then the blue channel to stage 3.
-- The mask uses UV set 1 (`tex1`). The layers use UV set 0 (`tex`) with a scale.
-- The texture that a face names is not part of the layers. Vehicle paint shows this: the face textures of
-  `Sedan_02` in three colours are grey placeholders, and the colour comes from the layers of the class material.
-  The renderer therefore draws the layers when a section has no texture or a procedural one. A file texture of a
-  section still wins; a few rock materials of the game have such a file.
+- The mask usually uses UV set 1 (`tex1`) and the layers use UV set 0 (`tex`) with a scale. Several hundred
+  sections of the game have a mask on UV set 0. The renderer follows the `uv_source` of each stage.
+- A section can name a texture file, a procedural colour or nothing. A file texture wins; a few rock materials
+  of the game have such a file.
+- A procedural colour of a section is a placeholder or the paint, and the material says which:
+  - `Sedan_02`: the sections of the three colours are one grey placeholder. The layers differ, the mask is a
+    file, and the class material gives the paint. The renderer draws the layers.
+  - `Truck_01`: the four layers are one grey, `color(0.25,0.25,0.25)`, and the mask is a constant. The section
+    holds the paint (about 107 sections of the game). The renderer draws the colour of the section when all
+    layers are one procedural colour and the mask is procedural too.
+  - When no layer loads, the renderer draws the colour of the section too.
 
 ## Checked on game models
 

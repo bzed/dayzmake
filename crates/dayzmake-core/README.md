@@ -83,12 +83,16 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ### Unreleased
 
-The API only adds items: the existing API does not change.
+The API only adds items: no existing item changes its signature.
+
+**Change of behaviour** of a released item: `rvmat::RvmatStage::uv_source` was the `uvSource` of the stage itself.
+It now also gives the `uvSource` of the `TexGen` class that the `texGen` of the stage names, so a stage that gave
+an empty string before can give a value.
 
 - New in `odol`: `OdolMesh::second_uvs` (UV set 1), `OdolMaterial::pixel_shader` and `OdolMaterial::stages` with
   `OdolStage` (texture, UV source and transform of each stage).
-- New in `rvmat`: `Rvmat::pixel_shader`, `RvmatStage::transform` and `UvTransform`. `RvmatStage::uv_source` and the
-  transform now also come from the `TexGen` class that the stage names.
+- New in `rvmat`: `Rvmat::pixel_shader`, `RvmatStage::transform` and `UvTransform`. The transform
+  also comes from the `TexGen` class that the stage names.
 - New module `render` (feature `render`, off by default, enables `image`). `render::render` draws a scene of
   triangles and surfaces into an image: front, side, top and angled views, with a grid in metres and a ground line.
   It draws on the processor and gives the same bytes on every machine.

@@ -1137,3 +1137,58 @@ fn an_empty_layer_texture_is_an_error() {
     );
     assert!(render(&scene, &RenderOptions::new(128, 128, None)).is_err());
 }
+
+/// The front view of a wall with one layer of 2 x 2 colours under `transform`.
+fn quarters(transform: UvTransform) -> RgbaImage {
+    let texture = blocks(2, 2, &LAYERS);
+    let layers = [
+        Some(TextureMap::new(texture, UvSet::First, transform)),
+        None,
+        None,
+        None,
+    ];
+    wall_of(layered(layers, None), None)
+}
+
+/// The colours at the centres of the four quarters of the wall: top left, top right, bottom left and right.
+fn assert_quarters(picture: &RgbaImage, wanted: [usize; 4]) {
+    let places = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
+    for ((u, v), index) in places.into_iter().zip(wanted) {
+        let got = at_uv(picture, u, v);
+        assert!(close(got, shade(LAYERS[index])), "{u} {v}: {got:?}");
+    }
+}
+
+#[test]
+fn a_layer_has_its_offset_in_v() {
+    let identity = UvTransform::IDENTITY;
+    let moved = UvTransform::new(identity.aside, identity.up, identity.dir, [0.0, 0.5, 0.0]);
+    assert_quarters(&quarters(identity), [0, 1, 2, 3]);
+    assert_quarters(&quarters(moved), [2, 3, 0, 1]);
+}
+
+#[test]
+fn a_layer_can_be_turned_by_a_quarter() {
+    // u' = -v and v' = u
+    let turned = UvTransform::new(
+        [0.0, 1.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0],
+    );
+    assert_quarters(&quarters(turned), [1, 3, 0, 2]);
+}
+
+#[test]
+fn two_full_channels_of_the_mask_blend_in_the_order_red_green_blue() {
+    for (mask, wanted) in [
+        ([255, 255, 0, 255], 2),
+        ([255, 0, 255, 255], 3),
+        ([0, 255, 255, 255], 3),
+    ] {
+        let mask = plain(image(1, 1, &[mask]));
+        let picture = wall_of(layered(solid_layers(), mask), None);
+        let got = at_uv(&picture, 0.5, 0.5);
+        assert!(close(got, shade(LAYERS[wanted])), "{wanted}: {got:?}");
+    }
+}
