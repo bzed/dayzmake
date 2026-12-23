@@ -499,7 +499,9 @@ dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 | `--json` | off | Print one JSON object instead of text. |
 
 Which configs: the command reads every rapified `config.bin` and every plain `config.cpp` of the PBOs in the `dta`
-and `addons` folders of the game (any case). This includes the files in folders of a PBO (the weapon PBOs keep one
+folder and in each `addons` folder of the game (any case). These include the folders of the maps, such as
+`sakhal/addons`. The command does not read the folders of mods in the game directory (names that start with `@` or
+`!`); use `-m` for mods. This includes the files in folders of a PBO (the weapon PBOs keep one
 for each weapon). It also reads the `addons` folder of each selected mod. `-m all` selects the installed mods that
 have scripts or a config, so it includes retexture and tweak mods that have only a config. The command does not read
 anything else in the PBOs.
@@ -509,7 +511,8 @@ Load order and merging, as the engine does them:
 - The command sorts the config PBOs of the game and of all selected mods together by `CfgPatches.*.requiredAddons`.
   An addon comes after the PBO that provides the addons it requires. This is what the engine does. A game addon that
   requires a mod addon loads after it. A mod addon that a later mod requires loads first. The command breaks ties
-  by the source (the game first, then the mods in `-m` order) and then by the sorted path. So, without dependencies,
+  by the source (the game first, then the mods in `-m` order) and then by the sorted path. In the game, `dta` and
+  `addons` come before the folders of the maps. So, without dependencies,
   the order is the game, then the mods as you selected them. A cycle in `requiredAddons` gives a warning
   (`api-config-order`). The PBOs in the cycle load in the tie-break order.
 - A class that is defined again extends the earlier definition. Its properties are added or overwritten. Like the
@@ -596,7 +599,7 @@ dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
 | `-v`, `--verbose` | off | Verbose output. |
 | `--experimental` | off | Use the experimental branch. |
 | `--dayz <dir>` | Steam install | The DayZ directory. |
-| `-m <mods>`, `--mod <mods>` | vanilla only | The mods to index; `-m all` warms the cache for every installed mod. |
+| `-m <mods>`, `--mod <mods>` | vanilla only | The mods to index; `-m all` warms the script cache for every installed mod. |
 
 Behaviour: the command always rebuilds the indexes and never answers a query. It prints one line for each index:
 the cache name, the number of classes and the build. Use it after a game update. Then the first query is not slow.

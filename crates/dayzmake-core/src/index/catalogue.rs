@@ -7,7 +7,11 @@
 //!    a PBO of that source changes. [`super::files::pbo_files`] lists the input files for the cache.
 //! 2. [`Catalogue::new`] joins the indexes of all selected sources with the merged config and the stringtables.
 //!    This step depends on the selection of mods, so it is not cached. It measures each model once for each start
-//!    state, not once for each class.
+//!    state, not once for each class. It also measures the whole object of each entry, which is the mesh with its
+//!    fixed proxies ([`CatalogueEntry::whole`]).
+//!
+//! The start state of a class follows the rule of [`start_values`]. When it hides all parts of an object, the
+//! entry has the size of all of them and [`CatalogueEntry::all_parts_hidden`] is true.
 //!
 //! # Entries
 //!
@@ -26,9 +30,67 @@
 //! # Limits
 //!
 //! All input is untrusted. A model file of more than 256 MiB is not read. A class path, a model path, a display name
-//! and a description have at most 4096 bytes. The look-ups of animation sources and the different start states of
+//! and a description have at most 4096 bytes. The look-ups of animations and the different start states of
 //! all classes together have work limits. A class past a limit has a reason in place of a measurement.
-//! [`Catalogue::with_parts`] follows proxies to a depth of 4 and looks at not more than 1000 proxies for one entry.
+//!
+//! The entries copy texts, so the copies of all entries together have limits too:
+//!
+//! - The display names, descriptions, tags and the model paths that are not found have 64 MiB. Past this limit,
+//!   each of these texts keeps its first 64 bytes.
+//! - The keys of [`CatalogueEntry::start_values`] have 16 MiB. A class past this limit has a reason in place of
+//!   a measurement.
+//! - The names in [`Whole::left_out`] have 16 MiB. Past this limit, a [`Whole`] does not name them and says that
+//!   a limit cut it.
+//!
+//! The measurement of a whole object follows proxies to a depth of 4 and looks at not more than 1000 proxies for
+//! one entry. All entries together have a work limit too. A [`Whole`] past a limit says so.
+//!
+//! # Example
+//!
+//! The catalogue of the game, with the two steps and the caches, as `dayzmake model` builds it. Each mod that
+//! is selected adds its files, its shapes, its config and its stringtables, after those of the game. A mod has the
+//! default options and cache keys of its own. The example does not run: it needs a game.
+//!
+//! ```no_run
+//! use std::path::PathBuf;
+//!
+//! use dayzmake_core::index::cache::{CacheOptions, cached};
+//! use dayzmake_core::index::catalogue::{Catalogue, ShapeIndex, ShapeOptions};
+//! use dayzmake_core::index::config::{build_source, merge_sources, vanilla_config_pbos};
+//! use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files_with};
+//! use dayzmake_core::index::stringtable;
+//! use dayzmake_core::warning::Warnings;
+//!
+//! let game = PathBuf::from("/path/to/DayZ");
+//! let cache = CacheOptions::new(PathBuf::from("/path/to/cache"), env!("CARGO_PKG_VERSION"));
+//! std::fs::create_dir_all(&cache.dir)?;
+//! let mut warnings = Warnings::new();
+//!
+//! // the files and the shapes of the game, without the mod folders inside it
+//! let options = FileIndexOptions::default().without_mod_folders();
+//! let inputs = pbo_files_with(&game, &options, &mut warnings)?;
+//! let list = files(&game, "vanilla", &options, &mut warnings)?;
+//! let shapes = cached(&cache, "shapes-vanilla", &inputs, false, &mut warnings, |w| {
+//!     let options = ShapeOptions::default().without_mod_folders();
+//!     ShapeIndex::build(&game, "vanilla", &options, w)
+//! })?;
+//!
+//! // the configs and the stringtables
+//! let pbos = vanilla_config_pbos(&game)?;
+//! let inputs: Vec<PathBuf> = pbos.iter().map(|(path, _)| path.clone()).collect();
+//! let source = cached(&cache, "config-vanilla", &inputs, false, &mut warnings, |w| {
+//!     build_source("vanilla", "stable", true, &pbos, w)
+//! })?;
+//! let config = merge_sources(vec![source], "stable", &mut warnings);
+//! let table = stringtable::read_source(&pbos, &mut warnings);
+//!
+//! let lookup = FileLookup::new(vec![list]);
+//! let catalogue = Catalogue::new(&lookup, vec![shapes], &config, &table, "english");
+//! for entry in catalogue.resolve("Land_Wall_Gate_Wood1")? {
+//!     println!("{:?}", entry.whole.measurement.visual.map(|bounds| bounds.size()));
+//! }
+//! # Ok::<(), std::io::Error>(())
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -43,35 +105,44 @@ use super::cache::{Cacheable, InputStamp};
 use super::config::{ConfigLayer, PropValue, display_path};
 use super::config_query::ClassView;
 use super::files::{
-    FileEntry, FileLookup, MODEL_NAMES, inner_name, lookup_key, pbo_files, walk, with_extension,
+    FileEntry, FileIndexOptions, FileLookup, MODEL_NAMES, inner_name, lookup_key, pbo_files_with,
+    walk, with_extension,
 };
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
 use crate::measure::{
-    Affine, Bounds, IDENTITY, MAX_PROXIES, MAX_PROXY_DEPTH, Measurement, ModelShape, apply,
-    compose, is_hidden, measure,
+    Affine, Bounds, IDENTITY, MAX_MODEL_BYTES, MAX_PROXIES, MAX_PROXY_DEPTH, Measurement,
+    ModelShape, apply, compose, ground, hidden_hides, is_hidden, measure_hidden, measure_whole,
 };
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
 use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Version of the shape index layout. Bump it on every change of the model or of what a shape holds; the cache
 /// treats other values as stale.
-pub const SHAPES_FORMAT: u32 = 1;
+pub const SHAPES_FORMAT: u32 = 2;
 
 /// Models that one worker takes at a time.
 const BATCH: usize = 40;
 /// Threads of [`ShapeOptions::default`].
 const DEFAULT_THREADS: usize = 4;
-/// Most bytes of one model file, stored or decompressed.
-const MAX_MODEL_BYTES: u64 = 1 << 28;
 /// Most bytes of a text that an entry keeps.
 const MAX_TEXT: usize = 4096;
+/// Most bytes of the copied texts of all entries together.
+const MAX_TEXT_BYTES: usize = 1 << 26;
+/// Bytes of a text that an entry keeps past [`MAX_TEXT_BYTES`].
+const SHORT_TEXT: usize = 64;
+/// Most bytes of the keys of the start values of all classes together.
+const MAX_START_BYTES: usize = 1 << 24;
+/// Most bytes of the names of left out proxies: those that the walks keep and those that the entries copy.
+const MAX_LEFT_OUT_BYTES: usize = 1 << 24;
 /// Most look-ups of animation sources for all classes together.
-const MAX_SOURCE_LOOKUPS: usize = 1 << 22;
+const MAX_SOURCE_LOOKUPS: usize = 1 << 18;
 /// Most bytes of a config string that is read as a number.
 const MAX_NUMBER: usize = 64;
 /// Most hide and part entries that all measurements of start states visit together.
 const MAX_MEASURE_WORK: usize = 1 << 26;
+/// Most proxies and their hides that the measurements of all whole objects of a catalogue visit together.
+const MAX_PROXY_WORK: usize = 1 << 22;
 /// Most suggestions of a failed [`Catalogue::resolve`].
 const MAX_SUGGESTIONS: usize = 5;
 
@@ -84,6 +155,10 @@ pub struct ShapeOptions {
     /// Most `.p3d` entries that are read; 0 is no limit. The entries past the limit give a warning
     /// (`api-models-capped`). See [`ShapeIndex::left_out`].
     pub max_models: usize,
+    /// Leave out the folders of mods inside the root, as
+    /// [`FileIndexOptions::skip_mod_folders`](super::files::FileIndexOptions::skip_mod_folders) does. Set it for
+    /// a game folder.
+    pub skip_mod_folders: bool,
 }
 
 impl ShapeOptions {
@@ -93,7 +168,15 @@ impl ShapeOptions {
         Self {
             threads,
             max_models,
+            skip_mod_folders: false,
         }
+    }
+
+    /// The same options for a game folder: without the folders of mods inside it.
+    #[must_use]
+    pub fn without_mod_folders(mut self) -> Self {
+        self.skip_mod_folders = true;
+        self
     }
 }
 
@@ -171,12 +254,13 @@ impl ShapeIndex {
         options: &ShapeOptions,
         warnings: &mut dyn WarningSink,
     ) -> Result<Self, Error> {
-        probe(root)?;
+        probe(root, options.skip_mod_folders)?;
         let mut files = walk(
             root,
             source,
             &|name| with_extension(name, "p3d"),
             usize::MAX,
+            options.skip_mod_folders,
             &MODEL_NAMES,
             warnings,
         )?;
@@ -299,9 +383,13 @@ fn cannot_read(root: &Path, pbo: &str, why: &str) -> Error {
 
 /// Fails when the system cannot open a PBO of `root` or cannot read its header. [`walk`] only warns for such a
 /// PBO, and the index would then lack its models.
-fn probe(root: &Path) -> Result<(), Error> {
+fn probe(root: &Path, skip_mod_folders: bool) -> Result<(), Error> {
     // the walk that follows gives the warnings of the folders
-    for path in pbo_files(root, &mut Warnings::new())? {
+    let options = FileIndexOptions {
+        skip_mod_folders,
+        ..FileIndexOptions::default()
+    };
+    for path in pbo_files_with(root, &options, &mut Warnings::new())? {
         let shown = path.display().to_string();
         let failed = match File::open(&path) {
             Ok(file) => {
@@ -333,7 +421,7 @@ fn locate(root: &Path, files: &[FileEntry]) -> Result<Vec<Result<Stored, String>
         .map(|_| Err("the entry is not in the PBO".to_string()))
         .collect();
     for (pbo, wanted) in by_pbo {
-        let mut reader = open_pbo(root, pbo)?;
+        let mut reader = open_pbo(root, pbo).map_err(|why| cannot_read(root, pbo, &why))?;
         let index = read_index(&mut reader);
         if let Some(why) = &reader.failed {
             return Err(cannot_read(root, pbo, why));
@@ -367,12 +455,12 @@ fn locate(root: &Path, files: &[FileEntry]) -> Result<Vec<Result<Stored, String>
     Ok(jobs)
 }
 
-fn open_pbo(root: &Path, pbo: &str) -> Result<Watched<File>, Error> {
-    let relative = safe_relative_path(pbo)
-        .ok_or_else(|| error!("unsafe path \"{}\" of the PBO", printable(pbo)))?;
+/// The PBO `pbo` below `root`, or the reason why it does not open; the caller names the path.
+fn open_pbo(root: &Path, pbo: &str) -> Result<Watched<File>, String> {
+    let relative = safe_relative_path(pbo).ok_or_else(|| "its path is not safe".to_string())?;
     File::open(root.join(relative))
         .map(Watched::new)
-        .map_err(|why| cannot_read(root, pbo, &why.to_string()))
+        .map_err(|why| why.to_string())
 }
 
 /// The outcome of each job, in the order of the jobs, read by at most `threads` threads.
@@ -440,7 +528,7 @@ fn read_one<'a>(
     if open.as_ref().is_none_or(|(name, _)| *name != pbo) {
         match open_pbo(root, pbo) {
             Ok(reader) => *open = Some((pbo, reader)),
-            Err(why) => return Outcome::Failed(why.to_string()),
+            Err(why) => return Outcome::Failed(why),
         }
     }
     match open.as_mut() {
@@ -534,11 +622,60 @@ pub struct CatalogueEntry {
     pub placeable: bool,
     /// The values of the model properties `class` and `map` that are not empty.
     pub tags: Vec<String>,
-    /// The animation sources of the start state that the hide animations of the model use and that are not 0,
-    /// with lower-case names. Empty for a model without a class.
+    /// The values of the hide animations of the model in a new object of the class, as [`start_values`] gives
+    /// them. An animation with the value 0 is not in the map. Empty for a model without a class.
+    ///
+    /// The keys are those of [`ShapeHide::controller`](crate::measure::ShapeHide::controller): the lower-case source, or `user/<name>` and `/<name>` for
+    /// an animation with the source `user` or with an empty source. [`hidden_hides`] with these values gives the
+    /// hidden hides:
+    ///
+    /// ```text
+    /// hidden_hides(shape, &|key| entry.start_values.get(key).copied().unwrap_or(0.0))
+    /// ```
     pub start_values: BTreeMap<String, f32>,
-    /// The measurement of the start state (of the whole model without a class), or why there is none.
+    /// The measurement of the start state (of the whole model without a class), or why there is none. It is
+    /// that of the mesh of the model; see [`CatalogueEntry::whole`].
     pub measurement: Result<Measurement, String>,
+    /// The measurement of the whole object: the mesh and its fixed parts.
+    pub whole: Whole,
+    /// The start state of the class hides all parts of the object, which scripts show later. Then
+    /// [`CatalogueEntry::measurement`] and [`CatalogueEntry::whole`] are those of all parts, so
+    /// [`CatalogueEntry::start_values`] hides what they measure.
+    #[serde(default)]
+    pub all_parts_hidden: bool,
+}
+
+/// The measurement of a whole object: the visible mesh and the visible meshes of its fixed proxies, and of
+/// their proxies.
+///
+/// A proxy whose [`model_key`] is in [`Catalogue::slots`] is an attachment slot and is left out. For a class,
+/// a proxy that the start state hides is left out too; the proxies of a proxy use the start state 0. The
+/// transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy is at
+/// `transform * (vertex + centre)`. A proxy model in MLOD format has no centre, so its centre is zero: its
+/// coordinates are those of the author. A proxy that contains itself ends there.
+///
+/// An entry without a measurement has the default value.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Whole {
+    /// The box of the whole object in [`Measurement::visual`], with the ground that follows from this box.
+    /// [`Measurement::collision`] is that of the model itself. An object without an own visible mesh has the
+    /// box of its parts.
+    pub measurement: Measurement,
+    /// The [`model_key`]s of the fixed proxies that are not in the box, sorted: the model is not found or does
+    /// not read, the proxy has no transform (MLOD), or the transform puts it at a position that is not finite.
+    pub left_out: Vec<String>,
+    /// A limit cut the walk over the proxies, so the box can be too small: a depth of 4, 1000 proxies of one
+    /// entry, or the limit for all entries together.
+    pub cut: bool,
+}
+
+impl Whole {
+    /// True if no fixed proxy is missing from the box and no limit cut the walk.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.left_out.is_empty() && !self.cut
+    }
 }
 
 /// The model file that wins for one path.
@@ -550,6 +687,28 @@ struct Model {
     tags: Vec<String>,
 }
 
+/// The entry of a model without a class.
+fn bare(model: &Model, texts: &mut Texts) -> CatalogueEntry {
+    CatalogueEntry {
+        class: None,
+        display_name: String::new(),
+        description: String::new(),
+        model: model.path.clone(),
+        source: model.source.clone(),
+        model_source: model.source.clone(),
+        placeable: true,
+        tags: model.tags.iter().map(|tag| texts.copy(tag)).collect(),
+        start_values: BTreeMap::new(),
+        measurement: model
+            .shape
+            .as_ref()
+            .map(measure_whole)
+            .map_err(Clone::clone),
+        whole: Whole::default(),
+        all_parts_hidden: false,
+    }
+}
+
 /// The catalogue of the models and classes of the selected sources. See the module documentation.
 pub struct Catalogue {
     entries: Vec<CatalogueEntry>,
@@ -559,6 +718,8 @@ pub struct Catalogue {
     by_name: BTreeMap<String, Vec<usize>>,
     /// The entries by the [`model_key`] of their model.
     by_model: BTreeMap<String, Vec<usize>>,
+    /// The [`slot_proxies`] of the config.
+    slots: BTreeSet<String>,
 }
 
 /// The key of a model path: [`lookup_key`], with `.p3d` added when the file name has no extension.
@@ -597,27 +758,113 @@ fn text<'a>(view: &mut ClassView<'a>, class: &str, name: &str) -> Option<&'a str
     }
 }
 
-/// At most [`MAX_TEXT`] bytes of `text`.
-fn bounded(text: &str) -> String {
-    let mut end = text.len().min(MAX_TEXT);
+/// At most `max` bytes of `text`, cut at a character boundary.
+fn cut(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    text.get(..end).unwrap_or_default().to_string()
+    text.get(..end).unwrap_or_default()
 }
 
-/// The value of `initPhase` of each animation source in `AnimationSources` of `class` (own or inherited), by
-/// lower-case name. A source without `initPhase` is not in the map: its value is 0. The call reads all sources of
-/// the class.
-pub fn start_values(view: &mut ClassView<'_>, class: &str) -> BTreeMap<String, f32> {
-    view.children(&format!("{class}/AnimationSources"))
-        .into_iter()
-        .filter_map(|source| {
-            let value = number(nearest(view, &source, "initPhase")?)?;
-            let name = source.rsplit('/').next()?;
-            Some((name.to_string(), value))
+/// At most [`MAX_TEXT`] bytes of `text`.
+fn bounded(text: &str) -> String {
+    cut(text, MAX_TEXT).to_string()
+}
+
+/// What is left of [`MAX_TEXT_BYTES`].
+struct Texts(usize);
+
+impl Texts {
+    /// The copy of `text` that an entry keeps.
+    fn copy(&mut self, text: &str) -> String {
+        let text = cut(text, MAX_TEXT);
+        if let Some(left) = self.0.checked_sub(text.len()) {
+            self.0 = left;
+            text.to_string()
+        } else {
+            cut(text, SHORT_TEXT).to_string()
+        }
+    }
+}
+
+/// True if `name` can be the name of a config class.
+fn is_class_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(|c: char| c == '/' || c.is_whitespace())
+}
+
+/// One animation of a model, as the look-up of its start value needs it: the name and the source.
+type Animation<'a> = (&'a str, &'a str);
+
+/// The animations of the hides of `shape`, one for each [`ShapeHide::controller`](crate::measure::ShapeHide::controller).
+fn animations(shape: &ModelShape) -> BTreeMap<String, Animation<'_>> {
+    shape
+        .hides
+        .iter()
+        .filter_map(|hide| {
+            let key = hide.controller()?;
+            Some((key, (hide.name.as_str(), hide.source.as_str())))
         })
         .collect()
+}
+
+/// The start value of an animation in a new object of `class`: the rule of the engine, checked in the game.
+///
+/// With `AS` as the `AnimationSources` of the class, the name `N` and the source `S` of the animation:
+///
+/// 1. `AS/S` exists: its `initPhase` when its own `source` is `user`, else 0.
+/// 2. `AS/S` does not exist and `S` is `user` or empty: the `initPhase` of `AS/N`, or 0.
+/// 3. Else 0.
+///
+/// No case counts.
+fn start_value(view: &mut ClassView<'_>, class: &str, (name, source): Animation<'_>) -> f32 {
+    let child = |name: &str| format!("{class}/AnimationSources/{name}");
+    let of_source = is_class_name(source).then(|| child(source));
+    let path = match of_source {
+        Some(path) if view.exists(&path) => {
+            let user = text(view, &path, "source")
+                .is_some_and(|source| source.eq_ignore_ascii_case("user"));
+            user.then_some(path)
+        }
+        _ => {
+            let own = source.is_empty() || source.eq_ignore_ascii_case("user");
+            (own && is_class_name(name)).then(|| child(name))
+        }
+    };
+    path.and_then(|path| nearest(view, &path, "initPhase").and_then(number))
+        .unwrap_or(0.0)
+}
+
+/// The start values of the animations that are not 0, by their keys.
+fn start_values_of(
+    view: &mut ClassView<'_>,
+    class: &str,
+    animations: &BTreeMap<String, Animation<'_>>,
+) -> BTreeMap<String, f32> {
+    animations
+        .iter()
+        .filter_map(|(key, animation)| {
+            let value = start_value(view, class, *animation);
+            (value != 0.0).then(|| (key.clone(), value))
+        })
+        .collect()
+}
+
+/// The values of the hide animations of `shape` in a new object of `class`, by [`ShapeHide::controller`](crate::measure::ShapeHide::controller). An
+/// animation with the value 0 is not in the map.
+///
+/// The rule is that of the engine, checked in the game. With `AS` as the `AnimationSources` of the class (own or
+/// inherited), the name `N` and the source `S` of an animation, without regard to case:
+///
+/// 1. `AS/S` exists: its `initPhase` is the value when its own `source` is `user`, else the value is 0.
+/// 2. `AS/S` does not exist and `S` is `user` or empty: the `initPhase` of `AS/N`, or 0.
+/// 3. Else the value is 0.
+pub fn start_values(
+    view: &mut ClassView<'_>,
+    class: &str,
+    shape: &ModelShape,
+) -> BTreeMap<String, f32> {
+    start_values_of(view, class, &animations(shape))
 }
 
 /// The [`model_key`]s of the models of the `CfgNonAIVehicles` classes that have an `inventorySlot`: these proxies
@@ -641,16 +888,6 @@ pub fn slot_proxies(view: &mut ClassView<'_>) -> BTreeSet<String> {
         .collect()
 }
 
-/// The measurement of the whole model: no part is hidden.
-fn whole(shape: &ModelShape) -> Measurement {
-    if shape.hides.is_empty() {
-        return measure(shape, &|_| 0.0);
-    }
-    let mut all = shape.clone();
-    all.hides.clear();
-    measure(&all, &|_| 0.0)
-}
-
 fn tags(shape: &ModelShape) -> Vec<String> {
     ["class", "map"]
         .iter()
@@ -667,28 +904,52 @@ fn tags(shape: &ModelShape) -> Vec<String> {
 /// A model key and the start state, with the bits of each value.
 type StateKey<'a> = (&'a str, Vec<(String, u32)>);
 
+/// What one pair of model and start state gives. It is found once, not once for each class.
+struct State {
+    /// The number of the state.
+    id: usize,
+    /// The measurement of the mesh.
+    measurement: Measurement,
+    /// The [`hidden_hides`] of the state.
+    hidden: Vec<bool>,
+}
+
 /// The measurements of the classes, one for each pair of model and start state.
 struct Measurer<'a> {
     models: &'a BTreeMap<String, Model>,
-    /// The lower-case sources of the hides of a model.
-    sources: BTreeMap<&'a str, BTreeSet<String>>,
-    measured: BTreeMap<StateKey<'a>, Measurement>,
+    /// The [`animations`] of a model.
+    animations: BTreeMap<&'a str, BTreeMap<String, Animation<'a>>>,
+    measured: BTreeMap<StateKey<'a>, Rc<State>>,
     /// What is left of [`MAX_MEASURE_WORK`].
     work: usize,
     /// What is left of [`MAX_SOURCE_LOOKUPS`].
     lookups: usize,
+    /// What is left of [`MAX_START_BYTES`].
+    start_bytes: usize,
 }
 
-impl Measurer<'_> {
-    /// The start state that matters for the model `key`, and the measurement for it.
+impl<'a> Measurer<'a> {
+    fn new(models: &'a BTreeMap<String, Model>) -> Self {
+        Self {
+            models,
+            animations: BTreeMap::new(),
+            measured: BTreeMap::new(),
+            work: MAX_MEASURE_WORK,
+            lookups: MAX_SOURCE_LOOKUPS,
+            start_bytes: MAX_START_BYTES,
+        }
+    }
+
+    /// The start state that matters for the model `key`, and what it gives.
     fn of(
         &mut self,
         view: &mut ClassView<'_>,
         class: &str,
         key: &str,
-    ) -> (BTreeMap<String, f32>, Result<Measurement, String>) {
+    ) -> (BTreeMap<String, f32>, Result<Rc<State>, String>) {
         let none = |why: &str| (BTreeMap::new(), Err(bounded(why)));
-        let Some((key, model)) = self.models.get_key_value(key) else {
+        let models = self.models;
+        let Some((key, model)) = models.get_key_value(key) else {
             return none("model not found");
         };
         let shape = match &model.shape {
@@ -697,46 +958,45 @@ impl Measurer<'_> {
         };
         let mut start = BTreeMap::new();
         if !shape.hides.is_empty() {
-            let sources = self.sources.entry(key.as_str()).or_insert_with(|| {
-                shape
-                    .hides
-                    .iter()
-                    .map(|hide| hide.source.to_ascii_lowercase())
-                    // only such a name can be the name of a class
-                    .filter(|name| {
-                        !name.is_empty() && !name.contains(|c: char| c == '/' || c.is_whitespace())
-                    })
-                    .collect()
-            });
-            if class.len() > MAX_TEXT || sources.iter().any(|name| name.len() > MAX_TEXT) {
-                return none("the name of the class or of an animation source is too long");
-            }
-            let Some(left) = self.lookups.checked_sub(sources.len()) else {
-                return none("too many animation sources to look up");
+            let animations = self
+                .animations
+                .entry(key.as_str())
+                .or_insert_with(|| animations(shape));
+            // first the look-ups: past their limit, nothing walks the animations for each class
+            // one animation can walk the chain of the class for the class, the `source` and the `initPhase`
+            let walks = animations.len().saturating_mul(3);
+            let Some(left) = self.lookups.checked_sub(walks) else {
+                return none("too many animations to look up");
             };
-            self.lookups = left;
-            for name in sources.iter() {
-                let path = format!("{class}/AnimationSources/{name}");
-                let value = nearest(view, &path, "initPhase").and_then(number);
-                if let Some(value) = value.filter(|value| *value != 0.0) {
-                    start.insert(name.clone(), value);
-                }
+            let long =
+                |(name, source): &Animation<'_>| name.len() > MAX_TEXT || source.len() > MAX_TEXT;
+            if class.len() > MAX_TEXT || animations.values().any(long) {
+                return none("the name of the class or of an animation is too long");
             }
+            self.lookups = left;
+            start = start_values_of(view, class, animations);
         }
+        let bytes = start.keys().map(String::len).sum();
+        let Some(left) = self.start_bytes.checked_sub(bytes) else {
+            return none("the names of the animations of all start states are too long");
+        };
+        self.start_bytes = left;
         let state: Vec<(String, u32)> = start
             .iter()
             .map(|(name, value)| (name.clone(), value.to_bits()))
             .collect();
-        if let Some(measurement) = self.measured.get(&(key.as_str(), state.clone())) {
-            return (start, Ok(*measurement));
+        if let Some(found) = self.measured.get(&(key.as_str(), state.clone())) {
+            return (start, Ok(Rc::clone(found)));
         }
-        let cost = shape
+        let parts = shape
             .visual
             .iter()
             .chain(&shape.collision)
-            .fold(shape.hides.len().saturating_add(1), |cost, part| {
-                cost.saturating_add(part.hides.len()).saturating_add(1)
-            });
+            .map(|part| part.hides.len().saturating_add(1));
+        let proxies = shape.proxies.iter().map(|proxy| proxy.hides.len());
+        let cost = parts
+            .chain(proxies)
+            .fold(shape.hides.len().saturating_add(1), usize::saturating_add);
         let Some(left) = self.work.checked_sub(cost) else {
             return (
                 start,
@@ -744,14 +1004,15 @@ impl Measurer<'_> {
             );
         };
         self.work = left;
-        let measurement = measure(shape, &|source| {
-            start
-                .get(&source.to_ascii_lowercase())
-                .copied()
-                .unwrap_or(0.0)
+        let hidden = hidden_at(shape, &start);
+        let found = Rc::new(State {
+            id: self.measured.len(),
+            measurement: measure_hidden(shape, &hidden),
+            hidden,
         });
-        self.measured.insert((key.as_str(), state), measurement);
-        (start, Ok(measurement))
+        self.measured
+            .insert((key.as_str(), state), Rc::clone(&found));
+        (start, Ok(found))
     }
 }
 
@@ -787,29 +1048,28 @@ impl Catalogue {
                 }
             }
         }
-        let mut entries = class_entries(lookup, &indexed, &models, config, table, language);
+        let slots = slot_proxies(&mut ClassView::new(config));
+        let mut wholes = Wholes::new(&models, &slots);
+        let mut texts = Texts(MAX_TEXT_BYTES);
+        let classes = Classes {
+            lookup,
+            indexed: &indexed,
+            models: &models,
+            config,
+            table,
+            language,
+        };
+        let mut entries = classes.entries(&mut wholes, &mut texts);
         let used: BTreeSet<String> = entries
             .iter()
             .filter(|entry| entry.placeable)
             .map(|entry| model_key(&entry.model))
             .collect();
-        entries.extend(
-            models
-                .iter()
-                .filter(|(key, _)| !used.contains(*key))
-                .map(|(_, model)| CatalogueEntry {
-                    class: None,
-                    display_name: String::new(),
-                    description: String::new(),
-                    model: model.path.clone(),
-                    source: model.source.clone(),
-                    model_source: model.source.clone(),
-                    placeable: true,
-                    tags: model.tags.clone(),
-                    start_values: BTreeMap::new(),
-                    measurement: model.shape.as_ref().map(whole).map_err(Clone::clone),
-                }),
-        );
+        for (_, model) in models.iter().filter(|(key, _)| !used.contains(*key)) {
+            let mut entry = bare(model, &mut texts);
+            wholes.fill(&mut entry, None);
+            entries.push(entry);
+        }
         entries.sort_by_cached_key(|entry| {
             let class = entry.class.as_deref().unwrap_or_default();
             (
@@ -838,13 +1098,31 @@ impl Catalogue {
             models,
             by_name,
             by_model,
+            slots,
         }
+    }
+
+    /// The [`slot_proxies`] of the config of this catalogue.
+    #[must_use]
+    pub fn slots(&self) -> &BTreeSet<String> {
+        &self.slots
     }
 
     /// All entries, in the order that the module documentation gives.
     #[must_use]
     pub fn entries(&self) -> &[CatalogueEntry] {
         &self.entries
+    }
+
+    /// The entry of the model file at `model` itself, without a class: its measurement is that of the whole
+    /// model. [`None`] when no file wins for the path. [`Catalogue::entries`] has such an entry only for a model
+    /// that no placeable class uses.
+    #[must_use]
+    pub fn model(&self, model: &str) -> Option<CatalogueEntry> {
+        let model = self.models.get(&model_key(model))?;
+        let mut entry = bare(model, &mut Texts(MAX_TEXT_BYTES));
+        Wholes::new(&self.models, &self.slots).fill(&mut entry, None);
+        Some(entry)
     }
 
     /// The shape of the model at `model`, if the file that wins reads.
@@ -944,71 +1222,11 @@ impl Catalogue {
             )
         }
     }
-
-    /// The size with the fixed parts: the visual box of `entry` united with the visual boxes of its fixed
-    /// proxies, and of their proxies.
-    ///
-    /// A proxy whose [`model_key`] is in `slots` is an attachment slot and is left out (see [`slot_proxies`]).
-    /// For a class, a proxy that the start state hides is left out too; the proxies of a proxy use the start state 0.
-    /// The transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy
-    /// is at `transform * (vertex + centre)`. A proxy that contains itself ends there.
-    ///
-    /// [`WithParts`] names the fixed proxies that are not in the box, and says when a limit cut the walk: a
-    /// depth of 4, and 1000 proxies that it looks at.
-    #[must_use]
-    pub fn with_parts(&self, entry: &CatalogueEntry, slots: &BTreeSet<String>) -> WithParts {
-        let (Ok(measurement), Some(shape)) = (&entry.measurement, self.shape(&entry.model)) else {
-            return WithParts::default();
-        };
-        // without a class nothing is hidden
-        let hidden = match entry.class {
-            Some(_) => hidden_hides(shape, &entry.start_values),
-            None => Vec::new(),
-        };
-        let mut walk = Proxies {
-            catalogue: self,
-            slots,
-            left: MAX_PROXIES,
-            ancestors: vec![model_key(&entry.model)],
-            measured: BTreeMap::new(),
-            found: None,
-            left_out: BTreeSet::new(),
-            cut: false,
-        };
-        walk.visit(shape, &hidden, &IDENTITY, 1);
-        WithParts {
-            bounds: measurement
-                .visual
-                .zip(walk.found)
-                .map(|(own, found)| own.union(found)),
-            left_out: walk.left_out.into_iter().collect(),
-            cut: walk.cut,
-        }
-    }
 }
 
-/// What [`Catalogue::with_parts`] gives.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct WithParts {
-    /// The box of the entry and its fixed proxies; [`None`] when the entry has no visual box or no fixed proxy
-    /// has a box.
-    pub bounds: Option<Bounds>,
-    /// The [`model_key`]s of the fixed proxies that are not in the box, sorted: the model is not found or does not
-    /// read, or the proxy has no transform (MLOD).
-    pub left_out: Vec<String>,
-    /// A limit of the depth or of the number of proxies cut the walk, so the box can be too small.
-    pub cut: bool,
-}
-
-/// Whether each hide of `shape` hides at the values `start`.
-fn hidden_hides(shape: &ModelShape, start: &BTreeMap<String, f32>) -> Vec<bool> {
-    crate::measure::hidden_hides(&shape.hides, &|source| {
-        start
-            .get(&source.to_ascii_lowercase())
-            .copied()
-            .unwrap_or(0.0)
-    })
+/// [`hidden_hides`] at the values `start`.
+fn hidden_at(shape: &ModelShape, start: &BTreeMap<String, f32>) -> Vec<bool> {
+    hidden_hides(shape, &|key| start.get(key).copied().unwrap_or(0.0))
 }
 
 /// The box of the eight corners of `bounds` after `matrix`; [`None`] when a corner is not finite.
@@ -1034,29 +1252,215 @@ fn placed(matrix: &Affine, bounds: Bounds) -> Option<Bounds> {
 /// The box and the hidden hides of a proxy model at the start state 0.
 type Child = Rc<(Option<Bounds>, Vec<bool>)>;
 
-/// The walk over the proxies of one entry.
-struct Proxies<'a> {
-    catalogue: &'a Catalogue,
-    slots: &'a BTreeSet<String>,
-    /// What is left of [`MAX_PROXIES`].
-    left: usize,
-    /// The model keys of the models on the path to the current one.
-    ancestors: Vec<String>,
-    measured: BTreeMap<String, Child>,
+/// What the walk over the proxies of a model gives.
+#[derive(Default)]
+struct Walked {
     found: Option<Bounds>,
     left_out: BTreeSet<String>,
     cut: bool,
 }
 
-impl Proxies<'_> {
+/// The whole object of one start state, without the copy of the names that each entry gets.
+struct Fitted {
+    /// The measurement of the mesh.
+    measurement: Measurement,
+    /// The measurement of the whole object.
+    whole: Measurement,
+    /// The walk over the proxies, for a model that has some.
+    walked: Option<Rc<Walked>>,
+    /// The measurements are those of all parts, because the start state hides all of them.
+    all_parts_hidden: bool,
+}
+
+/// The measurements of the whole objects, one for each start state.
+struct Wholes<'a> {
+    models: &'a BTreeMap<String, Model>,
+    slots: &'a BTreeSet<String>,
+    measured: BTreeMap<String, Child>,
+    walked: BTreeMap<(String, Vec<bool>), Rc<Walked>>,
+    /// By [`State::id`].
+    fitted: BTreeMap<usize, Rc<Fitted>>,
+    /// What is left of [`MAX_PROXY_WORK`].
+    work: usize,
+    /// What is left of [`MAX_LEFT_OUT_BYTES`].
+    bytes: usize,
+}
+
+impl<'a> Wholes<'a> {
+    fn new(models: &'a BTreeMap<String, Model>, slots: &'a BTreeSet<String>) -> Self {
+        Self {
+            models,
+            slots,
+            measured: BTreeMap::new(),
+            walked: BTreeMap::new(),
+            fitted: BTreeMap::new(),
+            work: MAX_PROXY_WORK,
+            bytes: MAX_LEFT_OUT_BYTES,
+        }
+    }
+
+    /// Sets the measurements of `entry`, which has the start state `state` (none for a model without a class),
+    /// and marks an entry whose start state hides all parts.
+    fn fill(&mut self, entry: &mut CatalogueEntry, state: Option<&State>) {
+        let Ok(measurement) = entry.measurement else {
+            return;
+        };
+        let found = state.and_then(|state| self.fitted.get(&state.id).cloned());
+        let fitted = if let Some(fitted) = found {
+            fitted
+        } else {
+            let key = model_key(&entry.model);
+            let models = self.models;
+            let Some(shape) = models.get(&key).and_then(|model| model.shape.as_ref().ok()) else {
+                return;
+            };
+            let hidden = state.map_or_else(Vec::new, |state| state.hidden.clone());
+            let fitted = Rc::new(self.fit(key, shape, measurement, hidden));
+            if let Some(state) = state {
+                self.fitted.insert(state.id, Rc::clone(&fitted));
+            }
+            fitted
+        };
+        entry.measurement = Ok(fitted.measurement);
+        entry.all_parts_hidden = fitted.all_parts_hidden;
+        entry.whole = Whole {
+            measurement: fitted.whole,
+            ..Whole::default()
+        };
+        let Some(walked) = &fitted.walked else {
+            return;
+        };
+        entry.whole.cut = walked.cut;
+        // many classes can share one model, so their copies of the names have a limit
+        let bytes = walked.left_out.iter().map(String::len).sum();
+        match self.bytes.checked_sub(bytes) {
+            Some(left) => {
+                self.bytes = left;
+                entry.whole.left_out = walked.left_out.iter().cloned().collect();
+            }
+            None => entry.whole.cut = true,
+        }
+    }
+
+    /// The whole object of the model `key` without the parts that `hidden` marks, or with all parts when nothing
+    /// of it is left to see.
+    fn fit(
+        &mut self,
+        key: String,
+        shape: &ModelShape,
+        measurement: Measurement,
+        hidden: Vec<bool>,
+    ) -> Fitted {
+        let starts_hidden = hidden.contains(&true);
+        let (whole, walked) = self.whole(key.clone(), shape, measurement, hidden);
+        if starts_hidden && whole.visual.is_none() {
+            let measurement = measure_whole(shape);
+            let (whole, walked) = self.whole(key, shape, measurement, Vec::new());
+            if whole.visual.is_some() {
+                return Fitted {
+                    measurement,
+                    whole,
+                    walked,
+                    all_parts_hidden: true,
+                };
+            }
+        }
+        Fitted {
+            measurement,
+            whole,
+            walked,
+            all_parts_hidden: false,
+        }
+    }
+
+    /// The whole object of the model `key` without the parts that `hidden` marks; `measurement` is that of its
+    /// mesh.
+    fn whole(
+        &mut self,
+        key: String,
+        shape: &ModelShape,
+        mut measurement: Measurement,
+        hidden: Vec<bool>,
+    ) -> (Measurement, Option<Rc<Walked>>) {
+        if shape.proxies.is_empty() {
+            return (measurement, None);
+        }
+        let walked = self.walk(key, shape, hidden);
+        let visual = match (measurement.visual, walked.found) {
+            (Some(own), Some(found)) => Some(own.union(found)),
+            (own, found) => own.or(found),
+        };
+        measurement.visual = visual;
+        measurement.ground = visual.and_then(|visual| ground(shape, visual));
+        (measurement, Some(walked))
+    }
+
+    fn walk(&mut self, key: String, shape: &ModelShape, hidden: Vec<bool>) -> Rc<Walked> {
+        let state = (key, hidden);
+        if let Some(walked) = self.walked.get(&state) {
+            return Rc::clone(walked);
+        }
+        let mut walk = Proxies {
+            models: self.models,
+            slots: self.slots,
+            left: MAX_PROXIES,
+            work: self.work,
+            bytes: self.bytes,
+            ancestors: vec![state.0.clone()],
+            measured: &mut self.measured,
+            walked: Walked::default(),
+        };
+        walk.visit(shape, &state.1, &IDENTITY, 1);
+        self.work = walk.work;
+        self.bytes = walk.bytes;
+        let walked = Rc::new(walk.walked);
+        self.walked.insert(state, Rc::clone(&walked));
+        walked
+    }
+}
+
+/// The walk over the proxies of one entry.
+struct Proxies<'a, 'm> {
+    models: &'a BTreeMap<String, Model>,
+    slots: &'a BTreeSet<String>,
+    /// What is left of [`MAX_PROXIES`].
+    left: usize,
+    /// What is left of [`MAX_PROXY_WORK`].
+    work: usize,
+    /// What is left of [`MAX_LEFT_OUT_BYTES`].
+    bytes: usize,
+    /// The model keys of the models on the path to the current one.
+    ancestors: Vec<String>,
+    measured: &'m mut BTreeMap<String, Child>,
+    walked: Walked,
+}
+
+impl Proxies<'_, '_> {
+    /// Names the proxy model `key` as not in the box.
+    fn leave_out(&mut self, key: &str) {
+        let name = cut(key, MAX_TEXT);
+        if self.walked.left_out.contains(name) {
+            return;
+        }
+        let Some(left) = self.bytes.checked_sub(name.len()) else {
+            self.walked.cut = true;
+            return;
+        };
+        self.bytes = left;
+        self.walked.left_out.insert(name.to_string());
+    }
+
     /// Adds the boxes of the proxies of `shape`, which `place` puts into the space of the entry.
     fn visit(&mut self, shape: &ModelShape, hidden: &[bool], place: &Affine, depth: usize) {
         for proxy in &shape.proxies {
-            let Some(left) = self.left.checked_sub(1) else {
-                self.cut = true;
+            let cost = proxy.hides.len().saturating_add(1);
+            let (Some(left), Some(work)) = (self.left.checked_sub(1), self.work.checked_sub(cost))
+            else {
+                self.walked.cut = true;
                 return;
             };
             self.left = left;
+            self.work = work;
             if is_hidden(&proxy.hides, hidden) {
                 continue;
             }
@@ -1065,24 +1469,31 @@ impl Proxies<'_> {
                 continue;
             }
             if depth > MAX_PROXY_DEPTH {
-                self.cut = true;
+                self.walked.cut = true;
                 return;
             }
-            let catalogue = self.catalogue;
-            let (Some(transform), Some(child)) = (proxy.transform, catalogue.shape(&key)) else {
-                self.left_out.insert(key);
+            let models = self.models;
+            let child = models.get(&key).and_then(|model| model.shape.as_ref().ok());
+            let (Some(transform), Some(child)) = (proxy.transform, child) else {
+                self.leave_out(&key);
                 continue;
             };
             let measured = Rc::clone(self.measured.entry(key.clone()).or_insert_with(|| {
-                Rc::new((
-                    measure(child, &|_| 0.0).visual,
-                    hidden_hides(child, &BTreeMap::new()),
-                ))
+                let hidden = hidden_hides(child, &|_| 0.0);
+                Rc::new((measure_hidden(child, &hidden).visual, hidden))
             }));
             // an MLOD model holds the coordinates of the author
             let place = compose(place, &transform, child.center.unwrap_or_default());
-            if let Some(bounds) = measured.0.and_then(|bounds| placed(&place, bounds)) {
-                self.found = Some(self.found.map_or(bounds, |found| found.union(bounds)));
+            if let Some(bounds) = measured.0 {
+                match placed(&place, bounds) {
+                    Some(bounds) => {
+                        let found = self.walked.found;
+                        self.walked.found = Some(found.map_or(bounds, |found| found.union(bounds)));
+                    }
+                    None => {
+                        self.leave_out(&key);
+                    }
+                }
             }
             self.ancestors.push(key);
             self.visit(child, &measured.1, &place, depth + 1);
@@ -1105,84 +1516,114 @@ fn in_root(entry: &CatalogueEntry, root: &str) -> bool {
         .is_some_and(|(found, _)| found.eq_ignore_ascii_case(root))
 }
 
-/// The entries of the classes of each top-level class that have a `model`.
-fn class_entries(
-    lookup: &FileLookup,
-    indexed: &BTreeMap<String, bool>,
-    models: &BTreeMap<String, Model>,
-    config: &ConfigLayer,
-    table: &Stringtable,
-    language: &str,
-) -> Vec<CatalogueEntry> {
-    let mut view = ClassView::new(config);
-    let mut measurer = Measurer {
-        models,
-        sources: BTreeMap::new(),
-        measured: BTreeMap::new(),
-        work: MAX_MEASURE_WORK,
-        lookups: MAX_SOURCE_LOOKUPS,
-    };
-    let mut entries = Vec::new();
-    for (class, node) in &config.nodes {
-        let Some((root, name)) = class.split_once('/') else {
-            continue;
-        };
-        if node.deleted || name.contains('/') || config.live(root).is_none() {
-            continue;
+/// What the entries of the classes are made from.
+struct Classes<'a> {
+    lookup: &'a FileLookup,
+    /// By source: whether a limit cut its index.
+    indexed: &'a BTreeMap<String, bool>,
+    models: &'a BTreeMap<String, Model>,
+    config: &'a ConfigLayer,
+    table: &'a Stringtable,
+    language: &'a str,
+}
+
+impl Classes<'_> {
+    /// The entries of the classes of each top-level class that have a `model`.
+    fn entries(&self, wholes: &mut Wholes<'_>, texts: &mut Texts) -> Vec<CatalogueEntry> {
+        let Classes {
+            lookup,
+            indexed,
+            models,
+            config,
+            table,
+            language,
+        } = *self;
+        let mut view = ClassView::new(config);
+        let mut measurer = Measurer::new(models);
+        let mut entries = Vec::new();
+        for (class, node) in &config.nodes {
+            let Some((root, name)) = class.split_once('/') else {
+                continue;
+            };
+            if node.deleted || name.contains('/') || config.live(root).is_none() {
+                continue;
+            }
+            let Some(written) = text(&mut view, class, "model").map(bounded) else {
+                continue;
+            };
+            let key = model_key(&written);
+            let found = models.get(&key);
+            let unread = found
+                .is_none()
+                .then(|| lookup.get(&key))
+                .flatten()
+                .map(|file| match indexed.get(&file.pbo.source) {
+                    None => "the models of its source are not read",
+                    Some(true) => "the model is past the model limit",
+                    Some(false) => "not a model: it is neither ODOL nor MLOD",
+                });
+            let (start_values, state) = match unread {
+                Some(why) => (BTreeMap::new(), Err(why.to_string())),
+                None => measurer.of(&mut view, class, &key),
+            };
+            let placeable = nearest(&mut view, class, "scope")
+                .and_then(number)
+                .is_some_and(|scope| scope != 0.0);
+            let mut shown = |property: &str| {
+                text(&mut view, class, property)
+                    .map(|value| texts.copy(resolve(table, cut(value, MAX_TEXT), language)))
+                    .unwrap_or_default()
+            };
+            let display_name = shown("displayName");
+            let description = shown("descriptionShort");
+            let source = node
+                .pbos
+                .first()
+                .and_then(|at| config.pbos.get(usize::try_from(*at).ok()?))
+                .map(|pbo| pbo.source.clone())
+                .unwrap_or_default();
+            let mut entry = CatalogueEntry {
+                class: Some(bounded(&display_path(config, class))),
+                display_name,
+                description,
+                model: match found {
+                    Some(model) => model.path.clone(),
+                    None => texts.copy(&written),
+                },
+                model_source: found.map(|model| model.source.clone()).unwrap_or_default(),
+                source,
+                placeable,
+                tags: found
+                    .map(|model| model.tags.iter().map(|tag| texts.copy(tag)).collect())
+                    .unwrap_or_default(),
+                start_values,
+                measurement: state
+                    .as_ref()
+                    .map(|state| state.measurement)
+                    .map_err(Clone::clone),
+                whole: Whole::default(),
+                all_parts_hidden: false,
+            };
+            wholes.fill(&mut entry, state.ok().as_deref());
+            entries.push(entry);
         }
-        let Some(written) = text(&mut view, class, "model").map(bounded) else {
-            continue;
-        };
-        let key = model_key(&written);
-        let found = models.get(&key);
-        let unread = found
-            .is_none()
-            .then(|| lookup.get(&key))
-            .flatten()
-            .map(|file| match indexed.get(&file.pbo.source) {
-                None => "the models of its source are not read",
-                Some(true) => "the model is past the model limit",
-                Some(false) => "not a model: it is neither ODOL nor MLOD",
-            });
-        let (start_values, measurement) = match unread {
-            Some(why) => (BTreeMap::new(), Err(why.to_string())),
-            None => measurer.of(&mut view, class, &key),
-        };
-        let placeable = nearest(&mut view, class, "scope")
-            .and_then(number)
-            .is_some_and(|scope| scope != 0.0);
-        let mut shown = |property: &str| {
-            text(&mut view, class, property)
-                .map(|value| bounded(resolve(table, &bounded(value), language)))
-                .unwrap_or_default()
-        };
-        let display_name = shown("displayName");
-        let description = shown("descriptionShort");
-        let source = node
-            .pbos
-            .first()
-            .and_then(|at| config.pbos.get(usize::try_from(*at).ok()?))
-            .map(|pbo| pbo.source.clone())
-            .unwrap_or_default();
-        entries.push(CatalogueEntry {
-            class: Some(bounded(&display_path(config, class))),
-            display_name,
-            description,
-            model: found.map_or(written, |model| model.path.clone()),
-            model_source: found.map(|model| model.source.clone()).unwrap_or_default(),
-            source,
-            placeable,
-            tags: found.map(|model| model.tags.clone()).unwrap_or_default(),
-            start_values,
-            measurement,
-        });
+        entries
     }
-    entries
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The caller names the path, so the reason does not.
+    #[test]
+    fn a_pbo_that_does_not_open_gives_the_plain_reason() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let why = open_pbo(tmp.path(), "addons/none.pbo")
+            .err()
+            .expect("no such file");
+        assert!(!why.contains("none.pbo"), "{why}");
+    }
 
     /// A reader that the system fails.
     struct Broken;
@@ -1220,7 +1661,7 @@ mod tests {
     #[test]
     fn a_class_past_the_limit_of_look_ups_has_a_reason() {
         let shape: ModelShape = serde_json::from_str(
-            r#"{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{"source":"hide",
+            r#"{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{"name":"a","source":"hide",
                 "source_address":0,"min_phase":0,"max_phase":1,"min_value":0,"max_value":1,"hide_value":0.5}],
                 "land_contact":false,"roadway_heights":[],"memory_points":[],"proxies":[],"animations":[],
                 "properties":[]}"#,
@@ -1238,17 +1679,78 @@ mod tests {
         let layer = ConfigLayer::new("merged", "test");
         let mut view = ClassView::new(&layer);
         let mut measurer = Measurer {
-            models: &models,
-            sources: BTreeMap::new(),
-            measured: BTreeMap::new(),
-            work: MAX_MEASURE_WORK,
-            lookups: 1,
+            lookups: 3,
+            ..Measurer::new(&models)
         };
         assert!(measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1.is_ok());
         let why = measurer.of(&mut view, "cfgvehicles/b", "a.p3d").1;
-        assert_eq!(
-            why,
-            Err("too many animation sources to look up".to_string())
-        );
+        assert_eq!(why.err().as_deref(), Some("too many animations to look up"));
+    }
+
+    /// The names of a model are not looked at for each class past the limit of look-ups.
+    #[test]
+    fn past_the_limit_of_look_ups_no_name_is_looked_at() {
+        let name = "n".repeat(MAX_TEXT + 1);
+        let shape: ModelShape = serde_json::from_str(&format!(
+            r#"{{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{{"name":"{name}",
+                "source":"user","source_address":0,"min_phase":0,"max_phase":1,"min_value":0,"max_value":1,
+                "hide_value":0.5}}],"land_contact":false,"roadway_heights":[],"memory_points":[],"proxies":[],
+                "animations":[],"properties":[]}}"#,
+        ))
+        .unwrap();
+        let models = BTreeMap::from([(
+            "a.p3d".to_string(),
+            Model {
+                path: "a.p3d".into(),
+                source: "vanilla".into(),
+                shape: Ok(shape),
+                tags: Vec::new(),
+            },
+        )]);
+        let layer = ConfigLayer::new("merged", "test");
+        let mut view = ClassView::new(&layer);
+        let mut measurer = Measurer {
+            lookups: 0,
+            ..Measurer::new(&models)
+        };
+        let why = measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1;
+        assert_eq!(why.err().as_deref(), Some("too many animations to look up"));
+    }
+
+    /// The hidden hides and the whole object are found once for each model and start state, not once for each
+    /// class.
+    #[test]
+    fn classes_with_one_start_state_share_what_it_gives() {
+        let shape: ModelShape = serde_json::from_str(
+            r#"{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{"name":"a","source":"two words",
+                "source_address":0,"min_phase":0,"max_phase":1,"min_value":0,"max_value":1,"hide_value":0.5}],
+                "land_contact":false,"roadway_heights":[],"memory_points":[],"proxies":[],"animations":[],
+                "properties":[]}"#,
+        )
+        .unwrap();
+        let models = BTreeMap::from([(
+            "a.p3d".to_string(),
+            Model {
+                path: "a.p3d".into(),
+                source: "vanilla".into(),
+                shape: Ok(shape),
+                tags: Vec::new(),
+            },
+        )]);
+        let layer = ConfigLayer::new("merged", "test");
+        let mut view = ClassView::new(&layer);
+        let mut measurer = Measurer::new(&models);
+        // enough for one state only
+        measurer.work = 2;
+        let first = measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1.unwrap();
+        let second = measurer.of(&mut view, "cfgvehicles/b", "a.p3d").1.unwrap();
+        assert!(Rc::ptr_eq(&first, &second));
+        let slots = BTreeSet::new();
+        let mut wholes = Wholes::new(&models, &slots);
+        let mut entry = bare(&models["a.p3d"], &mut Texts(MAX_TEXT_BYTES));
+        wholes.fill(&mut entry, Some(&*first));
+        let kept = Rc::clone(&wholes.fitted[&first.id]);
+        wholes.fill(&mut entry, Some(&*second));
+        assert!(Rc::ptr_eq(&kept, &wholes.fitted[&first.id]));
     }
 }

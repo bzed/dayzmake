@@ -29,9 +29,13 @@
 //!
 //! # Size
 //!
-//! The size is that of the visible mesh of the start state: width (x), height (y) and length (z) in metres. An
-//! object can be turned, so the width and length limits also apply in the other order. The height does not turn.
-//! The limits are inclusive, with a tolerance of 1 mm. An entry without a size does not match a limit.
+//! The size is that of the whole object (see [`CatalogueEntry::whole`]): the visible mesh of the start state
+//! and its fixed parts, as width (x), height (y) and length (z) in metres. An object can be turned, so the width and length limits also apply in the other order. The height does not turn.
+//! For a class whose start state hides all parts ([`CatalogueEntry::all_parts_hidden`]), it is the size of all
+//! of them.
+//!
+//! The limits are inclusive, with a tolerance of 1 mm. An entry without a size does not match a limit. A size
+//! that is not complete ([`Whole::is_complete`](super::catalogue::Whole::is_complete)) is compared as it is.
 //!
 //! # Order
 //!
@@ -86,14 +90,15 @@ pub struct Found<'a> {
     /// The number of matches that [`Query::max`] cut off.
     pub left_out: usize,
     /// With a size limit: the number of entries that match everything else but have no size (the model does not
-    /// read, or has no visible mesh). Without a size limit: 0.
+    /// read, or neither it nor a fixed part has a visible mesh). Without a size limit: 0.
     pub without_size: usize,
 }
 
 /// How well a text matches: the rank of the text, and true when the match is only a part of it. Smaller is better.
 type Rank = (u8, bool);
 
-/// The texts of one entry in their folded form (lower case, `\` separators). The buffers are used again for the next entry.
+/// The texts of one entry in their folded form (lower case, `\` separators). The buffers are used again for
+/// the next entry.
 #[derive(Default)]
 struct Folded {
     class: String,
@@ -242,9 +247,9 @@ fn fits(size: [f32; 3], query: &Query) -> bool {
     inside(height, min_h, max_h) && (ground(width, length) || ground(length, width))
 }
 
-/// The size of the visible mesh of `entry`, if it has one.
+/// The size of the whole object of `entry`, if it has one.
 fn size_of(entry: &CatalogueEntry) -> Option<[f32; 3]> {
-    let size = entry.measurement.as_ref().ok()?.visual?.size();
+    let size = entry.whole.measurement.visual?.size();
     size.iter().all(|value| value.is_finite()).then_some(size)
 }
 

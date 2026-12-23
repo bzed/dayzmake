@@ -86,6 +86,8 @@ pub struct Knobs {
     pub extra_hides: usize,
     /// Writes the first bone of the skeleton with a name of this many bytes.
     pub long_bone_name: Option<usize>,
+    /// Writes these hide animations in place of the one of `hide`, as (name, source, bone index).
+    pub named_hides: Option<&'static [(&'static str, &'static str, i32)]>,
 }
 
 impl Default for Knobs {
@@ -115,6 +117,7 @@ impl Default for Knobs {
             hide: None,
             extra_hides: 0,
             long_bone_name: None,
+            named_hides: None,
         }
     }
 }
@@ -303,7 +306,7 @@ fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
     if knobs.no_skeleton {
         hide.bones = [-1, -1];
     }
-    let classes = 2 + knobs.extra_hides;
+    let classes = 1 + knobs.named_hides.map_or(1 + knobs.extra_hides, <[_]>::len);
     o.u32(u32_of(classes)); // class_count
     // the rotation
     o.u32(0);
@@ -315,10 +318,14 @@ fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
     o.u32(0); // source_address
     o.f32(0.0);
     o.f32(1.5);
-    for _ in 1..classes {
+    for at in 0..classes - 1 {
+        let (name, source) = knobs
+            .named_hides
+            .and_then(|hides| hides.get(at))
+            .map_or(("vanish", "hide"), |(name, source, _)| (*name, *source));
         o.u32(9);
-        o.cstr("vanish");
-        o.cstr("hide");
+        o.cstr(name);
+        o.cstr(source);
         for f in [0.0f32, 1.0, hide.min_value, hide.max_value] {
             o.f32(f);
         }
@@ -340,8 +347,13 @@ fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
             o.vec3([0.0; 3]);
             o.vec3([0.0, 1.0, 0.0]);
         }
-        for _ in 1..classes {
-            o.i32(hide.bones[lod.min(1)]);
+        for at in 0..classes - 1 {
+            o.i32(
+                knobs
+                    .named_hides
+                    .and_then(|hides| hides.get(at))
+                    .map_or(hide.bones[lod.min(1)], |(_, _, bone)| *bone),
+            );
         }
     }
 }

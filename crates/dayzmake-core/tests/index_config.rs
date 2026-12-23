@@ -7,7 +7,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use dayzmake_core::index::config::{ConfigLayer, PropValue, build_source, merge_sources};
+use dayzmake_core::index::config::{
+    ConfigLayer, PropValue, build_source, merge_sources, vanilla_config_pbos,
+};
 use dayzmake_core::index::config_query::{ClassView, lookup};
 use dayzmake_core::index::steam::{SteamOptions, steam_roots};
 use dayzmake_core::warning::Warnings;
@@ -358,4 +360,72 @@ class D: C { v[] += {"d"}; };
         ClassView::new(&layer).property("D", "v"),
         Some(PropValue::Array(vec![text("b"), text("c"), text("d")]))
     );
+}
+
+/// The PBOs of a map folder belong to the game, and they stay behind the game's own PBOs, so a map config
+/// without a load order does not load before them. Mod folders that are inside the game folder stay out.
+#[test]
+fn the_maps_addons_folders_belong_to_the_game() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let add = |folder: &str, name: &str, text: &str| {
+        let dir = tmp.path().join(folder);
+        fs::create_dir_all(&dir).expect("the folder is created");
+        config_pbo(&dir, name, text);
+    };
+    add(
+        "dta",
+        "core.pbo",
+        "class CfgVehicles { class Own { v = 1; }; };",
+    );
+    add(
+        "Addons",
+        "own.pbo",
+        "class CfgVehicles { class Own { v = 2; }; };",
+    );
+    // the folder name sorts before "Addons"
+    add(
+        "Abc/addons",
+        "map.pbo",
+        "class CfgVehicles { class Own { v = 3; }; class Wall {}; };",
+    );
+    add(
+        "sakhal/Addons",
+        "walls.pbo",
+        "class CfgVehicles { class Green {}; };",
+    );
+    add(
+        "@SomeMod/addons",
+        "mod.pbo",
+        "class CfgVehicles { class Modded {}; };",
+    );
+    add(
+        "!Workshop/@Other/addons",
+        "other.pbo",
+        "class CfgVehicles { class Listed {}; };",
+    );
+
+    let pbos = vanilla_config_pbos(tmp.path()).expect("the PBOs");
+    let names: Vec<&str> = pbos.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Addons/own.pbo",
+            "dta/core.pbo",
+            "Abc/addons/map.pbo",
+            "sakhal/Addons/walls.pbo",
+        ]
+    );
+
+    let mut warnings = Warnings::new();
+    let source = build_source("vanilla", "test build", true, &pbos, &mut warnings)
+        .expect("the source is built");
+    let layer = merge_sources(vec![source], "test build", &mut warnings);
+    assert!(layer.nodes.contains_key("cfgvehicles/green"));
+    assert!(!layer.nodes.contains_key("cfgvehicles/modded"));
+    let own = layer.nodes.get("cfgvehicles/own").expect("the class");
+    assert_eq!(
+        own.props.get("v").map(|p| &p.value),
+        Some(&PropValue::Integer(3))
+    );
+    assert_eq!(warnings.warnings(), []);
 }

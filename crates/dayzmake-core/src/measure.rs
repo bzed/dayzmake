@@ -37,7 +37,9 @@
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Error};
+use std::fs::File;
+use std::io::{Cursor, Error, Read};
+use std::path::Path;
 
 use crate::error::ErrorExt;
 use crate::odol::{
@@ -46,6 +48,8 @@ use crate::odol::{
 };
 use crate::p3d::{LOD, P3D, Tagg, lod_name};
 
+/// Most bytes of one model file, stored or decompressed.
+pub(crate) const MAX_MODEL_BYTES: u64 = 1 << 28;
 /// Most entries that the hides of a model may need together: the walk over the bones and their child bones,
 /// the sets of hides of the parts and the hides of the proxies. Many hides over many bones would otherwise
 /// need billions of entries from a file of some megabytes. A real model needs some thousands.
@@ -188,6 +192,8 @@ pub struct ShapePart {
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ShapeHide {
+    /// The name of the animation class, as the file stores it.
+    pub name: String,
     /// The animation source, as the file stores it.
     pub source: String,
     /// What happens to a source value outside the limits: 0 clamp, 1 loop, 2 mirror.
@@ -202,6 +208,37 @@ pub struct ShapeHide {
     pub max_value: f32,
     /// The part is hidden from this part (0 to 1) of the way from `min_value` to `max_value`.
     pub hide_value: f32,
+}
+
+impl ShapeHide {
+    /// The key of the value that moves this hide, as [`controller_key`] gives it.
+    #[must_use]
+    pub fn controller(&self) -> Option<String> {
+        controller_key(&self.name, &self.source)
+    }
+}
+
+/// The key of the value that moves the animation with the name `name` and the source `source`, in lower case.
+///
+/// The value of an animation belongs to its source. An animation with the source `user`, or with an empty source,
+/// has a value of its own.
+///
+/// | Source | Key |
+/// |---|---|
+/// | `user` | `user/<name>` |
+/// | empty | `/<name>` |
+/// | `<source>` | `<source>` |
+///
+/// The result is [`None`] for another source that has a `/` or white space: no config class has such a name, so
+/// its value is always 0.
+#[must_use]
+pub fn controller_key(name: &str, source: &str) -> Option<String> {
+    let source = source.to_ascii_lowercase();
+    if source.is_empty() || source == "user" {
+        Some(format!("{source}/{}", name.to_ascii_lowercase()))
+    } else {
+        (!source.contains(|c: char| c == '/' || c.is_whitespace())).then_some(source)
+    }
 }
 
 /// A proxy of the first visual LOD: another model that the game places here.
@@ -240,7 +277,8 @@ pub struct ModelShape {
     pub visual: Vec<ShapePart>,
     /// The parts of the Geometry LOD.
     pub collision: Vec<ShapePart>,
-    /// The bounding centre; [`None`] for MLOD, which stores none.
+    /// The bounding centre; [`None`] for MLOD, which stores none. Code that places an MLOD model as a proxy takes
+    /// zero: its coordinates are those of the author.
     pub center: Option<[f32; 3]>,
     /// The hide animations.
     pub hides: Vec<ShapeHide>,
@@ -279,7 +317,7 @@ pub enum Ground {
 }
 
 /// The measurements of a shape for one state of its animation sources.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Measurement {
@@ -296,6 +334,17 @@ pub struct Measurement {
 ///
 /// The engine moves a model that follows the slope (see [`Ground::CanSink`]) a little; [`placement_height`] has
 /// the numbers.
+///
+/// In x and z, too, the position is not the same point for all methods. With `v` a point of the model space, `c`
+/// the [`ModelShape::center`], `s` the scale and `turn` the rotation of the object:
+///
+/// | Method | The point `v` is at |
+/// |---|---|
+/// | [`Placement::WorldFile`], [`Placement::ClassName`] | `position + s * turn(v)` |
+/// | [`Placement::ModelPath`] | `position + c + s * turn(v)`: `c` is not turned and not scaled |
+///
+/// The zero of the author is at `v = -c`. The orientation argument of `CreateStaticObjectUsingP3D` is in radians,
+/// and `SetOrientation` takes degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -307,7 +356,7 @@ pub enum Placement {
     ClassName,
     /// An object that is created by the path of its `.p3d` file: `CreateStaticObjectUsingP3D` in a script, the
     /// object spawner, a DayZ Editor file. The engine adds the bounding centre to the position, and it does not
-    /// scale this centre.
+    /// scale or turn this centre.
     ModelPath,
 }
 
@@ -325,7 +374,8 @@ pub enum Anchor {
     LowestPoint,
 }
 
-/// The y to write for `method`, minus the height of the ground, so that `anchor` stands on the ground.
+/// The y to write for `method`, minus the height of the ground, so that `anchor` stands on the ground. It gives
+/// no x and z; see [`Placement`] for these.
 ///
 /// With `c` the y of the bounding centre, `low` the lowest y of the visual box in `measurement` and `s` the
 /// scale:
@@ -369,15 +419,44 @@ pub fn placement_height(
     height.is_finite().then_some(height)
 }
 
-/// The measurements of `shape` when each animation source has the value `value(source)`. `value` gives 0
-/// for a source that the caller does not know.
+/// Whether each hide of `shape` hides at the given values: one flag for each item of [`ModelShape::hides`].
+///
+/// `value` gets the key of the hide ([`ShapeHide::controller`]) and gives the value of the animation, 0 for a key
+/// that the caller does not know. A hide without a key has the value 0.
+#[must_use]
+pub fn hidden_hides(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Vec<bool> {
+    hidden_of(&shape.hides, value)
+}
+
+/// [`hidden_hides`] for the hides of a model that has no [`ModelShape`].
+pub(crate) fn hidden_of(hides: &[ShapeHide], value: &dyn Fn(&str) -> f32) -> Vec<bool> {
+    hides
+        .iter()
+        .map(|hide| {
+            hides_at(
+                hide.controller().map_or(0.0, |key| value(&key)),
+                (hide.min_value, hide.max_value),
+                hide.source_address,
+                hide.hide_value,
+            )
+        })
+        .collect()
+}
+
+/// The measurements of `shape` when each animation has the value `value(key)`; the keys are those of
+/// [`controller_key`]. `value` gives 0 for a key that the caller does not know.
 #[must_use]
 pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement {
-    let hidden = hidden_hides(&shape.hides, value);
+    measure_hidden(shape, &hidden_hides(shape, value))
+}
+
+/// The measurements of `shape` without the parts of the hides that `hidden` marks, as [`hidden_hides`] gives
+/// them. A hide past the end of `hidden` hides nothing.
+pub(crate) fn measure_hidden(shape: &ModelShape, hidden: &[bool]) -> Measurement {
     let shown = |parts: &[ShapePart]| {
         parts
             .iter()
-            .filter(|part| !is_hidden(&part.hides, &hidden))
+            .filter(|part| !is_hidden(&part.hides, hidden))
             .map(|part| part.bounds)
             .reduce(Bounds::union)
     };
@@ -389,19 +468,11 @@ pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement {
     }
 }
 
-/// Whether each of `hides` hides when each animation source has the value `value(source)`.
-pub(crate) fn hidden_hides(hides: &[ShapeHide], value: &dyn Fn(&str) -> f32) -> Vec<bool> {
-    hides
-        .iter()
-        .map(|hide| {
-            hides_at(
-                value(&hide.source),
-                (hide.min_value, hide.max_value),
-                hide.source_address,
-                hide.hide_value,
-            )
-        })
-        .collect()
+/// The measurements of the whole model: no part is hidden, whatever the hide animations say. This is the
+/// measurement of a model that no class uses.
+#[must_use]
+pub fn measure_whole(shape: &ModelShape) -> Measurement {
+    measure_hidden(shape, &[])
 }
 
 /// Whether one of the hides `owners` is one that `hidden` (see [`hidden_hides`]) says hides.
@@ -418,43 +489,73 @@ pub(crate) fn visual_lod(resolutions: impl Iterator<Item = f32>) -> Option<usize
 }
 
 /// The ground of a shape with the visible box `visual`.
-fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
+pub(crate) fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
     let [_, center, _] = shape.center?;
     let [_, lowest, _] = visual.min;
     let offset = -center - lowest;
     if !offset.is_finite() {
         return None;
     }
-    let property = |wanted: &str| {
-        shape
-            .properties
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
-            .map_or("", |(_, value)| value.as_str())
-    };
-    let placement = property("placement");
-    let made_for_the_ground = !placement.is_empty()
+    let made_for_the_ground = shape.placement().is_some()
         || shape.land_contact
-        || property("class").eq_ignore_ascii_case("house");
+        || shape.property("class").eq_ignore_ascii_case("house");
     Some(if offset > SINK_THRESHOLD && made_for_the_ground {
         Ground::CanSink {
             depth: offset,
-            follows_slope: follows_slope(placement, shape.land_contact),
+            follows_slope: shape.follows_slope(),
         }
     } else {
         Ground::Offset(offset)
     })
 }
 
-/// Whether a model with this `placement` property follows the slope of the ground.
-fn follows_slope(placement: &str, land_contact: bool) -> bool {
-    placement
-        .get(..5)
-        .is_some_and(|start| start.eq_ignore_ascii_case("slope"))
-        && (land_contact || !placement.eq_ignore_ascii_case("slopelandcontact"))
-}
-
 impl ModelShape {
+    /// The value of the property `wanted`, without regard to case; empty without one.
+    fn property(&self, wanted: &str) -> &str {
+        self.properties
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map_or("", |(_, value)| value.as_str())
+    }
+
+    /// The `placement` property, unless it is empty. The name is compared without regard to case.
+    #[must_use]
+    pub fn placement(&self) -> Option<&str> {
+        Some(self.property("placement")).filter(|value| !value.is_empty())
+    }
+
+    /// Whether the model follows the slope of the ground: its `placement` property begins with `slope`. The
+    /// value `slopelandcontact` counts only for a model with a Land Contact LOD, because the engine ignores it
+    /// without one. This does not depend on whether the model can sink (see [`Ground::CanSink`]).
+    #[must_use]
+    pub fn follows_slope(&self) -> bool {
+        let placement = self.property("placement");
+        placement
+            .get(..5)
+            .is_some_and(|start| start.eq_ignore_ascii_case("slope"))
+            && (self.land_contact || !placement.eq_ignore_ascii_case("slopelandcontact"))
+    }
+
+    /// Reads the shape of the model file at `path`, as [`ModelShape::read`] does with its bytes.
+    ///
+    /// # Errors
+    /// Fails when the file cannot be read, when it has more than 256 MiB and for the errors of
+    /// [`ModelShape::read`].
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let too_large = || error!("the model file has more than {MAX_MODEL_BYTES} bytes");
+        let file = File::open(path)?;
+        if file.metadata()?.len() > MAX_MODEL_BYTES {
+            return Err(too_large());
+        }
+        let mut data = Vec::new();
+        // the file can grow after the check
+        file.take(MAX_MODEL_BYTES + 1).read_to_end(&mut data)?;
+        if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_MODEL_BYTES {
+            return Err(too_large());
+        }
+        Self::read(&data)
+    }
+
     /// Reads the shape of an ODOL or MLOD model. It decodes only the meshes that the shape needs.
     ///
     /// # Errors
@@ -672,6 +773,9 @@ pub(crate) fn shape_hide(model: &Odol, hide: &crate::odol::OdolHide) -> ShapeHid
         value => value.clamp(f32::MIN, f32::MAX),
     };
     ShapeHide {
+        name: source
+            .map(|animation| animation.name.clone())
+            .unwrap_or_default(),
         source: source
             .map(|animation| animation.source.clone())
             .unwrap_or_default(),

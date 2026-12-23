@@ -1,7 +1,7 @@
 # MCP server: mcp and its tools
 
 The Model Context Protocol (MCP) lets an AI assistant call tools. `dayzmake mcp` is an MCP server. It offers the
-script API index, the file commands and the navmesh commands of dayzmake as tools. The [guide](../guides/mcp.md)
+script API index, the model catalogue, the file commands and the navmesh commands of dayzmake as tools. The [guide](../guides/mcp.md)
 shows how to register it. This page is the reference of the protocol subset and of every tool.
 
 ## dayzmake mcp
@@ -101,7 +101,7 @@ Members of a DayZ script class from the installed scripts.pbo (vanilla; mods onl
 | `inherited` | boolean | no | Also show the base classes. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `mods_only` | boolean | no | Show only what the selected mods declare. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
@@ -119,7 +119,7 @@ Case-insensitive regex over member names, signatures, docs, class names and enum
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
 Result: The text of `dayzmake api find`. See [api find](api.md#dayzmake-api-find).
@@ -136,7 +136,7 @@ Subclasses of a class.
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
 Result: The names on one line, as `dayzmake api sub`.
@@ -152,7 +152,7 @@ Items of an enum.
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
 Result: The text of `dayzmake api enum`.
@@ -167,7 +167,7 @@ Base class chain of a class.
 | `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
 Result: The chain, as `dayzmake api chain`.
@@ -188,7 +188,7 @@ Files and lines that declare a class or enum; with cat the full source files, wi
 | `length` | integer (&ge; 0) | no | Return at most this many bytes (default and maximum 200000). |
 | `lines` | string | no | Return lines a to b of each file as "a-b", with line numbers (excludes cat and context). |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `offset` | integer (&ge; 0) | no | Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 | `target` | string | no | With cat: write the files to this file instead of returning them (cannot be combined with context or lines). |
@@ -207,7 +207,7 @@ Full-text search over the script bodies (every .c file of vanilla and the select
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 
 Result: The matching lines, as `dayzmake api grep`.
 
@@ -222,10 +222,50 @@ Look up a config class (config.bin and config.cpp of the game and the selected m
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
 Result: The class, as `dayzmake api config`.
+
+### model_info
+
+Size, ground and placement of one object. Use it when you know the object. `size` is the visible mesh of the
+model. `whole_size` is the whole object with its fixed parts, the size that `model_find` shows.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | A class name, `CfgWeapons/M4A1`, a model path, or a `.p3d` file on disk. |
+| `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
+| `experimental` | boolean | no | Use the experimental branch instead of stable. |
+| `json` | boolean | no | Return JSON instead of text. |
+| `max` | integer (&ge; 0) | no | At most this many results, or items of each list (default 120). |
+| `mods` | string | no | Also read these mods, comma separated, as for [api_config](#api_config). Without it only vanilla is read. |
+| `refresh` | boolean | no | Read all models and configs again. |
+
+Result: The object, as [`dayzmake model info`](model.md#dayzmake-model-info).
+
+### model_find
+
+Search all objects by words and size. Use it when you do not know the object.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `words` | string | no | Words separated by spaces; each must match somewhere. |
+| `regex` | string | no | A regular expression on the names, folders, descriptions and tags. |
+| `min_size` | string | no | The smallest `WxHxL` in metres; an empty part is no limit, for example `x2x`. |
+| `max_size` | string | no | The largest `WxHxL` in metres, for example `3x1.5x`. |
+| `source` | string | no | Only `vanilla` or one mod, with the name that the results show. |
+| `all` | boolean | no | Also the classes that you cannot place (`scope` is 0 or missing). |
+| `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
+| `experimental` | boolean | no | Use the experimental branch instead of stable. |
+| `json` | boolean | no | Return JSON instead of text. |
+| `max` | integer (&ge; 0) | no | At most this many results, or items of each list (default 120). |
+| `mods` | string | no | Also read these mods, comma separated, as for [api_config](#api_config). Without it only vanilla is read. |
+| `refresh` | boolean | no | Read all models and configs again. |
+
+A call needs `words`, `regex` or a size limit.
+
+Result: The matches, as [`dayzmake model find`](model.md#dayzmake-model-find).
 
 ### api_defines
 
@@ -237,7 +277,7 @@ Compile-time defines of the selected indexes, optionally filtered by a regex.
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `max` | integer (&ge; 0) | no | At most this many lines or items (default 120). |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 | `regex` | string | no | Filter regular expression. |
 
@@ -245,20 +285,20 @@ Result: The defines, as `dayzmake api defines`.
 
 ### api_update
 
-Rebuild the cached indexes now. With mods=all this indexes every installed mod, which warms the caches for later queries.
+Rebuild the cached indexes now. With mods=all this indexes every installed mod, which warms the script indexes for later queries. It does not build the config and model caches.
 
 | Argument | Type | Required | Meaning |
 |---|---|---|---|
 | `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
-| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
+| `mods` | string | no | Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried. |
 | `refresh` | boolean | no | Rebuild the cached index first. |
 
 Result: One line per rebuilt index, as `dayzmake api update`.
 
 ### api_mods
 
-List the installed mods (workshop id, name, directory, whether they have scripts); the names and ids can be used in the mods argument of the other api tools. Reading them is quick; querying all of them with mods=all builds the caches on the first run and can take a while; api_update with mods=all warms them.
+List the installed mods (workshop id, name, directory, whether they have scripts); the names and ids can be used in the mods argument of the other api tools. Reading them is quick; querying all of them with mods=all builds the caches on the first run and can take a while; api_update with mods=all warms the script indexes only, not the config and model caches.
 
 | Argument | Type | Required | Meaning |
 |---|---|---|---|

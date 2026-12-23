@@ -11,7 +11,7 @@ use super::{LayerImage, Layered, MAX_TRIANGLES, Scene, Surface, TextureMap, Tria
 use crate::error::printable;
 use crate::measure::{
     Affine, IDENTITY, MAX_PROXIES, MAX_PROXY_DEPTH, MAX_SELECTION_WORK, Selected, ShapeProxy,
-    apply, compose, hidden_hides, is_hidden, mlod_proxy_markers, mlod_selection_faces, model_key,
+    apply, compose, hidden_of, is_hidden, mlod_proxy_markers, mlod_selection_faces, model_key,
     path_key, proxy_path, shape_hide, visual_lod, without_number,
 };
 use crate::odol::{MeshLods, Odol, OdolLod, OdolMaterial, OdolMesh, ReadOptions};
@@ -55,11 +55,16 @@ pub trait Assets {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SceneOptions {
-    /// The values of the animation sources, by lower-case name, as
-    /// `index::catalogue::start_values` gives them. A source that is not in the map has the value 0. [`None`]
-    /// draws the whole model: no hide animation hides a part.
+    /// The values of the hide animations, by the keys of
+    /// [`ShapeHide::controller`](crate::measure::ShapeHide::controller)
+    /// ([`controller_key`](crate::measure::controller_key)). Give `CatalogueEntry::start_values` of
+    /// `index::catalogue` as it is. A key that is not in the map has the value 0. [`None`] draws the whole model:
+    /// no hide animation hides a part.
     ///
-    /// The proxy models always have the value 0 for each source.
+    /// Give [`None`] for a class whose start state hides all parts (`CatalogueEntry::all_parts_hidden`). With its
+    /// start values, the scene has no triangle.
+    ///
+    /// The proxy models always have the value 0 for each key.
     pub start_values: Option<BTreeMap<String, f32>>,
     /// Selections that are not drawn, on top of the hide animations. The names are lower-case. A proxy whose
     /// selection is hidden is not drawn. The set applies to the model, not to its proxies.
@@ -324,7 +329,7 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// Adds the proxies of `part`, the same walk as `Catalogue::with_parts`.
+    /// Adds the proxies of `part`, the same walk as for `CatalogueEntry::whole` of `index::catalogue`.
     fn proxies(
         &mut self,
         part: &Part,
@@ -1031,7 +1036,7 @@ fn names(set: &BTreeSet<String>, selection: &str) -> bool {
 }
 
 /// Which hides of `model` hide. The model of the caller has the start values of `class`; a proxy model has
-/// the value 0 for each source.
+/// the value 0 for each key.
 fn hide_flags(model: &Odol, class: Option<&SceneOptions>) -> Vec<bool> {
     let start = match class.map(|class| &class.start_values) {
         // the whole model
@@ -1043,9 +1048,9 @@ fn hide_flags(model: &Odol, class: Option<&SceneOptions>) -> Vec<bool> {
         .iter()
         .map(|hide| shape_hide(model, hide))
         .collect();
-    hidden_hides(&hides, &|source| {
+    hidden_of(&hides, &|key| {
         start
-            .and_then(|start| start.get(&source.to_ascii_lowercase()))
+            .and_then(|start| start.get(key))
             .copied()
             .unwrap_or(0.0)
     })

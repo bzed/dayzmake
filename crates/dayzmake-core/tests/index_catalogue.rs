@@ -13,7 +13,6 @@ mod odol_builder;
 mod support;
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::Cursor;
@@ -22,14 +21,14 @@ use std::time::{Duration, SystemTime};
 
 use dayzmake_core::index::cache::{CacheOptions, cached};
 use dayzmake_core::index::catalogue::{
-    Catalogue, CatalogueEntry, SHAPES_FORMAT, ShapeIndex, ShapeOptions, WithParts, model_key,
+    Catalogue, CatalogueEntry, SHAPES_FORMAT, ShapeIndex, ShapeOptions, Whole, model_key,
     slot_proxies, start_values,
 };
 use dayzmake_core::index::config::{build_source, merge_sources};
 use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
-use dayzmake_core::measure::Bounds;
+use dayzmake_core::measure::{Bounds, Ground, ModelShape};
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
@@ -469,7 +468,7 @@ fn init_phase_hides_a_part_of_the_class_only() {
     game(
         tmp.path(),
         r#"class CfgVehicles {
-            class Base { model = "\dz\x\a.p3d"; class AnimationSources { class Hide { initPhase = 1; }; }; };
+            class Base { model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
             class Closed: Base { scope = 2; };
             class Open: Base { scope = 2; class AnimationSources: AnimationSources { class Hide { initPhase = 0; }; }; };
         };"#,
@@ -500,7 +499,7 @@ fn start_values_and_slot_proxies_come_from_the_config() {
         &[(
             "config.cpp",
             br#"class CfgVehicles {
-                class A { class AnimationSources { class Door { initPhase = 0.5; }; class Lid {}; class Text { initPhase = "1"; }; }; };
+                class A { class AnimationSources { class Door { source = "user"; initPhase = 0.5; }; class Lid {}; class Text { initPhase = "1"; }; }; };
             };
             class CfgNonAIVehicles {
                 class ProxyThing { model = "\dz\proxy\thing"; inventorySlot[] = {"Slot"}; };
@@ -519,10 +518,17 @@ fn start_values_and_slot_proxies_come_from_the_config() {
     .unwrap();
     let layer = merge_sources(vec![source], "test", &mut Warnings::new());
     let mut view = ClassView::new(&layer);
-    let values = start_values(&mut view, "CfgVehicles/A");
+    let model = animated(&[
+        ("Open", "Door", 1),
+        ("Up", "lid", 1),
+        ("Sign", "user", 1),
+        ("Text", "", 1),
+    ]);
+    let shape = ModelShape::read(&model).unwrap();
+    let values = start_values(&mut view, "CfgVehicles/A", &shape);
     assert_eq!(
         values.into_iter().collect::<Vec<_>>(),
-        [("door".to_string(), 0.5), ("text".to_string(), 1.0)]
+        [("/text".to_string(), 1.0), ("door".to_string(), 0.5)]
     );
     let slots = slot_proxies(&mut view);
     assert_eq!(
@@ -594,24 +600,86 @@ const PROXY_CONFIG: &str = r#"class CfgVehicles {
     class A { scope = 2; model = "\dz\x\a.p3d"; };
 };"#;
 
-/// The bounds of the parts of `entry` without slot proxies.
-fn parts(catalogue: &Catalogue, entry: &CatalogueEntry) -> WithParts {
-    catalogue.with_parts(entry, &BTreeSet::new())
+/// The measurement of the whole object of `entry`.
+fn parts(entry: &CatalogueEntry) -> &Whole {
+    &entry.whole
+}
+
+/// The box of the whole object of `entry`.
+fn whole_box(entry: &CatalogueEntry) -> Option<Bounds> {
+    entry.whole.measurement.visual
+}
+
+/// The box of the own mesh of the test models.
+fn own() -> Bounds {
+    Bounds::new([0.0; 3], [1.0; 3])
 }
 
 #[test]
 fn with_parts_adds_the_boxes_of_the_fixed_proxies() {
     let tmp = proxy_game(PROXY_CONFIG, &with_proxy(AT_4_5_6, false));
+    let fixed = catalogue(&[tmp.path()]);
+    let entry = class(&fixed, "CfgVehicles/A");
+    // the point of the proxy is at `transform * (vertex + centre)`
+    assert_eq!(
+        whole_box(entry),
+        Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0]))
+    );
+    assert!(parts(entry).is_complete(), "{entry:?}");
+    // the measurement of the mesh stays as it was
+    assert_eq!(entry.measurement.as_ref().unwrap().visual, Some(own()));
+
+    // the config names the slots, and a slot proxy adds nothing
+    let config = r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; }; };
+    class CfgNonAIVehicles { class P { model = "\dz\proxy\thing.p3d"; inventorySlot = "S"; }; };"#;
+    let tmp = proxy_game(config, &with_proxy(AT_4_5_6, false));
+    let slotted = catalogue(&[tmp.path()]);
+    assert_eq!(
+        slotted.slots().iter().collect::<Vec<_>>(),
+        ["dz\\proxy\\thing.p3d"]
+    );
+    let entry = class(&slotted, "CfgVehicles/A");
+    assert_eq!(whole_box(entry), Some(own()));
+    assert!(parts(entry).is_complete(), "{entry:?}");
+}
+
+/// The ground of the whole object is that of the lowest point of all parts.
+#[test]
+fn the_ground_of_the_whole_object_follows_its_parts() {
+    let tmp = proxy_game(PROXY_CONFIG, &with_proxy(moved(0.0, -3.0, 0.0), false));
     let catalogue = catalogue(&[tmp.path()]);
     let entry = class(&catalogue, "CfgVehicles/A");
-    // the point of the proxy is at `transform * (vertex + centre)`
-    let found = parts(&catalogue, entry);
-    assert_eq!(found.bounds, Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0])));
-    assert!(found.left_out.is_empty() && !found.cut, "{found:?}");
-    let slots = BTreeSet::from(["dz\\proxy\\thing.p3d".to_string()]);
-    let found = catalogue.with_parts(entry, &slots);
-    assert_eq!(found.bounds, None);
-    assert!(found.left_out.is_empty() && !found.cut, "{found:?}");
+    let mesh = entry.measurement.as_ref().unwrap();
+    assert_eq!(mesh.ground, Some(Ground::Offset(0.0)));
+    assert_eq!(parts(entry).measurement.ground, Some(Ground::Offset(3.0)));
+    assert_eq!(parts(entry).measurement.collision, mesh.collision);
+    // the entry of the model file has the same
+    let file = catalogue.model("dz/x/a").unwrap();
+    assert_eq!(file.whole, entry.whole);
+}
+
+/// A transform that puts a proxy at a position that is not finite leaves it out.
+#[test]
+fn a_proxy_at_a_position_that_is_not_finite_is_named() {
+    let huge = [
+        f32::MAX,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        f32::MAX,
+        0.0,
+        0.0,
+    ];
+    let tmp = proxy_game(PROXY_CONFIG, &with_proxy(huge, false));
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert_eq!(whole_box(entry), Some(own()));
+    assert_eq!(parts(entry).left_out, ["dz\\proxy\\thing.p3d"]);
 }
 
 #[test]
@@ -623,7 +691,7 @@ fn with_parts_turns_the_eight_corners() {
     let entry = class(&catalogue, "CfgVehicles/A");
     // the box of the proxy with its centre: x 1 to 2, z 0 to 1
     assert_eq!(
-        parts(&catalogue, entry).bounds,
+        whole_box(entry),
         Some(Bounds::new([0.0, 0.0, -2.0], [1.0, 1.0, 1.0]))
     );
 }
@@ -652,7 +720,7 @@ fn with_parts_places_a_proxy_inside_a_proxy() {
     let entry = class(&catalogue, "CfgVehicles/A");
     // own box 0..1; p1: x 10..11, y 0..1, z -2..-1; p2: x 43..45, y 20..21, z -2..-1
     assert_eq!(
-        parts(&catalogue, entry).bounds,
+        whole_box(entry),
         Some(Bounds::new([0.0, 0.0, -2.0], [45.0, 21.0, 1.0]))
     );
 }
@@ -681,8 +749,9 @@ fn with_parts_follows_proxies_to_a_depth_of_four() {
     for (length, cut) in [(4, false), (5, true)] {
         let tmp = chain_of(length);
         let catalogue = catalogue(&[tmp.path()]);
-        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-        assert_eq!(found.bounds.unwrap().max[0], 41.0, "{length}");
+        let entry = class(&catalogue, "CfgVehicles/A");
+        let found = parts(entry);
+        assert_eq!(whole_box(entry).unwrap().max[0], 41.0, "{length}");
         assert_eq!(found.cut, cut, "{length}");
     }
 }
@@ -695,8 +764,9 @@ fn with_parts_ends_a_loop_over_two_models() {
     let second = linked([0.0; 3], to("\\dz\\proxy\\p1.p3d"), 0);
     let tmp = chain_game(&parent, &[("p1.p3d", &first), ("p2.p3d", &second)]);
     let catalogue = catalogue(&[tmp.path()]);
-    let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-    assert_eq!(found.bounds.unwrap().max[0], 21.0);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    let found = parts(entry);
+    assert_eq!(whole_box(entry).unwrap().max[0], 21.0);
     assert!(!found.cut);
 }
 
@@ -709,8 +779,9 @@ fn with_parts_looks_at_one_thousand_proxies() {
             &[("thing.p3d", &cube(1.0))],
         );
         let catalogue = catalogue(&[tmp.path()]);
-        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-        assert_eq!(found.bounds.unwrap().max[0], 11.0, "{copies}");
+        let entry = class(&catalogue, "CfgVehicles/A");
+        let found = parts(entry);
+        assert_eq!(whole_box(entry).unwrap().max[0], 11.0, "{copies}");
         assert_eq!(found.cut, cut, "{copies}");
     }
 }
@@ -727,23 +798,23 @@ fn with_parts_keeps_a_proxy_that_nothing_hides() {
     let catalogue = catalogue(&[tmp.path()]);
     let expected = Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0]));
     let entry = class(&catalogue, "CfgVehicles/A");
-    assert_eq!(parts(&catalogue, entry).bounds, expected);
+    assert_eq!(whole_box(entry), expected);
     let alone = bare(&catalogue)
         .into_iter()
         .find(|entry| entry.model.ends_with("b.p3d"))
         .unwrap();
-    assert_eq!(parts(&catalogue, alone).bounds, expected);
+    assert_eq!(whole_box(alone), expected);
 }
 
 #[test]
 fn with_parts_leaves_out_a_hidden_proxy_of_the_class_only() {
     let config = r#"class CfgVehicles {
-        class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { initPhase = 1; }; }; };
+        class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
     };"#;
     let tmp = proxy_game(config, &with_proxy(AT_4_5_6, true));
     let catalogue = catalogue(&[tmp.path()]);
     let entry = class(&catalogue, "CfgVehicles/A");
-    assert_eq!(parts(&catalogue, entry).bounds, None);
+    assert_eq!(whole_box(entry), Some(own()));
 }
 
 #[test]
@@ -761,7 +832,7 @@ fn with_parts_ends_for_a_proxy_that_contains_itself() {
         .into_iter()
         .find(|entry| entry.model.ends_with("thing.p3d"))
         .unwrap();
-    assert_eq!(parts(&catalogue, entry).bounds, None);
+    assert_eq!(whole_box(entry), Some(own()));
 }
 
 #[test]
@@ -770,9 +841,9 @@ fn with_parts_names_the_proxies_that_it_leaves_out() {
     let proxy = Some(("\\dz\\proxy\\None", moved(1.0, 0.0, 0.0)));
     let tmp = chain_game(&linked([0.0; 3], proxy, 0), &[("p.p3d", &cube(1.0))]);
     let first = catalogue(&[tmp.path()]);
-    let found = parts(&first, class(&first, "CfgVehicles/A"));
-    assert_eq!(found.left_out, ["dz\\proxy\\none.p3d"]);
-    assert_eq!(found.bounds, None);
+    let entry = class(&first, "CfgVehicles/A");
+    assert_eq!(parts(entry).left_out, ["dz\\proxy\\none.p3d"]);
+    assert_eq!(whole_box(entry), Some(own()));
 
     // a damaged model, placed four times
     let proxy = Some(("\\dz\\proxy\\p.p3d", moved(1.0, 0.0, 0.0)));
@@ -780,7 +851,7 @@ fn with_parts_names_the_proxies_that_it_leaves_out() {
     damaged.truncate(40);
     let tmp = chain_game(&linked([0.0; 3], proxy, 3), &[("p.p3d", &damaged)]);
     let second = catalogue(&[tmp.path()]);
-    let found = parts(&second, class(&second, "CfgVehicles/A"));
+    let found = parts(class(&second, "CfgVehicles/A"));
     assert_eq!(found.left_out, ["dz\\proxy\\p.p3d"]);
 }
 
@@ -801,9 +872,10 @@ fn with_parts_names_the_proxies_of_an_mlod_model() {
     model.write(&mut bytes).unwrap();
     let tmp = proxy_game(PROXY_CONFIG, &bytes.into_inner());
     let catalogue = catalogue(&[tmp.path()]);
-    let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-    assert_eq!(found.left_out, ["dz\\proxy\\thing.p3d"]);
-    assert_eq!(found.bounds, None);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert_eq!(parts(entry).left_out, ["dz\\proxy\\thing.p3d"]);
+    let mesh = entry.measurement.as_ref().unwrap().visual;
+    assert_eq!(whole_box(entry), mesh);
 }
 
 /// The engine ignores the case of a path, and so does the catalogue.
@@ -957,7 +1029,7 @@ fn a_hide_source_after_many_others_counts() {
     }
     let config = format!(
         r#"class CfgVehicles {{ class A {{ scope = 2; model = "\dz\x\a.p3d";
-            class AnimationSources {{ {others} class Hide {{ initPhase = 1; }}; }}; }}; }};"#
+            class AnimationSources {{ {others} class Hide {{ source = "user"; initPhase = 1; }}; }}; }}; }};"#
     );
     let tmp = tempfile::tempdir().unwrap();
     game(tmp.path(), &config, &[("a.p3d", &with_a_part())]);
@@ -1018,10 +1090,10 @@ fn a_pbo_that_does_not_open_is_an_error() {
 #[cfg(feature = "render")]
 type Game = (Vec<u8>, Vec<(String, Vec<u8>)>);
 
-/// The proxy walk of [`model_scene`] and that of `with_parts` give the same parts and end at the same limits.
+/// The proxy walk of [`model_scene`] and that of [`CatalogueEntry::whole`] give the same parts and end at the same limits.
 #[cfg(feature = "render")]
 #[test]
-fn a_scene_has_the_parts_of_with_parts() {
+fn a_scene_has_the_parts_of_the_whole_object() {
     use std::collections::BTreeMap;
 
     use dayzmake_core::render::{Assets, SceneOptions, model_scene};
@@ -1081,7 +1153,7 @@ fn a_scene_has_the_parts_of_with_parts() {
             .collect();
         let tmp = chain_game(parent, &entries);
         let catalogue = catalogue(&[tmp.path()]);
-        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
+        let found = parts(class(&catalogue, "CfgVehicles/A"));
 
         let mut files = Files(
             proxies
@@ -1101,7 +1173,351 @@ fn a_scene_has_the_parts_of_with_parts() {
             .map(|[x, y, z]| [x, y - centre, z])
             .map(|point| Bounds::new(point, point))
             .reduce(Bounds::union);
-        assert_eq!(drawn, found.bounds, "{at}");
+        assert_eq!(drawn, found.measurement.visual, "{at}");
         assert_eq!(!warnings.into_warnings().is_empty(), found.cut, "{at}");
     }
+}
+
+/// The entry of the file itself, also when classes use it: no part is hidden.
+#[test]
+fn a_model_has_an_entry_of_its_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    game(
+        tmp.path(),
+        r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; }; };"#,
+        &[("a.p3d", &with_a_part())],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = catalogue.model("DZ/x/A").unwrap();
+    assert_eq!(entry.class, None);
+    assert_eq!(entry.model, "dz\\x\\a.p3d");
+    assert!((height(&entry) - 3.0).abs() < 1e-6);
+    assert!((height(class(&catalogue, "CfgVehicles/A")) - 1.0).abs() < 1e-6);
+    assert_eq!(catalogue.model("dz/x/none"), None);
+}
+
+/// A box of 1 m and, in the part that the hide animation `hide` owns, a part up to 3 m.
+fn animated(hide: &'static [(&'static str, &'static str, i32)]) -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [0.0, 3.0, 0.0]];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections: &[("bone_b", &[2])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(hide),
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+/// The height of a class with the `AnimationSources` `sources` over a model with the one hide animation `hide`.
+fn height_with(hide: &'static [(&'static str, &'static str, i32)], sources: &str) -> f32 {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = format!(
+        r#"class CfgVehicles {{ class A {{ scope = 2; model = "\dz\x\a.p3d";
+            class AnimationSources {{ {sources} }}; }}; }};"#
+    );
+    game(tmp.path(), &config, &[("a.p3d", &animated(hide))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    height(class(&catalogue, "CfgVehicles/A"))
+}
+
+/// The part is hidden.
+fn hidden(height: f32) -> bool {
+    (height - 1.0).abs() < 1e-6
+}
+
+// The rule of the engine for the start state, checked in the game; see the design document.
+
+#[test]
+fn a_class_of_the_source_with_source_user_gives_the_start_value() {
+    let height = height_with(
+        &[("Wall", "Deployed", 1)],
+        r#"class DEPLOYED { source = "User"; initPhase = 1; };"#,
+    );
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn a_class_of_the_source_with_source_hit_gives_no_start_value() {
+    let height = height_with(
+        &[("Wall", "deployed", 1)],
+        r#"class Deployed { source = "hit"; initPhase = 1; };"#,
+    );
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn a_class_of_the_source_with_an_empty_source_gives_no_start_value() {
+    let height = height_with(
+        &[("Wall", "deployed", 1)],
+        r#"class Deployed { source = ""; initPhase = 1; }; class Wall { source = "user"; initPhase = 1; };"#,
+    );
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn an_animation_with_the_source_user_takes_the_class_of_its_name() {
+    let height = height_with(
+        &[("Wall", "user", 1)],
+        r#"class WALL { source = "hit"; initPhase = 1; };"#,
+    );
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn the_source_user_counts_without_regard_to_case() {
+    let height = height_with(&[("Wall", "USER", 1)], "class wall { initPhase = 1; };");
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn an_animation_with_an_empty_source_takes_the_class_of_its_name() {
+    let height = height_with(&[("Wall", "", 1)], "class Wall { initPhase = 1; };");
+    assert!(hidden(height), "{height}");
+}
+
+#[test]
+fn the_class_of_the_name_does_not_count_for_another_source() {
+    let height = height_with(
+        &[("Wall", "deployed", 1)],
+        r#"class Wall { source = "user"; initPhase = 1; };"#,
+    );
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn a_class_with_the_name_user_comes_before_the_class_of_the_animation() {
+    let shown = height_with(
+        &[("Wall", "user", 1)],
+        r#"class user { source = "user"; initPhase = 0; }; class Wall { initPhase = 1; };"#,
+    );
+    assert!(!hidden(shown), "{shown}");
+    let gone = height_with(
+        &[("Wall", "user", 1)],
+        r#"class user { source = "user"; initPhase = 1; }; class Wall { initPhase = 0; };"#,
+    );
+    assert!(hidden(gone), "{gone}");
+}
+
+#[test]
+fn an_animation_without_a_class_has_the_start_value_0() {
+    let height = height_with(&[("Wall", "user", 1)], "class Other { initPhase = 1; };");
+    assert!(!hidden(height), "{height}");
+}
+
+#[test]
+fn two_animations_with_the_source_user_have_their_own_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    // two parts: up to 3 m in y and up to 5 m in x
+    let positions = [[0.0; 3], [1.0; 3], [0.0, 3.0, 0.0], [5.0, 0.0, 0.0]];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2], &[3, 3, 3]],
+        selections: &[("bone_a", &[3]), ("bone_b", &[2])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(&[("High", "user", 1), ("Wide", "user", 0)]),
+        bones: Some(&[("bone_a", ""), ("bone_b", "")]),
+        ..Knobs::default()
+    };
+    let model = build_lods_with(knobs, &[(1.0, mesh)]);
+    game(
+        tmp.path(),
+        r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d";
+            class AnimationSources { class High { initPhase = 1; }; class Wide { initPhase = 0; }; }; }; };"#,
+        &[("a.p3d", &model)],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    let size = entry.measurement.as_ref().unwrap().visual.unwrap().size();
+    assert!(
+        (size[0] - 5.0).abs() < 1e-6 && (size[1] - 1.0).abs() < 1e-6,
+        "{size:?}"
+    );
+}
+
+/// Parts up to 1 m and up to 3 m, both owned by the hide animation of `bone_b`, and a proxy of a box in them.
+fn all_in_one_part(proxy: bool) -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [9.0; 3], [0.0, 3.0, 0.0]];
+    let selections: &[(&str, &[u16])] = &[("bone_b", &[0, 1, 2, 3]), ("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[3, 3, 3], &[2, 2, 2]],
+        selections,
+        proxy: proxy.then_some((AT_4_5_6, 1)),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(&[("Wall", "user", 1)]),
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+/// A class that hides every part of its model at the start, and one that hides none.
+fn all_hidden_game(model: &[u8]) -> tempfile::TempDir {
+    proxy_game(
+        r#"class CfgVehicles {
+            class Kit { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Wall { initPhase = 1; }; }; };
+            class Built: Kit { class AnimationSources: AnimationSources { class Wall { initPhase = 0; }; }; };
+        };"#,
+        model,
+    )
+}
+
+#[test]
+fn a_start_state_that_hides_all_parts_gives_the_size_of_all_of_them() {
+    let tmp = all_hidden_game(&all_in_one_part(true));
+    let catalogue = catalogue(&[tmp.path()]);
+    let (kit, built) = (
+        class(&catalogue, "CfgVehicles/Kit"),
+        class(&catalogue, "CfgVehicles/Built"),
+    );
+    let visual = |entry: &CatalogueEntry| entry.measurement.as_ref().unwrap().visual;
+    assert!(visual(kit).is_some(), "no size");
+    assert_eq!(visual(kit), visual(built));
+    assert_eq!(kit.whole.measurement, built.whole.measurement);
+    assert_eq!(kit.start_values.get("user/wall"), Some(&1.0));
+    assert!(kit.all_parts_hidden);
+    assert!(!built.all_parts_hidden);
+}
+
+#[test]
+fn a_fixed_part_that_the_start_state_leaves_keeps_its_own_size() {
+    // the mesh is hidden, the proxy is not: the class has the size of the proxy alone
+    let tmp = all_hidden_game(&part_of_the_mesh_hidden());
+    let catalogue = catalogue(&[tmp.path()]);
+    let kit = class(&catalogue, "CfgVehicles/Kit");
+    assert!(!kit.all_parts_hidden);
+    assert!(kit.measurement.as_ref().unwrap().visual.is_none());
+    assert!(kit.whole.measurement.visual.is_some());
+}
+
+/// A box in the part that the hide animation owns, and a proxy of a box outside of it.
+fn part_of_the_mesh_hidden() -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [9.0; 3]];
+    let selections: &[(&str, &[u16])] = &[("bone_b", &[0, 1]), ("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections,
+        proxy: Some((AT_4_5_6, 1)),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        named_hides: Some(&[("Wall", "user", 1)]),
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+// Limits: what one model and one long text cost must not grow with the number of classes.
+
+/// `count` classes that inherit from `Base` with the body `base`.
+fn many_classes(base: &str, count: usize) -> String {
+    let mut config = format!("class CfgVehicles {{ class Base {{ {base} }};");
+    for at in 0..count {
+        write!(config, "class C{at:05}: Base {{ scope = 2; }};").unwrap();
+    }
+    config.push_str("};");
+    config
+}
+
+fn classes_of(catalogue: &Catalogue) -> impl Iterator<Item = &CatalogueEntry> {
+    catalogue
+        .entries()
+        .iter()
+        .filter(|entry| entry.placeable && entry.class.is_some())
+}
+
+#[test]
+fn the_left_out_names_of_all_entries_have_a_limit() {
+    let name: &'static str =
+        Box::leak(format!("\\dz\\none\\{}.p3d", "n".repeat(5000)).into_boxed_str());
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes("model = \"\\dz\\x\\a.p3d\";", 5000);
+    let model = linked([0.0; 3], Some((name, moved(0.0, 0.0, 0.0))), 0);
+    game(tmp.path(), &config, &[("a.p3d", &model)]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let lengths =
+        || classes_of(&catalogue).flat_map(|entry| entry.whole.left_out.iter().map(String::len));
+    assert!(
+        lengths().all(|length| length <= 4096),
+        "a name is not bounded"
+    );
+    let total: usize = lengths().sum();
+    assert!(total <= 1 << 24, "{total} bytes of names");
+    // an entry without its names still says that its size is not complete
+    assert!(classes_of(&catalogue).all(|entry| !entry.whole.is_complete()));
+    assert_eq!(
+        class(&catalogue, "CfgVehicles/C00000").whole.left_out.len(),
+        1
+    );
+}
+
+#[test]
+fn the_texts_of_all_entries_have_a_limit() {
+    let long = "t".repeat(5000);
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes(
+        &format!(
+            "model = \"\\dz\\x\\a.p3d\"; displayName = \"{long}\"; descriptionShort = \"{long}\";"
+        ),
+        20_000,
+    );
+    game(tmp.path(), &config, &[("a.p3d", &cube(1.0))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let total: usize = classes_of(&catalogue)
+        .map(|entry| entry.display_name.len() + entry.description.len())
+        .sum();
+    // past the limit of 64 MiB a text keeps its first 64 bytes
+    assert!(total <= (1 << 26) + 20_001 * 128, "{total} bytes of texts");
+    let first = class(&catalogue, "CfgVehicles/C00000");
+    assert_eq!(first.display_name.len(), 4096);
+    let last = class(&catalogue, "CfgVehicles/C19999");
+    assert_eq!(last.display_name, "t".repeat(64));
+    assert_eq!(last.description, "t".repeat(64));
+}
+
+#[test]
+fn the_start_values_of_all_entries_have_a_limit() {
+    let name: &'static str = Box::leak("w".repeat(4000).into_boxed_str());
+    let hides: &'static [(&str, &str, i32)] = Box::leak(Box::new([(name, "user", 1)]));
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes(
+        "model = \"\\dz\\x\\a.p3d\"; class AnimationSources { class user { source = \"user\"; initPhase = 1; }; };",
+        5000,
+    );
+    game(tmp.path(), &config, &[("a.p3d", &animated(hides))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    let total: usize = classes_of(&catalogue)
+        .flat_map(|entry| entry.start_values.keys().map(String::len))
+        .sum();
+    assert!(total <= 1 << 24, "{total} bytes of names");
+    assert!(class(&catalogue, "CfgVehicles/C00000").measurement.is_ok());
+    let why = class(&catalogue, "CfgVehicles/C04999")
+        .measurement
+        .as_ref()
+        .unwrap_err();
+    assert!(why.contains("animation"), "{why}");
+}
+
+#[test]
+fn many_classes_of_one_model_with_many_hides() {
+    // no class has a name with a space, so these hides need no look-up
+    let hides: &'static [(&str, &str, i32)] = vec![("Wall", "two words", 1); 20_000].leak();
+    let tmp = tempfile::tempdir().unwrap();
+    let config = many_classes("model = \"\\dz\\x\\a.p3d\";", 20_000);
+    game(tmp.path(), &config, &[("a.p3d", &animated(hides))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    assert_eq!(classes_of(&catalogue).count(), 20_000);
+    assert!(classes_of(&catalogue).all(|entry| (height(entry) - 3.0).abs() < 1e-6));
 }

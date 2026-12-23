@@ -11,6 +11,8 @@
 //! scope at a time, up to the top level. So `class Inner: Inner` inside a derived class finds the `Inner` of its
 //! base class. A base that is only found as the class itself, or that leads back to a class already on the
 //! chain, is an inheritance cycle. The lookup is bounded in depth and in chain length.
+//!
+//! The search of a base class in [`lookup`] skips a deleted class. [`ClassView`] does not skip it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -596,6 +598,11 @@ impl<'a> ClassView<'a> {
             .collect();
         out.sort_unstable();
         out
+    }
+
+    /// Whether there is a class at `path`, own or inherited, with a sound inheritance chain.
+    pub(super) fn exists(&mut self, path: &str) -> bool {
+        self.chain_of(path).is_some()
     }
 
     /// The keys of the class at `path` and of its bases, most derived first.

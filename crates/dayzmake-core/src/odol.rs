@@ -825,6 +825,15 @@ impl Odol {
     /// `hide_value` is 0 or less. A value or a limit that is not finite hides nothing.
     #[must_use]
     pub fn hidden_selections(&self, value: &dyn Fn(&str) -> f32) -> BTreeSet<String> {
+        self.hidden_selections_by(&|animation| value(&animation.source))
+    }
+
+    /// As [`Odol::hidden_selections`], with a value for each animation in place of each source.
+    ///
+    /// Two animations can have the same source and different values: the game gives each animation with the source
+    /// `user` its own value. See [`crate::measure::controller_key`].
+    #[must_use]
+    pub fn hidden_selections_by(&self, value: &dyn Fn(&OdolAnimation) -> f32) -> BTreeSet<String> {
         let tree = BoneTree::new(self);
         let bones = self
             .hides
@@ -832,7 +841,7 @@ impl Odol {
             .filter(|hide| {
                 self.animations
                     .get(hide.animation)
-                    .is_some_and(|animation| hide.hides_at(value(&animation.source)))
+                    .is_some_and(|animation| hide.hides_at(value(animation)))
             })
             .flat_map(|hide| hide.bones.iter().map(String::as_str));
         // no budget: the walk visits each bone and each child entry at most once per start

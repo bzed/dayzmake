@@ -287,6 +287,19 @@ fn a_start_state_hides_parts() {
         scene_with(&bytes, &mut files, &options).0.triangles.len(),
         2
     );
+    // an animation with the source `user` has a value of its own, under the key of `controller_key`
+    let knobs = Knobs {
+        named_hides: Some(&[("Wall", "user", 1)]),
+        ..Knobs::default()
+    };
+    let bytes = build_mesh_with(knobs, &mesh, &geometry());
+    let drawn = |key: &str, files: &mut Files| {
+        let mut options = SceneOptions::default();
+        options.start_values = Some(BTreeMap::from([(key.to_owned(), 1.0)]));
+        scene_with(&bytes, files, &options).0.triangles.len()
+    };
+    assert_eq!(drawn("user", &mut files), 3);
+    assert_eq!(drawn("user/wall", &mut files), 2);
 }
 
 /// A matrix that turns x to z, scales nothing and moves by (10, 20, 30).

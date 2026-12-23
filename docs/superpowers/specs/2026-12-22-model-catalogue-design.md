@@ -74,7 +74,7 @@ So everything but printing is in the library, the API and the texts name no sing
   already decompresses `Cprs` entries.
 - ODOL stores a `bounding_center` that the reader skips today. For models with autocentre, the vertices are relative to it.
   `vertex + bounding_center` gives back the coordinates of the author. In 70 sampled game models this looks right: the
-  wooden gate `Wall_Gate_Wood1` has a header box 2.36 m high with 1.00 m below the author's zero (its visible mesh is smaller, see *Result of the game check*), a town sign 2.76 m with 0.46 m below,
+  wooden gate `Wall_Gate_Wood1` has a header box 2.36 m high with 1.00 m below the author's zero, a town sign 2.76 m with 0.46 m below,
   the drum `55galDrum` has nothing below.
 - Some models have the geometry property `placement = slopelandcontact` or a Land Contact LOD.
 
@@ -114,22 +114,23 @@ Class:      Land_Wall_Gate_Wood1            (CfgVehicles, vanilla)
 Model:      dz\structures\walls\wall_gate_wood1.p3d   ODOL v56
 Size:       W 4.10 (x)  H 2.36 (y)  L 0.32 (z) m
 Collision:  W 4.05      H 2.30      L 0.20 m
-Origin:     centred; box from (-2.05, -1.18, -0.16) to (2.05, 1.18, 0.16)
+Origin:     centred, centre (0.00, 0.18, 0.00); box from (-2.05, -1.18, -0.16) to (2.05, 1.18, 0.16)
 Ground:     author's zero is 1.00 m above the lowest point
             can sink up to 1.00 m; follows the slope (placement = slopelandcontact)
 To place:   y = ground + 0.18 puts the author's zero on the ground
             y = ground + 1.18 puts the lowest point on the ground
 ```
 
-(The numbers in this example only show the layout. *Result of the game check* has the real ones of this gate.)
+(The numbers in this example only show the layout. The real gate is 1.20 m wide and 0.20 m deep.)
 
 - **Size** is the box of the visible mesh: the first visual LOD, without proxies. **Collision** is the box of
   the Geometry LOD. A missing one is shown as `none`.
-- **Ground** always gives the offset between the lowest point and the author's zero, as a fact. The line "can sink up to"
+- **Ground** (measured with the fixed parts, see *Comparison with the site*) always gives the offset between the lowest point and the author's zero, as a fact. The line "can sink up to"
   appears only with a sign that the model is made for the ground: a `placement` property, a Land Contact LOD, or the model
   property `class = house`. Without such a sign, a model built around its own centre (a small item, a lamp) shows only the offset.
 - **Parts.** A placed object does not show every part of its model: build stages, damage variants, attachments. For a
-  class, the start state of the config (`AnimationSources`, `initPhase`) applies to `hide` animations, for size and picture.
+  class, the start state of the config (`AnimationSources`, `initPhase`) applies to `hide` animations, for size and picture
+  (rule: *Result of the game check*, **Start state**). When the start state hides all parts, the size is that of all of them, with a mark.
   For a bare path the whole model counts, and the output says that some parts can be hidden.
 - **Proxies.** A proxy that is an attachment slot in the config is empty on a new object, so it is neither measured nor drawn. The other
   proxies are fixed parts of the object: they are drawn, and a second line `With parts:` gives the size that includes
@@ -249,11 +250,46 @@ by up to 3.2 cm on a slope of 20 %. `landcontact`, `class = house` and a Land Co
 **Hide animations.** Own models with 18 combinations of limits, `hideValue` and `sourceAddress`, each at 41 values: the rule of the layout document is right.
 Only for `maxValue <= minValue` it was wrong: there the phase is always 0.
 
+**Start state** (second check, 2026-12-23, 24 own models with different names). An animation in the model has a name `N` and a source `S`; `AnimationSources` of the class is `AS`. No case matters.
+
+1. `AS/S` exists: its `initPhase` is the start value when its own `source` is `user`. With another `source` (`hit`, `reload`, empty, its own name) or without one the start value is 0, also when `AS/N` exists.
+2. `AS/S` does not exist and `S` is `user` or empty: `AS/N` gives the `initPhase`, whatever its `source` is. Without `AS/N` it is 0.
+3. Else the start value is 0. `AS/N` does not count when `S` is another name.
+
+**By path with a turn.** `CreateStaticObjectUsingP3D` adds the centre to the position without a turn and without a scale: a point `v` of the model space is at `position + centre + scale * turn(v)`.
+The orientation of this call is in **radians**; `SetOrientation` takes degrees. The object spawner gives `ypr` to this call as it is, so in its JSON it is in
+radians for a path and in degrees for a class name. A turn of 0.5 moves the x axis of the model from (1, 0, 0) to (0.878, 0, -0.479): clockwise, seen from above.
+
 **Proxies.** The transform of a proxy places the author's coordinates of the proxy model: a point is at `transform * (vertex + centre of the proxy model)` in the model space of
 the parent. This comes from the game files, not from the server: in models with a Roadway, 200 of 463 proxies stand on a Roadway height this way, and only 35 without the centre.
 
-**The example above.** The 1.00 m below the zero of `Wall_Gate_Wood1` came from the bounding box of the file. Its visible mesh begins 1.5 cm above the author's zero.
-So sizes come from the mesh, never from the boxes of the header.
+**The example above.** The first visual LOD of `Wall_Gate_Wood1` has a post that goes down to 1.00 m below the author's zero. The second visual LOD begins
+1.5 cm above it. So the choice of the LOD matters, and sizes come from the mesh of the first LOD, never from the boxes of the header.
+
+## Comparison with the site (2026-12-23)
+
+The catalogue of the game against the data of Sam's Object Finder, 15,653 objects, W and L in both orders:
+
+| Objects | Number |
+|---|---|
+| the site has the placeholder 2.5 x 2.5 x 2.5 m | 3,966 |
+| not found here | 6 |
+| no visible mesh here, also not in the fixed parts | 51 |
+| within 5 cm | 9,913 of the 11,630 others (85 %) |
+| more than 5 cm apart | 1,717 |
+
+These are the numbers of the object with its fixed parts, after the fix of issue #157 (the config index did not read `sakhal/addons` and `nasdara/addons`,
+so 399 objects were not found). The mesh alone, before the fix, was within 5 cm for 9,725 of 11,209.
+
+The LODs of 20 of the objects that differ show these reasons:
+
+- The site counts the marker triangles of the proxies and parts that are hidden at the start. A zombie is 4.6 m wide there, an M16A2 2.9 m long.
+- The site takes a later LOD (`Ruin_Church2`, `Tisy_RadarB_Antenna`, `Tank_Big2`).
+- 132 objects have other placeholders there: 1.2, 4.5 or 1.0 m on each side.
+- In the first LOD, large parts can be proxies: the tower of `Church4` (25.6 m without, 31.1 m with it), the body of `Wreck_Mining_Excavator`. In 403 of 13,190
+  entries the fixed parts change the size by more than 5 cm, and in 102 they lower the lowest point by more than 2 cm.
+
+The last point changed the design: the search, the ground line and the lowest point of `To place` use the object **with its fixed parts**. `info` shows both sizes.
 
 ## Left to the builder
 

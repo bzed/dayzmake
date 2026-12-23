@@ -14,8 +14,8 @@
 //! - [`p3d`]: MLOD model reading and inspection (ODOL is only detected there).
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
-//! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, and how
-//!   it stands on the ground.
+//! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
+//!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, drawn on the processor (feature `render`).
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
