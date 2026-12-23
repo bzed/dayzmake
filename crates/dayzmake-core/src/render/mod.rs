@@ -19,11 +19,15 @@
 //! view has its own scale, the sizes of the model and a marker of the axes. Front and side draw
 //! the ground line over the model.
 //!
+//! A label is complete and inside its view, or it is left out. A view that is too small has no
+//! labels.
+//!
 //! # Surfaces
 //!
 //! Both sides of a triangle are drawn. A sample with less than half opacity is not drawn; there
 //! is no other blending. Textures are bilinear and repeat; v points down. Of two triangles at
-//! the same depth, the first one in the scene shows. A triangle with a position or a uv that is
+//! the same depth, the first one in the scene shows. The normals of a triangle are turned to
+//! the viewer together. A triangle with a position or a uv that is
 //! not finite is left out. A normal of zero or one that is not finite gives the face normal.
 //!
 //! # Limits
@@ -243,7 +247,8 @@ fn render_in_bands(
             work += raster::cost(&panel.frame, panel.plot(), triangle);
             if work > MAX_WORK {
                 return Err(error!(
-                    "The triangles of the scene cover the picture too many times to draw it."
+                    "The triangles of the scene cover the picture too many times: more than \
+                     {MAX_WORK} samples (the work limit). Use a smaller picture."
                 ));
             }
         }
@@ -359,5 +364,57 @@ mod tests {
             let picture = render(&scene(size), &options).expect("draws");
             assert!(prints(&picture, step, 2), "{step}");
         }
+    }
+
+    fn boxed(lo: [f32; 3], hi: [f32; 3]) -> Scene {
+        let triangle = |a, b, c| Triangle::new([a, b, c], [[0.0; 3]; 3], [[0.0; 2]; 3], 0);
+        Scene::new(
+            vec![
+                triangle(lo, [hi[0], lo[1], lo[2]], [hi[0], hi[1], hi[2]]),
+                triangle(lo, [lo[0], hi[1], lo[2]], [lo[0], lo[1], hi[2]]),
+            ],
+            vec![Surface::Colour([200, 30, 30, 255])],
+        )
+    }
+
+    #[test]
+    fn a_wide_number_of_the_vertical_axis_is_complete() {
+        let scene = boxed([0.0, 1000.0, 0.0], [0.05, 1000.05, 0.05]);
+        for (side, view, scale) in [(512, Some(View::Front), 2), (512, None, 1)] {
+            let options = RenderOptions::new(side, side, view);
+            let picture = render(&scene, &options).expect("draws");
+            assert!(prints(&picture, "1000.02", scale), "{options:?}");
+        }
+    }
+
+    #[test]
+    fn the_sizes_of_the_angled_view_are_wrapped_where_they_do_not_fit() {
+        let scene = boxed([-1.0, 0.0, -2.0], [1.4, 1.5, 2.0]);
+        for (side, view) in [(100, Some(View::Angled)), (200, None), (512, None)] {
+            let options = RenderOptions::new(side, side, view);
+            let picture = render(&scene, &options).expect("draws");
+            for part in ["x 2.4m", "y 1.5m", "z 4m"] {
+                assert!(prints(&picture, part, 1), "{options:?}: {part}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_numbers_of_the_horizontal_axis_are_printed_with_small_glyphs() {
+        // Only the horizontal axis has values near 11.
+        let scene = boxed([10.0, 0.0, 0.0], [12.0, 1.0, 1.0]);
+        for (side, view) in [(128, Some(View::Front)), (200, None), (512, None)] {
+            let options = RenderOptions::new(side, side, view);
+            let picture = render(&scene, &options).expect("draws");
+            assert!(prints(&picture, "12", 1), "{options:?}");
+        }
+    }
+
+    #[test]
+    fn a_tiny_model_has_the_grid_of_one_metre() {
+        let scene = boxed([0.0; 3], [1e-7; 3]);
+        let options = RenderOptions::new(512, 512, Some(View::Front));
+        let picture = render(&scene, &options).expect("draws");
+        assert!(prints(&picture, "0.1m", 2));
     }
 }

@@ -140,18 +140,191 @@ fn equal_depth_goes_to_the_first_triangle() {
     assert!(bbox(&picture, 0).is_some());
 }
 
+/// Every pixel well inside the red area has the full colour: no sample falls between two
+/// triangles.
+fn assert_solid(picture: &RgbaImage, what: &str) {
+    let b = bbox(picture, 0).expect("the shape is drawn");
+    let (x, y) = centre(b);
+    let full = *picture.get_pixel(x, y);
+    for y in b[1] + 2..b[3] - 1 {
+        for x in b[0] + 2..b[2] - 1 {
+            assert_eq!(*picture.get_pixel(x, y), full, "{what}: hole at {x},{y}");
+        }
+    }
+}
+
 #[test]
 fn shared_edges_leave_no_holes() {
-    let scene = Scene::new(
-        wall([0.0, 1.3], [0.0, 0.7], 0.0, 0).to_vec(),
-        colours(&[RED]),
+    // Two triangles with one diagonal, for several slopes.
+    for height in [0.21, 0.55, 0.7, 1.0, 1.3, 2.9] {
+        let scene = Scene::new(
+            wall([0.0, 1.3], [0.0, height], 0.0, 0).to_vec(),
+            colours(&[RED]),
+        );
+        let picture = draw(&scene, 333, Some(View::Front));
+        assert_solid(&picture, "quad");
+    }
+    // A fan: many edges of many slopes that end in one point.
+    let mut rim = Vec::new();
+    for i in 0..13_u8 {
+        let t = f32::from(i) / 13.0;
+        rim.push([t, 0.0, 0.0]);
+    }
+    for i in 0..11_u8 {
+        rim.push([1.0, f32::from(i) / 11.0, 0.0]);
+    }
+    for i in 0..17_u8 {
+        rim.push([1.0 - f32::from(i) / 17.0, 1.0, 0.0]);
+    }
+    for i in 0..7_u8 {
+        rim.push([0.0, 1.0 - f32::from(i) / 7.0, 0.0]);
+    }
+    let fan = rim
+        .iter()
+        .zip(rim.iter().cycle().skip(1))
+        .map(|(&from, &to)| {
+            Triangle::new(
+                [[0.37, 0.58, 0.0], from, to],
+                [[0.0, 0.0, -1.0]; 3],
+                [[0.0; 2]; 3],
+                0,
+            )
+        })
+        .collect();
+    let scene = Scene::new(fan, colours(&[RED]));
+    for side in [128, 333, 500] {
+        assert_solid(&draw(&scene, side, Some(View::Front)), "fan");
+    }
+}
+
+/// The light of a normal in view axes (right, up, towards the viewer).
+fn light(normal: [f64; 3]) -> f64 {
+    let unit = |v: [f64; 3]| {
+        let length = v.iter().map(|c| c * c).sum::<f64>().sqrt();
+        v.map(|c| c / length)
+    };
+    let (n, l) = (unit(normal), unit([0.25, 0.5, 0.83]));
+    let cosine: f64 = n.iter().zip(l).map(|(a, b)| a * b).sum();
+    0.45 + 0.55 * cosine.max(0.0)
+}
+
+#[test]
+fn smooth_normals_follow_the_formula() {
+    let normals: [[f32; 3]; 3] = [[0.0, 0.0, -1.0], [0.9, 0.1, -0.42], [-0.2, 0.95, -0.24]];
+    let triangle = Triangle::new(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        normals,
+        [[0.0; 2]; 3],
+        0,
     );
-    let picture = draw(&scene, 333, Some(View::Front));
-    let b = bbox(&picture, 0).expect("the wall is drawn");
-    for y in b[1] + 1..b[3] {
-        for x in b[0] + 1..b[2] {
-            assert_eq!(hue(*picture.get_pixel(x, y)), Some(0), "hole at {x},{y}");
+    let scene = Scene::new(vec![triangle], colours(&[RED]));
+    let picture = draw(&scene, 512, Some(View::Front));
+    let b = bbox(&picture, 0).expect("drawn");
+    // The normals in view axes of the front view: z points away from the viewer.
+    let view = normals.map(|n| {
+        let length = f64::from(n[0].mul_add(n[0], n[1].mul_add(n[1], n[2] * n[2]))).sqrt();
+        [
+            f64::from(n[0]) / length,
+            f64::from(n[1]) / length,
+            -f64::from(n[2]) / length,
+        ]
+    });
+    for weights in [
+        [0.5, 0.25, 0.25],
+        [0.1, 0.8, 0.1],
+        [0.1, 0.1, 0.8],
+        [0.34, 0.33, 0.33],
+    ] {
+        let x = f64::from(b[0]) + f64::from(b[2] + 1 - b[0]) * weights[1];
+        let y = f64::from(b[3] + 1) - f64::from(b[3] + 1 - b[1]) * weights[2];
+        let at = |v: f64| format!("{v:.0}").parse::<u32>().expect("a pixel");
+        let pixel = picture.get_pixel(at(x - 0.5), at(y - 0.5));
+        let normal = [0, 1, 2].map(|axis| {
+            (0..3)
+                .map(|corner| weights[corner] * view[corner][axis])
+                .sum()
+        });
+        let expected = f64::from(RED[0]) * light(normal);
+        assert!(
+            (f64::from(pixel.0[0]) - expected).abs() <= 2.5,
+            "{weights:?}: {pixel:?}, expected {expected}"
+        );
+    }
+}
+
+/// A coarse sphere of radius 1 with radial normals, tilted so that no edge is on an outline.
+fn sphere() -> Scene {
+    // Sines and cosines of the multiples of 30 degrees.
+    let half = 0.866_025_4_f32;
+    let circle: [[f32; 2]; 12] = [
+        [1.0, 0.0],
+        [half, 0.5],
+        [0.5, half],
+        [0.0, 1.0],
+        [-0.5, half],
+        [-half, 0.5],
+        [-1.0, 0.0],
+        [-half, -0.5],
+        [-0.5, -half],
+        [0.0, -1.0],
+        [0.5, -half],
+        [half, -0.5],
+    ];
+    // From the south pole to the north pole: radius and height.
+    let rings: [[f32; 2]; 7] = [
+        [0.0, -1.0],
+        [0.5, -half],
+        [half, -0.5],
+        [1.0, 0.0],
+        [half, 0.5],
+        [0.5, half],
+        [0.0, 1.0],
+    ];
+    // Two turns with the cosine 0.96 and the sine 0.28.
+    let turn = |a: f32, b: f32| [0.96 * a - 0.28 * b, 0.28 * a + 0.96 * b];
+    let point = |[r, y]: [f32; 2], [c, s]: [f32; 2]| {
+        let [y, z] = turn(y, r * s);
+        let [x, z] = turn(r * c, z);
+        [x, y, z]
+    };
+    let mut triangles = Vec::new();
+    for pair in rings.windows(2) {
+        for (&from, &to) in circle.iter().zip(circle.iter().cycle().skip(1)) {
+            let [a, b, c, d] = [
+                point(pair[0], from),
+                point(pair[0], to),
+                point(pair[1], to),
+                point(pair[1], from),
+            ];
+            triangles.push(Triangle::new([a, b, c], [a, b, c], [[0.0; 2]; 3], 0));
+            triangles.push(Triangle::new([a, c, d], [a, c, d], [[0.0; 2]; 3], 0));
         }
+    }
+    Scene::new(triangles, colours(&[RED]))
+}
+
+#[test]
+fn the_rim_of_a_sphere_has_no_reversed_light() {
+    for view in [View::Front, View::Side, View::Top] {
+        let picture = draw(&sphere(), 512, Some(view));
+        let b = bbox(&picture, 0).expect("drawn");
+        let (cx, cy) = centre(b);
+        let radius = f64::from(b[2] - b[0]) / 2.0;
+        let mut checked = 0;
+        for (x, y, pixel) in picture.enumerate_pixels() {
+            let (dx, dy) = (f64::from(x) - f64::from(cx), f64::from(y) - f64::from(cy));
+            // The rim at the lower left, away from the light. A pixel with little green has
+            // no page colour mixed in.
+            let rim = (dx * dx + dy * dy).sqrt() > 0.93 * radius
+                && dx < -0.5 * radius
+                && dy > 0.5 * radius;
+            if rim && pixel.0[0] > 60 && pixel.0[1] < 22 {
+                checked += 1;
+                // Only the ambient light: 230 x 0.45.
+                assert!(pixel.0[0] <= 108, "{view:?} at {x},{y}: {pixel:?}");
+            }
+        }
+        assert!(checked > 100, "{checked}");
     }
 }
 
@@ -518,7 +691,10 @@ fn a_scene_that_costs_too_much_is_an_error() {
     let one = wall([0.0, 1.0], [0.0, 1.0], 0.0, 0)[0];
     let scene = Scene::new(vec![one; 100_000], colours(&[RED]));
     let error = render(&scene, &RenderOptions::new(1024, 1024, None)).expect_err("too much work");
-    assert!(error.to_string().contains("cover"), "{error}");
+    let text = error.to_string();
+    for part in ["cover", "2147483648", "smaller picture"] {
+        assert!(text.contains(part), "{error}");
+    }
 }
 
 #[test]
@@ -536,6 +712,108 @@ fn values_that_are_not_finite_are_skipped() {
     let mut scene = Scene::new(triangles, colours(&[RED]));
     scene.ground = Some(f32::NAN);
     assert!(draw(&scene, 128, None) == clean);
+}
+
+const TEXT: [u8; 4] = [40, 44, 52, 255];
+
+#[test]
+fn labels_stay_in_their_cell() {
+    let mut boxed = Scene::new(
+        cuboid([-1.0, 0.0, -2.0], [1.4, 1.5, 2.0], 0),
+        colours(&[RED]),
+    );
+    boxed.ground = Some(0.0);
+    let high = Scene::new(
+        cuboid([0.0, 1000.0, 0.0], [0.05, 1000.05, 0.05], 0),
+        colours(&[RED]),
+    );
+    let large = Scene::new(
+        cuboid([-12345.0, 0.0, 0.0], [-12245.0, 3.0, 100.0], 0),
+        colours(&[RED]),
+    );
+    let views = [
+        None,
+        Some(View::Front),
+        Some(View::Side),
+        Some(View::Top),
+        Some(View::Angled),
+    ];
+    let sizes = [
+        (64, 64),
+        (100, 100),
+        (128, 128),
+        (200, 200),
+        (256, 256),
+        (300, 300),
+        (512, 512),
+        (1024, 1024),
+        (4096, 200),
+        (200, 4096),
+        (777, 431),
+    ];
+    for scene in [&boxed, &high, &large] {
+        for (width, height) in sizes {
+            for view in views {
+                let options = RenderOptions::new(width, height, view);
+                let picture = render(scene, &options).expect("draws");
+                let (columns, rows) = if view.is_none() {
+                    (vec![0, width / 2, width], vec![0, height / 2, height])
+                } else {
+                    (vec![0, width], vec![0, height])
+                };
+                for (x, y, pixel) in picture.enumerate_pixels() {
+                    // Two pixels on each side of a border of a cell (one is the separator).
+                    let near = |at: u32, borders: &[u32]| {
+                        borders.iter().any(|&b| at + 1 >= b && at < b + 2)
+                    };
+                    assert!(
+                        pixel.0 != TEXT || !(near(x, &columns) || near(y, &rows)),
+                        "{options:?}: a label at the edge of its cell at {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_grid_reaches_the_edges() {
+    for (width, height, view) in [
+        (4096, 200, View::Front),
+        (4096, 200, View::Top),
+        (200, 4096, View::Front),
+        (200, 4096, View::Side),
+    ] {
+        let options = RenderOptions::new(width, height, Some(view));
+        let picture = render(&corners(1.0), &options).expect("draws");
+        let is_grid = |x: u32, y: u32| {
+            let p = picture.get_pixel(x, y).0;
+            p == GRID || p == AXIS
+        };
+        // The lines across the longer side, seen along a probe line.
+        let wide = width > height;
+        let length = width.max(height);
+        let found: Vec<u32> = (0..length)
+            .filter(|&at| {
+                if wide {
+                    is_grid(at, height / 2 + 7)
+                } else {
+                    is_grid(width / 2 + 7, at)
+                }
+            })
+            .collect();
+        let gap = found
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .max()
+            .expect("some lines");
+        let (first, last) = (found[0], found[found.len() - 1]);
+        // The margin of the labels is less than 100 pixels.
+        assert!(
+            first <= gap + 100 && last + gap + 100 >= length,
+            "{options:?}: {first} {last} {gap}"
+        );
+    }
 }
 
 fn golden(name: &str, picture: &RgbaImage) {

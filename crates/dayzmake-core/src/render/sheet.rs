@@ -17,6 +17,8 @@ const GROUND: Rgba<u8> = Rgba([160, 82, 20, 255]);
 const FILL: f64 = 0.92;
 /// A model that is smaller than this in every direction is framed like a model of 1 m.
 const TINY: f64 = 1e-6;
+/// The pixels that stay free at each border of a cell.
+const INSET: u32 = 2;
 const COS_30: f64 = 0.866_025_403_784_438_6;
 
 fn camera(view: View) -> Camera {
@@ -142,50 +144,109 @@ fn extent(length: f64) -> String {
     text
 }
 
+/// The size of the glyphs in a cell.
+fn glyph_scale(outer: Plot) -> u32 {
+    (outer.width.min(outer.height) / 256).clamp(1, 6)
+}
+
+/// The height of a line of text.
+fn line_height(text: u32) -> u32 {
+    (glyphs::HEIGHT + 3) * text
+}
+
+/// The sizes of the model as lines that fit in the width of a cell; no line at all when one size
+/// alone is too wide.
+fn header(sizes: Vector, outer: Plot) -> Vec<String> {
+    let text = glyph_scale(outer);
+    let room = outer.width.saturating_sub(2 * INSET);
+    let mut lines: Vec<String> = Vec::new();
+    for (axis, size) in ["x", "y", "z"].into_iter().zip(sizes) {
+        let part = format!("{axis} {}m", extent(size));
+        if glyphs::width(&part, text) > room {
+            return Vec::new();
+        }
+        let joined = lines.last().map(|line| format!("{line}  {part}"));
+        match (joined, lines.last_mut()) {
+            (Some(joined), Some(last)) if glyphs::width(&joined, text) <= room => *last = joined,
+            _ => lines.push(part),
+        }
+    }
+    lines
+}
+
+/// The margins that the numbers of the grid need.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Margins {
+    left: u32,
+    right: u32,
+}
+
 /// The cell of one view: the plot and the margins for the labels.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Cell {
     view: View,
     outer: Plot,
     plot: Plot,
     /// The size of the glyphs; 0 in a cell that is too small for labels.
     text: u32,
+    /// The lines of the sizes above the angled view.
+    header: Vec<String>,
 }
 
 impl Cell {
-    fn new(view: View, outer: Plot) -> Self {
-        let side = outer.width.min(outer.height);
-        let text = (side / 256).clamp(1, 6);
-        let line = (glyphs::HEIGHT + 3) * text;
+    /// `needed` are the margins for the numbers of the grid, 0 while they are not known.
+    fn new(view: View, outer: Plot, needed: Margins, sizes: Vector) -> Self {
+        let text = glyph_scale(outer);
+        let line = line_height(text);
+        let mut header = if view == View::Angled {
+            header(sizes, outer)
+        } else {
+            Vec::new()
+        };
         // Room for the labels of the vertical axis; in the angled view for the axis marker.
-        let (left, bottom) = if view == View::Angled {
+        let (usual, bottom) = if view == View::Angled {
             (0, 4 * line)
         } else {
-            (glyphs::width("-00.00", text) + 2 * text, line)
+            (
+                glyphs::width("-00.00", text) + 2 * text + INSET,
+                line + INSET,
+            )
         };
-        let (width, height) = (
-            outer.width.saturating_sub(left),
-            outer.height.saturating_sub(line + bottom),
-        );
-        if width < 4 * line || height < 4 * line {
+        let fits = |size: u32, margins: u32| size.saturating_sub(margins) >= 4 * line;
+        let lines = u32::try_from(header.len()).unwrap_or(u32::MAX).max(1);
+        let mut top = lines.saturating_mul(line);
+        if !fits(outer.height, top.saturating_add(bottom)) {
+            // The header is left out as a whole.
+            header.clear();
+            top = line;
+        }
+        if !fits(outer.width, usual) || !fits(outer.height, top + bottom) {
             return Self {
                 view,
                 outer,
                 plot: outer,
                 text: 0,
+                header,
             };
+        }
+        let mut left = if needed.left == 0 { usual } else { needed.left };
+        let mut right = needed.right;
+        if !fits(outer.width, left.saturating_add(right)) {
+            // Numbers that are too wide are left out.
+            (left, right) = (usual, 0);
         }
         let plot = Plot {
             x: outer.x + left,
-            y: outer.y + line,
-            width,
-            height,
+            y: outer.y + top,
+            width: outer.width - left - right,
+            height: outer.height - top - bottom,
         };
         Self {
             view,
             outer,
             plot,
             text,
+            header,
         }
     }
 }
@@ -194,14 +255,12 @@ impl Cell {
 pub(super) struct Panel {
     cell: Cell,
     pub(super) frame: Frame,
-    /// The sizes of the model along x, y and z.
-    sizes: Vector,
     ground: Option<f64>,
     step: (f64, usize),
 }
 
-/// The cells of a picture: one view, or the sheet of four.
-fn cells(options: &RenderOptions) -> Vec<Cell> {
+/// The views of a picture and the parts of the picture that they get.
+fn cells(options: &RenderOptions) -> Vec<(View, Plot)> {
     let (width, height) = (options.width, options.height);
     if let Some(view) = options.view {
         let outer = Plot {
@@ -210,7 +269,7 @@ fn cells(options: &RenderOptions) -> Vec<Cell> {
             width,
             height,
         };
-        vec![Cell::new(view, outer)]
+        vec![(view, outer)]
     } else {
         let (w, h) = (width / 2, height / 2);
         let cell = |view, x: u32, y: u32| {
@@ -220,7 +279,7 @@ fn cells(options: &RenderOptions) -> Vec<Cell> {
                 width: if x == 0 { w } else { width - w },
                 height: if y == 0 { h } else { height - h },
             };
-            Cell::new(view, outer)
+            (view, outer)
         };
         vec![
             cell(View::Front, 0, 0),
@@ -242,7 +301,48 @@ struct Framed {
 
 /// The views of a picture with their framing.
 pub(super) fn panels(scene: &Scene, options: &RenderOptions) -> Vec<Panel> {
-    let cells = cells(options);
+    // The sizes are along the model axes, not along the axes of a camera.
+    let identity = Camera {
+        right: [1.0, 0.0, 0.0],
+        up: [0.0, 1.0, 0.0],
+        forward: [0.0, 0.0, 1.0],
+    };
+    let sizes = ranges(scene, identity).map(Range::length);
+    let mut margins = vec![Margins::default(); cells(options).len()];
+    let mut panels = framed_panels(scene, options, sizes, &margins);
+    // The margins change the scale, and the scale can change the numbers of the grid. The
+    // margins only grow, so a few rounds are sufficient.
+    for _ in 0..4 {
+        let needed: Vec<Margins> = margins
+            .iter()
+            .zip(&panels)
+            .map(|(old, panel)| {
+                let new = panel.margins();
+                Margins {
+                    left: old.left.max(new.left),
+                    right: old.right.max(new.right),
+                }
+            })
+            .collect();
+        if needed == margins {
+            break;
+        }
+        margins = needed;
+        panels = framed_panels(scene, options, sizes, &margins);
+    }
+    panels
+}
+
+fn framed_panels(
+    scene: &Scene,
+    options: &RenderOptions,
+    sizes: Vector,
+    margins: &[Margins],
+) -> Vec<Panel> {
+    let cells = cells(options)
+        .into_iter()
+        .zip(margins)
+        .map(|((view, outer), &needed)| Cell::new(view, outer, needed, sizes));
 
     let ground = scene.ground.filter(|g| g.is_finite()).map(f64::from);
     // The largest side of the model (with the ground) gives the grid step.
@@ -267,31 +367,23 @@ pub(super) fn panels(scene: &Scene, options: &RenderOptions) -> Vec<Panel> {
     }
 
     let fit = |cell: &Cell, shown: &[Range; 2]| {
-        let sides = [
+        let along = [
             (shown[0].length(), cell.plot.width),
             (shown[1].length(), cell.plot.height),
         ];
-        sides
+        along
             .iter()
             .filter(|(length, _)| *length >= TINY)
             .map(|&(length, pixels)| FILL * f64::from(pixels) / length)
             .fold(f64::INFINITY, f64::min)
     };
-    let metre = |cell: &Cell| FILL * f64::from(cell.plot.width.min(cell.plot.height));
     // Front, side and top share one scale; the angled view has its own.
     let shared = framed
         .iter()
         .filter(|framed| framed.cell.view != View::Angled)
         .map(|framed| fit(&framed.cell, &framed.shown))
         .fold(f64::INFINITY, f64::min);
-    let step = grid_step(largest);
-    // The sizes are along the model axes, not along the axes of a camera.
-    let identity = Camera {
-        right: [1.0, 0.0, 0.0],
-        up: [0.0, 1.0, 0.0],
-        forward: [0.0, 0.0, 1.0],
-    };
-    let sizes = self::ranges(scene, identity).map(Range::length);
+    let step = grid_step(if largest < TINY { 1.0 } else { largest });
 
     framed
         .into_iter()
@@ -307,22 +399,23 @@ pub(super) fn panels(scene: &Scene, options: &RenderOptions) -> Vec<Panel> {
             } else {
                 shared
             };
+            // A model without a size is framed like a model of 1 m.
+            let scale = if scale.is_finite() {
+                scale
+            } else {
+                FILL * f64::from(cell.plot.width.min(cell.plot.height))
+            };
             Panel {
-                cell,
                 frame: Frame {
                     camera: camera(cell.view),
-                    scale: if scale.is_finite() {
-                        scale
-                    } else {
-                        metre(&cell)
-                    },
+                    scale,
                     centre: (
                         f64::from(cell.plot.width) / 2.0,
                         f64::from(cell.plot.height) / 2.0,
                     ),
                     middle: [shown[0].middle(), shown[1].middle(), depth.middle()],
                 },
-                sizes,
+                cell,
                 ground,
                 step,
             }
@@ -343,8 +436,8 @@ impl Lines {
         let half = f64::from(pixels) / 2.0 / scale;
         let first = ((middle - half) / step).floor();
         let mut at = Vec::new();
-        // A picture never has more lines than this.
-        for index in 0..100_u32 {
+        // There is never more than one line for each pixel.
+        for index in 0..pixels.saturating_add(3) {
             let value = (first + f64::from(index)) * step;
             let pixel = floor_i64(centre + direction * (value - middle) * scale);
             if value > middle + half + step {
@@ -453,7 +546,30 @@ impl Panel {
         }
     }
 
-    /// The grid step, the numbers of the lines and the names of the axes.
+    /// The margins that the numbers of the grid of this view need.
+    fn margins(&self) -> Margins {
+        let text = self.cell.text;
+        let Some((columns, rows)) = self.grid().filter(|_| text > 0) else {
+            return Margins::default();
+        };
+        let widest = |lines: &Lines| {
+            lines
+                .at
+                .iter()
+                .map(|&(_, value)| glyphs::width(&metres(value, self.step.1), text))
+                .max()
+                .unwrap_or(0)
+        };
+        // The side view prints the values with the other sign, so keep room for a minus.
+        let minus = glyphs::width("-", text) + text;
+        Margins {
+            left: widest(&rows) + 2 * text + INSET,
+            right: u32::midpoint(widest(&columns), minus) + INSET,
+        }
+    }
+
+    /// The grid step, the numbers of the lines and the names of the axes. The first label has
+    /// the first claim on a place.
     fn axis_labels(&self, picture: &mut RgbaImage) {
         let Some((columns, rows)) = self.grid() else {
             return;
@@ -464,10 +580,10 @@ impl Panel {
         let bottom = y0 + i64::from(plot.height);
         let height = i64::from(glyphs::HEIGHT * scale);
         let gap = i64::from(2 * scale);
-        let mut text = |at, label: &str| glyphs::draw(picture, at, label, scale, TEXT);
+        let mut labels = Labels::new(picture, outer, scale);
 
         let step = format!("{}m", metres(self.step.0, decimals));
-        text((x0, i64::from(outer.y) + gap), &step);
+        labels.place((x0, i64::from(outer.y) + gap), &step);
 
         // On the side view the page goes towards -z.
         let (horizontal, vertical, sign) = match self.cell.view {
@@ -475,6 +591,13 @@ impl Panel {
             View::Top => ("+x", "+z", 1.0),
             _ => ("+x", "+y", 1.0),
         };
+        // The name of an axis stands at the end where its values grow.
+        let name = i64::from(glyphs::width(horizontal, scale));
+        let right = x0 + i64::from(plot.width) - name - gap;
+        let end = if sign < 0.0 { x0 + gap } else { right };
+        labels.place((end, bottom - height - gap), horizontal);
+        labels.place((x0 + gap, y0 + gap), vertical);
+
         // Label every line, or every second one and so on where the labels would touch.
         let spacing = floor_i64(self.step.0 * self.frame.scale).max(1);
         let every = |size: i64| {
@@ -483,88 +606,129 @@ impl Panel {
                 .unwrap_or(1)
                 .max(1)
         };
-        let labels: Vec<(u32, String)> = columns
-            .at
-            .iter()
-            .map(|&(pixel, value)| (pixel, metres(sign * value, decimals)))
-            .collect();
-        let widest = labels
-            .iter()
-            .map(|(_, label)| glyphs::width(label, scale))
-            .max()
-            .unwrap_or(0);
         let number = |value: f64| value / self.step.0;
-        let skip = every(i64::from(widest));
-        for ((pixel, label), &(_, value)) in labels.iter().zip(&columns.at) {
-            if !is_multiple(number(value), skip) {
-                continue;
-            }
-            let half = i64::from(glyphs::width(label, scale) / 2);
-            text((x0 + i64::from(*pixel) - half, bottom + gap), label);
-        }
         let skip = every(height);
         for &(pixel, value) in &rows.at {
-            if !is_multiple(number(value), skip) {
-                continue;
+            if is_multiple(number(value), skip) {
+                let label = metres(value, decimals);
+                let left = x0 - gap - i64::from(glyphs::width(&label, scale));
+                labels.place((left, y0 + i64::from(pixel) - height / 2), &label);
             }
-            let label = metres(value, decimals);
-            let left = x0 - gap - i64::from(glyphs::width(&label, scale));
-            text((left, y0 + i64::from(pixel) - height / 2), &label);
         }
-
-        // The name of an axis stands at the end where its values grow.
-        let name = i64::from(glyphs::width(horizontal, scale));
-        let right = x0 + i64::from(plot.width) - name - gap;
-        let end = if sign < 0.0 { x0 + gap } else { right };
-        text((end, bottom - height - gap), horizontal);
-        text((x0 + gap, y0 + gap), vertical);
+        let widest = columns
+            .at
+            .iter()
+            .map(|&(_, value)| glyphs::width(&metres(sign * value, decimals), scale))
+            .max()
+            .unwrap_or(0);
+        let skip = every(i64::from(widest));
+        for &(pixel, value) in &columns.at {
+            if is_multiple(number(value), skip) {
+                let label = metres(sign * value, decimals);
+                let half = i64::from(glyphs::width(&label, scale) / 2);
+                labels.place((x0 + i64::from(pixel) - half, bottom + gap), &label);
+            }
+        }
     }
 
     /// The sizes of the model and a marker with the directions of the axes.
     fn angled_labels(&self, picture: &mut RgbaImage) {
         let scale = self.cell.text;
         let outer = self.cell.outer;
-        let line = i64::from((glyphs::HEIGHT + 3) * scale);
+        let line = i64::from(line_height(scale));
         let gap = i64::from(2 * scale);
-        let [x, y, z] = self.sizes;
-        let header = format!("x {}m  y {}m  z {}m", extent(x), extent(y), extent(z));
-        glyphs::draw(
-            picture,
-            (i64::from(outer.x) + gap, i64::from(outer.y) + gap),
-            &header,
-            scale,
-            TEXT,
-        );
+        let inset = i64::from(INSET);
+        let mut labels = Labels::new(picture, outer, scale);
+        let mut top = i64::from(outer.y) + gap;
+        for text in &self.cell.header {
+            labels.place((i64::from(outer.x) + inset, top), text);
+            top += line;
+        }
 
         let length = 2 * line;
+        #[expect(clippy::cast_precision_loss, reason = "a marker of some pixels")]
+        let reach = length as f64;
+        let name_width = i64::from(glyphs::width("+x", scale));
         let origin = (
-            i64::from(outer.x) + length + gap,
-            i64::from(outer.y + outer.height) - 2 * line,
+            i64::from(outer.x) + inset + floor_i64(reach * FRAC_1_SQRT_2) + 1 + gap + name_width,
+            i64::from(outer.y + outer.height) - line,
         );
         let camera = self.frame.camera;
-        let axes = [
+        let marker = [
             ("+x", [1.0, 0.0, 0.0]),
             ("+y", [0.0, 1.0, 0.0]),
             ("+z", [0.0, 0.0, 1.0]),
-        ];
-        for (name, axis) in axes {
-            #[expect(clippy::cast_precision_loss, reason = "a marker of some pixels")]
-            let reach = length as f64;
+        ]
+        .map(|(name, axis)| {
             let end = (
                 origin.0 + floor_i64(dot(axis, camera.right) * reach),
                 origin.1 - floor_i64(dot(axis, camera.up) * reach),
             );
-            stroke(picture, origin, end, scale);
             let half = i64::from(glyphs::width(name, scale) / 2);
             let above = if end.1 < origin.1 { line } else { 0 };
             let beside = (end.0 - origin.0).signum() * (half + gap);
-            glyphs::draw(
-                picture,
-                (end.0 + beside - half, end.1 - above + gap),
-                name,
-                scale,
-                TEXT,
-            );
+            (name, end, (end.0 + beside - half, end.1 - above + gap))
+        });
+        // The marker is drawn as a whole or not at all.
+        if marker.iter().all(|&(name, _, at)| labels.fits(at, name)) {
+            for (name, end, at) in marker {
+                stroke(labels.picture, origin, end, scale);
+                labels.place(at, name);
+            }
+        }
+    }
+}
+
+/// The labels of one cell. A label is drawn completely inside its cell and clear of the other
+/// labels, or not at all.
+struct Labels<'a> {
+    picture: &'a mut RgbaImage,
+    cell: Plot,
+    scale: u32,
+    /// The boxes `[left, top, right, bottom]` of the labels, the last two exclusive.
+    placed: Vec<[i64; 4]>,
+}
+
+impl<'a> Labels<'a> {
+    fn new(picture: &'a mut RgbaImage, cell: Plot, scale: u32) -> Self {
+        Self {
+            picture,
+            cell,
+            scale,
+            placed: Vec::new(),
+        }
+    }
+
+    fn area(&self, (x, y): (i64, i64), text: &str) -> [i64; 4] {
+        [
+            x,
+            y,
+            x + i64::from(glyphs::width(text, self.scale)),
+            y + i64::from(glyphs::HEIGHT * self.scale),
+        ]
+    }
+
+    /// Whether the text at this position is inside the cell and clear of the other labels.
+    fn fits(&self, at: (i64, i64), text: &str) -> bool {
+        let [left, top, right, bottom] = self.area(at, text);
+        let (cell, inset) = (self.cell, i64::from(INSET));
+        let gap = i64::from(self.scale);
+        left >= i64::from(cell.x) + inset
+            && top >= i64::from(cell.y) + inset
+            && right <= i64::from(cell.x + cell.width) - inset
+            && bottom <= i64::from(cell.y + cell.height) - inset
+            && self.placed.iter().all(|other| {
+                right + gap <= other[0]
+                    || other[2] + gap <= left
+                    || bottom + gap <= other[1]
+                    || other[3] + gap <= top
+            })
+    }
+
+    fn place(&mut self, at: (i64, i64), text: &str) {
+        if self.fits(at, text) {
+            self.placed.push(self.area(at, text));
+            glyphs::draw(self.picture, at, text, self.scale, TEXT);
         }
     }
 }

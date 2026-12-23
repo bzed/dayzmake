@@ -251,19 +251,27 @@ enum Shade {
 }
 
 fn light_of(normal: Vector, light: Vector) -> f64 {
-    // A normal that points away from the viewer is turned.
-    let turn = if normal[2] < 0.0 { -1.0 } else { 1.0 };
-    AMBIENT + DIFFUSE * (turn * dot(normal, light)).max(0.0)
+    AMBIENT + DIFFUSE * dot(normal, light).max(0.0)
 }
 
+/// The shade of a triangle. Normals that point away from the viewer are turned, all three of a
+/// triangle or none: a decision for each sample would light the outline of a round body from the
+/// wrong side.
 fn shade_of(frame: &Frame, triangle: &Triangle, light: Vector) -> Shade {
     let [first, second, third] = triangle.positions.map(wide);
-    let face = frame
+    let mut face = frame
         .view_normal(cross(subtract(second, first), subtract(third, first)))
         .unwrap_or([0.0, 0.0, 1.0]);
-    let normals = triangle
-        .normals
-        .map(|n| frame.view_normal(wide(n)).unwrap_or(face));
+    // The face normal that points to the viewer.
+    if face[2] < 0.0 {
+        face = face.map(|c| -c);
+    }
+    let given = triangle.normals.map(|n| frame.view_normal(wide(n)));
+    let sum = given.iter().flatten().fold([0.0; 3], |sum, n| {
+        [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]]
+    });
+    let turn = if dot(sum, face) < 0.0 { -1.0 } else { 1.0 };
+    let normals = given.map(|n| n.map_or(face, |n| n.map(|c| turn * c)));
     let bits = normals.map(|n| n.map(f64::to_bits));
     if bits[0] == bits[1] && bits[1] == bits[2] {
         Shade::Flat(light_of(normals[0], light))
