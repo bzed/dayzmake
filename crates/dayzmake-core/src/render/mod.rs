@@ -38,6 +38,14 @@
 //! the viewer together. A triangle with a position or a uv that is
 //! not finite is left out. A normal of zero or one that is not finite gives the face normal.
 //!
+//! # Light and tone
+//!
+//! The light comes from one fixed direction: a sample has 0.45 of its colour without it and all of it facing
+//! the light. Then one fixed tone curve lifts each colour channel of the sample: `v' = (v + sqrt(v)) / 2`,
+//! with `v` from 0 to 1. The curve keeps black and white, and lifts dark colours, so that rocks are not
+//! nearly black. The page, the grid, the ground line and the labels are not changed. The curve applies to each
+//! sample before the samples of a pixel are averaged.
+//!
 //! # Limits
 //!
 //! The sides of a picture are [`MIN_SIDE`] to [`MAX_SIDE`] pixels, and a scene has at most

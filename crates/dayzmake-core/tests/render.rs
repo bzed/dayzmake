@@ -213,6 +213,36 @@ fn light(normal: [f64; 3]) -> f64 {
     0.45 + 0.55 * cosine.max(0.0)
 }
 
+/// The tone curve on a channel value of 0 to 255.
+fn toned(value: f64) -> f64 {
+    let v = value / 255.0;
+    f64::midpoint(v, v.sqrt()) * 255.0
+}
+
+#[test]
+fn the_tone_curve_lifts_the_dark_colours_of_the_model_alone() {
+    let wall_of = |colour| {
+        let scene = Scene::new(
+            wall([0.0, 1.0], [0.0, 1.0], 0.0, 0).to_vec(),
+            colours(&[colour]),
+        );
+        draw(&scene, 256, Some(View::Front))
+    };
+    let lit = light([0.0, 0.0, 1.0]);
+    let empty = draw(&Scene::new(Vec::new(), Vec::new()), 256, Some(View::Front));
+    for value in [0, 16, 64, 160, 255] {
+        let picture = wall_of([value, value, value, 255]);
+        let middle = *picture.get_pixel(128, 128);
+        let expected = toned(f64::from(value) * lit);
+        assert!(
+            (f64::from(middle.0[0]) - expected).abs() <= 0.5,
+            "{value}: {middle:?}, expected {expected}"
+        );
+        // the page has its own colours
+        assert_eq!(picture.get_pixel(2, 2), empty.get_pixel(2, 2));
+    }
+}
+
 #[test]
 fn smooth_normals_follow_the_formula() {
     let normals: [[f32; 3]; 3] = [[0.0, 0.0, -1.0], [0.9, 0.1, -0.42], [-0.2, 0.95, -0.24]];
@@ -249,7 +279,7 @@ fn smooth_normals_follow_the_formula() {
                 .map(|corner| weights[corner] * view[corner][axis])
                 .sum()
         });
-        let expected = f64::from(RED[0]) * light(normal);
+        let expected = toned(f64::from(RED[0]) * light(normal));
         assert!(
             (f64::from(pixel.0[0]) - expected).abs() <= 2.5,
             "{weights:?}: {pixel:?}, expected {expected}"
@@ -323,10 +353,10 @@ fn the_rim_of_a_sphere_has_no_reversed_light() {
             let rim = (dx * dx + dy * dy).sqrt() > 0.93 * radius
                 && dx < -0.5 * radius
                 && dy > 0.5 * radius;
-            if rim && pixel.0[0] > 60 && pixel.0[1] < 22 {
+            if rim && pixel.0[0] > 60 && pixel.0[1] < 40 {
                 checked += 1;
-                // Only the ambient light: 230 x 0.45.
-                assert!(pixel.0[0] <= 108, "{view:?} at {x},{y}: {pixel:?}");
+                // Only the ambient light: 230 x 0.45, with the tone curve.
+                assert!(pixel.0[0] <= 137, "{view:?} at {x},{y}: {pixel:?}");
             }
         }
         assert!(checked > 100, "{checked}");

@@ -279,6 +279,10 @@ Without `--view`, the picture is a sheet of four views:
 
 The light is a fixed light, not the light of the game. Animations are not played.
 
+One fixed tone curve lifts the colours of the model, because the game shows dark materials lighter. Each colour
+channel `v` (0 to 1) of a lit sample becomes `(v + sqrt(v)) / 2`. Black and white stay. The page, the grid, the
+ground line and the labels do not change.
+
 ### What the picture shows
 
 The picture shows the parts that [`model info`](#dayzmake-model-info) measures for the same name:

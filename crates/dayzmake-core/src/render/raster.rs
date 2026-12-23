@@ -284,6 +284,13 @@ fn shade_of(frame: &Frame, triangle: &Triangle, light: Vector) -> Shade {
     }
 }
 
+/// The tone curve of the pixels of the model: `v' = (v + sqrt(v)) / 2` for a value `v` of 0 to 1. It lifts dark
+/// colours, which the exposure of the game shows lighter; black and white stay. `value` is 0 to 255.
+fn tone(value: f64) -> f64 {
+    let v = (value / 255.0).clamp(0.0, 1.0);
+    f64::midpoint(v, v.sqrt()) * 255.0
+}
+
 /// The two texels on one axis and the weight of the second.
 fn place(along: f64, size: u32) -> (u32, u32, f64) {
     let at = (along - along.floor()) * f64::from(size) - 0.5;
@@ -683,7 +690,7 @@ impl Band {
                         light_of(unit(normal).unwrap_or(*face), light)
                     }
                 };
-                *colour = texel.map(|c| channel(c * lit));
+                *colour = texel.map(|c| channel(tone(c * lit)));
                 *depth = near;
             }
         }
