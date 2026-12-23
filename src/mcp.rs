@@ -551,7 +551,7 @@ fn tools() -> Value {
         ),
         api_tool(
             "model_info",
-            "Size, ground and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres, the collision box, where the ground is, the y to write above the ground for each way of placing it, proxies, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
+            "Size, ground and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres of the visible mesh (size) and of the whole object with its fixed parts (whole_size, the size that model_find shows), the collision box, where the ground is, the y to write above the ground for each way of placing it, proxies, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
             &[(
                 "name",
                 's',
@@ -562,7 +562,7 @@ fn tools() -> Value {
         ),
         api_tool(
             "model_find",
-            "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length, how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
+            "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length of the whole object (the mesh with its fixed parts), how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
             &[
                 (
                     "words",

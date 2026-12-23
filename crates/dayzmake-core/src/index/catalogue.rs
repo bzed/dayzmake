@@ -44,6 +44,53 @@
 //!
 //! The measurement of a whole object follows proxies to a depth of 4 and looks at not more than 1000 proxies for
 //! one entry. All entries together have a work limit too. A [`Whole`] past a limit says so.
+//!
+//! # Example
+//!
+//! The catalogue of the game, with the two steps and the caches, as `dayzmake model` builds it. Each mod that
+//! is selected adds its files, its shapes, its config and its stringtables, after those of the game. A mod has the
+//! default options and cache keys of its own. The example does not run: it needs a game.
+//!
+//! ```no_run
+//! use std::path::PathBuf;
+//!
+//! use dayzmake_core::index::cache::{CacheOptions, cached};
+//! use dayzmake_core::index::catalogue::{Catalogue, ShapeIndex, ShapeOptions};
+//! use dayzmake_core::index::config::{build_source, merge_sources, vanilla_config_pbos};
+//! use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files_with};
+//! use dayzmake_core::index::stringtable;
+//! use dayzmake_core::warning::Warnings;
+//!
+//! let game = PathBuf::from("/path/to/DayZ");
+//! let cache = CacheOptions::new(PathBuf::from("/path/to/cache"), env!("CARGO_PKG_VERSION"));
+//! std::fs::create_dir_all(&cache.dir)?;
+//! let mut warnings = Warnings::new();
+//!
+//! // the files and the shapes of the game, without the mod folders inside it
+//! let options = FileIndexOptions::default().without_mod_folders();
+//! let inputs = pbo_files_with(&game, &options, &mut warnings)?;
+//! let list = files(&game, "vanilla", &options, &mut warnings)?;
+//! let shapes = cached(&cache, "shapes-vanilla", &inputs, false, &mut warnings, |w| {
+//!     let options = ShapeOptions::default().without_mod_folders();
+//!     ShapeIndex::build(&game, "vanilla", &options, w)
+//! })?;
+//!
+//! // the configs and the stringtables
+//! let pbos = vanilla_config_pbos(&game)?;
+//! let inputs: Vec<PathBuf> = pbos.iter().map(|(path, _)| path.clone()).collect();
+//! let source = cached(&cache, "config-vanilla", &inputs, false, &mut warnings, |w| {
+//!     build_source("vanilla", "stable", true, &pbos, w)
+//! })?;
+//! let config = merge_sources(vec![source], "stable", &mut warnings);
+//! let table = stringtable::read_source(&pbos, &mut warnings);
+//!
+//! let lookup = FileLookup::new(vec![list]);
+//! let catalogue = Catalogue::new(&lookup, vec![shapes], &config, &table, "english");
+//! for entry in catalogue.resolve("Land_Wall_Gate_Wood1")? {
+//!     println!("{:?}", entry.whole.measurement.visual.map(|bounds| bounds.size()));
+//! }
+//! # Ok::<(), std::io::Error>(())
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -582,7 +629,7 @@ pub struct CatalogueEntry {
     /// The values of the hide animations of the model in a new object of the class, as [`start_values`] gives
     /// them. An animation with the value 0 is not in the map. Empty for a model without a class.
     ///
-    /// The keys are those of [`ShapeHide::controller`]: the lower-case source, or `user/<name>` and `/<name>` for
+    /// The keys are those of [`ShapeHide::controller`](crate::measure::ShapeHide::controller): the lower-case source, or `user/<name>` and `/<name>` for
     /// an animation with the source `user` or with an empty source. [`hidden_hides`] with these values gives the
     /// hidden hides:
     ///
@@ -608,7 +655,8 @@ pub struct CatalogueEntry {
 /// A proxy whose [`model_key`] is in [`Catalogue::slots`] is an attachment slot and is left out. For a class,
 /// a proxy that the start state hides is left out too; the proxies of a proxy use the start state 0. The
 /// transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy is at
-/// `transform * (vertex + centre)`. A proxy that contains itself ends there.
+/// `transform * (vertex + centre)`. A proxy model in MLOD format has no centre, so its centre is zero: its
+/// coordinates are those of the author. A proxy that contains itself ends there.
 ///
 /// An entry without a measurement has the default value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -761,7 +809,7 @@ fn is_class_name(name: &str) -> bool {
 /// One animation of a model, as the look-up of its start value needs it: the name and the source.
 type Animation<'a> = (&'a str, &'a str);
 
-/// The animations of the hides of `shape`, one for each [`ShapeHide::controller`].
+/// The animations of the hides of `shape`, one for each [`ShapeHide::controller`](crate::measure::ShapeHide::controller).
 fn animations(shape: &ModelShape) -> BTreeMap<String, Animation<'_>> {
     shape
         .hides
@@ -815,7 +863,7 @@ fn start_values_of(
         .collect()
 }
 
-/// The values of the hide animations of `shape` in a new object of `class`, by [`ShapeHide::controller`]. An
+/// The values of the hide animations of `shape` in a new object of `class`, by [`ShapeHide::controller`](crate::measure::ShapeHide::controller). An
 /// animation with the value 0 is not in the map.
 ///
 /// The rule is that of the engine, checked in the game. With `AS` as the `AnimationSources` of the class (own or

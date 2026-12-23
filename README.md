@@ -159,8 +159,8 @@ With dayzmake-core 0.3.0.
 - Config errors raised while parsing a value (a failing `__EVAL`/`__EXEC`, nesting too deep) carry the `In line <file>:<line>:` context of a parse error (#94).
 - `api config <path>` looks up a config class such as `CfgVehicles/Hatchback_02`: its inheritance chain, its own and
   inherited properties each tagged with the class they come from, the classes inside it, its subclasses and the PBOs
-  that define it. It indexes every `config.bin` and `config.cpp` of the PBOs of the game in `dta` and in each `addons` folder (the maps too, also the
-  ones in folders of a PBO) and of the `-m` mods, loads the PBOs of all sources by
+  that define it. It indexes every `config.bin` and `config.cpp`, also the ones in folders of a PBO. It reads the PBOs of the game
+  in `dta` and in each `addons` folder (the maps too) and those of the `-m` mods. It loads the PBOs of all sources by
   `CfgPatches` `requiredAddons` (ties: vanilla, the mods in order, sorted path), and merges like the engine: a class defined again extends the
   earlier one, properties overwrite, the base class becomes what the last definition names (none included; the lookup prints `Base changed: A -> (none) by [<source>] <pbo>` and a mod's change raises `api-config-base-changed`), `delete` removes, `+=` appends, `class X;` creates nothing. `--max` cuts the
   output, `--json` prints an object, `--refresh` rebuilds the cached index of each source. An inheritance cycle is an

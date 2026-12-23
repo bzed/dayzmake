@@ -65,7 +65,7 @@ Class:      Land_Wall_Gate_Wood1 (CfgVehicles, vanilla)
 Model:      DZ\structures\walls\Wall_Gate_Wood1.p3d   ODOL v56
 Size:       W 1.20 (x)  H 2.36 (y)  L 0.20 (z) m
 Collision:  W 1.19      H 1.59      L 0.23 m
-Origin:     centred; box from (-0.61, -1.18, -0.09) to (0.60, 1.18, 0.11)
+Origin:     centred, centre (-0.10, 0.18, -0.01); box from (-0.61, -1.18, -0.09) to (0.60, 1.18, 0.11)
 Ground:     author's zero is 1.00 m above the lowest point
             can sink up to 1.00 m; follows the slope (placement = slopelandcontact)
 To place:   world file or class name (SetPosition, spawner, .dze):
@@ -117,7 +117,7 @@ Ground:     none
 | `Collision:` | The box of the Geometry LOD. `none` when there is none. |
 | `With parts:` | The size of the whole object (see below). It appears when it differs from `Size:`, also when `Size:` is `none`, or when it is not complete. |
 | `Parts:` | For a model path or a file: some parts can be hidden. For a class: the start state hides all parts (see below). |
-| `Origin:` | Where the zero of the model space is, and the box of the visible mesh in this space. |
+| `Origin:` | Where the zero of the model space is, the centre of a centred model, and the box of the visible mesh in this space. [Where the object is](../guides/place-objects.md#where-the-object-is) uses them. |
 | `Ground:` | The offset between the lowest point of the whole object and the zero of the author. |
 | `To place:` | The height to write, for each way of placing the object. |
 | Lists | Roadway heights, memory points, animations (doors and other), proxies and, for a model path, classes. |
@@ -150,6 +150,8 @@ visible meshes of these parts. Some objects, such as a fence, have no visible me
 `Ground:`, the lowest point in `To place:` and `model find` use the whole object. When a part is lower than the
 own mesh, `Ground:` has the line `a part reaches lower than the mesh`. A `.p3d` file on disk is measured alone:
 dayzmake does not read its parts.
+
+An MLOD model has no centre. As a proxy, dayzmake places its own coordinates, which are those of the author.
 
 When dayzmake cannot measure a fixed proxy, or a limit cuts the walk, the size is not complete. `With parts:`
 says so, and `-v` names the models.
@@ -202,12 +204,13 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `format` | `ODOL v<n>` or `MLOD`. |
 | `error` | Why the model is unreadable, else `null`. |
 | `size`, `collision` | `{x, y, z}`: width, height and length of the model itself. |
+| `whole_size` | `{x, y, z}` of the whole object, the size that `model find` shows; `null` for a file with proxies. |
 | `box`, `collision_box` | `{min: {x, y, z}, max: {x, y, z}}` in model space. |
 | `center` | The bounding centre; `null` for MLOD. |
 | `parts_can_be_hidden` | `true` for a model path or file with hide animations. |
 | `all_parts_hidden` | `true` when the start state of the class hides all parts. The sizes are then those of all parts. |
 | `ground` | `offset` (zero of the author minus the lowest point of the whole object), `mesh_offset` (the same for the own mesh, or `null`), `can_sink`, `follows_slope`, `placement_property`. |
-| `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. |
+| `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. Only ways with exactly equal heights share an item. The text also merges heights that show the same. |
 | `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
 | `memory_points` | A list of `{name, x, y, z}`. |

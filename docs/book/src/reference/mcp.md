@@ -229,7 +229,8 @@ Result: The class, as `dayzmake api config`.
 
 ### model_info
 
-Size, ground and placement of one object. Use it when you know the object.
+Size, ground and placement of one object. Use it when you know the object. `size` is the visible mesh of the
+model. `whole_size` is the whole object with its fixed parts, the size that `model_find` shows.
 
 | Argument | Type | Required | Meaning |
 |---|---|---|---|

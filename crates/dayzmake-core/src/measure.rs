@@ -209,7 +209,8 @@ pub struct ModelShape {
     pub visual: Vec<ShapePart>,
     /// The parts of the Geometry LOD.
     pub collision: Vec<ShapePart>,
-    /// The bounding centre; [`None`] for MLOD, which stores none.
+    /// The bounding centre; [`None`] for MLOD, which stores none. Code that places an MLOD model as a proxy takes
+    /// zero: its coordinates are those of the author.
     pub center: Option<[f32; 3]>,
     /// The hide animations.
     pub hides: Vec<ShapeHide>,
@@ -265,6 +266,17 @@ pub struct Measurement {
 ///
 /// The engine moves a model that follows the slope (see [`Ground::CanSink`]) a little; [`placement_height`] has
 /// the numbers.
+///
+/// In x and z, too, the position is not the same point for all methods. With `v` a point of the model space, `c`
+/// the [`ModelShape::center`], `s` the scale and `turn` the rotation of the object:
+///
+/// | Method | The point `v` is at |
+/// |---|---|
+/// | [`Placement::WorldFile`], [`Placement::ClassName`] | `position + s * turn(v)` |
+/// | [`Placement::ModelPath`] | `position + c + s * turn(v)`: `c` is not turned and not scaled |
+///
+/// The zero of the author is at `v = -c`. The orientation argument of `CreateStaticObjectUsingP3D` is in radians,
+/// and `SetOrientation` takes degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -276,7 +288,7 @@ pub enum Placement {
     ClassName,
     /// An object that is created by the path of its `.p3d` file: `CreateStaticObjectUsingP3D` in a script, the
     /// object spawner, a DayZ Editor file. The engine adds the bounding centre to the position, and it does not
-    /// scale this centre.
+    /// scale or turn this centre.
     ModelPath,
 }
 
@@ -294,7 +306,8 @@ pub enum Anchor {
     LowestPoint,
 }
 
-/// The y to write for `method`, minus the height of the ground, so that `anchor` stands on the ground.
+/// The y to write for `method`, minus the height of the ground, so that `anchor` stands on the ground. It gives
+/// no x and z; see [`Placement`] for these.
 ///
 /// With `c` the y of the bounding centre, `low` the lowest y of the visual box in `measurement` and `s` the
 /// scale:

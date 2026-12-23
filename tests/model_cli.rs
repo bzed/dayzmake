@@ -232,7 +232,7 @@ Name:       Gate
 Model:      dz\\x\\gate.p3d   ODOL v56
 Size:       W 4.10 (x)  H 2.36 (y)  L 0.32 (z) m
 Collision:  W 4.00      H 2.30      L 0.20 m
-Origin:     centred; box from (-2.05, -1.18, -0.16) to (2.05, 1.18, 0.16)
+Origin:     centred, centre (0.00, 0.18, 0.00); box from (-2.05, -1.18, -0.16) to (2.05, 1.18, 0.16)
 Ground:     author's zero is 1.00 m above the lowest point
             can sink up to 1.00 m; follows the slope (placement = slopelandcontact)
 To place:   world file or class name (SetPosition, spawner, .dze):
@@ -1015,4 +1015,64 @@ fn a_mod_folder_inside_the_game_does_not_count_without_m() {
     assert_eq!(entry["entries"][0]["size"], before["entries"][0]["size"]);
     assert_eq!(world.model("find", &["extra"]), "no results\n");
     assert!(world.model("find", &["rock"]).contains("rock.p3d"));
+}
+
+#[test]
+fn json_keeps_the_heights_that_the_text_shows_as_one() {
+    let world = World::new();
+    // by class name the y is 0.001, by path it is 0: the text shows both as 0.00
+    world.add(
+        "n.pbo",
+        &[(
+            "near.p3d",
+            &solid(
+                [-1.0, -0.001, -1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 0.001, 0.0],
+                &[],
+            ),
+        )],
+        &["near"],
+    );
+    let text = world.model("info", &["Land_near"]);
+    assert!(
+        text.contains("world file, class name or model path (all methods):"),
+        "{text}"
+    );
+    assert_eq!(text.matches("puts the author's zero").count(), 1, "{text}");
+    let entry = &world.json("info", &["Land_near"])["entries"][0];
+    let places: Vec<(usize, f64)> = entry["placement"]
+        .as_array()
+        .expect("placement")
+        .iter()
+        .filter(|place| place["anchor"] == "author_zero")
+        .map(|place| {
+            (
+                place["methods"].as_array().expect("methods").len(),
+                place["y"].as_f64().expect("y"),
+            )
+        })
+        .collect();
+    assert_eq!(places.len(), 2, "{entry}");
+    assert_eq!(places[0].0, 2);
+    assert!((places[0].1 - 0.001).abs() < 1e-6, "{places:?}");
+    assert_eq!(places[1].0, 1);
+    assert!(places[1].1.abs() < 1e-6, "{places:?}");
+}
+
+#[test]
+fn info_json_has_the_size_of_the_whole_object_too() {
+    let world = tower();
+    let entry = &world.json("info", &["Land_tower"])["entries"][0];
+    let hit = &world.json("find", &["land_tower"])["results"][0];
+    assert_eq!(entry["whole_size"], hit["size"]);
+    assert_ne!(entry["whole_size"], entry["size"]);
+    // a model without proxies has one size
+    let gate = &world.json("info", &["Land_Gate"])["entries"][0];
+    assert_eq!(gate["whole_size"], gate["size"]);
+    // the parts of a loose file are not measured, so it has no size of the whole object
+    let file = world.tmp.path().join("loose.p3d");
+    write(&file, &with_proxy("\\dz\\x\\chair.p3d", [2.0, 0.0, 0.0]));
+    let loose = &world.json("info", &[file.to_str().expect("utf-8")])["entries"][0];
+    assert_eq!(loose["whole_size"], Value::Null, "{loose}");
 }

@@ -114,7 +114,7 @@ Class:      Land_Wall_Gate_Wood1            (CfgVehicles, vanilla)
 Model:      dz\structures\walls\wall_gate_wood1.p3d   ODOL v56
 Size:       W 4.10 (x)  H 2.36 (y)  L 0.32 (z) m
 Collision:  W 4.05      H 2.30      L 0.20 m
-Origin:     centred; box from (-2.05, -1.18, -0.16) to (2.05, 1.18, 0.16)
+Origin:     centred, centre (0.00, 0.18, 0.00); box from (-2.05, -1.18, -0.16) to (2.05, 1.18, 0.16)
 Ground:     author's zero is 1.00 m above the lowest point
             can sink up to 1.00 m; follows the slope (placement = slopelandcontact)
 To place:   y = ground + 0.18 puts the author's zero on the ground

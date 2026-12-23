@@ -162,6 +162,8 @@ struct Info {
     format: Option<String>,
     error: Option<String>,
     size: Option<Xyz>,
+    /// The size of the whole object, as `find` gives it; `None` for a loose file with proxies.
+    whole_size: Option<Xyz>,
     collision: Option<Xyz>,
     #[serde(rename = "box")]
     bounds: Option<Box3>,
@@ -222,7 +224,8 @@ fn unsigned(value: f32) -> f32 {
     value + 0.0
 }
 
-/// The placement heights at scale 1, one item for each distinct height of an anchor.
+/// The placement heights at scale 1, one item for each distinct height of an anchor. Only equal values share
+/// an item, so that the JSON output has every value unrounded.
 fn placements(shape: &ModelShape, measurement: &Measurement) -> Vec<Place> {
     const METHODS: [(Placement, &str); 3] = [
         (Placement::WorldFile, "world_file"),
@@ -242,7 +245,7 @@ fn placements(shape: &ModelShape, measurement: &Measurement) -> Vec<Place> {
             };
             let same = places
                 .iter_mut()
-                .find(|place| place.anchor == anchor_name && number(place.y) == number(y));
+                .find(|place| place.anchor == anchor_name && place.y.to_bits() == y.to_bits());
             match same {
                 Some(place) => place.methods.push(method_name),
                 None => places.push(Place {
@@ -361,6 +364,11 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
             info.proxies = proxies(shape, |model| {
                 Some(loaded.catalogue.slots().contains(model))
             });
+            info.whole_size = entry
+                .whole
+                .measurement
+                .visual
+                .map(|bounds| bounds.size().into());
             if !shape.proxies.is_empty() {
                 let visual = entry.whole.measurement.visual;
                 info.with_parts = Some(Parts {
@@ -386,6 +394,9 @@ fn of_file(path: &str, shape: &ModelShape) -> Info {
     let measurement = measure_whole(shape);
     // a loose file has no catalogue, so its parts are not measured
     describe(&mut info, shape, &measurement, &measurement);
+    if shape.proxies.is_empty() {
+        info.whole_size = measurement.visual.map(|bounds| bounds.size().into());
+    }
     info.parts_can_be_hidden = !shape.hides.is_empty();
     info.proxies = proxies(shape, |_| None);
     info
@@ -525,10 +536,30 @@ fn method_text(methods: &[&str]) -> &'static str {
     }
 }
 
+/// The heights of `places` as the text shows them: heights of one anchor that show the same share an item.
+fn shown(places: &[Place]) -> Vec<Place> {
+    let mut merged: Vec<Place> = Vec::new();
+    for place in places {
+        let same = merged
+            .iter_mut()
+            .find(|have| have.anchor == place.anchor && number(have.y) == number(place.y));
+        match same {
+            Some(have) => have.methods.extend_from_slice(&place.methods),
+            None => merged.push(Place {
+                methods: place.methods.clone(),
+                anchor: place.anchor,
+                y: place.y,
+            }),
+        }
+    }
+    merged
+}
+
 /// The lines of the placement, grouped by the methods that share a rule.
 fn render_placement(info: &Info, lines: &mut Vec<String>) {
+    let places = shown(&info.placement);
     let mut groups: Vec<&[&str]> = Vec::new();
-    for place in &info.placement {
+    for place in &places {
         if !groups.contains(&place.methods.as_slice()) {
             groups.push(&place.methods);
         }
@@ -536,7 +567,7 @@ fn render_placement(info: &Info, lines: &mut Vec<String>) {
     for (at, methods) in groups.iter().enumerate() {
         let label = if at == 0 { "To place:   " } else { INDENT };
         lines.push(format!("{label}{}:", method_text(methods)));
-        for place in info.placement.iter().filter(|p| p.methods == *methods) {
+        for place in places.iter().filter(|p| p.methods == *methods) {
             let anchor = if place.anchor == "author_zero" {
                 "author's zero"
             } else {
@@ -796,11 +827,12 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
 
 fn render_origin(info: &Info, lines: &mut Vec<String>) {
     let origin = match &info.center {
-        None => "author's coordinates (MLOD stores no centre)",
+        None => "author's coordinates (MLOD stores no centre)".to_string(),
         Some(c) if [c.x, c.y, c.z].iter().all(|value| value.abs() <= SHOWN) => {
-            "not centred, the origin is the author's zero"
+            "not centred, the origin is the author's zero".to_string()
         }
-        Some(_) => "centred",
+        // the engine adds this centre to the position of an object that is created by path
+        Some(c) => format!("centred, centre {}", point([c.x, c.y, c.z])),
     };
     lines.push(match &info.bounds {
         Some(b) => format!(

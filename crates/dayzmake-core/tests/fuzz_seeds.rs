@@ -6,6 +6,7 @@ use std::io::{self, Cursor};
 use std::path::Path;
 
 use dayzmake_core::config::Config;
+use dayzmake_core::measure::{ModelShape, measure};
 #[cfg(feature = "navmesh")]
 use dayzmake_core::navmesh::capture::{Capture, CaptureWriter};
 #[cfg(feature = "navmesh")]
@@ -94,6 +95,9 @@ fn p3d_read_seeds() -> io::Result<()> {
     for data in seeds("p3d_read")? {
         let mut input = &data[..];
         let _ = P3D::read(&mut input);
+        if let Ok(shape) = ModelShape::read(&data) {
+            let _ = measure(&shape, &|_| 0.0);
+        }
     }
     Ok(())
 }

@@ -52,13 +52,55 @@ These rules were checked on a DayZ 1.30 server.
 |---|---|---|
 | World file (`8WVR`) | the origin of the model | the model grows around the position |
 | By class name: `SetPosition`, object spawner, DayZ Editor file | the origin of the model | the same |
-| By `.p3d` path: `CreateStaticObjectUsingP3D`, object spawner, DayZ Editor file | the zero of the author at scale 1 | the centre is not scaled |
+| By `.p3d` path: `CreateStaticObjectUsingP3D`, object spawner, DayZ Editor file | the zero of the author, for scale 1 without a turn | the centre is not scaled |
 
 - The object spawner takes a path only below `DZ\plants...` and `DZ\rocks...`, with upper and lower case as
   written here.
 - `CreateObjectEx` with `ECE_KEEPHEIGHT` can move an item by some centimetres. Call `SetPosition` afterwards to
   set the height.
 - The engine can tilt a loose item. Its box then differs by some centimetres.
+
+### Where the object is
+
+The table above tells you which point the position moves. This section gives the place of each point of the
+object in all three directions. Take these values from `model info`:
+
+- `centre`, from the `Origin:` line (`center` in JSON). A model that is not centred has the centre zero.
+- `v`, a point of the model space, for example a corner of the box on the `Origin:` line. The zero of the author
+  is at `v = -centre`.
+
+`turn` is the rotation of the object, and `s` is its scale.
+
+| Way of placing | The point `v` is at |
+|---|---|
+| World file, class name | `position + s * turn(v)` |
+| Model path | `position + centre + s * turn(v)` |
+
+By path, the engine adds the centre without a turn and without a scale. So a turned object does not stand on the
+position with the zero of its author. In many models, the centre is not on the zero of the author in x and z.
+
+The orientation argument of `CreateStaticObjectUsingP3D` is in radians. `SetOrientation` takes degrees. For a yaw
+of 90 degrees, give `Vector(90 * Math.DEG2RAD, 0, 0)` to the first and `Vector(90, 0, 0)` to the second.
+
+The examples use the gate `Land_Wall_Gate_Wood1`. It has the centre (-0.10, 0.18, -0.01) and a box that starts at
+(-0.61, -1.18, -0.09). The position is (1000, 50, 2000), the scale is 1 and the turn moves (x, y, z) to (-z, y, x).
+
+By class name or in a world file:
+
+```text
+corner:          position + turn(-0.61, -1.18, -0.09) = (1000.09, 48.82, 1999.39)
+zero of author:  position + turn( 0.10, -0.18,  0.01) = ( 999.99, 49.82, 2000.10)
+```
+
+By model path:
+
+```text
+corner:          position + centre + turn(-0.61, -1.18, -0.09) = (1000.00, 49.00, 1999.38)
+zero of author:  position + centre + turn( 0.10, -0.18,  0.01) = ( 999.89, 50.00, 2000.08)
+```
+
+To put the zero of the author on a wanted point, solve the rule for the position. By class name, the position is
+`point + s * turn(centre)`. By path, it is `point - centre + s * turn(centre)`.
 
 ### Scales other than 1
 
