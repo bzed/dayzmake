@@ -79,24 +79,32 @@ object in all three directions. Take these values from `model info`:
 By path, the engine adds the centre without a turn and without a scale. So a turned object does not stand on the
 position with the zero of its author. In many models, the centre is not on the zero of the author in x and z.
 
-The orientation argument of `CreateStaticObjectUsingP3D` is in radians. `SetOrientation` takes degrees. For a yaw
-of 90 degrees, give `Vector(90 * Math.DEG2RAD, 0, 0)` to the first and `Vector(90, 0, 0)` to the second.
+A positive yaw turns the object clockwise, seen from above. A yaw of 90 degrees turns the z axis of the model
+to +x: `turn(x, y, z)` is `(z, y, -x)`. The unit of the angles depends on the call:
+
+| Call | Unit |
+|---|---|
+| `SetOrientation`, object spawner (`ypr`) with a class name | degrees |
+| `CreateStaticObjectUsingP3D`, object spawner (`ypr`) with a model path | radians |
+
+For a yaw of 90 degrees, give `Vector(90, 0, 0)` to the first and `Vector(90 * Math.DEG2RAD, 0, 0)` to the second.
+In a spawner file, write 90 for a class name and 1.5708 for a model path.
 
 The examples use the gate `Land_Wall_Gate_Wood1`. It has the centre (-0.10, 0.18, -0.01) and a box that starts at
-(-0.61, -1.18, -0.09). The position is (1000, 50, 2000), the scale is 1 and the turn moves (x, y, z) to (-z, y, x).
+(-0.61, -1.18, -0.09). The position is (1000, 50, 2000), the scale is 1 and the yaw is 90 degrees.
 
 By class name or in a world file:
 
 ```text
-corner:          position + turn(-0.61, -1.18, -0.09) = (1000.09, 48.82, 1999.39)
-zero of author:  position + turn( 0.10, -0.18,  0.01) = ( 999.99, 49.82, 2000.10)
+corner:          position + turn(-0.61, -1.18, -0.09) = ( 999.91, 48.82, 2000.61)
+zero of author:  position + turn( 0.10, -0.18,  0.01) = (1000.01, 49.82, 1999.90)
 ```
 
 By model path:
 
 ```text
-corner:          position + centre + turn(-0.61, -1.18, -0.09) = (1000.00, 49.00, 1999.38)
-zero of author:  position + centre + turn( 0.10, -0.18,  0.01) = ( 999.89, 50.00, 2000.08)
+corner:          position + centre + turn(-0.61, -1.18, -0.09) = (999.81, 49.00, 2000.60)
+zero of author:  position + centre + turn( 0.10, -0.18,  0.01) = (999.91, 50.00, 1999.89)
 ```
 
 To put the zero of the author on a wanted point, solve the rule for the position. By class name, the position is

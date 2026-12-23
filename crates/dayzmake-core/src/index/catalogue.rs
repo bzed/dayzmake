@@ -976,7 +976,9 @@ impl<'a> Measurer<'a> {
                 .entry(key.as_str())
                 .or_insert_with(|| animations(shape));
             // first the look-ups: past their limit, nothing walks the animations for each class
-            let Some(left) = self.lookups.checked_sub(animations.len()) else {
+            // one animation can walk the chain of the class for the class, the `source` and the `initPhase`
+            let walks = animations.len().saturating_mul(3);
+            let Some(left) = self.lookups.checked_sub(walks) else {
                 return none("too many animations to look up");
             };
             let long =
@@ -1104,7 +1106,6 @@ impl Catalogue {
                 .or_default()
                 .push(at);
         }
-        let slots = slot_proxies(&mut ClassView::new(config));
         Self {
             entries,
             models,
@@ -1726,7 +1727,7 @@ mod tests {
         let layer = ConfigLayer::new("merged", "test");
         let mut view = ClassView::new(&layer);
         let mut measurer = Measurer {
-            lookups: 1,
+            lookups: 3,
             ..Measurer::new(&models)
         };
         assert!(measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1.is_ok());
@@ -1792,5 +1793,12 @@ mod tests {
         let first = measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1.unwrap();
         let second = measurer.of(&mut view, "cfgvehicles/b", "a.p3d").1.unwrap();
         assert!(Rc::ptr_eq(&first, &second));
+        let slots = BTreeSet::new();
+        let mut wholes = Wholes::new(&models, &slots);
+        let mut entry = bare(&models["a.p3d"], &mut Texts(MAX_TEXT_BYTES));
+        wholes.fill(&mut entry, Some(&*first));
+        let kept = Rc::clone(&wholes.fitted[&first.id]);
+        wholes.fill(&mut entry, Some(&*second));
+        assert!(Rc::ptr_eq(&kept, &wholes.fitted[&first.id]));
     }
 }
