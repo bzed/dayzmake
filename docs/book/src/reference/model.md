@@ -142,8 +142,9 @@ hides all parts; this is the size of all of them`.
 
 ### The whole object
 
-A proxy that is an attachment slot in the config is empty on a new object. dayzmake does not count it, and marks
-it in the list. The other proxies are fixed parts of the object. The whole object is the visible mesh and the
+A proxy that is an attachment slot in the config is empty on a new object. The seats of a vehicle are also empty:
+these are the proxies of classes with the base class `ProxyCrew`. dayzmake does not count these proxies, and marks
+them in the list with `(attachment slot)` or `(seat)`. The other proxies are fixed parts of the object. The whole object is the visible mesh and the
 visible meshes of these parts. Some objects, such as a fence, have no visible mesh of their own: `Size:` is then
 `none`, and `With parts:` gives the size.
 
@@ -219,7 +220,7 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
 | `memory_points` | A list of `{name, x, y, z}`. |
 | `animations` | A list of `{name, source}`. |
-| `proxies` | A list of `{model, count, slot}`; `slot` is `null` for a file. |
+| `proxies` | A list of `{model, count, slot, seat}`. `slot` marks an attachment slot and `seat` a seat of a vehicle. Both are `null` for a file. |
 | `classes` | For a model path: a list of `{class, source, placeable}`. |
 | `truncated` | The number of list items that `--max` left out. |
 

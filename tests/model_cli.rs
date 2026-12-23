@@ -1076,3 +1076,29 @@ fn info_json_has_the_size_of_the_whole_object_too() {
     let loose = &world.json("info", &[file.to_str().expect("utf-8")])["entries"][0];
     assert_eq!(loose["whole_size"], Value::Null, "{loose}");
 }
+
+#[test]
+fn a_seat_is_not_counted_and_is_not_called_a_slot() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/seats.pbo"),
+        &support::raw_pbo(
+            &[(
+                "config.cpp",
+                br#"class CfgPatches { class S { requiredAddons[] = {}; }; };
+                class CfgNonAIVehicles {
+                    class ProxyCrew_Driver: ProxyCrew { model = "\dz\x\chair.p3d"; };
+                };"#,
+            )],
+            &[("prefix", "dz\\seats")],
+        ),
+    );
+    let out = world.model("info", &["Land_Table"]);
+    assert!(!out.contains("With parts:"), "{out}");
+    assert!(out.contains("  dz\\x\\chair.p3d (seat)\n"), "{out}");
+    assert!(!out.contains("attachment slot"), "{out}");
+    let json = world.json("info", &["Land_Table"]);
+    let proxy = &json["entries"][0]["proxies"][0];
+    assert_eq!(proxy["seat"], true);
+    assert_eq!(proxy["slot"], false);
+}

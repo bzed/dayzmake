@@ -600,6 +600,22 @@ impl<'a> ClassView<'a> {
         out
     }
 
+    /// Whether the class at `path`, or one of its base classes, has the name `base`, without regard to case. A
+    /// base that the config names but does not have counts too.
+    pub(super) fn derives_from(&mut self, path: &str, base: &str) -> bool {
+        let Some(keys) = self.chain_of(path) else {
+            return false;
+        };
+        let last = |name: &str| name.rsplit('/').next().unwrap_or(name).to_string();
+        if keys.iter().any(|key| last(key).eq_ignore_ascii_case(base)) {
+            return true;
+        }
+        matches!(
+            keys.last().map(|key| self.resolver.base_of(key, 0)),
+            Some(Base::Unknown(name)) if name.eq_ignore_ascii_case(base)
+        )
+    }
+
     /// Whether there is a class at `path`, own or inherited, with a sound inheritance chain.
     pub(super) fn exists(&mut self, path: &str) -> bool {
         self.chain_of(path).is_some()

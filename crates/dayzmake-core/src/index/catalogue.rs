@@ -655,7 +655,7 @@ pub struct CatalogueEntry {
 /// The measurement of a whole object: the visible mesh and the visible meshes of its fixed proxies, and of
 /// their proxies.
 ///
-/// A proxy whose [`model_key`] is in [`Catalogue::slots`] is an attachment slot and is left out. For a class,
+/// A proxy whose [`model_key`] is in [`Catalogue::slots`] is an attachment slot or a seat, is empty and is left out. For a class,
 /// a proxy that the start state hides is left out too; the proxies of a proxy use the start state 0. The
 /// transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy is at
 /// `transform * (vertex + centre)`. A proxy model in MLOD format has no centre, so its centre is zero: its
@@ -732,6 +732,7 @@ pub struct Catalogue {
     by_model: BTreeMap<String, Vec<usize>>,
     /// The [`slot_proxies`] of the config.
     slots: BTreeSet<String>,
+    seats: BTreeSet<String>,
 }
 
 /// The key of a model path: [`lookup_key`], with `.p3d` added when the file name has no extension.
@@ -888,23 +889,41 @@ pub fn start_values(
     start_values_of(view, class, &animations(shape))
 }
 
-/// The [`model_key`]s of the models of the `CfgNonAIVehicles` classes that have an `inventorySlot`: these proxies
-/// are attachment slots, which are empty on a new object.
+/// The [`model_key`]s of the proxies that are empty on a new object: the models of the `CfgNonAIVehicles` classes
+/// that have an `inventorySlot` (attachment slots), and the [`seat_proxies`].
 pub fn slot_proxies(view: &mut ClassView<'_>) -> BTreeSet<String> {
+    let mut found = proxy_models(view, |view, class| {
+        // `+=` can add to an array of a base class
+        view.definitions(class, "inventorySlot")
+            .iter()
+            .any(|prop| match &prop.value {
+                PropValue::String(slot) => !slot.is_empty(),
+                PropValue::Array(slots) => !slots.is_empty(),
+                _ => false,
+            })
+    });
+    found.extend(seat_proxies(view));
+    found
+}
+
+/// The [`model_key`]s of the models of the `CfgNonAIVehicles` classes that have the base class `ProxyCrew`,
+/// directly or not: the seats of the vehicles. The config of the game names this base class, but has no class of
+/// this name.
+pub fn seat_proxies(view: &mut ClassView<'_>) -> BTreeSet<String> {
+    proxy_models(view, |view, class| view.derives_from(class, "ProxyCrew"))
+}
+
+/// The [`model_key`]s of the models of the `CfgNonAIVehicles` classes for which `wanted` is true.
+fn proxy_models(
+    view: &mut ClassView<'_>,
+    wanted: impl Fn(&mut ClassView<'_>, &str) -> bool,
+) -> BTreeSet<String> {
     view.children("CfgNonAIVehicles")
         .into_iter()
         .filter_map(|class| {
-            // `+=` can add to an array of a base class
-            let slot = view
-                .definitions(&class, "inventorySlot")
-                .iter()
-                .any(|prop| match &prop.value {
-                    PropValue::String(slot) => !slot.is_empty(),
-                    PropValue::Array(slots) => !slots.is_empty(),
-                    _ => false,
-                });
+            let found = wanted(view, &class);
             let model = text(view, &class, "model")?;
-            slot.then(|| model_key(&bounded(model)))
+            found.then(|| model_key(&bounded(model)))
         })
         .collect()
 }
@@ -1069,7 +1088,9 @@ impl Catalogue {
                 }
             }
         }
-        let slots = slot_proxies(&mut ClassView::new(config));
+        let mut view = ClassView::new(config);
+        let slots = slot_proxies(&mut view);
+        let seats = seat_proxies(&mut view);
         let mut wholes = Wholes::new(&models, &slots);
         let mut texts = Texts(MAX_TEXT_BYTES);
         let classes = Classes {
@@ -1120,13 +1141,21 @@ impl Catalogue {
             by_name,
             by_model,
             slots,
+            seats,
         }
     }
 
-    /// The [`slot_proxies`] of the config of this catalogue.
+    /// The [`slot_proxies`] of the config of this catalogue: the proxies that are empty on a new object, the
+    /// seats included.
     #[must_use]
     pub fn slots(&self) -> &BTreeSet<String> {
         &self.slots
+    }
+
+    /// The [`seat_proxies`] of the config of this catalogue.
+    #[must_use]
+    pub fn seats(&self) -> &BTreeSet<String> {
+        &self.seats
     }
 
     /// All entries, in the order that the module documentation gives.

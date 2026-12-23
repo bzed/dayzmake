@@ -140,6 +140,8 @@ struct ProxyInfo {
     count: usize,
     /// An attachment slot; `null` when the config is not read.
     slot: Option<bool>,
+    /// A seat of a vehicle, which is empty like a slot; `null` when the config is not read.
+    seat: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -310,18 +312,23 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
         .collect();
 }
 
-/// The proxies of `shape` by model, with `slot` when the config is read.
-fn proxies(shape: &ModelShape, slot: impl Fn(&str) -> Option<bool>) -> Vec<ProxyInfo> {
+/// The proxies of `shape` by model. `kind` says whether a model is an attachment slot and whether it is a seat,
+/// when the config is read.
+fn proxies(shape: &ModelShape, kind: impl Fn(&str) -> Option<(bool, bool)>) -> Vec<ProxyInfo> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for proxy in &shape.proxies {
         *counts.entry(model_key(&proxy.model)).or_default() += 1;
     }
     counts
         .into_iter()
-        .map(|(model, count)| ProxyInfo {
-            slot: slot(&model),
-            model,
-            count,
+        .map(|(model, count)| {
+            let kind = kind(&model);
+            ProxyInfo {
+                slot: kind.map(|(slot, _)| slot),
+                seat: kind.map(|(_, seat)| seat),
+                model,
+                count,
+            }
         })
         .collect()
 }
@@ -362,7 +369,8 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
             describe(&mut info, shape, measurement, &entry.whole.measurement);
             info.parts_can_be_hidden = entry.class.is_none() && !shape.hides.is_empty();
             info.proxies = proxies(shape, |model| {
-                Some(loaded.catalogue.slots().contains(model))
+                let seat = loaded.catalogue.seats().contains(model);
+                Some((!seat && loaded.catalogue.slots().contains(model), seat))
             });
             info.whole_size = entry
                 .whole
@@ -740,6 +748,9 @@ fn render_lists(info: &Info, lines: &mut Vec<String>) {
             }
             if proxy.slot == Some(true) {
                 line.push_str(" (attachment slot)");
+            }
+            if proxy.seat == Some(true) {
+                line.push_str(" (seat)");
             }
             line
         }),

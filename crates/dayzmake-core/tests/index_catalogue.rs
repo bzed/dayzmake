@@ -1727,3 +1727,33 @@ fn a_cache_without_hull_points_is_rebuilt() {
     load();
     assert_eq!(builds.get(), 2);
 }
+
+/// The seats of a vehicle are proxies of classes with the base class `ProxyCrew`. The game's config names this
+/// base class but has no class of this name.
+#[test]
+fn a_seat_is_empty_like_a_slot() {
+    let config = r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; }; };
+    class CfgNonAIVehicles {
+        class ProxyCrew_Driver: ProxyCrew { model = "\dz\proxy\thing.p3d"; };
+        class MySeat: ProxyCrew_Driver { model = "\dz\proxy\mine"; };
+        class Other: ProxyCrewless { model = "\dz\proxy\other.p3d"; };
+        class Slot { model = "\dz\proxy\slot.p3d"; inventorySlot = "S"; };
+    };"#;
+    let tmp = proxy_game(config, &with_proxy(AT_4_5_6, false));
+    let catalogue = catalogue(&[tmp.path()]);
+    assert_eq!(
+        catalogue.slots().iter().collect::<Vec<_>>(),
+        [
+            "dz\\proxy\\mine.p3d",
+            "dz\\proxy\\slot.p3d",
+            "dz\\proxy\\thing.p3d"
+        ]
+    );
+    assert_eq!(
+        catalogue.seats().iter().collect::<Vec<_>>(),
+        ["dz\\proxy\\mine.p3d", "dz\\proxy\\thing.p3d"]
+    );
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert_eq!(whole_box(entry), Some(own()));
+    assert!(parts(entry).is_complete(), "{entry:?}");
+}

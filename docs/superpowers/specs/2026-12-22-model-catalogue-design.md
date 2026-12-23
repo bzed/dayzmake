@@ -132,7 +132,7 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
   class, the start state of the config (`AnimationSources`, `initPhase`) applies to `hide` animations, for size and picture
   (rule: *Result of the game check*, **Start state**). When the start state hides all parts, the size is that of all of them, with a mark.
   For a bare path the whole model counts, and the output says that some parts can be hidden.
-- **Proxies.** A proxy that is an attachment slot in the config is empty on a new object, so it is neither measured nor drawn. The other
+- **Proxies.** A proxy that is an attachment slot in the config is empty on a new object, so it is neither measured nor drawn. The same is true for a seat, a proxy of a class with the base class `ProxyCrew` (fix of issue #161). The other
   proxies are fixed parts of the object: they are drawn, and a second line `With parts:` gives the size that includes
   them when it differs. The box of a turned part is that of its vertices: the shape cache keeps the corners of the convex hull of each
   part (fix of issue #160; the box of the eight corners of a part was up to 2.3 m too large).
