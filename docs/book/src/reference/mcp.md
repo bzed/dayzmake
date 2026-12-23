@@ -393,7 +393,7 @@ Unpack every PBO of a DayZ install, a mod folder or a single PBO into one tree `
 
 | Argument | Type | Required | Meaning |
 |---|---|---|---|
-| `source` | string | yes | DayZ client or server folder, mod folder (`dta/` and `addons/` are searched) or one PBO. |
+| `source` | string | yes | DayZ client or server folder (`dta/`, `addons/` and the `addons/` folders of the maps are searched), mod folder (`addons/`) or one PBO. |
 | `target` | string | yes | Folder to write the tree to. |
 | `force` | boolean | no | Replace an earlier extract result or an empty folder. |
 | `derapify` | boolean | no | Write every rapified `.bin` as a `.cpp` of the same name. |

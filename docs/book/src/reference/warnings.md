@@ -272,7 +272,7 @@ warning: Skipping "data/a.txt": an entry named "data\A.txt" was already packed. 
 
 Raised by: `extract`.
 
-Two PBOs of the source write the same path when case is ignored. The PBO that comes later in sorted order wins. The warning names both PBOs.
+Two PBOs of the source write the same path when case is ignored. The PBO that comes later wins. The PBOs of `dta` and `addons` come first, in sorted order, then the PBOs of the maps. The warning names both PBOs.
 
 ```text
 warning: "a/x.txt" is in Addons/c.pbo and in dta/a.pbo; keeping the one of dta/a.pbo. [duplicate-path]
@@ -288,12 +288,26 @@ A config entry has no value (`z = ;`, or a macro that expanded to nothing). dayz
 In file warn.cpp:1: warning: Entry "z" has no value; it is stored as an empty string. [empty-value]
 ```
 
+## extract-folder-unreadable
+
+Raised by: `extract`, and the MCP tool `extract`.
+
+dayzmake cannot list a folder of the game folder, for example because you do not have the permission. dayzmake
+looks for the `addons` folders of the maps in these folders. If the folder belongs to a map, the files of the map are
+not part of the tree. Correct the permissions and run the command again. Ignore the warning if the folder does not
+belong to a map.
+
+```text
+warning: Skipping the folder "private"; the PBOs of its addons folder are missing if it has one: Failed to read folder "/srv/dayz/private":
+Permission denied (os error 13) [extract-folder-unreadable]
+```
+
 ## extract-path-clash
 
 Raised by: `extract`, and the MCP tool `extract`.
 
 An entry would be a file where an earlier entry of the same extract has a folder, or a folder where it has a file
-(`p/a` in one PBO, `p/a/b` in another). dayzmake writes the first one in the sorted PBO order. It skips the later
+(`p/a` in one PBO, `p/a/b` in another). dayzmake writes the first one in the order of the PBOs. It skips the later
 entry, and the entry is not part of the tree. The warning says which case it is. It names both PBOs and the path
 (always with `/`). The other case reads `Skipping "p/a" from <pbo>: it is a file, but <other pbo> has a folder there`.
 `<pbo>` is the skipped PBO. `<other pbo>` is the PBO whose entry dayzmake wrote (the owner).

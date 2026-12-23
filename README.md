@@ -27,6 +27,12 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- Bug fix: `extract` of a game folder also reads the `addons` folders of the maps, such as `sakhal/addons`. Before,
+  it left them out without a message (#158). The new warning `extract-folder-unreadable` names a folder that it
+  cannot list.
+
 ### 3.3.0
 
 With dayzmake-core 0.7.0.
@@ -172,7 +178,7 @@ With dayzmake-core 0.3.0.
   output, `--json` prints an object, `--refresh` rebuilds the cached index of each source. An inheritance cycle is an
   error. An `#include` in a mod `config.cpp` is resolved from the entries of the same PBO only, never from the file system (#97). The MCP tool is `api_config`; new warnings `api-config-order`, `api-config-base-changed` and `api-config-limit` (#89).
 - `extract [-f] [--derapify] [--only <pattern>]... [-x <pattern>]... <source> <targetfolder>` unpacks every PBO in the
-  `dta` and `addons` folders of a DayZ install or mod, or a single PBO, into `<targetfolder>/<prefix>/`, optionally
+  `dta` and `addons` folders of a DayZ install (also the `addons` folders of the maps) or mod, or a single PBO, into `<targetfolder>/<prefix>/`, optionally
   derapifying the rapified `.bin` files to `.cpp`, and writes `pbo-map.tsv` (prefix with `/` separators, TAB, PBO path; `\`, TAB, CR and LF are escaped as `\\`, `\t`, `\r`, `\n`). The tree is
   written to a staging folder and swapped in, so a re-run drops stale files and a failure keeps the old tree; `-f`
   only replaces an empty folder or an earlier result (one with a `pbo-map.tsv`) and never one that contains or lies
@@ -522,7 +528,7 @@ Commands:
     inspect     Inspect a PBO and list contained files, or a model (MLOD/ODOL v53-v56) and
                 show its format, version, LODs, textures, materials and selections.
     unpack      Unpack a PBO into a folder.
-    extract     Unpack every PBO of a DayZ install, a mod folder or a single PBO into one tree by prefix,
+    extract     Unpack every PBO of a DayZ install (with its maps), a mod folder or a single PBO into one tree by prefix,
                 optionally derapified, with a prefix -> PBO map (pbo-map.tsv).
     cat         Read the named file from the target PBO to stdout.
     keygen      Generate a keypair with the specified path (extensions are added).
