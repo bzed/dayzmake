@@ -419,12 +419,8 @@ fn lod0(o: &mut Out, knobs: Knobs) {
     tail(o);
 }
 
-fn material(o: &mut Out, knobs: Knobs) {
-    o.cstr(if knobs.empty_material_name {
-        ""
-    } else {
-        "\\dz\\mat.rvmat"
-    });
+fn material_head(o: &mut Out, knobs: Knobs, name: &str, pixel_shader: i32) {
+    o.cstr(name);
     let version = knobs
         .material_version
         .unwrap_or(if knobs.version == 53 { 15 } else { 20 });
@@ -436,12 +432,37 @@ fn material(o: &mut Out, knobs: Knobs) {
         _ => 200,
     });
     o.f32(10.0); // specular_power
-    for v in [1, 2, 3, 4] {
+    for v in [pixel_shader, 2, 3, 4] {
         o.i32(v); // pixel_shader, vertex_shader, main_light, fog_mode
     }
     o.cstr("\\dz\\surface.bisurf");
     o.u32(1); // render_flag_count
     o.u32(0); // render_flags
+}
+
+fn material_from(o: &mut Out, knobs: Knobs, spec: &MaterialSpec<'_>) {
+    material_head(o, knobs, spec.name, spec.pixel_shader);
+    o.u32(u32_of(spec.stages.len()));
+    o.u32(u32_of(spec.transforms.len()));
+    for (texture, id) in spec.stages {
+        stage(o, texture, *id);
+    }
+    for (uv_source, matrix) in spec.transforms {
+        o.u32(*uv_source);
+        for value in matrix {
+            o.f32(*value);
+        }
+    }
+    stage(o, "", 0); // the dummy stage after the transforms
+}
+
+fn material(o: &mut Out, knobs: Knobs) {
+    let name = if knobs.empty_material_name {
+        ""
+    } else {
+        "\\dz\\mat.rvmat"
+    };
+    material_head(o, knobs, name, 1);
     o.u32(1); // stage_count
     o.u32(1); // transform_count
     stage(
@@ -657,7 +678,31 @@ pub struct Mesh<'a> {
     pub filled_normals: Option<u32>,
     /// The named properties of the LOD; `None` writes the one property `class` = `house`.
     pub properties: Option<&'a [(&'a str, &'a str)]>,
+    /// The coordinates of UV set 1, one per position; `None` writes one UV set.
+    pub second_uvs: Option<&'a [[f32; 2]]>,
+    /// Writes UV set 1 as a filled array: this count and one value for all.
+    pub filled_second_uvs: Option<u32>,
+    /// Writes this as the count of UV sets.
+    pub uv_set_count: Option<u32>,
+    /// The materials of the LOD; `None` writes the standard material.
+    pub materials: Option<&'a [MaterialSpec<'a>]>,
+    /// The texture paths of the LOD; `None` writes `\dz\tex_a_co.paa` and `\dz\tex_b_co.paa`.
+    pub textures: Option<&'a [&'a str]>,
 }
+
+/// A material with the stages and transforms a test gives.
+#[derive(Clone, Copy, Default)]
+pub struct MaterialSpec<'a> {
+    pub name: &'a str,
+    pub pixel_shader: i32,
+    /// `(texture, stage id)`: the id is the index of the transform.
+    pub stages: &'a [(&'a str, u32)],
+    /// `(uv source, matrix)`: aside, up, dir, pos.
+    pub transforms: &'a [(u32, [f32; 12])],
+}
+
+/// The values of an identity UV transform.
+pub const IDENTITY_UV: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 
 /// A UV coordinate as version 56 stores it: an `i16` over the set's range.
 #[expect(
@@ -718,26 +763,12 @@ fn vertex_tables(o: &mut Out, mesh: &Mesh<'_>) {
     o.u32(u32_of(mesh.positions.len()));
     o.u8(1); // default fill
     o.u32(0);
-    // UV set 0
-    let (min, max) = uv_bounds(mesh.uvs);
-    for v in [min[0], min[1], max[0], max[1]] {
-        o.f32(v);
+    uv_set(o, mesh.uvs, mesh.filled_uvs);
+    let second = mesh.second_uvs.is_some() || mesh.filled_second_uvs.is_some();
+    o.u32(mesh.uv_set_count.unwrap_or(if second { 2 } else { 1 }));
+    if second {
+        uv_set(o, mesh.second_uvs.unwrap_or(&[]), mesh.filled_second_uvs);
     }
-    if let Some(count) = mesh.filled_uvs {
-        o.u32(count);
-        o.u8(1); // default fill: one value for all
-        o.u32(0);
-    } else {
-        o.u32(u32_of(mesh.uvs.len()));
-        o.u8(0); // no default fill: the coordinates follow
-        let mut raw = Vec::new();
-        for uv in mesh.uvs {
-            raw.extend_from_slice(&quantize_uv(uv[0], min[0], max[0]).to_le_bytes());
-            raw.extend_from_slice(&quantize_uv(uv[1], min[1], max[1]).to_le_bytes());
-        }
-        o.compressed(&raw);
-    }
-    o.u32(1); // the default UV set and no other
     // positions
     o.u32(mesh.position_count.unwrap_or(u32_of(mesh.positions.len())));
     let mut raw = Vec::new();
@@ -761,6 +792,27 @@ fn vertex_tables(o: &mut Out, mesh: &Mesh<'_>) {
         raw.extend_from_slice(&pack_normal(*normal).to_le_bytes());
     }
     o.compressed(&raw);
+}
+
+fn uv_set(o: &mut Out, uvs: &[[f32; 2]], filled: Option<u32>) {
+    let (min, max) = uv_bounds(uvs);
+    for v in [min[0], min[1], max[0], max[1]] {
+        o.f32(v);
+    }
+    if let Some(count) = filled {
+        o.u32(count);
+        o.u8(1); // default fill: one value for all
+        o.u32(0);
+    } else {
+        o.u32(u32_of(uvs.len()));
+        o.u8(0); // no default fill: the coordinates follow
+        let mut raw = Vec::new();
+        for uv in uvs {
+            raw.extend_from_slice(&quantize_uv(uv[0], min[0], max[0]).to_le_bytes());
+            raw.extend_from_slice(&quantize_uv(uv[1], min[1], max[1]).to_le_bytes());
+        }
+        o.compressed(&raw);
+    }
 }
 
 fn write_faces(o: &mut Out, faces: &[&[u16]]) {
@@ -802,16 +854,28 @@ fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize
         o,
         mesh.position_count.unwrap_or(u32_of(mesh.positions.len())),
     );
-    o.u32(u32_of(textures));
-    for texture in ["\\dz\\tex_a_co.paa", "\\dz\\tex_b_co.paa"]
-        .iter()
-        .take(textures)
-    {
+    let standard: &[&str] = &["\\dz\\tex_a_co.paa", "\\dz\\tex_b_co.paa"];
+    let paths = match mesh.textures {
+        Some(paths) if textures > 0 => paths,
+        _ => &standard[..textures.min(standard.len())],
+    };
+    o.u32(u32_of(paths.len()));
+    for texture in paths {
         o.cstr(texture);
     }
-    o.u32(u32_of(materials));
-    if materials > 0 {
-        material(o, knobs);
+    match mesh.materials {
+        Some(specs) if materials > 0 => {
+            o.u32(u32_of(specs.len()));
+            for spec in specs {
+                material_from(o, knobs, spec);
+            }
+        }
+        _ => {
+            o.u32(u32_of(materials));
+            if materials > 0 {
+                material(o, knobs);
+            }
+        }
     }
     o.index_array(&[]); // edges
     o.index_array(&[]);

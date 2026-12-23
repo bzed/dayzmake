@@ -85,6 +85,10 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 The API only adds items: the existing API does not change.
 
+- New in `odol`: `OdolMesh::second_uvs` (UV set 1), `OdolMaterial::pixel_shader` and `OdolMaterial::stages` with
+  `OdolStage` (texture, UV source and transform of each stage).
+- New in `rvmat`: `Rvmat::pixel_shader`, `RvmatStage::transform` and `UvTransform`. `RvmatStage::uv_source` and the
+  transform now also come from the `TexGen` class that the stage names.
 - New module `render` (feature `render`, off by default, enables `image`). `render::render` draws a scene of
   triangles and surfaces into an image: front, side, top and angled views, with a grid in metres and a ground line.
   It draws on the processor and gives the same bytes on every machine.
