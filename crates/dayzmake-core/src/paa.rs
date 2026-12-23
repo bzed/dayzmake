@@ -588,8 +588,34 @@ impl Paa {
         } else {
             &first.data
         };
-        let width = usize::from(self.width);
-        let height = usize::from(self.height);
+        if is_packed16(&self.compression) {
+            let pixels = unpack16(main_mipmap, (self.width, self.height), MAX_PAA_TOTAL)?;
+            return self.decode(&pixels, (self.width, self.height));
+        }
+        self.decode(main_mipmap, (self.width, self.height))
+    }
+
+    /// The image of the mipmap at `index`; see [`Paa::mipmap`].
+    #[cfg(feature = "render")]
+    pub(crate) fn mipmap_image(&self, index: usize) -> Result<DynamicImage, Error> {
+        let mipmap = self.mipmap(index)?;
+        self.decode(&mipmap.bytes, (mipmap.width, mipmap.height))
+    }
+
+    /// The width and height of each mipmap, in file order.
+    #[cfg(feature = "render")]
+    pub(crate) fn mipmap_sizes(&self) -> impl Iterator<Item = (u16, u16)> + '_ {
+        self.mipmaps
+            .iter()
+            .map(|mipmap| (mipmap.width, mipmap.height))
+    }
+
+    /// The image of the decoded bytes of a mipmap of `width` x `height` pixels: the DXT blocks, the
+    /// palette indices or the pixels.
+    #[cfg(feature = "image")]
+    fn decode(&self, bytes: &[u8], (width, height): (u16, u16)) -> Result<DynamicImage, Error> {
+        let width = usize::from(width);
+        let height = usize::from(height);
         // the decoded RGBA image is 4 bytes per pixel; hold it to the same bound as the mipmaps
         // (at most 8192 x 8192 pixels)
         if width.saturating_mul(height).saturating_mul(4) > MAX_PAA_TOTAL {
@@ -599,8 +625,7 @@ impl Paa {
         }
 
         if is_packed16(&self.compression) {
-            let pixels = unpack16(main_mipmap, (self.width, self.height), MAX_PAA_TOTAL)?;
-            let rgba = unpack_pixels(&self.compression, &pixels);
+            let rgba = unpack_pixels(&self.compression, bytes);
             return Ok(DynamicImage::ImageRgba8(Self::rgba_image(
                 width, height, rgba,
             )?));
@@ -616,7 +641,7 @@ impl Paa {
                     .as_ref()
                     .ok_or_else(|| error!("Paletted PAA without palette data"))?;
                 let mut rgba_data = Vec::with_capacity(width * height * 4);
-                for &index in main_mipmap {
+                for &index in bytes {
                     let i = usize::from(index) * 4;
                     // Palette is BGRA
                     let Some(&[blue, green, red, alpha]) = palette.get(i..i + 4) else {
@@ -631,8 +656,8 @@ impl Paa {
                 return Ok(DynamicImage::ImageRgba8(img));
             }
             "RGBA" => {
-                if main_mipmap.len() == width * height * 4 {
-                    let img = Self::rgba_image(width, height, main_mipmap.to_vec())?;
+                if bytes.len() == width * height * 4 {
+                    let img = Self::rgba_image(width, height, bytes.to_vec())?;
                     return Ok(DynamicImage::ImageRgba8(img));
                 }
                 return Err(error!("Invalid uncompressed RGBA data size"));
@@ -649,16 +674,16 @@ impl Paa {
             return Err(error!("PAA has no image data"));
         }
         // the block decoder indexes the data by the dimensions, so it must hold every block
-        if main_mipmap.len() < format.compressed_size(width, height) {
+        if bytes.len() < format.compressed_size(width, height) {
             return Err(error!(
                 "PAA mipmap holds {} bytes, but {width} x {height} {} needs {}.",
-                main_mipmap.len(),
+                bytes.len(),
                 self.compression,
                 format.compressed_size(width, height)
             ));
         }
         let mut decompressed = vec![0u8; width * height * 4];
-        format.decompress(main_mipmap, width, height, &mut decompressed);
+        format.decompress(bytes, width, height, &mut decompressed);
 
         let img = Self::rgba_image(width, height, decompressed)?;
         Ok(DynamicImage::ImageRgba8(img))

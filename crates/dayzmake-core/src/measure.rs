@@ -61,33 +61,33 @@ const SINK_THRESHOLD: f32 = 0.001;
 /// Resolutions below this value are visual LODs.
 const VISUAL_RESOLUTIONS: f32 = 1000.0;
 
-#[cfg(feature = "index")]
 /// Deepest proxy that the walk over the proxies of a model follows.
+#[cfg(any(feature = "index", feature = "render"))]
 pub(crate) const MAX_PROXY_DEPTH: usize = 4;
-#[cfg(feature = "index")]
 /// Most proxies that the walk over the proxies of one model looks at.
+#[cfg(any(feature = "index", feature = "render"))]
 pub(crate) const MAX_PROXIES: usize = 1000;
 
-#[cfg(feature = "index")]
 /// The rows of a 3×4 matrix.
+#[cfg(any(feature = "index", feature = "render"))]
 pub(crate) type Affine = [[f32; 4]; 3];
 
-#[cfg(feature = "index")]
+#[cfg(any(feature = "index", feature = "render"))]
 pub(crate) const IDENTITY: Affine = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 0.0],
 ];
 
-#[cfg(feature = "index")]
 /// The point `matrix` * (x, y, z, 1).
+#[cfg(any(feature = "index", feature = "render"))]
 pub(crate) fn apply(matrix: &Affine, [x, y, z]: [f32; 3]) -> [f32; 3] {
     matrix.map(|[a, b, c, t]| a * x + b * y + c * z + t)
 }
 
-#[cfg(feature = "index")]
 /// The matrix that applies `inner` to `v + centre` and then `outer`: the transform of a proxy places the
 /// coordinates of the author of the proxy model, which are `v + centre`.
+#[cfg(any(feature = "index", feature = "render"))]
 #[expect(
     clippy::many_single_char_names,
     reason = "the names of the elements of two matrices"
@@ -105,8 +105,8 @@ pub(crate) fn compose(outer: &Affine, inner: &Affine, centre: [f32; 3]) -> Affin
     })
 }
 
-#[cfg(feature = "index")]
 /// The key of a game path: see `index::files::lookup_key`.
+#[cfg(any(feature = "index", feature = "render"))]
 pub(crate) fn path_key(path: &str) -> String {
     path.to_lowercase()
         .replace('/', "\\")
@@ -114,8 +114,8 @@ pub(crate) fn path_key(path: &str) -> String {
         .to_string()
 }
 
-#[cfg(feature = "index")]
 /// The key of a model path: [`path_key`], with `.p3d` added when the file name has no extension.
+#[cfg(any(feature = "index", feature = "render"))]
 pub(crate) fn model_key(model: &str) -> String {
     let mut key = path_key(model);
     if !key.is_empty()
@@ -409,6 +409,12 @@ pub(crate) fn is_hidden(owners: &[usize], hidden: &[bool]) -> bool {
     owners
         .iter()
         .any(|hide| hidden.get(*hide).copied().unwrap_or(false))
+}
+
+/// The index of the LOD that a measurement and a picture show: the visual LOD with the lowest resolution.
+#[cfg(feature = "render")]
+pub(crate) fn visual_lod(resolutions: impl Iterator<Item = f32>) -> Option<usize> {
+    Needed::of(resolutions).visual
 }
 
 /// The ground of a shape with the visible box `visual`.

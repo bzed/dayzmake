@@ -11,7 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 dayzmake = { path = ".." }
-dayzmake-core = { path = "../crates/dayzmake-core", features = ["index"] }
+dayzmake-core = { path = "../crates/dayzmake-core", features = ["index", "render"] }
 rust_lzo1x = { package = "rust-lzo1x", version = "0.4.0" }
 
 [workspace]
@@ -124,6 +124,13 @@ bench = false
 [[bin]]
 name = "navmesh_capture_index"
 path = "fuzz_targets/navmesh_capture_index.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "render_model"
+path = "fuzz_targets/render_model.rs"
 test = false
 doc = false
 bench = false

@@ -451,6 +451,39 @@ A config that dayzmake must rapify is already rapified. dayzmake copies it uncha
 In file data/pre.cpp: warning: File is already rapified; copying it as-is. [prerapified-file]
 ```
 
+## render-missing-proxy
+
+Raised by: the library function `render::model_scene` of `dayzmake-core`.
+
+A proxy model is not in the picture. The model is not found or does not read, or an editable (MLOD) model stores no
+transform for its proxies. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
+function raises one warning for each model.
+
+```text
+warning: The proxy model "dz\proxy\thing.p3d" of "the model" is not drawn: it is not found [render-missing-proxy]   (the message format; no command raises it yet)
+```
+
+## render-missing-texture
+
+Raised by: the library function `render::model_scene` of `dayzmake-core`.
+
+A texture (`.paa`) or a material (`.rvmat`) is not found or does not read. The part that needs it is grey. The
+function raises one warning for each file.
+
+```text
+warning: The texture "dz\data\a_co.paa" of "the model" is not used: it is not found [render-missing-texture]   (the message format; no command raises it yet)
+```
+
+## render-texture-budget
+
+Raised by: the library function `render::model_scene` of `dayzmake-core`.
+
+The decoded textures of one picture need more than 512 MiB. The textures that do not fit are grey.
+
+```text
+warning: The textures need more than 536870912 bytes; "dz\data\a_co.paa" and the textures after it that do not fit are grey. [render-texture-budget]   (the message format; no command raises it yet)
+```
+
 ## unquoted-string
 
 Raised by: `rapify`, `build`.

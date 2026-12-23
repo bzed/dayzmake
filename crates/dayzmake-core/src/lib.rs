@@ -16,7 +16,7 @@
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, and how
 //!   it stands on the ground.
-//! - `render`: pictures of models, drawn on the processor (feature `render`).
+//! - `render`: scenes from models and their pictures, drawn on the processor (feature `render`).
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
 //! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).
@@ -51,7 +51,7 @@
 //! - `image` (default): `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
-//! - `render`: the `render` module. It draws a scene into an image and enables `image`.
+//! - `render`: the `render` module. It makes a scene from a model, draws it into an image and enables `image`.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
 //! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with

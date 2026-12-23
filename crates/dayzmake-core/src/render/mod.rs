@@ -1,7 +1,9 @@
 //! Pictures of models, drawn on the processor (feature `render`).
 //!
 //! [`render()`] draws a [`Scene`] (triangles, their surfaces and the height of the ground) into an
-//! image. The module reads no files. The same scene gives the same bytes on every machine.
+//! image. [`model_scene`] builds the scene from the bytes of an ODOL or MLOD model; it gets the textures, the
+//! materials and the proxy models from an [`Assets`] of the caller. The module reads no files itself. The same
+//! scene gives the same bytes on every machine.
 //!
 //! # Coordinates and views
 //!
@@ -62,7 +64,10 @@ use image::{Rgba, RgbaImage};
 
 mod glyphs;
 mod raster;
+mod scene;
 mod sheet;
+
+pub use scene::{Assets, SceneOptions, model_scene};
 
 /// The smallest side of a picture, in pixels.
 pub const MIN_SIDE: u32 = 64;

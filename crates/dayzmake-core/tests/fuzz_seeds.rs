@@ -170,6 +170,41 @@ fn odol_read_seeds() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "render")]
+#[test]
+fn render_model_seeds() -> io::Result<()> {
+    use std::collections::BTreeMap;
+
+    use dayzmake_core::render::{Assets, RenderOptions, SceneOptions, model_scene, render};
+
+    struct Same(Vec<u8>);
+    impl Assets for Same {
+        fn read(&mut self, _: &str) -> Option<io::Result<Vec<u8>>> {
+            Some(Ok(self.0.clone()))
+        }
+    }
+
+    let mut drawn = 0_u32;
+    for data in seeds("render_model")? {
+        // the same options and calls as the fuzz target `render_model`
+        let mut options = SceneOptions::default();
+        options.start_values = Some(BTreeMap::new());
+        options.textures = BTreeMap::from([("camo".to_owned(), "camo_co.paa".to_owned())]);
+        options.materials = BTreeMap::from([("body".to_owned(), "body.rvmat".to_owned())]);
+        options.max_triangles = 2000;
+        options.max_texture_bytes = 1 << 20;
+        let mut assets = Same(data.clone());
+        let mut warnings = Warnings::new();
+        if let Ok(scene) = model_scene(&data, &mut assets, &options, &mut warnings) {
+            drawn += u32::from(!scene.triangles.is_empty());
+            let _ = render(&scene, &RenderOptions::new(64, 64, None));
+        }
+    }
+    // a seed that never gives triangles would test nothing
+    assert!(drawn >= 3, "only {drawn} seeds gave triangles");
+    Ok(())
+}
+
 #[test]
 fn rvmat_read_seeds() -> io::Result<()> {
     for data in seeds("rvmat_read")? {
