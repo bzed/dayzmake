@@ -17,6 +17,7 @@
 //! [`super::models`] is this index with a `p3d` filter.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufReader, Error, Read, Seek};
 use std::path::{Component, Path, PathBuf};
@@ -109,6 +110,10 @@ pub struct FileIndexOptions {
     /// The extensions to list; an empty list lists every entry. A leading `.` is ignored, and the comparison
     /// ignores the case.
     pub extensions: Vec<String>,
+    /// Leave out every folder below the root whose name starts with `@` or `!`. These folders of a game folder
+    /// hold mods, which are not part of the game. The root itself can have such a name. Set it for a game folder,
+    /// not for a mod; see [`FileIndexOptions::without_mod_folders`].
+    pub skip_mod_folders: bool,
 }
 
 impl FileIndexOptions {
@@ -118,7 +123,16 @@ impl FileIndexOptions {
         FileIndexOptions {
             max_entries,
             extensions: Vec::new(),
+            skip_mod_folders: false,
         }
+    }
+
+    /// The same options for a game folder: without the folders of mods inside it (see
+    /// [`FileIndexOptions::skip_mod_folders`]).
+    #[must_use]
+    pub fn without_mod_folders(mut self) -> FileIndexOptions {
+        self.skip_mod_folders = true;
+        self
     }
 
     /// The same limits, with a filter: only the entries whose extension is in `extensions`.
@@ -129,8 +143,8 @@ impl FileIndexOptions {
         S: Into<String>,
     {
         FileIndexOptions {
-            max_entries: self.max_entries,
             extensions: extensions.into_iter().map(Into::into).collect(),
+            ..self
         }
     }
 }
@@ -203,6 +217,7 @@ pub fn files(
         source,
         &filter,
         options.max_entries,
+        options.skip_mod_folders,
         &FILE_NAMES,
         warnings,
     )
@@ -462,13 +477,27 @@ fn is_tail(path: &str, candidate: &str) -> bool {
 /// The PBO files that the walk of [`files`] reads, sorted, as absolute paths.
 ///
 /// A program uses the result as the input of [`crate::index::cache`], so a cache of the index is rebuilt when
-/// one of these files changes.
+/// one of these files changes. For an index with [`FileIndexOptions::skip_mod_folders`], use [`pbo_files_with`].
 ///
 /// # Errors
 ///
 /// Returns an error when the folder of `root` cannot be listed.
 pub fn pbo_files(root: &Path, warnings: &mut dyn WarningSink) -> Result<Vec<PathBuf>, Error> {
-    walked_pbos(root, &FILE_NAMES, warnings)
+    walked_pbos(root, false, &FILE_NAMES, warnings)
+}
+
+/// [`pbo_files`] for the walk of [`files`] with `options`: with [`FileIndexOptions::skip_mod_folders`], the
+/// PBOs of the mod folders are not in the list.
+///
+/// # Errors
+///
+/// As [`pbo_files`].
+pub fn pbo_files_with(
+    root: &Path,
+    options: &FileIndexOptions,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<PathBuf>, Error> {
+    walked_pbos(root, options.skip_mod_folders, &FILE_NAMES, warnings)
 }
 
 /// Version of the file index layout. Bump it on every change of the model; the cache treats other values as
@@ -661,12 +690,13 @@ pub(crate) fn walk(
     source: &str,
     filter: &dyn Fn(&str) -> bool,
     max_entries: usize,
+    skip_mod_folders: bool,
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<FileEntry>, Error> {
     let mut out: Vec<FileEntry> = Vec::new();
     let mut skipped = Skipped::default();
-    for file in walked_pbos(root, names, warnings)? {
+    for file in walked_pbos(root, skip_mod_folders, names, warnings)? {
         let shown = printable(&file.display().to_string());
         let reference = PboRef::new(source, relative_name(root, &file));
         let unreadable = |warnings: &mut dyn WarningSink, why: String| {
@@ -771,14 +801,15 @@ struct Skipped {
 /// # Errors
 ///
 /// Returns an error when `root` cannot be listed.
-fn walked_pbos(
+pub(crate) fn walked_pbos(
     root: &Path,
+    skip_mod_folders: bool,
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<PathBuf>, Error> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut stopped = false;
-    for folder in addon_folders(root, names, warnings)? {
+    for folder in addon_folders(root, skip_mod_folders, names, warnings)? {
         for file in pbo_files_of(&folder, names, warnings) {
             if out.len() >= MAX_PBOS {
                 stopped = true;
@@ -812,6 +843,7 @@ fn walked_pbos(
 /// Returns an error when `root` cannot be listed.
 fn addon_folders(
     root: &Path,
+    skip_mod_folders: bool,
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<PathBuf>, Error> {
@@ -853,7 +885,9 @@ fn addon_folders(
         };
         for entry in listed.filter_map(Result::ok) {
             // a symbolic link to a folder is a link, not a folder, so it is not walked
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !(skip_mod_folders && is_mod_folder(&entry.file_name()))
+            {
                 stack.push((entry.path(), depth.saturating_add(1)));
             }
         }
@@ -906,6 +940,11 @@ fn pbo_files_of(
         .collect();
     out.sort();
     out
+}
+
+/// True for the name of a folder that holds mods inside a game folder: it starts with `@` or `!`.
+fn is_mod_folder(name: &OsStr) -> bool {
+    name.to_string_lossy().starts_with(['@', '!'])
 }
 
 /// True if the name of `folder` is `addons` in any case.

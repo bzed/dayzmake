@@ -19,10 +19,11 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
-| `index` | no | the `index` module: the config index of an install and of mods, the file index of an install or a mod (with a path lookup and the models of an install), the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
+| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
-write PBOs, configs, MLOD P3D models and PAA textures, and read ODOL models and `.rvmat` materials. The `index` feature is off by
+write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
+models (the `measure` module). The `index` feature is off by
 default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
 JSON cache.
 
@@ -42,6 +43,10 @@ The first PBO of a prefix owns that prefix, and the engine does not mount anothe
 of that other PBO are gone, not merged. A path then goes to the first mounted PBO that holds it, so a later source
 wins, also when its prefix is nested in the prefix of another PBO. This rule was observed on the DayZ server build
 26871320 on 2026-12-05.
+
+The catalogue (`index::catalogue`) lists the models and config classes with their sizes. `ShapeIndex::build` reads
+all models of one source. `Catalogue::new` joins the indexes of the selected sources with the merged config.
+`index::find::find` searches the entries of the catalogue by the size of the whole object.
 
 ## Usage
 
@@ -68,9 +73,47 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 The API only adds items: the existing API does not change.
 
+- Bug fix: `index::config::vanilla_config_pbos` also lists the `addons` folders of the maps, such as
+  `sakhal/addons`, after `dta` and `addons` (#157). The new `vanilla_config_pbos_with_warnings` passes on the
+  warnings of the folder walk.
+- `index::files::FileIndexOptions` and `index::catalogue::ShapeOptions` have the new option `skip_mod_folders`
+  (`without_mod_folders()`): for a game folder, it leaves out the folders whose names start with `@` or `!`.
+  `index::files::pbo_files_with` gives the PBOs of such an index. Without the option, `files`, `pbo_files` and
+  `models` list these folders, as before.
+- New `index::config_query`: `lookup` gives one class of the merged config with its inheritance chain, properties,
+  subclasses and PBOs. `ClassView` gives the own and inherited properties and nested classes of many classes. The
+  lookup was in the `dayzmake` CLI before. A base class name with a `/` is now an unknown base.
+- The function `index::config::nonfinite_text` is now public.
+- New `index::catalogue`: `ShapeIndex` holds the shapes of all models of one source for the cache. `Catalogue`
+  joins these indexes with the merged config and the stringtables. It gives one entry for each class with a model
+  and for each model that no placeable class uses, with the measurement of the start state. `start_values` gives
+  the values of the animations in a new object of a class, with the rule of the engine.
+  `CatalogueEntry::all_parts_hidden` marks a class whose start state hides all parts; its size is that of all
+  parts. `Catalogue::resolve`
+  finds a class or a model by name. `Catalogue::model` gives the entry
+  of a model file itself. `CatalogueEntry::whole` has the measurement of the whole object: the mesh with its fixed
+  proxies, the ground that follows from it, and what is missing in it. `Catalogue::slots` gives the proxies that
+  are attachment slots. `ShapeIndex::build` fails when the system cannot read a
+  PBO. An index that the model limit cut is not used from the cache. The catalogue finds the hidden parts once for
+  each model and start state, and the texts that all entries copy have a limit (see the module documentation).
+- New `index::find`: `find` searches the catalogue by words, a regular expression and size limits, with the best
+  matches first. `parse_size` reads a size limit as `WxHxL`.
+- `odol::OdolSelection` has the new field `triangles`: the triangles of the faces of the selection. Many
+  selections of the game models have faces and no vertices, so use this field together with `vertices`. A face
+  index past the faces of the LOD does not count. Selections of all LODs of a file with more than 2²³ triangle
+  entries together are a mesh error.
+- New module `measure`. `ModelShape::read` reads the shape of an ODOL or MLOD model: the visual and collision
+  parts with the hide animations that own them, the bounding centre, proxies, memory points, Roadway heights,
+  animations and properties. `measure` gives the boxes and the position of the ground for the values of the
+  animations. `controller_key` names the value of an animation: its source, or its name for the source `user`.
+  `hidden_hides` tells which hides hide. `measure_whole` gives the boxes of the whole model.
+  `ModelShape::follows_slope` and `ModelShape::placement` read the `placement` property. `ModelShape::open` reads a model file, with a
+  size limit. `placement_height` gives the height to write for a world file, a class name or a model path,
+  as checked in the game.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,
   with the types `odol::OdolBone` and `odol::OdolHide`. The new method `Odol::hidden_selections` gives the bones that
-  the hide animations hide for the values of their sources.
+  the hide animations hide for the values of their sources. A hide animation with reversed or equal limits has
+  the phase 0, as in the game. `Odol::hidden_selections_by` takes a value for each animation, not for each source.
 - The reader now refuses a model with a bounding box, a visual box or a bounding centre that is not finite. It also
   refuses a hide animation with a bone that is not in the skeleton, and a model in which the bone names of all hide
   animations together are more than 64 MiB.

@@ -13,7 +13,8 @@ Documentation: <https://bzed.github.io/dayzmake/> (guides and a reference of eve
 <!-- ANCHOR: intro -->
 DayZ modding tools written in Rust: PBO packing and unpacking, config
 preprocessing and rapification, model inspection and binarization, PAA
-conversion, signature handling and navigation mesh (navmesh) generation for terrain mods.
+conversion, signature handling, the size and placement of objects, and navigation mesh (navmesh) generation for
+terrain mods.
 
 ## History
 
@@ -28,6 +29,14 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New commands `model info` and `model find` (MCP tools `model_info` and `model_find`). `info` gives the size, the
+  ground and the height to place a class, a model path or a `.p3d` file. `find` searches all models of the game and
+  of the mods by words and by size. A class is measured in its start state, with the rule of the engine for the
+  values of the animations. See *Sizes and placement of objects*. The folders of mods inside the game folder
+  (`@...`, `!...`) are not part of the game.
+- Bug fix: `api config`, `model` and the stringtables now read the `addons` folders of the maps, such as
+  `sakhal/addons`. Before, the classes of the maps were missing (#157).
+- dayzmake-core: `measure` measures models, and `index::catalogue` and `index::find` list and search them.
 - `inspect` and `pbo_inspect` list ODOL models of versions 53, 54 and 55 in addition to 56. Many mod models have these
   versions. Before, they showed only the format and version.
   A damaged model of these versions is now an error.
@@ -150,8 +159,8 @@ With dayzmake-core 0.3.0.
 - Config errors raised while parsing a value (a failing `__EVAL`/`__EXEC`, nesting too deep) carry the `In line <file>:<line>:` context of a parse error (#94).
 - `api config <path>` looks up a config class such as `CfgVehicles/Hatchback_02`: its inheritance chain, its own and
   inherited properties each tagged with the class they come from, the classes inside it, its subclasses and the PBOs
-  that define it. It indexes every `config.bin` and `config.cpp` of the `dta` and `addons` PBOs of the game (also the
-  ones in folders of a PBO) and of the `-m` mods, loads the PBOs of all sources by
+  that define it. It indexes every `config.bin` and `config.cpp`, also the ones in folders of a PBO. It reads the PBOs of the game
+  in `dta` and in each `addons` folder (the maps too) and those of the `-m` mods. It loads the PBOs of all sources by
   `CfgPatches` `requiredAddons` (ties: vanilla, the mods in order, sorted path), and merges like the engine: a class defined again extends the
   earlier one, properties overwrite, the base class becomes what the last definition names (none included; the lookup prints `Base changed: A -> (none) by [<source>] <pbo>` and a mod's change raises `api-config-base-changed`), `delete` removes, `+=` appends, `class X;` creates nothing. `--max` cuts the
   output, `--json` prints an object, `--refresh` rebuilds the cached index of each source. An inheritance cycle is an
@@ -485,6 +494,8 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
+    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
+    dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
     dayzmake navmesh info [-v] [--json] [--tiles] <source>
@@ -516,6 +527,8 @@ Commands:
                 with -m, from mods: class, find, sub, enum, chain, src, grep, defines, update;
                 config looks up a config class (inheritance chain, resolved properties);
                 mods lists the installed mods.
+    model       The size, the ground and the placement height of models: info for one class, model
+                path or .p3d file, find to search all models of the game and of the mods.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -540,24 +553,31 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
-    --experimental              api: use the experimental branch instead of stable.
-    --dayz <dir>                api: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
-    -m --mod <mods>             api: also query mods, comma separated: cf, cot, dabs, expansion, aliases
+    --experimental              api, model: use the experimental branch instead of stable.
+    --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
+    -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
                                 (those four, if installed), all (every installed mod with scripts; the
                                 first run can take a while: each mod is indexed once, then cached), a
                                 workshop id, a mod name or @dir name (see `api mods`) or a directory.
                                 Without -m only vanilla is queried.
-    --refresh                   api: rebuild the cached index.
-    --max <n>                   api: print at most n lines (or JSON items). [default: 120]
+    --refresh                   api, model: rebuild the cached index.
+    --max <n>                   api: print at most n lines (or JSON items). model: show at most n
+                                      results, or n items of each list. [default: 120]
     --inherited                 api class: also show the base classes.
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
-    --all                       api sub: include indirect subclasses.
+    --all                       api sub: include indirect subclasses. model find: also list the classes
+                                      that cannot be placed (scope 0 or missing).
+    --regex <regex>             model find: a regular expression on the names, folders and descriptions.
+    --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
+                                      part is no limit (x2x limits the height).
+    --max-size <WxHxL>          model find: the largest width, height and length.
+    --source <name>             model find: only vanilla or one mod.
     --ignore-case               api grep: match case-insensitively.
     --cat                       api src: print the full source files.
     --context <n>               api src: print n lines around each declaration, with line numbers.
     --lines <a-b>               api src: print lines a to b of each file, with line numbers.
-    --json                      api, navmesh probe, navmesh info: print JSON instead of text.
+    --json                      api, model, navmesh probe, navmesh info: print JSON instead of text.
     --server <host>             navmesh: data server, host or host:port (port 36533 by default, host 127.0.0.1).
                                 A refused or reset connection is retried five times, 1, 2, 3 and 4 s apart.
                                 generate: repeatable; each server gets its own connection.
@@ -658,6 +678,23 @@ dayzmake api update                           # rebuild the cache now
 - PBO contents are untrusted. dayzmake skips entries and prefixes with unsafe paths and gives a warning. It does not
   extract anything to disk.
 
+## Sizes and placement of objects
+
+`dayzmake model` answers two questions about objects: how large is it, and at which height do I place it? It reads
+the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are quick.
+
+```
+dayzmake model info Land_Wall_Gate_Wood1      # size, ground, placement height, memory points, animations
+dayzmake model find wall gate wood            # search by words
+dayzmake model find --max-size x1.5x --regex fence   # search by size
+```
+
+The size, the ground and `model find` include the fixed parts of an object. Attachment slots are empty on a new
+object, so they do not count.
+
+`To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
+differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.
+
 ## MCP server
 
 `dayzmake mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin/stdout
@@ -675,7 +712,9 @@ Tools:
   PBOs and builds no index). `api_mods` takes `experimental`, `dayz` and `json`. The queries also take `json`. All
   queries but `api_chain` take `max` (default 120). `api_update` takes neither. Without `mods`, the tools query only
   vanilla. No tool uses `all` as default. The first `mods=all` run builds the caches and can take a while.
-  `api_update` with `mods=all` warms the caches.
+  `api_update` with `mods=all` warms the script indexes.
+- `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
+  `refresh`, `json` and `max`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
   `config_rapify`, `config_derapify`, `config_preprocess`, `paa_to_image`, `image_to_paa`, `binarize`: the file
   commands with the arguments of their CLI counterparts. No tool overwrites a file unless you set `force`.

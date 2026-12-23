@@ -7,10 +7,11 @@ use std::fs;
 use std::path::Path;
 
 use dayzmake_core::index::cache::{CacheOptions, cached};
+use dayzmake_core::index::catalogue::{ShapeIndex, ShapeOptions};
 use dayzmake_core::index::config::PboRef;
 use dayzmake_core::index::files::{
     FILES_FORMAT, FileEntry, FileIndex, FileIndexOptions, FileLookup, ReadEntriesOptions, files,
-    pbo_files, read_entries, read_entry,
+    pbo_files, pbo_files_with, read_entries, read_entry,
 };
 use dayzmake_core::index::models::{ModelIndexOptions, models};
 use dayzmake_core::pbo::PBO;
@@ -952,4 +953,60 @@ fn files_filter_of_an_empty_extension_lists_nothing() {
     .expect("the index builds");
 
     assert!(listed.is_empty(), "{listed:?}");
+}
+
+/// A game folder can hold mods, in folders whose names start with `@` or `!`. Only the game folder leaves them
+/// out: the root of a mod can have such a name, and other callers list everything.
+#[test]
+fn the_mod_folders_of_a_game_folder_are_left_out_on_request() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path().join("@Game");
+    plant_root(&root);
+    for folder in ["@Mod/addons", "!dzsl/@Other/addons"] {
+        write_pbo(
+            &root.join(folder),
+            "m.pbo",
+            "dz\\mod",
+            &[("m.p3d", b"model")],
+        );
+    }
+    write_pbo(
+        &root.join("sakhal/addons"),
+        "map.pbo",
+        "dz\\sakhal",
+        &[("rock.p3d", b"model")],
+    );
+    let mut warnings = Warnings::new();
+    let all = FileIndexOptions::default();
+    let game = FileIndexOptions::default().without_mod_folders();
+
+    let listed = files(&root, "vanilla", &all, &mut warnings).expect("the index builds");
+    assert_eq!(
+        listed.iter().filter(|e| e.path == "dz\\mod\\m.p3d").count(),
+        2
+    );
+    let listed = files(&root, "vanilla", &game, &mut warnings).expect("the index builds");
+    assert!(
+        !paths(&listed).contains(&"dz\\mod\\m.p3d"),
+        "{:?}",
+        paths(&listed)
+    );
+    assert!(paths(&listed).contains(&"dz\\sakhal\\rock.p3d"));
+
+    assert_eq!(pbo_files(&root, &mut warnings).expect("listed").len(), 5);
+    assert_eq!(
+        pbo_files_with(&root, &game, &mut warnings)
+            .expect("listed")
+            .len(),
+        3
+    );
+    let shapes = ShapeIndex::build(
+        &root,
+        "vanilla",
+        &ShapeOptions::default().without_mod_folders(),
+        &mut warnings,
+    )
+    .expect("the shapes build");
+    // the three models of the game are no models, so they are counted
+    assert_eq!(shapes.not_models, 3);
 }

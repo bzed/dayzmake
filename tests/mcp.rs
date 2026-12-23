@@ -1,6 +1,9 @@
 //! The stdio MCP server: spawns `dayzmake mcp` and talks JSON-RPC over its pipes.
 #![expect(clippy::expect_used, reason = "a failing expect is a failing test")]
 #![expect(clippy::indexing_slicing, reason = "a failing index is a failing test")]
+#[cfg(test)]
+#[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
+mod odol_builder;
 #[path = "../crates/dayzmake-core/tests/support/mod.rs"]
 mod support;
 
@@ -155,10 +158,12 @@ fn mcp_initialize_and_list_tools() {
         "navmesh_probe",
         "navmesh_generate",
         "navmesh_info",
+        "model_info",
+        "model_find",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 29);
+    assert_eq!(names.len(), 31);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -212,9 +217,6 @@ fn mcp_stdout_is_pure_jsonrpc() {
 
 #[test]
 fn mcp_pbo_inspect_lists_an_odol_v56_model() {
-    #[cfg(test)]
-    #[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
-    mod odol_builder;
     let tmp = tempfile::tempdir().expect("tmp");
     fs::write(
         tmp.path().join("m.p3d"),
@@ -1865,4 +1867,120 @@ mod navmesh {
         assert!(text(&r.replies[0]).contains("built 3 tiles"));
         assert!(tmp.path().join("rec.dzgeo").is_file());
     }
+}
+
+/// A game with the class `Land_Box`, its model and a model `rack` whose proxy is not there.
+fn model_game(game: &Path) {
+    use odol_builder::{Knobs, Mesh, build_lods_with};
+
+    let positions = [[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]];
+    let model = build_lods_with(
+        Knobs {
+            empty_class_damage: true,
+            ..Knobs::default()
+        },
+        &[(
+            1.0,
+            Mesh {
+                positions: &positions,
+                faces: &[&[0, 1, 1]],
+                properties: Some(&[]),
+                ..Mesh::default()
+            },
+        )],
+    );
+    let config = "class CfgPatches { class P { requiredAddons[] = {}; }; };\nclass CfgVehicles { class Land_Box { scope = 2; model = \"\\dz\\x\\box.p3d\"; }; };\n";
+    // a model with a proxy that is not there
+    let rack = build_lods_with(
+        Knobs {
+            empty_class_damage: true,
+            ..Knobs::default()
+        },
+        &[(
+            1.0,
+            Mesh {
+                positions: &[[0.0; 3], [1.0; 3], [9.0; 3]],
+                faces: &[&[0, 1, 1], &[2, 2, 2]],
+                selections: &[("proxy:x.001", &[2])],
+                proxy: Some((
+                    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+                    0,
+                )),
+                proxy_model: Some("\\dz\\x\\gone.p3d"),
+                properties: Some(&[]),
+                ..Mesh::default()
+            },
+        )],
+    );
+    for (path, entries, prefix) in [
+        (
+            "dta/scripts.pbo",
+            vec![("3_Game/a.c", &b"class A {}\n"[..])],
+            "scripts",
+        ),
+        (
+            "addons/x.pbo",
+            vec![
+                ("config.cpp", config.as_bytes()),
+                ("box.p3d", &model[..]),
+                ("rack.p3d", &rack[..]),
+            ],
+            "dz\\x",
+        ),
+    ] {
+        let path = game.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        let entries: Vec<(&str, &[u8])> = entries;
+        fs::write(&path, support::raw_pbo(&entries, &[("prefix", prefix)])).expect("write");
+    }
+}
+
+#[test]
+fn mcp_model_info_and_find() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    let dayz = s(&game);
+    let cache = tmp.path().join("cache");
+    let replies = run_with(
+        &[],
+        lines(&[
+            call(1, "model_info", &json!({"name": "Land_Box", "dayz": dayz})),
+            call(2, "model_find", &json!({"words": "box land", "dayz": dayz})),
+            call(3, "model_find", &json!({"min_size": "x3x", "dayz": dayz})),
+            call(
+                4,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "json": true}),
+            ),
+            call(5, "model_info", &json!({"name": "nothing", "dayz": dayz})),
+            call(6, "model_info", &json!({"name": "dz/x/rack", "dayz": dayz})),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    assert!(
+        text(&replies[0]).contains("Size:       W 2.00 (x)"),
+        "{}",
+        text(&replies[0])
+    );
+    assert_eq!(
+        text(&replies[1]),
+        "Land_Box  2.00 x 2.00 x 2.00 m  1.00 m below zero  dz\\x\\box.p3d  vanilla"
+    );
+    assert_eq!(text(&replies[2]), "no results");
+    let json: Value = serde_json::from_str(text(&replies[3])).expect("JSON");
+    assert_eq!(json["schema"], 1);
+    assert!(is_error(&replies[4]));
+    assert!(
+        text(&replies[4]).contains("model_find"),
+        "{}",
+        text(&replies[4])
+    );
+    let rack = text(&replies[5]);
+    assert!(
+        rack.contains("1 proxy model is not measured (json names it)"),
+        "{rack}"
+    );
 }

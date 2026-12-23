@@ -3,8 +3,8 @@
 //! generates navmeshes (`.nm`).
 //!
 //! The `index` feature adds an index of an install: the config index, the file index (the models are a part of it),
-//! the stringtables, mod discovery and the Steam lookup. The preprocessor and the `__EVAL` evaluator that the config
-//! pipeline needs are also here.
+//! the catalogue of models and classes, the stringtables, mod discovery and the Steam lookup. The preprocessor
+//! and the `__EVAL` evaluator that the config pipeline needs are also here.
 //!
 //! # Modules
 //!
@@ -14,13 +14,15 @@
 //! - [`p3d`]: MLOD model reading and inspection (ODOL is only detected there).
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
+//! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
+//!   it stands on the ground and the height to place it at.
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
 //! - [`sign`]: BI keys and `.bisign` signatures (feature `sign`).
 //! - [`navmesh`]: the navmesh data-server client, the tile builder, and the `.nm` reader and writer (feature
 //!   `navmesh`).
-//! - `index`: the config index, the file index, the stringtables, mod discovery and the Steam lookup (feature
-//!   `index`).
+//! - `index`: the config index with the class lookup, the file index, the catalogue of models and classes and its
+//!   search, the stringtables, mod discovery and the Steam lookup (feature `index`).
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton.
 //! - [`warning`]: the warnings that library calls raise.
@@ -49,9 +51,11 @@
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
-//! - `index`: the `index` module: the config index, the file index (`index::files`, with a path lookup and the
-//!   models of an install), the stringtables (`index::stringtable`), mod discovery and the Steam lookup, with the
-//!   JSON cache of the indexes. It adds the `serde`, `serde_json` and `csv` dependencies.
+//! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
+//!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with
+//!   their sizes (`index::catalogue`) and its search (`index::find`), the stringtables (`index::stringtable`),
+//!   mod discovery and the Steam lookup, with the JSON cache of the indexes. It adds the `serde`, `serde_json` and
+//!   `csv` dependencies.
 //!
 //! # Licence
 //!
@@ -121,6 +125,7 @@ pub(crate) mod lzss;
 #[cfg(feature = "navmesh-testing")]
 extern crate self as dayzmake_core;
 
+pub mod measure;
 #[cfg(feature = "navmesh")]
 #[cfg_attr(docsrs, doc(cfg(feature = "navmesh")))]
 pub mod navmesh;

@@ -5,8 +5,8 @@
 //! visual boxes, the bounding centre, the bones of the skeleton, the animation
 //! classes with their hide animations and, per LOD, the vertex and face counts, textures, materials, proxies, named selections and
 //! properties. [`Odol::read_with`] also decodes the meshes the caller asks for:
-//! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices of the
-//! named selections. Every count and size in the file is checked against the bytes left and against a limit
+//! positions, normals, UV set 0, triangles, sections, proxies with their transform and the vertices and
+//! triangles of the named selections. Every count and size in the file is checked against the bytes left and against a limit
 //! before it is used, and a LOD that fails to parse is reported with its index and file offset.
 //!
 //! [`Odol::hidden_selections`](crate::odol::Odol::hidden_selections) tells which parts the hide animations
@@ -68,6 +68,10 @@ const MAX_LOD_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_VERTICES: u32 = 4_000_000;
 /// Most triangles of one LOD.
 const MAX_TRIANGLES: u32 = 8_000_000;
+/// Most triangle entries of all selections of all LODs of a file together, counted before duplicates are
+/// removed. Many LODs with many selections can list the same faces, so only a limit for the whole file bounds
+/// the memory: this many entries are 32 MiB. The largest model of the game has about 230,000.
+const MAX_SELECTION_TRIANGLES: usize = 1 << 23;
 /// How much two resolutions may differ and still name the same LOD, relative to the larger one.
 const RESOLUTION_TOLERANCE: f32 = 1.0e-6;
 /// Resolution of the Geometry LOD: the small LOD that the game uses for collision.
@@ -195,37 +199,116 @@ pub struct OdolHide {
 impl OdolHide {
     /// Whether the bones are hidden when the source has the value `value`.
     fn hides_at(&self, value: f32) -> bool {
-        let (value, min, max) = (
-            f64::from(value),
-            f64::from(self.min_value),
-            f64::from(self.max_value),
-        );
-        if !(value.is_finite() && min.is_finite() && max.is_finite()) {
-            return false;
-        }
-        let (low, high) = (min.min(max), min.max(max));
-        let range = high - low;
-        let phase = if range > 0.0 {
-            // the source address says what happens outside the limits, not on them
-            let value = if value >= low && value <= high {
-                value
-            } else {
-                match self.source_address {
-                    1 => low + (value - low).rem_euclid(range),
-                    2 => {
-                        let way = (value - low).rem_euclid(2.0 * range);
-                        low + way.min(2.0 * range - way)
-                    }
-                    _ => value.clamp(low, high),
-                }
-            };
-            (value - min) / (max - min)
-        } else if value >= low {
-            1.0
+        hides_at(
+            value,
+            (self.min_value, self.max_value),
+            self.source_address,
+            self.hide_value,
+        )
+    }
+}
+
+/// Whether a hide animation hides its bones when its source has the value `value`; see
+/// [`Odol::hidden_selections`] for the rule.
+pub(crate) fn hides_at(
+    value: f32,
+    (min_value, max_value): (f32, f32),
+    source_address: u32,
+    hide_value: f32,
+) -> bool {
+    let (value, min, max) = (f64::from(value), f64::from(min_value), f64::from(max_value));
+    if !(value.is_finite() && min.is_finite() && max.is_finite()) {
+        return false;
+    }
+    // with reversed or equal limits the game keeps the phase at 0
+    let phase = if max > min {
+        // the source address says what happens outside the limits, not on them
+        let value = if value >= min && value <= max {
+            value
         } else {
-            0.0
+            let range = max - min;
+            match source_address {
+                1 => min + (value - min).rem_euclid(range),
+                2 => {
+                    let way = (value - min).rem_euclid(2.0 * range);
+                    min + way.min(2.0 * range - way)
+                }
+                _ => value.clamp(min, max),
+            }
         };
-        phase >= f64::from(self.hide_value)
+        (value - min) / (max - min)
+    } else {
+        0.0
+    };
+    phase >= f64::from(hide_value)
+}
+
+/// The bones of a model as a graph, for the hide animations. A bone is known by the rank of its lower-case
+/// name, so the walk over the graph compares no names.
+pub(crate) struct BoneTree {
+    /// The names of the bones, their parents and the bones of the hides; lower-case, sorted, no duplicates.
+    names: Vec<String>,
+    /// The ranks of the child bones of each bone, sorted, no duplicates.
+    children: Vec<Vec<usize>>,
+}
+
+impl BoneTree {
+    pub(crate) fn new(model: &Odol) -> Self {
+        let mut names: Vec<String> = model
+            .bones
+            .iter()
+            .flat_map(|bone| [&bone.name, &bone.parent])
+            .chain(model.hides.iter().flat_map(|hide| &hide.bones))
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let mut tree = Self {
+            children: vec![Vec::new(); names.len()],
+            names,
+        };
+        for bone in model.bones.iter().filter(|bone| !bone.parent.is_empty()) {
+            let parent = tree.rank(&bone.parent.to_ascii_lowercase());
+            let child = tree.rank(&bone.name.to_ascii_lowercase());
+            if let (Some(parent), Some(child)) = (parent, child)
+                && let Some(children) = tree.children.get_mut(parent)
+            {
+                children.push(child);
+            }
+        }
+        for children in &mut tree.children {
+            children.sort_unstable();
+            children.dedup();
+        }
+        tree
+    }
+
+    /// The rank of the bone with the lower-case name `name`.
+    pub(crate) fn rank(&self, name: &str) -> Option<usize> {
+        self.names
+            .binary_search_by(|other| other.as_str().cmp(name))
+            .ok()
+    }
+
+    /// The bones `bones` (lower-case names) and all their child bones, as ranks. Each step of the walk
+    /// takes 1 from `budget`; [`None`] if it does not suffice.
+    pub(crate) fn with_children<'a>(
+        &self,
+        bones: impl Iterator<Item = &'a str>,
+        budget: &mut usize,
+    ) -> Option<BTreeSet<usize>> {
+        let mut found = BTreeSet::new();
+        let mut open: Vec<usize> = bones.filter_map(|name| self.rank(name)).collect();
+        // A bone is expanded only when it enters the set, so a cycle of parents ends.
+        while let Some(rank) = open.pop() {
+            *budget = budget.checked_sub(1)?;
+            if found.insert(rank)
+                && let Some(children) = self.children.get(rank)
+            {
+                open.extend(children);
+            }
+        }
+        Some(found)
     }
 }
 
@@ -356,8 +439,13 @@ pub struct OdolProxy {
 pub struct OdolSelection {
     /// Name of the selection, as the file stores it.
     pub name: String,
-    /// The vertices of the selection, as indices into the `positions` of the [`OdolMesh`], in file order.
+    /// The vertices of the selection, as indices into the `positions` of the [`OdolMesh`], in file order. The
+    /// list is empty for many selections that have faces.
     pub vertices: Vec<u32>,
+    /// The triangles of the faces of the selection, as indices into the `triangles` of the [`OdolMesh`],
+    /// ascending and without duplicates; a quad face gives both its triangles. A face index past the faces of
+    /// the LOD does not count. The list is empty for some selections that have vertices.
+    pub triangles: Vec<u32>,
 }
 
 impl OdolLod {
@@ -407,6 +495,8 @@ struct Rd<'a, R: Read + Seek> {
     budget: u64,
     /// The whole budget of the file, named in the error.
     limit: u64,
+    /// Selection triangle entries still allowed for this file.
+    selection_left: usize,
 }
 
 impl<R: Read + Seek> Rd<'_, R> {
@@ -570,7 +660,7 @@ fn same_resolution(a: f32, b: f32) -> bool {
 
 /// Whether `resolution` is `lowest` or more. The files store 10¹³ as 9.99…·10¹², so a value a little below
 /// `lowest` counts too.
-fn at_least(resolution: f32, lowest: f32) -> bool {
+pub(crate) fn at_least(resolution: f32, lowest: f32) -> bool {
     resolution >= lowest || same_resolution(resolution, lowest)
 }
 
@@ -621,6 +711,7 @@ impl Odol {
             len,
             budget: limit,
             limit,
+            selection_left: MAX_SELECTION_TRIANGLES,
         };
 
         let mut magic = [0; 4];
@@ -707,38 +798,37 @@ impl Odol {
     ///
     /// The source address applies to a value outside `min_value..max_value`: 0 (and any unknown number)
     /// clamps, 1 repeats, 2 mirrors at the nearer limit. The bones are hidden when
-    /// `(v - min_value) / (max_value - min_value)` is at least `hide_value`. With equal limits this part is 0
-    /// below the limit and 1 from the limit on. A value or a limit that is not finite hides nothing.
+    /// `(v - min_value) / (max_value - min_value)` is at least `hide_value`. When `max_value` is not larger
+    /// than `min_value`, this part is 0 for every source address, so the bones are hidden only when
+    /// `hide_value` is 0 or less. A value or a limit that is not finite hides nothing.
     #[must_use]
     pub fn hidden_selections(&self, value: &dyn Fn(&str) -> f32) -> BTreeSet<String> {
-        let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for bone in self.bones.iter().filter(|bone| !bone.parent.is_empty()) {
-            children
-                .entry(bone.parent.to_ascii_lowercase())
-                .or_default()
-                .push(bone.name.to_ascii_lowercase());
-        }
-        let mut hidden = BTreeSet::new();
-        let mut open: Vec<&str> = self
+        self.hidden_selections_by(&|animation| value(&animation.source))
+    }
+
+    /// As [`Odol::hidden_selections`], with a value for each animation in place of each source.
+    ///
+    /// Two animations can have the same source and different values: the game gives each animation with the source
+    /// `user` its own value. See [`crate::measure::controller_key`].
+    #[must_use]
+    pub fn hidden_selections_by(&self, value: &dyn Fn(&OdolAnimation) -> f32) -> BTreeSet<String> {
+        let tree = BoneTree::new(self);
+        let bones = self
             .hides
             .iter()
             .filter(|hide| {
                 self.animations
                     .get(hide.animation)
-                    .is_some_and(|animation| hide.hides_at(value(&animation.source)))
+                    .is_some_and(|animation| hide.hides_at(value(animation)))
             })
-            .flat_map(|hide| hide.bones.iter().map(String::as_str))
-            .collect();
-        // A bone is expanded only when it enters the set, so a cycle of parents ends.
-        while let Some(name) = open.pop() {
-            if !hidden.contains(name) {
-                hidden.insert(name.to_owned());
-                if let Some(names) = children.get(name) {
-                    open.extend(names.iter().map(String::as_str));
-                }
-            }
-        }
-        hidden
+            .flat_map(|hide| hide.bones.iter().map(String::as_str));
+        // no budget: the walk visits each bone and each child entry at most once per start
+        let mut budget = usize::MAX;
+        tree.with_children(bones, &mut budget)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|rank| tree.names.get(rank).cloned())
+            .collect()
     }
 
     /// The memory points of the model: the named selections of the memory LOD, with the position of each
@@ -853,6 +943,7 @@ fn read_lods<R: Read + Seek>(
     let mut parsed = Vec::with_capacity(lod_count);
     let mut previous_end = 0;
     let mut total_read = 0u64;
+    let mut selection_left = MAX_SELECTION_TRIANGLES;
     for (rank, &index) in order.iter().enumerate() {
         let start = u64::from(starts.get(index).copied().unwrap_or(0));
         let end = u64::from(ends.get(index).copied().unwrap_or(0));
@@ -897,11 +988,13 @@ fn read_lods<R: Read + Seek>(
             len: size,
             budget,
             limit,
+            selection_left,
         };
         let resolution = resolutions.get(index).copied().unwrap_or(0.0);
         let want_mesh = wanted.get(index).copied().unwrap_or(false);
         let lod = read_lod(&mut lod_rd, resolution, want_mesh).prepend_error(&context)?;
         budget = lod_rd.budget;
+        selection_left = lod_rd.selection_left;
         previous_end = start
             .checked_add(lod_rd.pos()?)
             .ok_or_else(|| error!("{context}\nthe LOD ends beyond the file"))?;
@@ -1083,8 +1176,17 @@ fn name_hidden_bones(
 struct Drawing {
     proxies: Vec<OdolProxy>,
     sections: Vec<OdolSection>,
-    selections: Vec<(String, Vec<u16>)>,
+    selections: Vec<SelectionLists>,
     triangles: Vec<[u32; 3]>,
+    /// The index of the first triangle of each face.
+    face_triangles: Vec<u32>,
+}
+
+/// A named selection as the file stores it.
+struct SelectionLists {
+    name: String,
+    faces: Vec<u16>,
+    vertices: Vec<u16>,
 }
 
 fn read_lod<R: Read + Seek>(
@@ -1147,6 +1249,7 @@ fn read_lod<R: Read + Seek>(
             &triangle_starts,
             drawing.triangles.len(),
         );
+        drawing.face_triangles = triangle_starts;
         match read_mesh(rd, drawing) {
             Ok(mesh) => lod.mesh = Some(mesh),
             Err(e) => lod.mesh_error = Some(e.to_string()),
@@ -1284,19 +1387,21 @@ fn read_selections<R: Read + Seek>(
     let mut names = Vec::with_capacity(selection_count);
     for _ in 0..selection_count {
         let name = rd.cstr()?;
-        rd.skip_array(2)?; // faces
+        let faces = if want_mesh {
+            read_indices(rd, "selection faces", MAX_TRIANGLES)?
+        } else {
+            rd.skip_array(2)?;
+            Vec::new()
+        };
         rd.skip(4 + 1)?; // zero, is_sectional
         rd.skip_array(4)?; // sections
         if want_mesh {
-            let count = rd.array_count("selection vertices", MAX_VERTICES)?;
-            let bytes = rd.array(count, 2)?;
-            let vertices: Vec<u16> = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_le_bytes(*pair))
-                .collect();
-            drawing.selections.push((name.clone(), vertices));
+            let vertices = read_indices(rd, "selection vertices", MAX_VERTICES)?;
+            drawing.selections.push(SelectionLists {
+                name: name.clone(),
+                faces,
+                vertices,
+            });
         } else {
             rd.skip_array(2)?;
         }
@@ -1304,6 +1409,49 @@ fn read_selections<R: Read + Seek>(
         names.push(name);
     }
     Ok(names)
+}
+
+/// An array of `u16` indices with its count, at most `limit` of them.
+fn read_indices<R: Read + Seek>(
+    rd: &mut Rd<'_, R>,
+    what: &str,
+    limit: u32,
+) -> Result<Vec<u16>, Error> {
+    let count = rd.array_count(what, limit)?;
+    let bytes = rd.array(count, 2)?;
+    Ok(bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect())
+}
+
+/// The triangles of the faces `faces` of a selection, ascending; a face that the LOD does not have does not
+/// count. `face_triangles` holds the first triangle of each face, `total` is the number of triangles and `left` the entries that the file may still hold.
+fn selection_triangles(
+    faces: &[u16],
+    face_triangles: &[u32],
+    total: u32,
+    left: &mut usize,
+) -> Result<Vec<u32>, Error> {
+    let mut triangles = Vec::new();
+    for face in faces {
+        let index = usize::from(*face);
+        // models of mods have such entries, and the game loads these models
+        let Some(first) = face_triangles.get(index) else {
+            continue;
+        };
+        let end = face_triangles.get(index + 1).copied().unwrap_or(total);
+        let count = usize::try_from(end.saturating_sub(*first)).unwrap_or(usize::MAX);
+        *left = left.checked_sub(count).ok_or_else(|| {
+            error!("the selections of the file hold more than {MAX_SELECTION_TRIANGLES} triangles")
+        })?;
+        triangles.extend(*first..end);
+    }
+    triangles.sort_unstable();
+    triangles.dedup();
+    Ok(triangles)
 }
 
 /// The named properties of a LOD.
@@ -1421,8 +1569,22 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
             ));
         }
     }
+    let total = u32::try_from(triangles.len()).unwrap_or(u32::MAX);
     let mut selections = Vec::with_capacity(drawing.selections.len());
-    for (name, indices) in drawing.selections {
+    for lists in drawing.selections {
+        let SelectionLists {
+            name,
+            faces,
+            vertices: indices,
+        } = lists;
+        let mut selected = selection_triangles(
+            &faces,
+            &drawing.face_triangles,
+            total,
+            &mut rd.selection_left,
+        )?;
+        // the triangles of a LOD without vertices are dropped
+        selected.retain(|triangle| *triangle < total);
         let mut vertices = Vec::with_capacity(indices.len());
         for index in indices {
             if usize::from(index) >= positions.len() {
@@ -1433,7 +1595,11 @@ fn read_mesh<R: Read + Seek>(rd: &mut Rd<'_, R>, drawing: Drawing) -> Result<Odo
             }
             vertices.push(u32::from(index));
         }
-        selections.push(OdolSelection { name, vertices });
+        selections.push(OdolSelection {
+            name,
+            vertices,
+            triangles: selected,
+        });
     }
     Ok(OdolMesh {
         positions,

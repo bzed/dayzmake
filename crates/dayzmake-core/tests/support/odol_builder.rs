@@ -86,6 +86,8 @@ pub struct Knobs {
     pub extra_hides: usize,
     /// Writes the first bone of the skeleton with a name of this many bytes.
     pub long_bone_name: Option<usize>,
+    /// Writes these hide animations in place of the one of `hide`, as (name, source, bone index).
+    pub named_hides: Option<&'static [(&'static str, &'static str, i32)]>,
 }
 
 impl Default for Knobs {
@@ -115,6 +117,7 @@ impl Default for Knobs {
             hide: None,
             extra_hides: 0,
             long_bone_name: None,
+            named_hides: None,
         }
     }
 }
@@ -303,7 +306,7 @@ fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
     if knobs.no_skeleton {
         hide.bones = [-1, -1];
     }
-    let classes = 2 + knobs.extra_hides;
+    let classes = 1 + knobs.named_hides.map_or(1 + knobs.extra_hides, <[_]>::len);
     o.u32(u32_of(classes)); // class_count
     // the rotation
     o.u32(0);
@@ -315,10 +318,14 @@ fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
     o.u32(0); // source_address
     o.f32(0.0);
     o.f32(1.5);
-    for _ in 1..classes {
+    for at in 0..classes - 1 {
+        let (name, source) = knobs
+            .named_hides
+            .and_then(|hides| hides.get(at))
+            .map_or(("vanish", "hide"), |(name, source, _)| (*name, *source));
         o.u32(9);
-        o.cstr("vanish");
-        o.cstr("hide");
+        o.cstr(name);
+        o.cstr(source);
         for f in [0.0f32, 1.0, hide.min_value, hide.max_value] {
             o.f32(f);
         }
@@ -340,8 +347,13 @@ fn animations(o: &mut Out, lods: usize, knobs: Knobs) {
             o.vec3([0.0; 3]);
             o.vec3([0.0, 1.0, 0.0]);
         }
-        for _ in 1..classes {
-            o.i32(hide.bones[lod.min(1)]);
+        for at in 0..classes - 1 {
+            o.i32(
+                knobs
+                    .named_hides
+                    .and_then(|hides| hides.get(at))
+                    .map_or(hide.bones[lod.min(1)], |(_, _, bone)| *bone),
+            );
         }
     }
 }
@@ -641,8 +653,14 @@ pub struct Mesh<'a> {
     pub sections: &'a [(u32, u32, i16, i32)],
     /// The named selections: a name and the vertex indices it holds.
     pub selections: &'a [(&'a str, &'a [u16])],
+    /// The face list of the selection of this name, as face indices; a selection without an entry has none.
+    pub selection_faces: &'a [(&'a str, &'a [u16])],
     /// A proxy: its 12 matrix values (orientation, then position) and its named selection index.
     pub proxy: Option<([f32; 12], i32)>,
+    /// The model of the proxy; `None` writes `\dz\proxy\thing.p3d`.
+    pub proxy_model: Option<&'a str>,
+    /// Writes the proxy this many more times.
+    pub extra_proxies: usize,
     /// Writes this as the count of the position table instead of the number of positions.
     pub position_count: Option<u32>,
     /// Writes UV set 0 as a filled array: this count and one value for all.
@@ -776,15 +794,18 @@ fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize
     match mesh.proxy {
         None => o.u32(0),
         Some((matrix, selection)) => {
-            o.u32(1);
-            o.cstr("\\dz\\proxy\\thing.p3d");
-            for value in matrix {
-                o.f32(value);
+            let copies = 1 + mesh.extra_proxies;
+            o.u32(u32_of(copies));
+            for _ in 0..copies {
+                o.cstr(mesh.proxy_model.unwrap_or("\\dz\\proxy\\thing.p3d"));
+                for value in matrix {
+                    o.f32(value);
+                }
+                o.i32(0); // sequence id
+                o.i32(selection);
+                o.i32(0); // bone
+                o.i32(0); // section
             }
-            o.i32(0); // sequence id
-            o.i32(selection);
-            o.i32(0); // bone
-            o.i32(0); // section
         }
     }
     o.u32(0); // item count
@@ -825,7 +846,8 @@ fn lod_from_mesh(o: &mut Out, mesh: &Mesh<'_>, textures: usize, materials: usize
     o.u32(u32_of(mesh.selections.len()));
     for (name, vertices) in mesh.selections {
         o.cstr(name);
-        o.index_array(&[]); // faces
+        let faces = mesh.selection_faces.iter().find(|(owner, _)| owner == name);
+        o.index_array(faces.map_or(&[][..], |(_, faces)| faces));
         o.u32(0);
         o.u8(0); // is sectional
         o.index_array(&[]); // sections
@@ -891,16 +913,21 @@ pub fn build_mesh_with(knobs: Knobs, lod0: &Mesh<'_>, lod1: &Mesh<'_>) -> Vec<u8
 /// A model whose LODs are the `(resolution, mesh)` pairs given, in that order, without textures and
 /// materials.
 pub fn build_lods(lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
+    build_lods_with(Knobs::default(), lods)
+}
+
+/// [`build_lods`] with the version, the model info and the animations of `knobs`.
+pub fn build_lods_with(knobs: Knobs, lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
     let mut o = Out::default();
     o.bytes(b"ODOL");
-    o.u32(56);
+    o.u32(knobs.header_version.unwrap_or(knobs.version));
     o.u32(u32_of(lods.len()));
     for (resolution, _) in lods {
         o.f32(*resolution);
     }
-    model_info(&mut o, Knobs::default());
+    model_info(&mut o, knobs);
     o.u8(1); // has_animations
-    animations(&mut o, lods.len(), Knobs::default());
+    animations(&mut o, lods.len(), knobs);
     let table = o.pos();
     o.zeros(8 * lods.len()); // lod_start, then lod_end
     o.u8(0);
@@ -908,7 +935,7 @@ pub fn build_lods(lods: &[(f32, Mesh<'_>)]) -> Vec<u8> {
     let mut starts = Vec::new();
     for (_, mesh) in lods {
         starts.push(o.pos());
-        lod_from_mesh(&mut o, mesh, 0, 0, Knobs::default());
+        lod_from_mesh(&mut o, mesh, 0, 0, knobs);
     }
     for (index, start) in starts.iter().enumerate() {
         o.patch_u32(table + 4 * index, u32_of(*start));

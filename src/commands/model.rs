@@ -1,0 +1,1004 @@
+//! `dayzmake model`: the text and JSON of the size, the ground and the placement of models. All that is known
+//! about a model comes from `dayzmake-core`; this module only prints it.
+
+use std::collections::BTreeMap;
+use std::io::Error;
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::api::ApiContext;
+use crate::api::models::{Loaded, load_catalogue};
+use dayzmake_core::error;
+use dayzmake_core::error::printable;
+use dayzmake_core::index::catalogue::{CatalogueEntry, model_key};
+use dayzmake_core::index::find::{Query, find, parse_size};
+use dayzmake_core::measure::{
+    Anchor, Bounds, Ground, Measurement, ModelFormat, ModelShape, Placement, measure_whole,
+    placement_height,
+};
+use dayzmake_core::warning::WarningSink;
+
+/// The language of the in-game names and descriptions.
+const LANGUAGE: &str = "english";
+/// A length below this is not shown: it rounds to 0.00.
+const SHOWN: f32 = 0.005;
+/// The version of the JSON output.
+const SCHEMA: u32 = 1;
+/// The label width of the text of `info`.
+const INDENT: &str = "            ";
+
+/// How to print an answer.
+#[derive(Debug, Clone, Copy)]
+pub struct Output {
+    /// Most lines of a list, and most results of `find`.
+    pub max: usize,
+    /// JSON instead of text.
+    pub json: bool,
+    /// The sources and the left out proxies.
+    pub verbose: bool,
+    /// The answer is for the MCP server, which has `json` and no `-v`.
+    pub mcp: bool,
+}
+
+/// The query of `find` as the user gives it.
+#[derive(Debug, Clone, Default)]
+pub struct FindArgs {
+    /// The words.
+    pub words: Vec<String>,
+    /// The regular expression.
+    pub regex: Option<String>,
+    /// The smallest size, as `WxHxL`.
+    pub min_size: Option<String>,
+    /// The largest size, as `WxHxL`.
+    pub max_size: Option<String>,
+    /// The source.
+    pub source: Option<String>,
+    /// Also the entries that are not placeable.
+    pub all: bool,
+}
+
+#[derive(Serialize)]
+struct Xyz {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+impl From<[f32; 3]> for Xyz {
+    fn from([x, y, z]: [f32; 3]) -> Self {
+        Self { x, y, z }
+    }
+}
+
+#[derive(Serialize)]
+struct Box3 {
+    min: Xyz,
+    max: Xyz,
+}
+
+impl From<Bounds> for Box3 {
+    fn from(bounds: Bounds) -> Self {
+        Self {
+            min: bounds.min.into(),
+            max: bounds.max.into(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct GroundInfo {
+    /// The zero of the author minus the lowest visible point of the whole object.
+    offset: f32,
+    /// The same for the mesh of the model without its parts; `null` without a mesh.
+    mesh_offset: Option<f32>,
+    /// A fixed part reaches lower than the mesh.
+    #[serde(skip)]
+    lower_part: bool,
+    can_sink: bool,
+    follows_slope: bool,
+    /// The `placement` property of the model.
+    placement_property: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Place {
+    /// `world_file`, `class_name` and `model_path`.
+    methods: Vec<&'static str>,
+    /// `author_zero` or `lowest_point`.
+    anchor: &'static str,
+    /// The y to write, minus the height of the ground, at scale 1.
+    y: f32,
+}
+
+#[derive(Serialize)]
+struct Parts {
+    size: Option<Xyz>,
+    #[serde(rename = "box")]
+    bounds: Option<Box3>,
+    left_out: Vec<String>,
+    cut: bool,
+}
+
+#[derive(Serialize)]
+struct Point {
+    name: String,
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+#[derive(Serialize)]
+struct Animation {
+    name: String,
+    source: String,
+}
+
+#[derive(Serialize)]
+struct ProxyInfo {
+    model: String,
+    count: usize,
+    /// An attachment slot; `null` when the config is not read.
+    slot: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct ClassUse {
+    class: String,
+    source: String,
+    placeable: bool,
+}
+
+/// What `info` knows about one class or model.
+#[derive(Serialize, Default)]
+struct Info {
+    class: Option<String>,
+    display_name: String,
+    description: String,
+    source: Option<String>,
+    placeable: Option<bool>,
+    model: String,
+    model_source: Option<String>,
+    format: Option<String>,
+    error: Option<String>,
+    size: Option<Xyz>,
+    /// The size of the whole object, as `find` gives it; `None` for a loose file with proxies.
+    whole_size: Option<Xyz>,
+    collision: Option<Xyz>,
+    #[serde(rename = "box")]
+    bounds: Option<Box3>,
+    collision_box: Option<Box3>,
+    center: Option<Xyz>,
+    parts_can_be_hidden: bool,
+    /// The start state of the class hides all parts, so the sizes are those of all of them.
+    all_parts_hidden: bool,
+    ground: Option<GroundInfo>,
+    placement: Vec<Place>,
+    with_parts: Option<Parts>,
+    roadway_heights: Vec<f32>,
+    memory_points: Vec<Point>,
+    animations: Vec<Animation>,
+    proxies: Vec<ProxyInfo>,
+    classes: Vec<ClassUse>,
+    /// The number of list items that `--max` left out.
+    truncated: usize,
+    /// The number of items of each list before the cut.
+    #[serde(skip)]
+    totals: Totals,
+}
+
+#[derive(Default)]
+struct Totals {
+    roadway: usize,
+    memory: usize,
+    animations: usize,
+    proxies: usize,
+    classes: usize,
+    left_out: usize,
+}
+
+#[derive(Serialize)]
+struct InfoAnswer<'a> {
+    schema: u32,
+    entries: &'a [Info],
+}
+
+/// Cuts `list` to `max` items; returns how many it had and counts the ones left out.
+fn cap<T>(list: &mut Vec<T>, max: usize, truncated: &mut usize) -> usize {
+    let total = list.len();
+    list.truncate(max);
+    *truncated += total - list.len();
+    total
+}
+
+fn format_name(format: ModelFormat) -> String {
+    match format {
+        ModelFormat::Odol(version) => format!("ODOL v{version}"),
+        ModelFormat::Mlod => "MLOD".to_string(),
+        _ => "unknown format".to_string(),
+    }
+}
+
+/// `-0.0` as `0.0`.
+fn unsigned(value: f32) -> f32 {
+    value + 0.0
+}
+
+/// The placement heights at scale 1, one item for each distinct height of an anchor. Only equal values share
+/// an item, so that the JSON output has every value unrounded.
+fn placements(shape: &ModelShape, measurement: &Measurement) -> Vec<Place> {
+    const METHODS: [(Placement, &str); 3] = [
+        (Placement::WorldFile, "world_file"),
+        (Placement::ClassName, "class_name"),
+        (Placement::ModelPath, "model_path"),
+    ];
+    const ANCHORS: [(Anchor, &str); 2] = [
+        (Anchor::AuthorZero, "author_zero"),
+        (Anchor::LowestPoint, "lowest_point"),
+    ];
+    let mut places: Vec<Place> = Vec::new();
+    for (method, method_name) in METHODS {
+        for (anchor, anchor_name) in ANCHORS {
+            let Some(y) = placement_height(shape, measurement, method, anchor, 1.0).map(unsigned)
+            else {
+                continue;
+            };
+            let same = places
+                .iter_mut()
+                .find(|place| place.anchor == anchor_name && place.y.to_bits() == y.to_bits());
+            match same {
+                Some(place) => place.methods.push(method_name),
+                None => places.push(Place {
+                    methods: vec![method_name],
+                    anchor: anchor_name,
+                    y,
+                }),
+            }
+        }
+    }
+    places
+}
+
+/// The zero of the author minus the lowest visible point of `measurement`, and whether the model can sink.
+fn offset(measurement: &Measurement) -> Option<(f32, bool)> {
+    match measurement.ground? {
+        Ground::Offset(offset) => Some((unsigned(offset), false)),
+        Ground::CanSink { depth, .. } => Some((unsigned(depth), true)),
+        _ => None,
+    }
+}
+
+/// What the shape and its measurements say: `mesh` is that of the model, `whole` that of the model with its
+/// fixed parts.
+fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Measurement) {
+    info.format = Some(format_name(shape.format));
+    info.size = mesh.visual.map(|bounds| bounds.size().into());
+    info.collision = mesh.collision.map(|bounds| bounds.size().into());
+    info.bounds = mesh.visual.map(Box3::from);
+    info.collision_box = mesh.collision.map(Box3::from);
+    info.center = shape.center.map(Xyz::from);
+    info.ground = offset(whole).map(|(value, can_sink)| GroundInfo {
+        offset: value,
+        mesh_offset: offset(mesh).map(|(value, _)| value),
+        lower_part: matches!(
+            (mesh.visual, whole.visual),
+            (Some(own), Some(all)) if own.min[1] - all.min[1] > SHOWN
+        ),
+        can_sink,
+        follows_slope: shape.follows_slope(),
+        placement_property: shape.placement().map(str::to_string),
+    });
+    info.placement = placements(shape, whole);
+    info.roadway_heights.clone_from(&shape.roadway_heights);
+    info.memory_points = shape
+        .memory_points
+        .iter()
+        .map(|(name, [x, y, z])| Point {
+            name: name.clone(),
+            x: *x,
+            y: *y,
+            z: *z,
+        })
+        .collect();
+    info.animations = shape
+        .animations
+        .iter()
+        .map(|(name, source)| Animation {
+            name: name.clone(),
+            source: source.clone(),
+        })
+        .collect();
+}
+
+/// The proxies of `shape` by model, with `slot` when the config is read.
+fn proxies(shape: &ModelShape, slot: impl Fn(&str) -> Option<bool>) -> Vec<ProxyInfo> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for proxy in &shape.proxies {
+        *counts.entry(model_key(&proxy.model)).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(model, count)| ProxyInfo {
+            slot: slot(&model),
+            model,
+            count,
+        })
+        .collect()
+}
+
+fn cap_lists(info: &mut Info, max: usize) {
+    let mut truncated = 0;
+    info.totals = Totals {
+        roadway: cap(&mut info.roadway_heights, max, &mut truncated),
+        memory: cap(&mut info.memory_points, max, &mut truncated),
+        animations: cap(&mut info.animations, max, &mut truncated),
+        proxies: cap(&mut info.proxies, max, &mut truncated),
+        classes: cap(&mut info.classes, max, &mut truncated),
+        left_out: info
+            .with_parts
+            .as_mut()
+            .map_or(0, |parts| cap(&mut parts.left_out, max, &mut truncated)),
+    };
+    info.truncated = truncated;
+}
+
+/// The information of one catalogue entry.
+fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
+    let mut info = Info {
+        class: entry.class.clone(),
+        display_name: entry.display_name.clone(),
+        description: entry.description.clone(),
+        source: Some(entry.source.clone()),
+        placeable: entry.class.is_some().then_some(entry.placeable),
+        model: entry.model.clone(),
+        model_source: (!entry.model_source.is_empty()).then(|| entry.model_source.clone()),
+        all_parts_hidden: entry.all_parts_hidden,
+        ..Info::default()
+    };
+    let shape = loaded.catalogue.shape(&entry.model);
+    info.format = shape.map(|shape| format_name(shape.format));
+    match (&entry.measurement, shape) {
+        (Ok(measurement), Some(shape)) => {
+            describe(&mut info, shape, measurement, &entry.whole.measurement);
+            info.parts_can_be_hidden = entry.class.is_none() && !shape.hides.is_empty();
+            info.proxies = proxies(shape, |model| {
+                Some(loaded.catalogue.slots().contains(model))
+            });
+            info.whole_size = entry
+                .whole
+                .measurement
+                .visual
+                .map(|bounds| bounds.size().into());
+            if !shape.proxies.is_empty() {
+                let visual = entry.whole.measurement.visual;
+                info.with_parts = Some(Parts {
+                    size: visual.map(|bounds| bounds.size().into()),
+                    bounds: visual.map(Box3::from),
+                    left_out: entry.whole.left_out.clone(),
+                    cut: entry.whole.cut,
+                });
+            }
+        }
+        (Err(why), _) => info.error = Some(why.clone()),
+        (Ok(_), None) => info.error = Some("model not found".to_string()),
+    }
+    info
+}
+
+/// The information of a model file that is read directly.
+fn of_file(path: &str, shape: &ModelShape) -> Info {
+    let mut info = Info {
+        model: path.to_string(),
+        ..Info::default()
+    };
+    let measurement = measure_whole(shape);
+    // a loose file has no catalogue, so its parts are not measured
+    describe(&mut info, shape, &measurement, &measurement);
+    if shape.proxies.is_empty() {
+        info.whole_size = measurement.visual.map(|bounds| bounds.size().into());
+    }
+    info.parts_can_be_hidden = !shape.hides.is_empty();
+    info.proxies = proxies(shape, |_| None);
+    info
+}
+
+/// The classes that use the model of `entries`.
+fn classes(entries: &[&CatalogueEntry]) -> Vec<ClassUse> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            Some(ClassUse {
+                class: entry.class.clone()?,
+                source: entry.source.clone(),
+                placeable: entry.placeable,
+            })
+        })
+        .collect()
+}
+
+/// True when `name` names the class of `entry`, not its model.
+fn names_class(name: &str, entry: &CatalogueEntry) -> bool {
+    let name = name.trim();
+    entry.class.as_deref().is_some_and(|class| {
+        class.eq_ignore_ascii_case(name)
+            || class
+                .rsplit('/')
+                .next()
+                .is_some_and(|last| last.eq_ignore_ascii_case(name))
+    })
+}
+
+fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
+    let found = loaded.catalogue.resolve(name).map_err(|why| {
+        error!("{why}; search with \"dayzmake model find <word>\" (MCP tool model_find)")
+    })?;
+    if found.iter().all(|entry| names_class(name, entry)) {
+        return Ok(found.iter().map(|entry| of_entry(loaded, entry)).collect());
+    }
+    // a model path: the whole model, with the classes that use it
+    let first = found.first().ok_or_else(|| error!("nothing found"))?;
+    let entry = loaded.catalogue.model(&first.model);
+    let mut info = of_entry(loaded, entry.as_ref().unwrap_or(first));
+    if entry.is_none() {
+        // the model is not found, so what the first class says about it counts
+        info.class = None;
+        info.display_name.clear();
+        info.description.clear();
+        info.source = None;
+        info.placeable = None;
+    }
+    info.classes = classes(&found);
+    Ok(vec![info])
+}
+
+/// `dayzmake model info`: the lines of the answer for a class, a model path or a loose `.p3d` file.
+///
+/// # Errors
+///
+/// Returns an error when the name is unknown, when a loose file does not read and when the catalogue cannot
+/// be loaded.
+pub fn info(
+    ctx: &ApiContext,
+    name: &str,
+    output: Output,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<String>, Error> {
+    let loose = Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("p3d"))
+        && Path::new(name).is_file();
+    let mut header = Vec::new();
+    let mut entries = if loose {
+        let shape = ModelShape::open(Path::new(name))
+            .map_err(|why| error!("{}: {why}", printable(name)))?;
+        vec![of_file(name, &shape)]
+    } else {
+        let loaded = load_catalogue(ctx, LANGUAGE, output.verbose, &mut header, warnings)?;
+        lookup(&loaded, name)?
+    };
+    for entry in &mut entries {
+        cap_lists(entry, output.max);
+    }
+    if output.json {
+        return json(&InfoAnswer {
+            schema: SCHEMA,
+            entries: &entries,
+        });
+    }
+    let mut lines = if output.verbose { header } else { Vec::new() };
+    for (at, entry) in entries.iter().enumerate() {
+        if at > 0 {
+            lines.push(String::new());
+        }
+        render_info(entry, output, &mut lines);
+    }
+    Ok(lines)
+}
+
+fn json<T: Serialize>(value: &T) -> Result<Vec<String>, Error> {
+    Ok(vec![
+        serde_json::to_string(value).map_err(|why| error!("cannot serialize: {why}"))?,
+    ])
+}
+
+/// Two decimals, never `-0.00`.
+fn number(value: f32) -> String {
+    let text = format!("{value:.2}");
+    match text.as_str() {
+        "-0.00" => "0.00".to_string(),
+        _ => text,
+    }
+}
+
+fn point([x, y, z]: [f32; 3]) -> String {
+    format!("({}, {}, {})", number(x), number(y), number(z))
+}
+
+/// `y = ground + n` or `y = ground - n`.
+fn above_ground(y: f32) -> String {
+    let text = number(y);
+    match text.strip_prefix('-') {
+        Some(below) => format!("y = ground - {below}"),
+        None => format!("y = ground + {text}"),
+    }
+}
+
+fn method_text(methods: &[&str]) -> &'static str {
+    match methods {
+        ["world_file", "class_name"] => "world file or class name (SetPosition, spawner, .dze)",
+        ["model_path"] => "model path (CreateStaticObjectUsingP3D, spawner, .dze)",
+        ["world_file", "class_name", "model_path"] => {
+            "world file, class name or model path (all methods)"
+        }
+        ["world_file"] => "world file",
+        ["class_name"] => "class name (SetPosition, spawner, .dze)",
+        _ => "several methods",
+    }
+}
+
+/// The heights of `places` as the text shows them: heights of one anchor that show the same share an item.
+fn shown(places: &[Place]) -> Vec<Place> {
+    let mut merged: Vec<Place> = Vec::new();
+    for place in places {
+        let same = merged
+            .iter_mut()
+            .find(|have| have.anchor == place.anchor && number(have.y) == number(place.y));
+        match same {
+            Some(have) => have.methods.extend_from_slice(&place.methods),
+            None => merged.push(Place {
+                methods: place.methods.clone(),
+                anchor: place.anchor,
+                y: place.y,
+            }),
+        }
+    }
+    merged
+}
+
+/// The lines of the placement, grouped by the methods that share a rule.
+fn render_placement(info: &Info, lines: &mut Vec<String>) {
+    let places = shown(&info.placement);
+    let mut groups: Vec<&[&str]> = Vec::new();
+    for place in &places {
+        if !groups.contains(&place.methods.as_slice()) {
+            groups.push(&place.methods);
+        }
+    }
+    for (at, methods) in groups.iter().enumerate() {
+        let label = if at == 0 { "To place:   " } else { INDENT };
+        lines.push(format!("{label}{}:", method_text(methods)));
+        for place in places.iter().filter(|p| p.methods == *methods) {
+            let anchor = if place.anchor == "author_zero" {
+                "author's zero"
+            } else {
+                "lowest point"
+            };
+            lines.push(format!(
+                "{INDENT}  {} puts the {anchor} on the ground",
+                above_ground(place.y)
+            ));
+        }
+    }
+    if !info.placement.is_empty() && info.ground.as_ref().is_some_and(|g| g.follows_slope) {
+        lines.push(format!(
+            "{INDENT}The model follows the slope, so these heights are accurate to some centimetres."
+        ));
+    }
+}
+
+fn render_ground(info: &Info, lines: &mut Vec<String>) {
+    let Some(ground) = &info.ground else {
+        lines.push("Ground:     none".to_string());
+        return;
+    };
+    let offset = ground.offset;
+    lines.push(if offset > SHOWN {
+        format!(
+            "Ground:     author's zero is {} m above the lowest point",
+            number(offset)
+        )
+    } else if offset < -SHOWN {
+        format!(
+            "Ground:     the lowest point is {} m above the author's zero",
+            number(-offset)
+        )
+    } else {
+        "Ground:     author's zero is at the lowest point".to_string()
+    });
+    if ground.lower_part {
+        lines.push(format!("{INDENT}a part reaches lower than the mesh"));
+    }
+    let slope = ground.follows_slope.then(|| {
+        format!(
+            "follows the slope (placement = {})",
+            printable(ground.placement_property.as_deref().unwrap_or_default())
+        )
+    });
+    // a depth that is shown as 0.00 is not named
+    if ground.can_sink && offset > SHOWN {
+        let slope = slope.map(|slope| format!("; {slope}")).unwrap_or_default();
+        lines.push(format!(
+            "{INDENT}can sink up to {} m{slope}",
+            number(offset)
+        ));
+    } else if let Some(slope) = slope {
+        lines.push(format!("{INDENT}{slope}"));
+    }
+}
+
+/// `W 4.10      H 2.36      L 0.32 m`, with `axes` after each value.
+fn sizes(size: &Xyz, axes: bool) -> String {
+    let [x, y, z] = if axes {
+        [" (x)", " (y)", " (z)"]
+    } else {
+        ["    ", "    ", ""]
+    };
+    format!(
+        "W {}{x}  H {}{y}  L {}{z} m",
+        number(size.x),
+        number(size.y),
+        number(size.z)
+    )
+}
+
+fn render_with_parts(info: &Info, output: Output, lines: &mut Vec<String>) {
+    let Some(parts) = &info.with_parts else {
+        return;
+    };
+    let total = info.totals.left_out;
+    let complete = total == 0 && !parts.cut;
+    let differs = match (&parts.size, &info.size) {
+        (Some(with), Some(own)) => [with.x - own.x, with.y - own.y, with.z - own.z]
+            .iter()
+            .any(|difference| difference.abs() > SHOWN),
+        (Some(_), None) => true,
+        _ => false,
+    };
+    if complete && !differs {
+        return;
+    }
+    let option = if output.mcp { "json" } else { "-v" };
+    let mut why = Vec::new();
+    match total {
+        0 => {}
+        1 => why.push(format!("1 proxy model is not measured ({option} names it)")),
+        n => why.push(format!(
+            "{n} proxy models are not measured ({option} names them)"
+        )),
+    }
+    if parts.cut {
+        why.push("a limit cut the proxies".to_string());
+    }
+    let why = why.join(", ");
+    lines.push(match parts.size.as_ref().filter(|_| differs) {
+        Some(size) if complete => format!("With parts: {}", sizes(size, false)),
+        Some(size) => format!("With parts: {} (not complete: {why})", sizes(size, false)),
+        None => format!("With parts: not complete: {why}"),
+    });
+    if output.verbose {
+        lines.extend(
+            parts
+                .left_out
+                .iter()
+                .map(|model| format!("{INDENT}left out: {}", printable(model))),
+        );
+    }
+}
+
+/// A list with its number, each item on its own line.
+fn render_list(
+    lines: &mut Vec<String>,
+    title: &str,
+    total: usize,
+    items: impl Iterator<Item = String>,
+) {
+    if total == 0 {
+        return;
+    }
+    lines.push(format!("{title} ({total}):"));
+    let before = lines.len();
+    lines.extend(items.map(|item| format!("  {item}")));
+    let shown = lines.len() - before;
+    if shown < total {
+        lines.push(format!("  ... {} more (raise --max)", total - shown));
+    }
+}
+
+fn render_lists(info: &Info, lines: &mut Vec<String>) {
+    render_list(
+        lines,
+        "Roadway heights",
+        info.totals.roadway,
+        info.roadway_heights
+            .iter()
+            .map(|height| format!("y = {} m", number(*height))),
+    );
+    render_list(
+        lines,
+        "Memory points",
+        info.totals.memory,
+        info.memory_points
+            .iter()
+            .map(|p| format!("{}  {}", printable(&p.name), point([p.x, p.y, p.z]))),
+    );
+    render_list(
+        lines,
+        "Animations",
+        info.totals.animations,
+        info.animations
+            .iter()
+            .map(|a| format!("{}  (source {})", printable(&a.name), printable(&a.source))),
+    );
+    render_list(
+        lines,
+        "Proxies",
+        info.totals.proxies,
+        info.proxies.iter().map(|proxy| {
+            let mut line = printable(&proxy.model);
+            if proxy.count > 1 {
+                line = format!("{line}  x{}", proxy.count);
+            }
+            if proxy.slot == Some(true) {
+                line.push_str(" (attachment slot)");
+            }
+            line
+        }),
+    );
+    render_list(
+        lines,
+        "Classes",
+        info.totals.classes,
+        info.classes.iter().map(|class| {
+            let hidden = if class.placeable {
+                ""
+            } else {
+                ", not placeable"
+            };
+            format!(
+                "{} ({}{hidden})",
+                printable(&class.class),
+                printable(&class.source)
+            )
+        }),
+    );
+}
+
+fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
+    if let Some(class) = &info.class {
+        let (root, name) = class.split_once('/').unwrap_or(("", class));
+        let hidden = if info.placeable == Some(false) {
+            ", not placeable: scope is 0 or missing"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "Class:      {} ({}, {}{hidden})",
+            printable(name),
+            printable(root),
+            printable(info.source.as_deref().unwrap_or_default()),
+        ));
+    }
+    if !info.display_name.is_empty() {
+        lines.push(format!("Name:       {}", printable(&info.display_name)));
+    }
+    let mut model = format!("Model:      {}", printable(&info.model));
+    if let Some(format) = &info.format {
+        model = format!("{model}   {format}");
+    }
+    // a model path or a loose file names no other source than the one of the model
+    if let Some(source) = &info.model_source
+        && info.source.as_ref() != Some(source)
+    {
+        model = format!("{model}   (file from {})", printable(source));
+    }
+    lines.push(model);
+    if let Some(why) = &info.error {
+        lines.push(format!("Size:       unreadable: {}", printable(why)));
+        render_lists(info, lines);
+        return;
+    }
+    lines.push(match &info.size {
+        Some(size) => format!("Size:       {}", sizes(size, true)),
+        None => "Size:       none".to_string(),
+    });
+    lines.push(match &info.collision {
+        Some(size) => format!("Collision:  {}", sizes(size, false)),
+        None => "Collision:  none".to_string(),
+    });
+    render_with_parts(info, output, lines);
+    // `--max` can cut the list, so the number before the cut counts
+    if info.class.is_none() && info.source.is_none() && info.totals.proxies > 0 {
+        lines.push("With parts: not measured for a loose file".to_string());
+    }
+    if info.parts_can_be_hidden {
+        lines.push("Parts:      some parts can be hidden".to_string());
+    }
+    if info.all_parts_hidden {
+        lines.push(
+            "Parts:      the start state hides all parts; this is the size of all of them"
+                .to_string(),
+        );
+    }
+    render_origin(info, lines);
+    render_ground(info, lines);
+    render_placement(info, lines);
+    render_lists(info, lines);
+}
+
+fn render_origin(info: &Info, lines: &mut Vec<String>) {
+    let origin = match &info.center {
+        None => "author's coordinates (MLOD stores no centre)".to_string(),
+        Some(c) if [c.x, c.y, c.z].iter().all(|value| value.abs() <= SHOWN) => {
+            "not centred, the origin is the author's zero".to_string()
+        }
+        // the engine adds this centre to the position of an object that is created by path
+        Some(c) => format!("centred, centre {}", point([c.x, c.y, c.z])),
+    };
+    lines.push(match &info.bounds {
+        Some(b) => format!(
+            "Origin:     {origin}; box from {} to {}",
+            point([b.min.x, b.min.y, b.min.z]),
+            point([b.max.x, b.max.y, b.max.z])
+        ),
+        None => format!("Origin:     {origin}"),
+    });
+}
+
+#[derive(Serialize)]
+struct Hit {
+    class: Option<String>,
+    display_name: String,
+    model: String,
+    source: String,
+    model_source: String,
+    placeable: bool,
+    /// The size of the whole object.
+    size: Option<Xyz>,
+    /// False when a fixed part is not in the size and the depth.
+    complete: bool,
+    /// The start state hides all parts, so the size and the depth are those of all of them.
+    all_parts_hidden: bool,
+    /// How far the lowest point is below the zero of the author.
+    depth: Option<f32>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct FindAnswer {
+    schema: u32,
+    results: Vec<Hit>,
+    left_out: usize,
+    without_size: usize,
+}
+
+fn hit(entry: &CatalogueEntry) -> Hit {
+    let whole = &entry.whole.measurement;
+    Hit {
+        class: entry.class.clone(),
+        display_name: entry.display_name.clone(),
+        model: entry.model.clone(),
+        source: entry.source.clone(),
+        model_source: entry.model_source.clone(),
+        placeable: entry.placeable,
+        size: whole.visual.map(|bounds| bounds.size().into()),
+        complete: entry.whole.is_complete(),
+        all_parts_hidden: entry.all_parts_hidden,
+        depth: offset(whole).map(|(value, _)| value.max(0.0)),
+        error: entry.measurement.as_ref().err().cloned(),
+    }
+}
+
+/// One line for a result: class, name, size, depth, model and source.
+fn hit_line(hit: &Hit) -> String {
+    let class = match hit.class.as_deref() {
+        None => "-".to_string(),
+        // a bare class name is looked up in CfgVehicles first
+        Some(class) => printable(class.strip_prefix("CfgVehicles/").unwrap_or(class)),
+    };
+    let mut parts = vec![class];
+    if !hit.display_name.is_empty() {
+        parts.push(format!("\"{}\"", printable(&hit.display_name)));
+    }
+    parts.push(match (&hit.error, &hit.size) {
+        (Some(why), _) => format!("unreadable: {}", printable(why)),
+        (None, Some(size)) => format!(
+            "{} x {} x {} m",
+            number(size.x),
+            number(size.y),
+            number(size.z)
+        ),
+        (None, None) => "no size".to_string(),
+    });
+    if !hit.complete
+        && let Some(size) = parts.last_mut()
+    {
+        size.push_str(" (not complete)");
+    }
+    if hit.all_parts_hidden
+        && let Some(size) = parts.last_mut()
+    {
+        size.push_str(" (all parts hidden at start)");
+    }
+    if let Some(depth) = hit.depth.filter(|depth| *depth > SHOWN) {
+        parts.push(format!("{} m below zero", number(depth)));
+    }
+    parts.push(printable(&hit.model));
+    parts.push(printable(&hit.source));
+    parts.join("  ")
+}
+
+fn plural(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// `dayzmake model find`: the entries of the catalogue that match, the best first.
+///
+/// # Errors
+///
+/// Returns an error for a bad query, an unknown source and a catalogue that cannot be loaded.
+pub fn search(
+    ctx: &ApiContext,
+    args: &FindArgs,
+    output: Output,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<String>, Error> {
+    let size = |text: &Option<String>| text.as_deref().map(parse_size).transpose();
+    let mut query = Query::default();
+    query.words.clone_from(&args.words);
+    query.regex.clone_from(&args.regex);
+    query.min_size = size(&args.min_size)?.unwrap_or_default();
+    query.max_size = size(&args.max_size)?.unwrap_or_default();
+    query.source.clone_from(&args.source);
+    query.all = args.all;
+    // a bad query fails before anything is read
+    find(&[], &query)?;
+    let mut header = Vec::new();
+    let loaded = load_catalogue(ctx, LANGUAGE, output.verbose, &mut header, warnings)?;
+    if let Some(source) = &args.source
+        && !loaded
+            .sources
+            .iter()
+            .any(|one| one.eq_ignore_ascii_case(source))
+    {
+        return Err(error!(
+            "no source \"{}\"; the sources are: {}",
+            printable(source),
+            printable(&loaded.sources.join(", "))
+        ));
+    }
+    let found = find(loaded.catalogue.entries(), &query)?;
+    // `--max 0` shows no result, as in the api commands
+    let results: Vec<Hit> = found.hits.iter().take(output.max).map(|e| hit(e)).collect();
+    let left_out = found.left_out + found.hits.len() - results.len();
+    let without_size = found.without_size;
+    if output.json {
+        return json(&FindAnswer {
+            schema: SCHEMA,
+            results,
+            left_out,
+            without_size,
+        });
+    }
+    let mut lines = if output.verbose { header } else { Vec::new() };
+    lines.extend(results.iter().map(hit_line));
+    if results.is_empty() && left_out == 0 {
+        lines.push("no results".to_string());
+    }
+    if left_out > 0 {
+        lines.push(format!(
+            "{} left out (raise --max or narrow the query)",
+            plural(left_out, "more result", "more results")
+        ));
+    }
+    if without_size > 0 {
+        lines.push(format!(
+            "{} not checked against the size limit",
+            plural(
+                without_size,
+                "entry without a size is",
+                "entries without a size are"
+            )
+        ));
+    }
+    Ok(lines)
+}

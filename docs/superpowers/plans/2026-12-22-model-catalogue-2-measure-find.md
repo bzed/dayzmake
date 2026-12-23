@@ -52,14 +52,15 @@ into entries; `find` filters entries. The CLI and MCP only load, call and print.
     pub hides: Vec<ShapeHide>,
     pub land_contact: bool, pub roadway_heights: Vec<f32>, // at most 32, 1 cm steps, ascending
     pub memory_points: Vec<(String, [f32; 3])>,            // first vertex of each
-    pub proxies: Vec<String>, pub animations: Vec<(String, String)>,
+    pub proxies: Vec<ShapeProxy>, pub animations: Vec<(String, String)>,
     pub properties: Vec<(String, String)>,
 }
-impl ModelShape { pub fn of_odol(&Odol) -> Self; pub fn of_mlod(&P3D) -> Self; pub fn read(bytes: &[u8]) -> Result<Self, Error>; }
-pub enum Ground { Offset(f32), CanSink { depth: f32, follows_slope: bool } }  // Offset: author's zero minus lowest point
+impl ModelShape { pub fn of_odol(&Odol) -> Result<Self, Error>; pub fn of_mlod(&P3D) -> Self; pub fn read(bytes: &[u8]) -> Result<Self, Error>; }
+#[non_exhaustive] pub struct ShapeProxy { pub model: String, pub transform: Option<[[f32; 4]; 3]>, pub hides: Vec<usize> } // None for MLOD
+#[non_exhaustive] pub enum Ground { Offset(f32), CanSink { depth: f32, follows_slope: bool } }  // Offset: author's zero minus lowest point
 #[non_exhaustive] pub struct Measurement { pub visual: Option<Bounds>, pub collision: Option<Bounds>, pub ground: Option<Ground> }
 pub fn measure(shape: &ModelShape, value: &dyn Fn(&str) -> f32) -> Measurement;
-#[non_exhaustive] pub enum Placement { WorldFile, Script, ObjectSpawner, Editor }
+#[non_exhaustive] pub enum Placement { WorldFile, ClassName, ModelPath }   // by the engine call, not by the tool
 #[non_exhaustive] pub enum Anchor { AuthorZero, LowestPoint }          // what stands on the ground
 /// Height above the ground for the position that `method` writes; None: method not verified, no centre, or no visual mesh.
 pub fn placement_height(shape: &ModelShape, measurement: &Measurement, method: Placement, anchor: Anchor, scale: f32) -> Option<f32>;
