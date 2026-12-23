@@ -975,14 +975,15 @@ impl<'a> Measurer<'a> {
                 .animations
                 .entry(key.as_str())
                 .or_insert_with(|| animations(shape));
+            // first the look-ups: past their limit, nothing walks the animations for each class
+            let Some(left) = self.lookups.checked_sub(animations.len()) else {
+                return none("too many animations to look up");
+            };
             let long =
                 |(name, source): &Animation<'_>| name.len() > MAX_TEXT || source.len() > MAX_TEXT;
             if class.len() > MAX_TEXT || animations.values().any(long) {
                 return none("the name of the class or of an animation is too long");
             }
-            let Some(left) = self.lookups.checked_sub(animations.len()) else {
-                return none("too many animations to look up");
-            };
             self.lookups = left;
             start = start_values_of(view, class, animations);
         }
@@ -1730,6 +1731,36 @@ mod tests {
         };
         assert!(measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1.is_ok());
         let why = measurer.of(&mut view, "cfgvehicles/b", "a.p3d").1;
+        assert_eq!(why.err().as_deref(), Some("too many animations to look up"));
+    }
+
+    /// The names of a model are not looked at for each class past the limit of look-ups.
+    #[test]
+    fn past_the_limit_of_look_ups_no_name_is_looked_at() {
+        let name = "n".repeat(MAX_TEXT + 1);
+        let shape: ModelShape = serde_json::from_str(&format!(
+            r#"{{"format":"Mlod","visual":[],"collision":[],"center":null,"hides":[{{"name":"{name}",
+                "source":"user","source_address":0,"min_phase":0,"max_phase":1,"min_value":0,"max_value":1,
+                "hide_value":0.5}}],"land_contact":false,"roadway_heights":[],"memory_points":[],"proxies":[],
+                "animations":[],"properties":[]}}"#,
+        ))
+        .unwrap();
+        let models = BTreeMap::from([(
+            "a.p3d".to_string(),
+            Model {
+                path: "a.p3d".into(),
+                source: "vanilla".into(),
+                shape: Ok(shape),
+                tags: Vec::new(),
+            },
+        )]);
+        let layer = ConfigLayer::new("merged", "test");
+        let mut view = ClassView::new(&layer);
+        let mut measurer = Measurer {
+            lookups: 0,
+            ..Measurer::new(&models)
+        };
+        let why = measurer.of(&mut view, "cfgvehicles/a", "a.p3d").1;
         assert_eq!(why.err().as_deref(), Some("too many animations to look up"));
     }
 

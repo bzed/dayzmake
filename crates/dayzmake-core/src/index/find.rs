@@ -31,6 +31,9 @@
 //!
 //! The size is that of the whole object (see [`CatalogueEntry::whole`]): the visible mesh of the start state
 //! and its fixed parts, as width (x), height (y) and length (z) in metres. An object can be turned, so the width and length limits also apply in the other order. The height does not turn.
+//! For a class whose start state hides all parts ([`CatalogueEntry::all_parts_hidden`]), it is the size of all
+//! of them.
+//!
 //! The limits are inclusive, with a tolerance of 1 mm. An entry without a size does not match a limit. A size
 //! that is not complete ([`Whole::is_complete`](super::catalogue::Whole::is_complete)) is compared as it is.
 //!
