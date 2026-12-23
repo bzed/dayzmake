@@ -15,7 +15,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use dayzmake::api::ApiContext;
+use dayzmake::api::models::load_catalogue;
+use dayzmake::api::steam::Branch;
+use dayzmake::commands::model::render;
 use dayzmake_core::paa::{Paa, PaaFormat};
+use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
 use serde_json::Value;
 
@@ -1552,7 +1557,17 @@ fn refresh_replaces_the_stored_picture() {
     let first = world.render("Land_Sign", &["--view", "front"]);
     let stored = world.stored_picture();
     let other = world.render("Land_Sign_Green", &["--view", "front", "--size", "128"]);
+    // the other picture with its own side file: a stored pair that the cache serves
+    let other_notes = fs::read_dir(world.cache.join("pictures"))
+        .expect("pictures")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| {
+            path.extension().is_some_and(|x| x == "json") && *path != stored.with_extension("json")
+        })
+        .expect("the notes of the other picture");
     fs::write(&stored, &other).expect("write");
+    fs::copy(other_notes, stored.with_extension("json")).expect("copy");
+    assert_eq!(world.render("Land_Sign", &["--view", "front"]), other);
     // the answer of the command is the drawn picture, and the cache holds it again
     assert_eq!(
         world.render("Land_Sign", &["--view", "front", "--refresh"]),
@@ -1642,4 +1657,120 @@ fn the_answer_names_the_empty_slots() {
         );
     }
     assert_eq!(world.model("render", &["-f", "Land_Rack_Fixed", path]), "");
+}
+
+/// Calls a function for each warning, so that a test can change a file in the middle of a call.
+struct OnWarning<F: FnMut(&Warning)>(F);
+
+impl<F: FnMut(&Warning)> WarningSink for OnWarning<F> {
+    fn warn(&mut self, warning: Warning) {
+        (self.0)(&warning);
+    }
+}
+
+/// The variable that names the game folder of a test that runs again in a child process.
+const CHILD_GAME: &str = "DAYZMAKE_TEST_GAME";
+
+/// The library reads the cache folder from the environment, so a test that calls it runs again in a child
+/// process with the folders of a `World`. The parent makes the world with `setup`, checks that the child
+/// passed and gets [`None`]; the child gets the context of the game folder.
+fn in_child(test: &str, setup: impl FnOnce() -> World) -> Option<(PathBuf, ApiContext)> {
+    if let Some(game) = std::env::var_os(CHILD_GAME) {
+        let game = PathBuf::from(game);
+        let ctx = ApiContext {
+            branch: Branch::Stable,
+            dayz: Some(game.clone()),
+            mods: String::new(),
+            refresh: false,
+        };
+        return Some((game, ctx));
+    }
+    let world = setup();
+    let out = Command::new(std::env::current_exe().expect("the test program"))
+        .args([test, "--exact", "--nocapture"])
+        .env(CHILD_GAME, &world.game)
+        .env("STEAM_ROOT", world.tmp.path().join("nosteam"))
+        .env("DAYZMAKE_CACHE", &world.cache)
+        .env("HOME", &world.home)
+        .env("XDG_CONFIG_HOME", world.home.join("config"))
+        .env("XDG_CACHE_HOME", world.home.join("cache"))
+        .env("XDG_DATA_HOME", world.home.join("data"))
+        .output()
+        .expect("run");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    None
+}
+
+/// Appends a byte to the file, which changes its size.
+fn grow(path: &Path) {
+    use std::io::Write as _;
+    fs::File::options()
+        .append(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(b"x"))
+        .expect("append");
+}
+
+#[test]
+fn a_pbo_that_changes_during_the_load_is_seen() {
+    let setup = || {
+        let world = World::new().signs();
+        write(&world.game.join("Addons/junk.pbo"), b"junk");
+        world
+    };
+    let Some((game, ctx)) = in_child("a_pbo_that_changes_during_the_load_is_seen", setup) else {
+        return;
+    };
+    let mut changed = false;
+    let mut sink = OnWarning(|_: &Warning| {
+        if !changed {
+            changed = true;
+            grow(&game.join("Addons/textures.pbo"));
+        }
+    });
+    let loaded = load_catalogue(&ctx, "english", false, &mut Vec::new(), &mut sink).expect("load");
+    assert!(changed, "no warning during the load");
+    assert!(!loaded.inputs.unchanged());
+}
+
+#[test]
+fn a_picture_of_a_pbo_that_changes_during_the_drawing_is_not_stored() {
+    let setup = || {
+        let world = World::new().signs();
+        write(
+            &world.game.join("Addons/gone.pbo"),
+            &support::raw_pbo(
+                &[("rack.p3d", &quad_with_proxy("\\dz\\g\\gone.p3d"))],
+                &[("prefix", "dz\\g")],
+            ),
+        );
+        world
+    };
+    let test = "a_picture_of_a_pbo_that_changes_during_the_drawing_is_not_stored";
+    let Some((game, ctx)) = in_child(test, setup) else {
+        return;
+    };
+    let draw = |change: bool| {
+        let mut seen = false;
+        let mut sink = OnWarning(|warning: &Warning| {
+            if warning.name == Some("render-missing-proxy") {
+                seen = true;
+                if change {
+                    grow(&game.join("Addons/signs.pbo"));
+                }
+            }
+        });
+        let picture =
+            render(&ctx, "dz/g/rack.p3d", None, None, false, &mut sink).expect("a picture");
+        assert!(seen, "the drawing gives a warning");
+        picture.cached
+    };
+    assert_eq!(draw(true), None);
+    // without a change the same picture is stored
+    assert!(draw(false).is_some_and(|path| path.is_file()));
 }
