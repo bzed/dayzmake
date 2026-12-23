@@ -1288,7 +1288,8 @@ pub fn vanilla_config_pbos_with_warnings(
 }
 
 /// The PBOs of the addons folders of the maps below `game`: every walked PBO that is not in the top `addons`
-/// folder and not below a mod folder.
+/// folder and not below a mod folder (the rule of
+/// [`FileIndexOptions::skip_mod_folders`](super::files::FileIndexOptions::skip_mod_folders)).
 fn map_config_pbos(
     game: &Path,
     warnings: &mut dyn WarningSink,
@@ -1297,7 +1298,7 @@ fn map_config_pbos(
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    for path in super::files::walked_pbos(game, &CONFIG_NAMES, warnings)? {
+    for path in super::files::walked_pbos(game, true, &CONFIG_NAMES, warnings)? {
         let Ok(relative) = path.strip_prefix(game) else {
             continue;
         };
@@ -1309,7 +1310,7 @@ fn map_config_pbos(
             && parts
                 .first()
                 .is_some_and(|p| p.eq_ignore_ascii_case("addons"));
-        if top || parts.iter().any(|p| p.starts_with(['@', '!'])) {
+        if top {
             continue;
         }
         let name = parts.join("/");

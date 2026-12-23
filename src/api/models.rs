@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use dayzmake_core::error::printable;
 use dayzmake_core::index::catalogue::{Catalogue, ShapeIndex, ShapeOptions};
-use dayzmake_core::index::files::{FileEntry, FileIndexOptions, FileLookup, files, pbo_files};
+use dayzmake_core::index::files::{FileEntry, FileIndexOptions, FileLookup, files, pbo_files_with};
 use dayzmake_core::index::stringtable::{self, Stringtable};
 use dayzmake_core::warning::{Warning, WarningSink, Warnings};
 
@@ -28,16 +28,23 @@ fn source(
     root: &Path,
     name: &str,
     key: &str,
+    game: bool,
     refresh: bool,
     warnings: &mut dyn WarningSink,
 ) -> Result<(Vec<FileEntry>, ShapeIndex), Error> {
+    // the game folder can hold mods, which are not part of the game
+    let (mut options, mut shape_options) = (FileIndexOptions::default(), ShapeOptions::default());
+    if game {
+        options = options.without_mod_folders();
+        shape_options = shape_options.without_mod_folders();
+    }
     // the walks of `files` and of the build give the warnings of the folders
-    let inputs = pbo_files(root, &mut Warnings::new())?;
+    let inputs = pbo_files_with(root, &options, &mut Warnings::new())?;
     let mut listed = Warnings::new();
-    let list = files(root, name, &FileIndexOptions::default(), &mut listed)?;
+    let list = files(root, name, &options, &mut listed)?;
     let mut built = Warnings::new();
     let shapes = cache::cached(key, &inputs, refresh, warnings, |w| {
-        let index = ShapeIndex::build(root, name, &ShapeOptions::default(), &mut built);
+        let index = ShapeIndex::build(root, name, &shape_options, &mut built);
         for warning in built.into_warnings() {
             // the walk of `files` gave this one already
             if !listed.warnings().contains(&warning) {
@@ -87,14 +94,14 @@ pub fn load_catalogue(
     let found = locate_mods(ctx, true, warnings)?;
     let config = config_of(ctx, &found, lines, warnings)?;
     let key = format!("shapes-vanilla-{}", ctx.branch.name());
-    let vanilla = source(&found.game, "vanilla", &key, ctx.refresh, warnings)?;
+    let vanilla = source(&found.game, "vanilla", &key, true, ctx.refresh, warnings)?;
     let pbos = dayzmake_core::index::config::vanilla_config_pbos(&found.game)?;
     let mut table = Stringtable::new();
     table.merge(table_of(&pbos, verbose, warnings));
     let mut loaded = vec![vanilla];
     for m in &found.mods {
         let key = format!("shapes-{}", mod_key(m, ctx.branch));
-        match source(&m.dir, &m.name, &key, ctx.refresh, warnings) {
+        match source(&m.dir, &m.name, &key, false, ctx.refresh, warnings) {
             Ok(one) => {
                 loaded.push(one);
                 table.merge(table_of(&relative_pbos(m), verbose, warnings));

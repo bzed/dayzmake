@@ -94,6 +94,7 @@ pub fn models(
         source,
         &|name| files::with_extension(name, "p3d"),
         options.max_entries,
+        false,
         &MODEL_NAMES,
         warnings,
     )?;

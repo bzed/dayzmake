@@ -990,3 +990,29 @@ fn a_start_state_that_hides_all_parts_is_marked() {
     let other = &world.json("info", &["Land_Gate"])["entries"][0];
     assert_eq!(other["all_parts_hidden"], false);
 }
+
+#[test]
+fn a_mod_folder_inside_the_game_does_not_count_without_m() {
+    let world = World::new();
+    let before = world.json("info", &["Land_Gate"]);
+    // copies of mods in the folder of a server; the first one replaces a game model
+    for folder in ["@Server", "!dzsl/@Other"] {
+        write(
+            &world.game.join(folder).join("Addons/new.pbo"),
+            &support::raw_pbo(
+                &[("gate.p3d", &cube(7.0)), ("extra.p3d", &cube(1.0))],
+                &[("prefix", "dz\\x")],
+            ),
+        );
+    }
+    // the folder of a map is part of the game
+    write(
+        &world.game.join("sakhal/addons/map.pbo"),
+        &support::raw_pbo(&[("rock.p3d", &cube(1.0))], &[("prefix", "dz\\sakhal")]),
+    );
+    let entry = world.json("info", &["Land_Gate"]);
+    assert_eq!(entry["entries"][0]["model_source"], "vanilla", "{entry}");
+    assert_eq!(entry["entries"][0]["size"], before["entries"][0]["size"]);
+    assert_eq!(world.model("find", &["extra"]), "no results\n");
+    assert!(world.model("find", &["rock"]).contains("rock.p3d"));
+}

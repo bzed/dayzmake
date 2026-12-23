@@ -58,7 +58,8 @@ use super::cache::{Cacheable, InputStamp};
 use super::config::{ConfigLayer, PropValue, display_path};
 use super::config_query::ClassView;
 use super::files::{
-    FileEntry, FileLookup, MODEL_NAMES, inner_name, lookup_key, pbo_files, walk, with_extension,
+    FileEntry, FileIndexOptions, FileLookup, MODEL_NAMES, inner_name, lookup_key, pbo_files_with,
+    walk, with_extension,
 };
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
@@ -111,6 +112,10 @@ pub struct ShapeOptions {
     /// Most `.p3d` entries that are read; 0 is no limit. The entries past the limit give a warning
     /// (`api-models-capped`). See [`ShapeIndex::left_out`].
     pub max_models: usize,
+    /// Leave out the folders of mods inside the root, as
+    /// [`FileIndexOptions::skip_mod_folders`](super::files::FileIndexOptions::skip_mod_folders) does. Set it for
+    /// a game folder.
+    pub skip_mod_folders: bool,
 }
 
 impl ShapeOptions {
@@ -120,7 +125,15 @@ impl ShapeOptions {
         Self {
             threads,
             max_models,
+            skip_mod_folders: false,
         }
+    }
+
+    /// The same options for a game folder: without the folders of mods inside it.
+    #[must_use]
+    pub fn without_mod_folders(mut self) -> Self {
+        self.skip_mod_folders = true;
+        self
     }
 }
 
@@ -198,12 +211,13 @@ impl ShapeIndex {
         options: &ShapeOptions,
         warnings: &mut dyn WarningSink,
     ) -> Result<Self, Error> {
-        probe(root)?;
+        probe(root, options.skip_mod_folders)?;
         let mut files = walk(
             root,
             source,
             &|name| with_extension(name, "p3d"),
             usize::MAX,
+            options.skip_mod_folders,
             &MODEL_NAMES,
             warnings,
         )?;
@@ -326,9 +340,13 @@ fn cannot_read(root: &Path, pbo: &str, why: &str) -> Error {
 
 /// Fails when the system cannot open a PBO of `root` or cannot read its header. [`walk`] only warns for such a
 /// PBO, and the index would then lack its models.
-fn probe(root: &Path) -> Result<(), Error> {
+fn probe(root: &Path, skip_mod_folders: bool) -> Result<(), Error> {
     // the walk that follows gives the warnings of the folders
-    for path in pbo_files(root, &mut Warnings::new())? {
+    let options = FileIndexOptions {
+        skip_mod_folders,
+        ..FileIndexOptions::default()
+    };
+    for path in pbo_files_with(root, &options, &mut Warnings::new())? {
         let shown = path.display().to_string();
         let failed = match File::open(&path) {
             Ok(file) => {
