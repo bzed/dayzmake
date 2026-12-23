@@ -172,7 +172,9 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
   variant of one model look different. A path draws the model as it is.
 - MCP returns the picture as MCP image content together with the path of the file, so the agent sees it at once.
 - Pictures are kept in the dayzmake cache folder. The key covers the class, the files the picture was drawn from, the options and
-  the dayzmake version. The cache has a size limit and drops the oldest pictures.
+  the versions of dayzmake and of the core. The warnings and the number of empty slots are kept with the picture. The
+  cache has a size limit and drops the oldest pictures.
+- The text answer says how many attachment slots are empty in the picture.
 
 The three commands take the source options of the `api` commands (`--dayz`, `--experimental`, `-m`, `--refresh`, `--json`).
 The game and mod lookup follows `index::files::FileLookup`, so a mod that replaces a model wins as in the engine.

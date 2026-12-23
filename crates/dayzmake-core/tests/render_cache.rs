@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use dayzmake_core::index::cache::InputStamp;
-use dayzmake_core::render::{PictureCache, PictureKey, RenderOptions, View};
+use dayzmake_core::render::{Drawing, PictureCache, PictureKey, RenderOptions, View};
 use dayzmake_core::warning::{Warning, Warnings};
 
 /// Bytes that look like a whole PNG: the magic, `fill` and the end chunk.
@@ -26,6 +26,11 @@ fn key(object: &str) -> PictureKey {
         RenderOptions::default(),
         vec![InputStamp::new(PathBuf::from("/a.pbo"), 1, 2)],
     )
+}
+
+/// A drawing with `png(fill, len)`.
+fn drawing(fill: u8, len: usize) -> Drawing {
+    Drawing::new(png(fill, len), 0)
 }
 
 /// A cache and the number of the calls of `draw`.
@@ -48,11 +53,11 @@ impl Counted {
             .cache
             .get_or_draw(key, refresh, &mut warnings, |_| {
                 self.draws.set(self.draws.get() + 1);
-                Ok(png(self.draws.get(), 10))
+                Ok(drawing(self.draws.get(), 10))
             })
             .expect("a picture");
         assert!(warnings.warnings().is_empty(), "{:?}", warnings.warnings());
-        found
+        (found.0, found.1.png)
     }
 }
 
@@ -150,7 +155,7 @@ fn the_oldest_pictures_are_dropped() {
         cache
             .cache
             .get_or_draw(&key(object), false, &mut Warnings::new(), |_| {
-                Ok(png(0, 1_000))
+                Ok(drawing(0, 1_000))
             })
             .expect("a picture")
             .0
@@ -183,28 +188,137 @@ fn the_oldest_pictures_are_dropped() {
     assert!(!first.exists() && !third.exists());
 }
 
+/// Gets the picture "a"; the drawing gives `warning` and 3 empty slots. Returns the answer and the
+/// warnings of the call.
+fn get_warned(cache: &Counted, warning: &Warning) -> (PathBuf, Drawing, Vec<Warning>) {
+    let mut warnings = Warnings::new();
+    let (path, found) = cache
+        .cache
+        .get_or_draw(&key("a"), false, &mut warnings, |w| {
+            cache.draws.set(cache.draws.get() + 1);
+            w.warn(warning.clone());
+            Ok(Drawing::new(png(1, 10), 3))
+        })
+        .expect("a picture");
+    (path, found, warnings.warnings().to_vec())
+}
+
 #[test]
-fn a_picture_with_warnings_is_drawn_again() {
+fn a_stored_picture_keeps_its_warnings() {
     let tmp = tempfile::tempdir().expect("tmp");
     let cache = Counted::new(tmp.path());
-    for _ in 0..2 {
-        let mut warnings = Warnings::new();
-        let (path, bytes) = cache
-            .cache
-            .get_or_draw(&key("a"), false, &mut warnings, |w| {
-                cache.draws.set(cache.draws.get() + 1);
-                w.warn(Warning::new(Some("render-missing-texture"), "gone"));
-                Ok(png(1, 10))
-            })
-            .expect("a picture");
-        assert_eq!(warnings.warnings().len(), 1);
-        assert_eq!(fs::read(path).expect("stored"), bytes);
+    let warning = Warning::new(Some("render-missing-texture"), "gone")
+        .in_file("a.p3d")
+        .at_line(7);
+    let first = get_warned(&cache, &warning);
+    assert_eq!(first.2, std::slice::from_ref(&warning));
+    assert_eq!(get_warned(&cache, &warning), first);
+    assert_eq!(cache.draws.get(), 1);
+    // the file is the picture alone
+    assert_eq!(fs::read(&first.0).expect("stored"), first.1.png);
+}
+
+#[test]
+fn a_picture_whose_notes_are_not_its_own_is_drawn_again() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path());
+    let warning = Warning::new(Some("render-missing-proxy"), "gone");
+    let (path, ..) = get_warned(&cache, &warning);
+    let notes = path.with_extension("json");
+    let whole = fs::read(&notes).expect("the notes");
+    let mut draws = 1;
+    let mut again = |what: &str| {
+        draws += 1;
+        assert_eq!(
+            get_warned(&cache, &warning).2,
+            std::slice::from_ref(&warning),
+            "{what}"
+        );
+        assert_eq!(cache.draws.get(), draws, "{what}");
+    };
+    fs::remove_file(&notes).expect("remove");
+    again("no notes");
+    fs::write(&notes, &whole[..whole.len() - 1]).expect("write");
+    again("cut notes");
+    let mut huge = whole.clone();
+    huge.resize(1024 * 1024, b' ');
+    fs::write(&notes, huge).expect("write");
+    again("huge notes");
+    // the picture of another writer
+    fs::write(&path, png(9, 10)).expect("write");
+    again("another picture");
+}
+
+#[test]
+fn a_warning_that_cannot_be_stored_draws_again() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path());
+    let unknown = Warning::new(Some("api-bad-pbo"), "no");
+    let long = Warning::new(Some("render-missing-texture"), "x".repeat(100_000));
+    for warning in [unknown, long] {
+        cache.draws.set(0);
+        assert_eq!(get_warned(&cache, &warning).2.len(), 1);
+        assert_eq!(get_warned(&cache, &warning).2.len(), 1);
+        assert_eq!(cache.draws.get(), 2);
     }
+}
+
+#[test]
+fn a_picture_that_is_not_to_be_kept_is_not_stored() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path());
+    let (path, _) = cache.get(&key("a"), false);
+    // the inputs changed while the picture was drawn again
+    let (_, found) = cache
+        .cache
+        .get_or_draw(&key("a"), true, &mut Warnings::new(), |_| {
+            let mut found = drawing(5, 10);
+            found.keep = false;
+            Ok(found)
+        })
+        .expect("a picture");
+    assert_eq!(found.png, png(5, 10));
+    assert!(!path.exists(), "the old picture of the key is gone");
+    assert!(!path.with_extension("json").exists());
+    cache.get(&key("a"), false);
     assert_eq!(cache.draws.get(), 2);
-    // and then one without a warning is kept
-    cache.get(&key("a"), false);
-    cache.get(&key("a"), false);
-    assert_eq!(cache.draws.get(), 3);
+}
+
+#[test]
+fn old_files_that_a_killed_process_left_are_removed() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path());
+    let (path, _) = cache.get(&key("a"), false);
+    let dir = path.parent().expect("parent");
+    let name = "0123456789012345678901234567890123456789";
+    let file = |name: String, old: bool| {
+        let path = dir.join(name);
+        fs::write(&path, b"part").expect("write");
+        if old {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(SystemTime::UNIX_EPOCH))
+                .expect("the time");
+        }
+        path
+    };
+    let gone = [
+        file(format!(".{name}.png.12.345.tmp"), true),
+        file(format!(".{name}.json.12.345.tmp"), true),
+        // notes without their picture
+        file(format!("{name}.json"), false),
+    ];
+    let stay = [
+        file(format!(".{name}.png.13.345.tmp"), false),
+        file(format!(".{name}.txt.12.345.tmp"), true),
+        file(".notes.png.12.345.tmp".to_string(), true),
+        file("other.tmp".to_string(), true),
+        file("other.json".to_string(), true),
+    ];
+    cache.get(&key("b"), false);
+    assert_eq!(gone.map(|path| path.exists()), [false; 3]);
+    assert_eq!(stay.map(|path| path.exists()), [true; 5]);
 }
 
 #[test]
@@ -214,9 +328,9 @@ fn a_folder_that_cannot_be_written_is_a_warning() {
     let cache = PictureCache::new(tmp.path().join("file/pictures"), "1.0");
     let mut warnings = Warnings::new();
     let (path, bytes) = cache
-        .get_or_draw(&key("a"), false, &mut warnings, |_| Ok(png(7, 10)))
+        .get_or_draw(&key("a"), false, &mut warnings, |_| Ok(drawing(7, 10)))
         .expect("the picture is still drawn");
-    assert_eq!(bytes, png(7, 10));
+    assert_eq!(bytes, drawing(7, 10));
     assert!(!path.exists());
     let names: Vec<_> = warnings.warnings().iter().map(|w| w.name).collect();
     assert_eq!(names, [Some("api-cache")]);

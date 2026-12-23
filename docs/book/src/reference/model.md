@@ -233,7 +233,7 @@ dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--r
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-v`, `--verbose` | off | Print one line for each source that was read, and the file of the picture in the cache. |
+| `-v`, `--verbose` | off | Print one line for each source that was read, and the file of the picture in the cache, if it is stored. |
 | `-f`, `--force` | off | Replace an existing target. |
 | `--experimental` | off | Use the experimental branch. |
 | `--dayz <dir>` | the Steam install | A DayZ client or server folder. |
@@ -243,8 +243,11 @@ dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--r
 | `--size <px>` | 1024 | The width and height of the picture, 64 to 4096 pixels. |
 
 `<name>` is as for [`model info`](#dayzmake-model-info): a class name, a model path or a `.p3d` file on disk.
-`<target>` is the PNG file to write. The command prints nothing without `-v`. It keeps an existing target when you
-do not give `-f`, and also when the command fails.
+`<target>` is the PNG file to write. The command keeps an existing target when you do not give `-f`, and also when
+the command fails.
+
+Without `-v`, the command prints only one line, and only when attachment slots are empty in the picture, for example
+`Not drawn: 14 attachments (empty slots)`. The picture does not show this text.
 
 ```text
 $ dayzmake model render -v Land_Wall_Gate_Wood1 gate.png
@@ -284,7 +287,8 @@ The picture shows the parts that [`model info`](#dayzmake-model-info) measures f
   `hiddenSelectionsMaterials`. So a red and a green variant of one model look different. The start state of some
   classes hides all parts. dayzmake then draws all parts.
 - A model path or a file is drawn whole, with its own textures.
-- Fixed proxies are drawn with their own model. Attachment slots are empty on a new object, so they are not drawn.
+- Fixed proxies are drawn with their own model. Attachment slots are empty on a new object, so they are not drawn,
+  and the command says how many.
   A vehicle can show figures at its seats: these are proxies of the model that are not attachment slots.
 - A loose `.p3d` file takes its textures and proxy models from the game and the mods. Thus it needs an install.
 
@@ -295,8 +299,12 @@ the part is grey. A proxy model that is not drawn gives [`render-missing-proxy`]
 
 dayzmake keeps each picture in the folder `pictures` of the [cache](environment.md). It draws a picture again when
 one of these changes: the object, the view, the size, the version of dayzmake, the list or the order of the mods,
-a PBO of one of them, or the loose file. A picture that gave a warning is drawn again each time, so you see the
-warning again. The pictures have a limit of 256 MiB together. Past the limit, dayzmake removes the oldest ones.
+a PBO of one of them, or the loose file. It does not keep a picture when a file changes while it draws. It keeps
+the warnings of a picture with the picture, and each call gives them again. The pictures have a limit of 256 MiB
+together. Past the limit, dayzmake removes the oldest ones.
+
+If dayzmake cannot create the cache folder, it draws the picture without a cache and gives the warning
+[`api-cache`](warnings.md#api-cache).
 
 Like `model info`, each call reads the catalogue first. For a small model this takes most of the time.
 

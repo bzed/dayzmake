@@ -388,6 +388,13 @@ fn a_slot_proxy_is_skipped() {
     assert_eq!(scene.triangles.len(), 1);
     assert!(files.reads.is_empty());
     assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(scene.empty_slots, 1);
+    // each place of a slot counts, but not one that the start state hides
+    let (scene, _) = scene_with(&parent(IDENTITY, [0.0; 3], 2), &mut files, &options);
+    assert_eq!(scene.empty_slots, 3);
+    options.hidden = BTreeSet::from(["proxy:\\dz\\proxy\\thing.001".to_owned()]);
+    let (scene, _) = scene_with(&parent(IDENTITY, [0.0; 3], 0), &mut files, &options);
+    assert_eq!(scene.empty_slots, 0);
 }
 
 #[test]

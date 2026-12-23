@@ -1275,6 +1275,17 @@ impl World {
         fs::read(target).expect("a picture")
     }
 
+    /// The file of the only picture in the cache.
+    fn stored_picture(&self) -> PathBuf {
+        let mut found = fs::read_dir(self.cache.join("pictures"))
+            .expect("pictures")
+            .map(|entry| entry.expect("entry").path())
+            .filter(|path| path.extension().is_some_and(|x| x == "png"));
+        let one = found.next().expect("a picture");
+        assert_eq!(found.next(), None);
+        one
+    }
+
     /// The number of the pictures in the cache.
     fn pictures(&self) -> usize {
         fs::read_dir(self.cache.join("pictures"))
@@ -1505,4 +1516,130 @@ fn a_mod_texture_wins_and_a_missing_one_warns_each_time() {
         assert_eq!(code, 0, "{err}");
         assert!(err.contains("render-missing-texture"), "{err}");
     }
+}
+
+#[test]
+fn the_order_of_the_mods_is_part_of_the_picture() {
+    let world = World::new().signs();
+    let folder = |name: &str, colour| {
+        let dir = world.tmp.path().join(name);
+        write(
+            &dir.join("addons/t.pbo"),
+            &support::raw_pbo(&[("a_co.paa", &paa(colour))], &[("prefix", "dz\\t")]),
+        );
+        dir.to_str().expect("utf-8").to_owned()
+    };
+    let green = folder("@green", [0, 255, 0, 255]);
+    let blue = folder("@blue", [0, 0, 255, 255]);
+    let draw = |order: String| hues(&world.render("Land_Sign", &["--view", "front", "-m", &order]));
+    // the later mod wins
+    let [_, first_green, first_blue] = draw(format!("{green},{blue}"));
+    assert!(
+        first_blue > 1000 && first_green == 0,
+        "{first_green} {first_blue}"
+    );
+    let [_, second_green, second_blue] = draw(format!("{blue},{green}"));
+    assert!(
+        second_green > 1000 && second_blue == 0,
+        "{second_green} {second_blue}"
+    );
+    assert_eq!(world.pictures(), 2);
+}
+
+#[test]
+fn refresh_replaces_the_stored_picture() {
+    let world = World::new().signs();
+    let first = world.render("Land_Sign", &["--view", "front"]);
+    let stored = world.stored_picture();
+    let other = world.render("Land_Sign_Green", &["--view", "front", "--size", "128"]);
+    fs::write(&stored, &other).expect("write");
+    // the answer of the command is the drawn picture, and the cache holds it again
+    assert_eq!(
+        world.render("Land_Sign", &["--view", "front", "--refresh"]),
+        first
+    );
+    assert_eq!(fs::read(&stored).expect("stored"), first);
+}
+
+#[test]
+fn a_cache_that_cannot_be_created_is_a_warning() {
+    let mut world = World::new().signs();
+    world.cache = world.tmp.path().join("no-folder");
+    fs::write(&world.cache, b"").expect("write");
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    let (code, out, err) = world.run(&[
+        "model",
+        "render",
+        "-v",
+        "--dayz",
+        game,
+        "Land_Sign",
+        target.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        err.contains("the picture is drawn without a cache") && err.contains("api-cache"),
+        "{err}"
+    );
+    assert!(!out.contains("# picture "), "{out}");
+    assert!(
+        fs::read(&target)
+            .expect("a picture")
+            .starts_with(b"\x89PNG")
+    );
+}
+
+#[test]
+fn a_picture_with_warnings_is_stored_and_warns_each_time() {
+    let world = World::new().signs();
+    write(
+        &world.game.join("Addons/textures.pbo"),
+        &support::raw_pbo(&[("x.paa", b"")], &[("prefix", "dz\\t")]),
+    );
+    let game = world.game.to_str().expect("utf-8");
+    let target = world.home.join("out.png");
+    let args = [
+        "model",
+        "render",
+        "-f",
+        "--dayz",
+        game,
+        "Land_Sign",
+        target.to_str().expect("utf-8"),
+    ];
+    let (code, _, first) = world.run(&args);
+    assert_eq!(code, 0, "{first}");
+    assert!(first.contains("render-missing-texture"), "{first}");
+    let stored = world.stored_picture();
+    let written = fs::metadata(&stored)
+        .expect("meta")
+        .modified()
+        .expect("time");
+    let (code, _, second) = world.run(&args);
+    assert_eq!(code, 0, "{second}");
+    assert_eq!(second, first);
+    assert_eq!(
+        fs::metadata(&stored)
+            .expect("meta")
+            .modified()
+            .expect("time"),
+        written,
+        "not drawn again"
+    );
+}
+
+#[test]
+fn the_answer_names_the_empty_slots() {
+    let world = World::new().signs();
+    let target = world.home.join("out.png");
+    let path = target.to_str().expect("utf-8");
+    // drawn, and then from the cache
+    for _ in 0..2 {
+        assert_eq!(
+            world.model("render", &["-f", "Land_Rack_Slot", path]),
+            "Not drawn: 1 attachment (empty slot)\n"
+        );
+    }
+    assert_eq!(world.model("render", &["-f", "Land_Rack_Fixed", path]), "");
 }

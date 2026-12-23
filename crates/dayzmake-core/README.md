@@ -41,7 +41,8 @@ fixed proxies.
 
 With the `index` feature, `render::LookupAssets` reads these files from the game and the mods.
 `render::entry_scene_options` gives the options of an entry of the catalogue, so that the picture shows what the
-catalogue measures. `render::PictureCache` keeps the pictures in a folder that you name.
+catalogue measures. `render::PictureCache` keeps the pictures in a folder that you name, with the warnings of each one.
+`render::Scene::empty_slots` says how many attachments the picture leaves out.
 
 ## The index
 
@@ -103,7 +104,8 @@ an empty string before can give a value.
 - New in `render`: `Surface::Layered` (`Layered`, `TextureMap`, `LayerImage`, `UvSet`) draws the colour layers of
   a `Multi` material, and `Triangle::with_second_uvs` gives UV set 1. `model_scene` makes these surfaces and never
   uses a normal map as a colour.
-- New in `render` (with `index`): `LookupAssets`, `entry_scene_options` and `PictureCache` with `PictureKey`.
+- New in `render` (with `index`): `LookupAssets`, `entry_scene_options` and `PictureCache` with `PictureKey`
+  and `Drawing`.
 - New: `measure::read_model_file`, and `index::cache::InputStamp` is `Eq`.
 - New in `render`: `model_scene` builds a scene from an ODOL or MLOD model, with `Assets` for the files and
   `SceneOptions` for the class. It raises `render-missing-texture`, `render-missing-proxy` and

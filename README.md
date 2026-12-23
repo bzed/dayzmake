@@ -31,7 +31,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - New command `model render` (MCP tool `model_render`): a picture of a class, a model path or a `.p3d` file, with
   its textures, a grid in metres and the ground line. The MCP tool returns the picture as image content. dayzmake
-  keeps the pictures in its cache, at most 256 MiB.
+  keeps the pictures in its cache, at most 256 MiB. It says how many attachment slots are empty in a picture.
 - New commands `model info` and `model find` (MCP tools `model_info` and `model_find`). `info` gives the size, the
   ground and the height to place a class, a model path or a `.p3d` file. `find` searches all models of the game and
   of the mods by words and by size. A class is measured in its start state, with the rule of the engine for the
@@ -565,7 +565,8 @@ Options:
                                 first run can take a while: each mod is indexed once, then cached), a
                                 workshop id, a mod name or @dir name (see `api mods`) or a directory.
                                 Without -m only vanilla is queried.
-    --refresh                   api, model: rebuild the cached index.
+    --refresh                   api, model: rebuild the cached index. model render: also draw the picture
+                                again.
     --max <n>                   api: print at most n lines (or JSON items). model: show at most n
                                       results, or n items of each list. [default: 120]
     --inherited                 api class: also show the base classes.
@@ -705,7 +706,8 @@ The size, the ground and `model find` include the fixed parts of an object. Atta
 object, so they do not count.
 
 The picture shows the parts that `model info` measures, with the textures of the class. It has a metre grid and the
-ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels.
+ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels. Attachment slots are
+empty, and the command says how many.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.

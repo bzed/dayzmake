@@ -254,7 +254,7 @@ A picture of one object, so that the agent can look at it.
 | `name` | string | yes | A class name, `CfgWeapons/M4A1`, a model path, or a `.p3d` file on disk. |
 | `target` | string | no | Write the picture to this file. Without it, the picture is only in the cache. |
 | `view` | string | no | `front`, `side`, `top` or `angled`. Without it the sheet of four views. |
-| `size` | integer (&ge; 0) | no | Width and height, 64 to 4096 pixels; 1024 without it. |
+| `size` | integer (&ge; 0) | no | Width and height, 64 to 4096 pixels; 1024 without it. Large pictures make large answers. |
 | `force` | boolean | no | Replace an existing target. |
 | `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
@@ -268,7 +268,9 @@ as MCP image content. A call that fails has only the text.
 {"content":[{"text":"picture /home/user/.cache/dayzmake/api/pictures/d63982510092194dbcbf5fe9e3a8d49dbb5cc8e1.png (1024 x 1024 px)","type":"text"},{"data":"iVBORw0KGgo…","mimeType":"image/png","type":"image"}],"isError":false}
 ```
 
-With `target`, the text is `wrote <target> (1024 x 1024 px)`. [`model render`](model.md#dayzmake-model-render) says
+With `target`, the text is `wrote <target> (1024 x 1024 px)`. When the picture is not stored, the text is
+`the picture is not stored (1024 x 1024 px)`. When attachment slots are empty, the text has one more line, for
+example `Not drawn: 14 attachments (empty slots)`. [`model render`](model.md#dayzmake-model-render) says
 what the picture shows and how to read it.
 
 ### model_find

@@ -608,7 +608,7 @@ fn tools() -> Value {
                 (
                     "size",
                     'i',
-                    "Width and height in pixels, 64 to 4096; 1024 without it."
+                    "Width and height in pixels, 64 to 4096; 1024 without it. Large pictures make large answers."
                 ),
                 FORCE_ARG,
             ],
@@ -1343,11 +1343,18 @@ fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<Tool
             target.commit()?;
             format!("wrote {}", shown(&path))
         }
-        _ if picture.cached.is_file() => format!("picture {}", shown(&picture.cached)),
-        _ => "the picture is not stored".to_string(),
+        _ => picture.cached.as_deref().map_or_else(
+            || "the picture is not stored".to_string(),
+            |cached| format!("picture {}", shown(cached)),
+        ),
     };
+    let mut text = format!("{what} ({pixels} x {pixels} px)");
+    if let Some(line) = picture.not_drawn() {
+        text.push('\n');
+        text.push_str(&line);
+    }
     Ok(ToolOutput {
-        text: format!("{what} ({pixels} x {pixels} px)"),
+        text,
         image: Some(picture.png),
     })
 }

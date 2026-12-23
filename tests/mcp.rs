@@ -2065,3 +2065,67 @@ fn model_render_returns_an_image() {
     assert!(rack.contains("render-missing-proxy"), "{rack}");
     image(&replies[5]);
 }
+
+#[test]
+fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    // a mesh with a proxy of an item that goes into a slot
+    let slot = {
+        use odol_builder::{Knobs, Mesh, build_lods_with};
+        build_lods_with(
+            Knobs {
+                empty_class_damage: true,
+                ..Knobs::default()
+            },
+            &[(
+                1.0,
+                Mesh {
+                    positions: &[[0.0; 3], [1.0; 3], [9.0; 3]],
+                    faces: &[&[0, 1, 1], &[2, 2, 2]],
+                    selections: &[("proxy:x.001", &[2])],
+                    proxy: Some((
+                        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+                        0,
+                    )),
+                    proxy_model: Some("\\dz\\y\\flag.p3d"),
+                    properties: Some(&[]),
+                    ..Mesh::default()
+                },
+            )],
+        )
+    };
+    let config = "class CfgPatches { class Y { requiredAddons[] = {}; }; };\nclass CfgVehicles { class Land_Slot { scope = 2; model = \"\\dz\\y\\slot.p3d\"; }; };\nclass CfgNonAIVehicles { class ProxyFlag { model = \"\\dz\\y\\flag.p3d\"; inventorySlot[] = {\"Flag\"}; }; };\n";
+    fs::write(
+        game.join("addons/y.pbo"),
+        support::raw_pbo(
+            &[("config.cpp", config.as_bytes()), ("slot.p3d", &slot)],
+            &[("prefix", "dz\\y")],
+        ),
+    )
+    .expect("write");
+    let dayz = s(&game);
+    let cache = tmp.path().join("cache");
+    fs::write(&cache, b"").expect("write");
+    let replies = run_with(
+        &[],
+        lines(&[call(
+            1,
+            "model_render",
+            &json!({"name": "Land_Slot", "dayz": dayz}),
+        )]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    assert!(!is_error(&replies[0]), "{}", text(&replies[0]));
+    let answer = text(&replies[0]);
+    assert!(answer.contains("the picture is not stored"), "{answer}");
+    assert!(answer.contains("drawn without a cache"), "{answer}");
+    assert!(
+        answer.contains("\nNot drawn: 1 attachment (empty slot)"),
+        "{answer}"
+    );
+    assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
+}

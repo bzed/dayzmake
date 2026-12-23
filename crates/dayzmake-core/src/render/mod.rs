@@ -81,7 +81,7 @@ mod scene;
 mod sheet;
 
 #[cfg(feature = "index")]
-pub use cache::{PictureCache, PictureKey};
+pub use cache::{Drawing, PictureCache, PictureKey};
 #[cfg(feature = "index")]
 pub use catalogue::{LookupAssets, entry_scene_options};
 pub use scene::{Assets, SceneOptions, model_scene};
@@ -224,6 +224,9 @@ pub struct Scene {
     pub surfaces: Vec<Surface>,
     /// The height (y) of the ground line.
     pub ground: Option<f32>,
+    /// How many proxies [`model_scene`] left out because they are in [`SceneOptions::skip_proxies`]: the empty
+    /// attachment slots of an object. The renderer does not read it.
+    pub empty_slots: usize,
 }
 
 impl Scene {
@@ -234,6 +237,7 @@ impl Scene {
             triangles,
             surfaces,
             ground: None,
+            empty_slots: 0,
         }
     }
 }

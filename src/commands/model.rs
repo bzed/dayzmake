@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::api::ApiContext;
-use crate::api::cache::{pictures, stamps};
+use crate::api::cache::pictures;
 use crate::api::models::{Loaded, load_catalogue};
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
@@ -20,10 +20,10 @@ use dayzmake_core::measure::{
     placement_height, read_model_file,
 };
 use dayzmake_core::render::{
-    Assets, LookupAssets, MAX_SIDE, MIN_SIDE, PictureKey, RenderOptions, SceneOptions, View,
-    entry_scene_options, model_scene, render as draw,
+    Assets, Drawing, LookupAssets, MAX_SIDE, MIN_SIDE, PictureKey, RenderOptions, SceneOptions,
+    View, entry_scene_options, model_scene, render as draw,
 };
-use dayzmake_core::warning::WarningSink;
+use dayzmake_core::warning::{Warning, WarningSink};
 
 /// The language of the in-game names and descriptions.
 const LANGUAGE: &str = "english";
@@ -513,12 +513,26 @@ const PICTURE_SIDE: u32 = 1024;
 pub struct Picture {
     /// The PNG file.
     pub png: Vec<u8>,
-    /// The file of the picture cache. It does not exist when the cache cannot be written.
-    pub cached: PathBuf,
+    /// The file of the picture cache; [`None`] when the picture is not stored.
+    pub cached: Option<PathBuf>,
     /// The width and the height in pixels.
     pub side: u32,
     /// What was read, one line for each source, as for `-v`.
     pub header: Vec<String>,
+    /// The proxies of attachment slots, which are empty on a new object.
+    empty_slots: usize,
+}
+
+impl Picture {
+    /// The line that says what the picture leaves out; [`None`] when it has all.
+    #[must_use]
+    pub fn not_drawn(&self) -> Option<String> {
+        match self.empty_slots {
+            0 => None,
+            1 => Some("Not drawn: 1 attachment (empty slot)".to_string()),
+            count => Some(format!("Not drawn: {count} attachments (empty slots)")),
+        }
+    }
 }
 
 /// The size and the view as the user gives them.
@@ -615,21 +629,21 @@ pub fn render(
     let loose = is_loose(name).then(|| Path::new(name));
     let mut header = Vec::new();
     let loaded = load_catalogue(ctx, LANGUAGE, verbose, &mut header, warnings)?;
-    let mut inputs = loaded.pbos.clone();
+    let mut inputs = loaded.inputs.clone();
     let (model, scene_options) = match loose {
         Some(path) => {
             let path = path
                 .canonicalize()
                 .map_err(|why| error!("{}: {why}", printable(name)))?;
-            inputs.push(path);
+            inputs.add(path)?;
             let mut options = SceneOptions::default();
             options.skip_proxies.clone_from(loaded.catalogue.slots());
             (None, options)
         }
         None => object(&loaded, name)?,
     };
-    let key = PictureKey::new(format!("{scene_options:?}"), options, stamps(&inputs)?);
-    let (cached, png) = pictures()?.get_or_draw(&key, ctx.refresh, warnings, |warnings| {
+    let key = PictureKey::new(format!("{scene_options:?}"), options, inputs.stamps());
+    let draw_picture = |warnings: &mut dyn WarningSink| {
         let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
         let bytes = match (&model, loose) {
             (Some(model), _) => assets
@@ -647,13 +661,30 @@ pub fn render(
         picture
             .write_to(&mut png, ImageFormat::Png)
             .map_err(|why| error!("cannot encode the picture: {why}"))?;
-        Ok(png.into_inner())
-    })?;
+        let mut drawing = Drawing::new(png.into_inner(), scene.empty_slots);
+        // a file that changed while it was read can give a picture that the key does not stand for
+        drawing.keep = inputs.unchanged();
+        Ok(drawing)
+    };
+    let (cached, drawing) = match pictures() {
+        Ok(cache) => {
+            let (path, drawing) = cache.get_or_draw(&key, ctx.refresh, warnings, draw_picture)?;
+            (path.is_file().then_some(path), drawing)
+        }
+        Err(why) => {
+            warnings.warn(Warning::new(
+                Some("api-cache"),
+                format!("{why}; the picture is drawn without a cache"),
+            ));
+            (None, draw_picture(warnings)?)
+        }
+    };
     Ok(Picture {
-        png,
+        png: drawing.png,
         cached,
         side: options.width,
         header,
+        empty_slots: drawing.empty_slots,
     })
 }
 

@@ -443,7 +443,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "boolean"
         },
         "size": {
-          "description": "Width and height in pixels, 64 to 4096; 1024 without it.",
+          "description": "Width and height in pixels, 64 to 4096; 1024 without it. Large pictures make large answers.",
           "minimum": 0,
           "type": "integer"
         },

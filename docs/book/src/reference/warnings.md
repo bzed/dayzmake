@@ -79,7 +79,7 @@ In file …/badmod/addons/entry.pbo: warning: skipping the stringtable stringtab
 
 Raised by: `api`, `model` (also the pictures of `model render`), `mcp` (also `model_render`).
 
-dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower. When `model_render` cannot store a picture, it still returns the picture.
+dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower. When `model render` or `model_render` cannot store a picture, it still gives the picture.
 
 ```text
 warning: cannot create the cache directory /proc/nope/x: No such file or directory (os error 2); the index is built without a cache [api-cache]
