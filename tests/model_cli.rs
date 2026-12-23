@@ -1774,3 +1774,130 @@ fn a_picture_of_a_pbo_that_changes_during_the_drawing_is_not_stored() {
     // without a change the same picture is stored
     assert!(draw(false).is_some_and(|path| path.is_file()));
 }
+
+#[test]
+fn a_seat_is_not_counted_and_is_not_called_a_slot() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/seats.pbo"),
+        &support::raw_pbo(
+            &[(
+                "config.cpp",
+                br#"class CfgPatches { class S { requiredAddons[] = {}; }; };
+                class CfgNonAIVehicles {
+                    class ProxyCrew_Driver: ProxyCrew { model = "\dz\x\chair.p3d"; };
+                };"#,
+            )],
+            &[("prefix", "dz\\seats")],
+        ),
+    );
+    let out = world.model("info", &["Land_Table"]);
+    assert!(!out.contains("With parts:"), "{out}");
+    assert!(out.contains("  dz\\x\\chair.p3d (seat)\n"), "{out}");
+    assert!(!out.contains("attachment slot"), "{out}");
+    let json = world.json("info", &["Land_Table"]);
+    let proxy = &json["entries"][0]["proxies"][0];
+    assert_eq!(proxy["seat"], true);
+    assert_eq!(proxy["slot"], false);
+}
+
+/// A box and a memory point away from the zero in x and z, with a centre that is not at the zero.
+fn lopsided() -> Vec<u8> {
+    let visual = [[0.5, -1.0, 1.0], [2.0, 1.0, 4.0]];
+    let visual = Mesh {
+        positions: &visual,
+        faces: &[&[0, 1, 1]],
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let memory = Mesh {
+        positions: &[[0.25, 0.5, 3.0]],
+        selections: &[("front", &[0])],
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        centre: Some([0.5, 0.25, -1.5]),
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, visual), (1.0e15, memory)])
+}
+
+#[test]
+fn a_turned_class_shows_the_axes_of_the_game() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/turned.pbo"),
+        &support::raw_pbo(
+            &[
+                (
+                    "config.cpp",
+                    br#"class CfgPatches { class T { requiredAddons[] = {}; }; };
+                class CfgVehicles {
+                    class Land_Turned { scope = 2; model = "\dz\turned\t.p3d"; reversed = 1; };
+                    class Land_Straight { scope = 2; model = "\dz\turned\t.p3d"; };
+                };"#,
+                ),
+                ("t.p3d", &lopsided()),
+            ],
+            &[("prefix", "dz\\turned")],
+        ),
+    );
+    let note = "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are \
+                the game's.\n            An object in the world file or placed by its model path has the axes of the \
+                model.\n";
+    let turned = world.json("info", &["Land_Turned"]);
+    let file = world.json("info", &["dz\\turned\\t.p3d"]);
+    let (turned, file) = (&turned["entries"][0], &file["entries"][0]);
+    assert_eq!(turned["reversed"], true);
+    assert_eq!(file["reversed"], false);
+    let value =
+        |entry: &Value, path: &str| entry.pointer(path).and_then(Value::as_f64).expect("number");
+    for name in ["box", "collision_box"] {
+        if file[name].is_null() {
+            continue;
+        }
+        for (mine, other) in [("min", "max"), ("max", "min")] {
+            for (axis, sign) in [("x", -1.0), ("y", 1.0), ("z", -1.0)] {
+                let from = if sign > 0.0 { mine } else { other };
+                let expected = sign * value(file, &format!("/{name}/{from}/{axis}"));
+                let found = value(turned, &format!("/{name}/{mine}/{axis}"));
+                assert!((found - expected).abs() < 1e-6, "{name} {mine} {axis}");
+            }
+        }
+    }
+    for path in [
+        "/center/x",
+        "/center/z",
+        "/memory_points/0/x",
+        "/memory_points/0/z",
+    ] {
+        assert!(
+            (value(turned, path) + value(file, path)).abs() < 1e-6,
+            "{path}"
+        );
+    }
+    for path in ["/center/y", "/memory_points/0/y", "/ground/offset"] {
+        assert!(
+            (value(turned, path) - value(file, path)).abs() < 1e-6,
+            "{path}"
+        );
+    }
+    assert_eq!(turned["size"], file["size"]);
+    assert_eq!(turned["placement"], file["placement"]);
+    let out = world.model("info", &["Land_Turned"]);
+    assert!(out.contains(note), "{out}");
+    // the class of the same model that is not turned says nothing
+    assert!(!world.model("info", &["Land_Straight"]).contains("Turned:"));
+    assert!(
+        !world
+            .model("info", &["dz\\turned\\t.p3d"])
+            .contains("Turned:")
+    );
+    // the search gives the same size and depth for both
+    let found = world.json("find", &["land_turned"]);
+    let gate = world.json("find", &["land_straight"]);
+    assert_eq!(found["results"][0]["size"], gate["results"][0]["size"]);
+    assert_eq!(found["results"][0]["depth"], gate["results"][0]["depth"]);
+}

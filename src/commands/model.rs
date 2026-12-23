@@ -17,7 +17,7 @@ use dayzmake_core::index::catalogue::{CatalogueEntry, model_key};
 use dayzmake_core::index::find::{Query, find, parse_size};
 use dayzmake_core::measure::{
     Anchor, Bounds, Ground, Measurement, ModelFormat, ModelShape, Placement, measure_whole,
-    placement_height, read_model_file,
+    placement_height, read_model_file, reversed_point,
 };
 use dayzmake_core::render::{
     Assets, Drawing, LookupAssets, MAX_SIDE, MIN_SIDE, PictureKey, RenderOptions, SceneOptions,
@@ -146,6 +146,8 @@ struct ProxyInfo {
     count: usize,
     /// An attachment slot; `null` when the config is not read.
     slot: Option<bool>,
+    /// A seat of a vehicle, which is empty like a slot; `null` when the config is not read.
+    seat: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -178,6 +180,8 @@ struct Info {
     parts_can_be_hidden: bool,
     /// The start state of the class hides all parts, so the sizes are those of all of them.
     all_parts_hidden: bool,
+    /// The game turns the class by 180 degrees: x and z are the game's, not those of the file.
+    reversed: bool,
     ground: Option<GroundInfo>,
     placement: Vec<Place>,
     with_parts: Option<Parts>,
@@ -276,13 +280,18 @@ fn offset(measurement: &Measurement) -> Option<(f32, bool)> {
 
 /// What the shape and its measurements say: `mesh` is that of the model, `whole` that of the model with its
 /// fixed parts.
+/// `mesh` and `whole` are in the axes of [`Info::reversed`]; the points of the shape are turned here.
 fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Measurement) {
+    let turned = info.reversed;
+    let at = |point| {
+        if turned { reversed_point(point) } else { point }
+    };
     info.format = Some(format_name(shape.format));
     info.size = mesh.visual.map(|bounds| bounds.size().into());
     info.collision = mesh.collision.map(|bounds| bounds.size().into());
     info.bounds = mesh.visual.map(Box3::from);
     info.collision_box = mesh.collision.map(Box3::from);
-    info.center = shape.center.map(Xyz::from);
+    info.center = shape.center.map(|center| at(center).into());
     info.ground = offset(whole).map(|(value, can_sink)| GroundInfo {
         offset: value,
         mesh_offset: offset(mesh).map(|(value, _)| value),
@@ -299,11 +308,14 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
     info.memory_points = shape
         .memory_points
         .iter()
-        .map(|(name, [x, y, z])| Point {
-            name: name.clone(),
-            x: *x,
-            y: *y,
-            z: *z,
+        .map(|(name, point)| {
+            let [x, y, z] = at(*point);
+            Point {
+                name: name.clone(),
+                x,
+                y,
+                z,
+            }
         })
         .collect();
     info.animations = shape
@@ -316,18 +328,23 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
         .collect();
 }
 
-/// The proxies of `shape` by model, with `slot` when the config is read.
-fn proxies(shape: &ModelShape, slot: impl Fn(&str) -> Option<bool>) -> Vec<ProxyInfo> {
+/// The proxies of `shape` by model. `kind` says whether a model is an attachment slot and whether it is a seat,
+/// when the config is read.
+fn proxies(shape: &ModelShape, kind: impl Fn(&str) -> Option<(bool, bool)>) -> Vec<ProxyInfo> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for proxy in &shape.proxies {
         *counts.entry(model_key(&proxy.model)).or_default() += 1;
     }
     counts
         .into_iter()
-        .map(|(model, count)| ProxyInfo {
-            slot: slot(&model),
-            model,
-            count,
+        .map(|(model, count)| {
+            let kind = kind(&model);
+            ProxyInfo {
+                slot: kind.map(|(slot, _)| slot),
+                seat: kind.map(|(_, seat)| seat),
+                model,
+                count,
+            }
         })
         .collect()
 }
@@ -359,6 +376,7 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
         model: entry.model.clone(),
         model_source: (!entry.model_source.is_empty()).then(|| entry.model_source.clone()),
         all_parts_hidden: entry.all_parts_hidden,
+        reversed: entry.reversed,
         ..Info::default()
     };
     let shape = loaded.catalogue.shape(&entry.model);
@@ -368,7 +386,8 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
             describe(&mut info, shape, measurement, &entry.whole.measurement);
             info.parts_can_be_hidden = entry.class.is_none() && !shape.hides.is_empty();
             info.proxies = proxies(shape, |model| {
-                Some(loaded.catalogue.slots().contains(model))
+                let seat = loaded.catalogue.seats().contains(model);
+                Some((!seat && loaded.catalogue.slots().contains(model), seat))
             });
             info.whole_size = entry
                 .whole
@@ -452,6 +471,7 @@ fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
         info.description.clear();
         info.source = None;
         info.placeable = None;
+        info.reversed = false;
     }
     info.classes = classes(&found);
     Ok(vec![info])
@@ -934,6 +954,9 @@ fn render_lists(info: &Info, lines: &mut Vec<String>) {
             if proxy.slot == Some(true) {
                 line.push_str(" (attachment slot)");
             }
+            if proxy.seat == Some(true) {
+                line.push_str(" (seat)");
+            }
             line
         }),
     );
@@ -989,6 +1012,16 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
         lines.push(format!("Size:       unreadable: {}", printable(why)));
         render_lists(info, lines);
         return;
+    }
+    if info.reversed {
+        lines.push(
+            "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are \
+             the game's."
+                .to_string(),
+        );
+        lines.push(format!(
+            "{INDENT}An object in the world file or placed by its model path has the axes of the model."
+        ));
     }
     lines.push(match &info.size {
         Some(size) => format!("Size:       {}", sizes(size, true)),

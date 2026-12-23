@@ -702,8 +702,10 @@ dayzmake model find --max-size x1.5x --regex fence   # search by size
 dayzmake model render Land_Wall_Gate_Wood1 gate.png  # a picture with front, side, top and angled views
 ```
 
-The size, the ground and `model find` include the fixed parts of an object. Attachment slots are empty on a new
-object, so they do not count.
+The size, the ground and `model find` include the fixed parts of an object. Attachment slots and the seats of
+vehicles are empty on a new object, so they do not count. The game turns an object of some
+class names by 180 degrees, for example of the vehicles. `model info` then gives x and z in the axes of the game,
+and says so.
 
 The picture shows the parts that `model info` measures, with the textures of the class. It has a metre grid and the
 ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels. Attachment slots are
