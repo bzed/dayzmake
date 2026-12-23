@@ -249,6 +249,15 @@ by up to 3.2 cm on a slope of 20 %. `landcontact`, `class = house` and a Land Co
 **Hide animations.** Own models with 18 combinations of limits, `hideValue` and `sourceAddress`, each at 41 values: the rule of the layout document is right.
 Only for `maxValue <= minValue` it was wrong: there the phase is always 0.
 
+**Start state** (second check, 2026-12-23, 20 own models with different names). An animation in the model has a name `N` and a source `S`; `AnimationSources` of the class is `AS`. No case matters.
+
+1. `AS/S` exists: its `initPhase` is the start value when its own `source` is `user`. With another `source` (`hit`, `reload`, empty, its own name) the start value is 0.
+2. `AS/S` does not exist and `S` is `user` or empty: `AS/N` gives the `initPhase`, whatever its `source` is. Without `AS/N` it is 0.
+3. Else the start value is 0. `AS/N` does not count when `S` is another name.
+
+**By path with a turn.** `CreateStaticObjectUsingP3D` adds the centre to the position without a turn and without a scale: a point `v` of the model space is at `position + centre + scale * turn(v)`.
+The orientation of this call is in **radians**; `SetOrientation` takes degrees.
+
 **Proxies.** The transform of a proxy places the author's coordinates of the proxy model: a point is at `transform * (vertex + centre of the proxy model)` in the model space of
 the parent. This comes from the game files, not from the server: in models with a Roadway, 200 of 463 proxies stand on a Roadway height this way, and only 35 without the centre.
 
