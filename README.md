@@ -690,7 +690,8 @@ dayzmake model find --max-size x1.5x --regex fence   # search by size
 ```
 
 The size, the ground and `model find` include the fixed parts of an object. Attachment slots and the seats of
-vehicles are empty on a new object, so they do not count.
+vehicles are empty on a new object, so they do not count. The game turns some classes by 180 degrees, for example
+the vehicles. `model info` then gives x and z in the axes of the game, and says so.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.

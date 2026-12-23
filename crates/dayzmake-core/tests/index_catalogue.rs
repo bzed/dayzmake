@@ -28,7 +28,7 @@ use dayzmake_core::index::config::{build_source, merge_sources};
 use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
-use dayzmake_core::measure::{Bounds, Ground, ModelShape};
+use dayzmake_core::measure::{Bounds, Ground, ModelShape, measure_whole, reversed_point};
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
@@ -1756,4 +1756,113 @@ fn a_seat_is_empty_like_a_slot() {
     let entry = class(&catalogue, "CfgVehicles/A");
     assert_eq!(whole_box(entry), Some(own()));
     assert!(parts(entry).is_complete(), "{entry:?}");
+}
+
+/// The models of the tests of turned classes: a box from (1, 0, 2) to (3, 1, 5) with the proxy `thing`, turned
+/// by 45 degrees, at x = 6, and a part that the source `hide` hides.
+fn lopsided() -> (Vec<u8>, Bounds, Bounds) {
+    let rows = turn(1, 45.0);
+    let at = [6.0, 0.0, 7.0];
+    let positions = [
+        [1.0, 0.0, 2.0],
+        [3.0, 1.0, 5.0],
+        [9.0; 3],
+        [-20.0, 0.0, -30.0],
+    ];
+    let selections: &[(&str, &[u16])] = &[("bone_b", &[3]), ("proxy:x.001", &[2])];
+    let mesh = Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1], &[2, 2, 2], &[3, 3, 3]],
+        selections,
+        proxy: Some((matrix(rows, at), 1)),
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let model = build_lods_with(Knobs::default(), &[(1.0, mesh)]);
+    let own = Bounds::new([1.0, 0.0, 2.0], [3.0, 1.0, 5.0]);
+    (model, own, own.union(box_of(&OCTAHEDRON, rows, at)))
+}
+
+#[test]
+fn a_reversed_class_has_the_axes_of_the_game() {
+    // `Turned` sets it, `Child` inherits it, `Back` sets it back and `Plain` has no value
+    let config = r#"class CfgVehicles {
+        class Turned { scope = 2; model = "\dz\x\a.p3d"; reversed = 1; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
+        class Child: Turned {};
+        class Back: Turned { reversed = 0; };
+        class Plain { scope = 2; model = "\dz\x\a.p3d"; class AnimationSources { class Hide { source = "user"; initPhase = 1; }; }; };
+    };"#;
+    let (model, own, whole) = lopsided();
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), config, &[("a.p3d", &model)]);
+    write_pbo(
+        tmp.path(),
+        "proxy.pbo",
+        "dz\\proxy",
+        &[("thing.p3d", &solid(&OCTAHEDRON))],
+    );
+    let catalogue = catalogue(&[tmp.path()]);
+    let turned_about_y = |b: Bounds| {
+        Bounds::new(
+            [-b.max[0], b.min[1], -b.max[2]],
+            [-b.min[0], b.max[1], -b.min[2]],
+        )
+    };
+    for (name, reversed) in [
+        ("Turned", true),
+        ("Child", true),
+        ("Back", false),
+        ("Plain", false),
+    ] {
+        let entry = class(&catalogue, &format!("CfgVehicles/{name}"));
+        assert_eq!(entry.reversed, reversed, "{name}");
+        assert!(!entry.start_values.is_empty(), "{name}");
+        let (own, whole) = if reversed {
+            (turned_about_y(own), turned_about_y(whole))
+        } else {
+            (own, whole)
+        };
+        assert_box(entry.measurement.as_ref().unwrap().visual, own);
+        assert_box(whole_box(entry), whole);
+        // sizes and heights do not change
+        assert_eq!(height(entry), 1.0, "{name}");
+    }
+    // the model file and its shape stay as the file is
+    let file = catalogue.model("dz/x/a").unwrap();
+    assert!(!file.reversed);
+    let [x0, _, z0] = file.measurement.as_ref().unwrap().visual.unwrap().min;
+    assert_eq!([x0, z0], [-20.0, -30.0]);
+    let shape = catalogue.shape("dz/x/a").unwrap();
+    assert_eq!(
+        measure_whole(shape).visual.unwrap().min,
+        [-20.0, 0.0, -30.0]
+    );
+}
+
+/// The collision box turns with the class; a number other than 0, also in a string, turns it.
+#[test]
+fn a_reversed_value_is_a_number_that_is_not_zero() {
+    let config = r#"class CfgVehicles {
+        class One { scope = 2; model = "\dz\x\a.p3d"; reversed = "1"; };
+        class Half { scope = 2; model = "\dz\x\a.p3d"; reversed = 0.5; };
+        class Text { scope = 2; model = "\dz\x\a.p3d"; reversed = "yes"; };
+    };"#;
+    let tmp = tempfile::tempdir().unwrap();
+    game(tmp.path(), config, &[("a.p3d", &cube(1.0))]);
+    let catalogue = catalogue(&[tmp.path()]);
+    for (name, reversed) in [("One", true), ("Half", true), ("Text", false)] {
+        let entry = class(&catalogue, &format!("CfgVehicles/{name}"));
+        assert_eq!(entry.reversed, reversed, "{name}");
+    }
+}
+
+#[test]
+fn a_point_of_a_turned_class() {
+    assert_eq!(reversed_point([1.0, 2.0, -3.0]), [-1.0, 2.0, 3.0]);
+    // no negative zero
+    assert!(
+        reversed_point([0.0; 3])
+            .iter()
+            .all(|v| v.is_sign_positive())
+    );
 }

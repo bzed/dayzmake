@@ -264,6 +264,22 @@ radians for a path and in degrees for a class name. A turn of 0.5 moves the x ax
 **Proxies.** The transform of a proxy places the author's coordinates of the proxy model: a point is at `transform * (vertex + centre of the proxy model)` in the model space of
 the parent. This comes from the game files, not from the server: in models with a Roadway, 200 of 463 proxies stand on a Roadway height this way, and only 35 without the centre.
 
+**Turned classes** (check of issue #162). The game turns the model of a class with `reversed = 1` by 180 degrees about the vertical axis: x and z
+change their sign against the `.p3d` file. `CfgVehicles/All` sets 1 (vehicles, most items, infected); `Static` and `DefaultWeapon` / `DefaultMagazine`
+set 0. An object that is placed by its model path has no class and is not turned. Measured at yaw 0 (x, z):
+
+| Object | Point | File | Game |
+|---|---|---|---|
+| `OffroadHatchback` (class) | `axis_doors_hood` | -0.164, -1.768 | 0.164, 1.768 |
+| the same model by path | `axis_doors_hood` | -0.164, -1.768 | -0.164, -1.768 |
+| `Truck_01_Covered` (class) | `refill` | -0.964, -0.499 | 0.964, 0.499 |
+| `Barrel_Green` (class) | `ce_radius` | -0.426, -0.303 | 0.426, 0.303 |
+| `Land_Wreck_Uaz` (class, `reversed = 0`) | `sound_windobjectinner0spotmetalsqueak_1` | 0.247, 1.090 | 0.247, 1.090 |
+| `M4A1` (class, `reversed = 0`) | `eye` | 0.257, 0.000 | 0.257, 0.000 |
+
+A ray from above gave the same: the bonnet of the class is on the +z side, that of the object by path on the -z side. A class entry of the catalogue has
+the axes of the game; an entry of a model file has the axes of the file.
+
 **The example above.** The first visual LOD of `Wall_Gate_Wood1` has a post that goes down to 1.00 m below the author's zero. The second visual LOD begins
 1.5 cm above it. So the choice of the LOD matters, and sizes come from the mesh of the first LOD, never from the boxes of the header.
 

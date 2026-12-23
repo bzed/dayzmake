@@ -66,6 +66,7 @@ The table above tells you which point the position moves. This section gives the
 object in all three directions. Take these values from `model info`:
 
 - `centre`, from the `Origin:` line (`center` in JSON). A model that is not centred has the centre zero.
+  Run `model info` with the name that you place: the class name, or the model path.
 - `v`, a point of the model space, for example a corner of the box on the `Origin:` line. The zero of the author
   is at `v = -centre`.
 
@@ -109,6 +110,21 @@ zero of author:  position + centre + turn( 0.10, -0.18,  0.01) = (999.91, 50.00,
 
 To put the zero of the author on a wanted point, solve the rule for the position. By class name, the position is
 `point + s * turn(centre)`. By path, it is `point - centre + s * turn(centre)`.
+
+### Which way an object looks
+
+The game turns the model of a class with `reversed = 1` by 180 degrees about the vertical axis. So at the same
+yaw, an object by class name and an object by model path look in opposite directions. `model info` marks such a
+class with a `Turned:` line. Vehicles, most items and the infected are turned. Buildings, walls and weapons are
+not.
+
+- For a turned class, `model info <class>` gives x and z in the axes of the game. Use them in the class-name row
+  of the table above.
+- For the model path, use the numbers of `model info <model path>`.
+- To make an object by path look like the class, add 180 degrees to its yaw.
+
+The yaw examples above are for a class that is not turned, such as the gate. The check in the game did not
+include the objects of a world file with a turned class.
 
 ### Scales other than 1
 

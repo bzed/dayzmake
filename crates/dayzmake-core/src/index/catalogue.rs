@@ -650,6 +650,15 @@ pub struct CatalogueEntry {
     /// [`CatalogueEntry::start_values`] hides what they measure.
     #[serde(default)]
     pub all_parts_hidden: bool,
+    /// The class has a `reversed` value that is a number and not 0, its own or from a base class: the game turns
+    /// its model by 180 degrees about the vertical axis. A class without the value is not turned.
+    ///
+    /// [`CatalogueEntry::measurement`] and [`CatalogueEntry::whole`] of such an entry are in the axes of the game,
+    /// with x and z of the other sign than in the file. The sizes and heights are the same. Turn other points of
+    /// the model with [`reversed_point`](crate::measure::reversed_point). An entry without a class has the axes of
+    /// the file, and so has [`Catalogue::shape`].
+    #[serde(default)]
+    pub reversed: bool,
 }
 
 /// The measurement of a whole object: the visible mesh and the visible meshes of its fixed proxies, and of
@@ -718,6 +727,7 @@ fn bare(model: &Model, texts: &mut Texts) -> CatalogueEntry {
             .map_err(Clone::clone),
         whole: Whole::default(),
         all_parts_hidden: false,
+        reversed: false,
     }
 }
 
@@ -748,6 +758,12 @@ pub fn model_key(model: &str) -> String {
         key.push_str(".p3d");
     }
     key
+}
+
+/// The boxes of `measurement` in the axes of the game, for a class that the game turns.
+fn turn(measurement: &mut Measurement) {
+    measurement.visual = measurement.visual.map(Bounds::reversed);
+    measurement.collision = measurement.collision.map(Bounds::reversed);
 }
 
 /// The number of a property value; a string counts when it is a number.
@@ -1743,8 +1759,18 @@ impl Classes<'_> {
                     .map_err(Clone::clone),
                 whole: Whole::default(),
                 all_parts_hidden: false,
+                reversed: nearest(&mut view, class, "reversed")
+                    .and_then(number)
+                    .is_some_and(|reversed| reversed != 0.0),
             };
             wholes.fill(&mut entry, state.ok().as_deref());
+            // after the measurements of the parts, which are in the axes of the model
+            if entry.reversed {
+                if let Ok(measurement) = &mut entry.measurement {
+                    turn(measurement);
+                }
+                turn(&mut entry.whole.measurement);
+            }
             entries.push(entry);
         }
         entries

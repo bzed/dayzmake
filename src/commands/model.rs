@@ -15,7 +15,7 @@ use dayzmake_core::index::catalogue::{CatalogueEntry, model_key};
 use dayzmake_core::index::find::{Query, find, parse_size};
 use dayzmake_core::measure::{
     Anchor, Bounds, Ground, Measurement, ModelFormat, ModelShape, Placement, measure_whole,
-    placement_height,
+    placement_height, reversed_point,
 };
 use dayzmake_core::warning::WarningSink;
 
@@ -174,6 +174,8 @@ struct Info {
     parts_can_be_hidden: bool,
     /// The start state of the class hides all parts, so the sizes are those of all of them.
     all_parts_hidden: bool,
+    /// The game turns the class by 180 degrees: x and z are the game's, not those of the file.
+    reversed: bool,
     ground: Option<GroundInfo>,
     placement: Vec<Place>,
     with_parts: Option<Parts>,
@@ -272,13 +274,18 @@ fn offset(measurement: &Measurement) -> Option<(f32, bool)> {
 
 /// What the shape and its measurements say: `mesh` is that of the model, `whole` that of the model with its
 /// fixed parts.
+/// `mesh` and `whole` are in the axes of [`Info::reversed`]; the points of the shape are turned here.
 fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Measurement) {
+    let turned = info.reversed;
+    let at = |point| {
+        if turned { reversed_point(point) } else { point }
+    };
     info.format = Some(format_name(shape.format));
     info.size = mesh.visual.map(|bounds| bounds.size().into());
     info.collision = mesh.collision.map(|bounds| bounds.size().into());
     info.bounds = mesh.visual.map(Box3::from);
     info.collision_box = mesh.collision.map(Box3::from);
-    info.center = shape.center.map(Xyz::from);
+    info.center = shape.center.map(|center| at(center).into());
     info.ground = offset(whole).map(|(value, can_sink)| GroundInfo {
         offset: value,
         mesh_offset: offset(mesh).map(|(value, _)| value),
@@ -295,11 +302,14 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
     info.memory_points = shape
         .memory_points
         .iter()
-        .map(|(name, [x, y, z])| Point {
-            name: name.clone(),
-            x: *x,
-            y: *y,
-            z: *z,
+        .map(|(name, point)| {
+            let [x, y, z] = at(*point);
+            Point {
+                name: name.clone(),
+                x,
+                y,
+                z,
+            }
         })
         .collect();
     info.animations = shape
@@ -360,6 +370,7 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
         model: entry.model.clone(),
         model_source: (!entry.model_source.is_empty()).then(|| entry.model_source.clone()),
         all_parts_hidden: entry.all_parts_hidden,
+        reversed: entry.reversed,
         ..Info::default()
     };
     let shape = loaded.catalogue.shape(&entry.model);
@@ -454,6 +465,7 @@ fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
         info.description.clear();
         info.source = None;
         info.placeable = None;
+        info.reversed = false;
     }
     info.classes = classes(&found);
     Ok(vec![info])
@@ -807,6 +819,15 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
         lines.push(format!("Size:       unreadable: {}", printable(why)));
         render_lists(info, lines);
         return;
+    }
+    if info.reversed {
+        lines.push(
+            "Turned:     the game turns this class by 180 degrees (reversed = 1); x and z are the game's."
+                .to_string(),
+        );
+        lines.push(format!(
+            "{INDENT}An object that is placed by its model path is not turned and looks the other way."
+        ));
     }
     lines.push(match &info.size {
         Some(size) => format!("Size:       {}", sizes(size, true)),

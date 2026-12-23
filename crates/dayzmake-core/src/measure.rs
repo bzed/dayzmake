@@ -98,6 +98,17 @@ impl Bounds {
         [x1 - x0, y1 - y0, z1 - z0]
     }
 
+    /// The box in the axes of the game for a class that the game turns; see [`reversed_point`].
+    #[must_use]
+    pub fn reversed(self) -> Self {
+        let [x0, y0, z0] = reversed_point(self.min);
+        let [x1, y1, z1] = reversed_point(self.max);
+        Self {
+            min: [x1, y0, z1],
+            max: [x0, y1, z0],
+        }
+    }
+
     /// The smallest box that holds this box and `other`.
     #[must_use]
     pub fn union(self, other: Self) -> Self {
@@ -110,6 +121,17 @@ impl Bounds {
             max: [x1.max(u1), y1.max(v1), z1.max(w1)],
         }
     }
+}
+
+/// The point `point` of a model, in the axes of the game, for an object of a class with `reversed` that is not 0:
+/// the game turns the model of such a class by 180 degrees about the vertical axis, so x and z change their sign.
+///
+/// An object that is placed by the path of its model has no class, so the game does not turn it. This was checked
+/// in the game (DayZ server 1.30.164484).
+#[must_use]
+pub fn reversed_point([x, y, z]: [f32; 3]) -> [f32; 3] {
+    // a subtraction from 0, so that there is no -0
+    [0.0 - x, y, 0.0 - z]
 }
 
 /// The part of a LOD that the same hide animations own.
