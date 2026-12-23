@@ -37,6 +37,8 @@ pub struct Output {
     pub json: bool,
     /// The sources and the left out proxies.
     pub verbose: bool,
+    /// The answer is for the MCP server, which has `json` and no `-v`.
+    pub mcp: bool,
 }
 
 /// The query of `find` as the user gives it.
@@ -86,8 +88,13 @@ impl From<Bounds> for Box3 {
 
 #[derive(Serialize)]
 struct GroundInfo {
-    /// The zero of the author minus the lowest visible point.
+    /// The zero of the author minus the lowest visible point of the whole object.
     offset: f32,
+    /// The same for the mesh of the model without its parts; `null` without a mesh.
+    mesh_offset: Option<f32>,
+    /// A fixed part reaches lower than the mesh.
+    #[serde(skip)]
+    lower_part: bool,
     can_sink: bool,
     follows_slope: bool,
     /// The `placement` property of the model.
@@ -233,7 +240,7 @@ fn placements(shape: &ModelShape, measurement: &Measurement) -> Vec<Place> {
             };
             let same = places
                 .iter_mut()
-                .find(|place| place.anchor == anchor_name && place.y.total_cmp(&y).is_eq());
+                .find(|place| place.anchor == anchor_name && number(place.y) == number(y));
             match same {
                 Some(place) => place.methods.push(method_name),
                 None => places.push(Place {
@@ -247,35 +254,36 @@ fn placements(shape: &ModelShape, measurement: &Measurement) -> Vec<Place> {
     places
 }
 
-/// What the shape and its measurement say.
-fn describe(info: &mut Info, shape: &ModelShape, measurement: &Measurement) {
+/// The zero of the author minus the lowest visible point of `measurement`, and whether the model can sink.
+fn offset(measurement: &Measurement) -> Option<(f32, bool)> {
+    match measurement.ground? {
+        Ground::Offset(offset) => Some((unsigned(offset), false)),
+        Ground::CanSink { depth, .. } => Some((unsigned(depth), true)),
+        _ => None,
+    }
+}
+
+/// What the shape and its measurements say: `mesh` is that of the model, `whole` that of the model with its
+/// fixed parts.
+fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Measurement) {
     info.format = Some(format_name(shape.format));
-    info.size = measurement.visual.map(|bounds| bounds.size().into());
-    info.collision = measurement.collision.map(|bounds| bounds.size().into());
-    info.bounds = measurement.visual.map(Box3::from);
-    info.collision_box = measurement.collision.map(Box3::from);
+    info.size = mesh.visual.map(|bounds| bounds.size().into());
+    info.collision = mesh.collision.map(|bounds| bounds.size().into());
+    info.bounds = mesh.visual.map(Box3::from);
+    info.collision_box = mesh.collision.map(Box3::from);
     info.center = shape.center.map(Xyz::from);
-    info.ground = measurement.ground.and_then(|ground| {
-        let (offset, can_sink, follows_slope) = match ground {
-            Ground::Offset(offset) => (offset, false, false),
-            Ground::CanSink {
-                depth,
-                follows_slope,
-            } => (depth, true, follows_slope),
-            _ => return None,
-        };
-        Some(GroundInfo {
-            offset: unsigned(offset),
-            can_sink,
-            follows_slope,
-            placement_property: shape
-                .properties
-                .iter()
-                .find(|(name, value)| name == "placement" && !value.is_empty())
-                .map(|(_, value)| value.clone()),
-        })
+    info.ground = offset(whole).map(|(value, can_sink)| GroundInfo {
+        offset: value,
+        mesh_offset: offset(mesh).map(|(value, _)| value),
+        lower_part: matches!(
+            (mesh.visual, whole.visual),
+            (Some(own), Some(all)) if own.min[1] - all.min[1] > SHOWN
+        ),
+        can_sink,
+        follows_slope: shape.follows_slope(),
+        placement_property: shape.placement().map(str::to_string),
     });
-    info.placement = placements(shape, measurement);
+    info.placement = placements(shape, whole);
     info.roadway_heights.clone_from(&shape.roadway_heights);
     info.memory_points = shape
         .memory_points
@@ -345,16 +353,18 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
     info.format = shape.map(|shape| format_name(shape.format));
     match (&entry.measurement, shape) {
         (Ok(measurement), Some(shape)) => {
-            describe(&mut info, shape, measurement);
+            describe(&mut info, shape, measurement, &entry.whole.measurement);
             info.parts_can_be_hidden = entry.class.is_none() && !shape.hides.is_empty();
-            info.proxies = proxies(shape, |model| Some(loaded.slots.contains(model)));
+            info.proxies = proxies(shape, |model| {
+                Some(loaded.catalogue.slots().contains(model))
+            });
             if !shape.proxies.is_empty() {
-                let with = loaded.catalogue.with_parts(entry, &loaded.slots);
+                let visual = entry.whole.measurement.visual;
                 info.with_parts = Some(Parts {
-                    size: with.bounds.map(|bounds| bounds.size().into()),
-                    bounds: with.bounds.map(Box3::from),
-                    left_out: with.left_out,
-                    cut: with.cut,
+                    size: visual.map(|bounds| bounds.size().into()),
+                    bounds: visual.map(Box3::from),
+                    left_out: entry.whole.left_out.clone(),
+                    cut: entry.whole.cut,
                 });
             }
         }
@@ -371,7 +381,8 @@ fn of_file(path: &str, shape: &ModelShape) -> Info {
         ..Info::default()
     };
     let measurement = measure_whole(shape);
-    describe(&mut info, shape, &measurement);
+    // a loose file has no catalogue, so its parts are not measured
+    describe(&mut info, shape, &measurement, &measurement);
     info.parts_can_be_hidden = !shape.hides.is_empty();
     info.proxies = proxies(shape, |_| None);
     info
@@ -465,7 +476,7 @@ pub fn info(
         if at > 0 {
             lines.push(String::new());
         }
-        render_info(entry, output.verbose, &mut lines);
+        render_info(entry, output, &mut lines);
     }
     Ok(lines)
 }
@@ -560,17 +571,24 @@ fn render_ground(info: &Info, lines: &mut Vec<String>) {
     } else {
         "Ground:     author's zero is at the lowest point".to_string()
     });
-    if ground.can_sink {
-        let slope = match &ground.placement_property {
-            Some(value) if ground.follows_slope => {
-                format!("; follows the slope (placement = {})", printable(value))
-            }
-            _ => String::new(),
-        };
+    if ground.lower_part {
+        lines.push(format!("{INDENT}a part reaches lower than the mesh"));
+    }
+    let slope = ground.follows_slope.then(|| {
+        format!(
+            "follows the slope (placement = {})",
+            printable(ground.placement_property.as_deref().unwrap_or_default())
+        )
+    });
+    // a depth that is shown as 0.00 is not named
+    if ground.can_sink && offset > SHOWN {
+        let slope = slope.map(|slope| format!("; {slope}")).unwrap_or_default();
         lines.push(format!(
             "{INDENT}can sink up to {} m{slope}",
             number(offset)
         ));
+    } else if let Some(slope) = slope {
+        lines.push(format!("{INDENT}{slope}"));
     }
 }
 
@@ -589,7 +607,7 @@ fn sizes(size: &Xyz, axes: bool) -> String {
     )
 }
 
-fn render_with_parts(info: &Info, verbose: bool, lines: &mut Vec<String>) {
+fn render_with_parts(info: &Info, output: Output, lines: &mut Vec<String>) {
     let Some(parts) = &info.with_parts else {
         return;
     };
@@ -599,27 +617,31 @@ fn render_with_parts(info: &Info, verbose: bool, lines: &mut Vec<String>) {
         (Some(with), Some(own)) => [with.x - own.x, with.y - own.y, with.z - own.z]
             .iter()
             .any(|difference| difference.abs() > SHOWN),
+        (Some(_), None) => true,
         _ => false,
     };
     if complete && !differs {
         return;
     }
+    let option = if output.mcp { "json" } else { "-v" };
     let mut why = Vec::new();
     match total {
         0 => {}
-        1 => why.push("1 proxy model is not measured (-v names it)".to_string()),
-        n => why.push(format!("{n} proxy models are not measured (-v names them)")),
+        1 => why.push(format!("1 proxy model is not measured ({option} names it)")),
+        n => why.push(format!(
+            "{n} proxy models are not measured ({option} names them)"
+        )),
     }
     if parts.cut {
         why.push("a limit cut the proxies".to_string());
     }
     let why = why.join(", ");
-    lines.push(match &parts.size {
+    lines.push(match parts.size.as_ref().filter(|_| differs) {
         Some(size) if complete => format!("With parts: {}", sizes(size, false)),
         Some(size) => format!("With parts: {} (not complete: {why})", sizes(size, false)),
         None => format!("With parts: not complete: {why}"),
     });
-    if verbose {
+    if output.verbose {
         lines.extend(
             parts
                 .left_out
@@ -707,7 +729,7 @@ fn render_lists(info: &Info, lines: &mut Vec<String>) {
     );
 }
 
-fn render_info(info: &Info, verbose: bool, lines: &mut Vec<String>) {
+fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
     if let Some(class) = &info.class {
         let (root, name) = class.split_once('/').unwrap_or(("", class));
         let hidden = if info.placeable == Some(false) {
@@ -749,8 +771,9 @@ fn render_info(info: &Info, verbose: bool, lines: &mut Vec<String>) {
         Some(size) => format!("Collision:  {}", sizes(size, false)),
         None => "Collision:  none".to_string(),
     });
-    render_with_parts(info, verbose, lines);
-    if info.class.is_none() && info.source.is_none() && !info.proxies.is_empty() {
+    render_with_parts(info, output, lines);
+    // `--max` can cut the list, so the number before the cut counts
+    if info.class.is_none() && info.source.is_none() && info.totals.proxies > 0 {
         lines.push("With parts: not measured for a loose file".to_string());
     }
     if info.parts_can_be_hidden {
@@ -788,7 +811,10 @@ struct Hit {
     source: String,
     model_source: String,
     placeable: bool,
+    /// The size of the whole object.
     size: Option<Xyz>,
+    /// False when a fixed part is not in the size and the depth.
+    complete: bool,
     /// How far the lowest point is below the zero of the author.
     depth: Option<f32>,
     error: Option<String>,
@@ -803,7 +829,7 @@ struct FindAnswer {
 }
 
 fn hit(entry: &CatalogueEntry) -> Hit {
-    let measurement = entry.measurement.as_ref().ok();
+    let whole = &entry.whole.measurement;
     Hit {
         class: entry.class.clone(),
         display_name: entry.display_name.clone(),
@@ -811,14 +837,9 @@ fn hit(entry: &CatalogueEntry) -> Hit {
         source: entry.source.clone(),
         model_source: entry.model_source.clone(),
         placeable: entry.placeable,
-        size: measurement
-            .and_then(|m| m.visual)
-            .map(|bounds| bounds.size().into()),
-        depth: measurement.and_then(|m| match m.ground? {
-            Ground::Offset(offset) => Some(offset.max(0.0)),
-            Ground::CanSink { depth, .. } => Some(depth),
-            _ => None,
-        }),
+        size: whole.visual.map(|bounds| bounds.size().into()),
+        complete: entry.whole.is_complete(),
+        depth: offset(whole).map(|(value, _)| value.max(0.0)),
         error: entry.measurement.as_ref().err().cloned(),
     }
 }
@@ -844,6 +865,11 @@ fn hit_line(hit: &Hit) -> String {
         ),
         (None, None) => "no size".to_string(),
     });
+    if !hit.complete
+        && let Some(size) = parts.last_mut()
+    {
+        size.push_str(" (not complete)");
+    }
     if let Some(depth) = hit.depth.filter(|depth| *depth > SHOWN) {
         parts.push(format!("{} m below zero", number(depth)));
     }

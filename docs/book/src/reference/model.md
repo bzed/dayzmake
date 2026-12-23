@@ -9,8 +9,9 @@ point that the maker of the model used as zero.
 
 ## What the commands read
 
-- The commands read every `.p3d` entry of the game and of each mod. They read the merged config and the
-  stringtables. In-game names and descriptions are English.
+- The commands read every `.p3d` entry of the game and of each mod, also in the `addons` folders of the maps,
+  such as `sakhal/addons`. They read the merged config and the stringtables. In-game names and descriptions are
+  English.
 - The first run reads all models and stores them in the cache. For the game this takes some seconds. Later runs
   use the cache. A changed PBO rebuilds the cache of its source only (see [Environment and
   files](environment.md)).
@@ -106,34 +107,66 @@ Ground:     none
 
 | Line | Meaning |
 |---|---|
-| `Class:` | The class, its top-level class and the source that defines it. `not placeable` marks a class with `scope = 0`. |
+| `Class:` | The class, its top-level class and the source that defines it. `not placeable` marks a class with a `scope` of 0 or without a `scope`. |
 | `Name:` | The in-game name, when the class has one. |
 | `Model:` | The model path and its format. `(file from …)` appears when another source replaces the file. |
-| `Size:` | The box of the visible mesh: the first visual LOD, without proxies. |
+| `Size:` | The box of the visible mesh of the model itself: the first visual LOD, without proxies. |
 | `Collision:` | The box of the Geometry LOD. `none` when there is none. |
-| `With parts:` | The size with the fixed proxies (see below). It appears only when it differs from `Size:`, or when it is not complete. |
+| `With parts:` | The size of the whole object (see below). It appears when it differs from `Size:`, also when `Size:` is `none`, or when it is not complete. |
 | `Parts:` | For a model path or a file: some parts can be hidden. |
 | `Origin:` | Where the zero of the model space is, and the box of the visible mesh in this space. |
-| `Ground:` | The offset between the lowest point and the zero of the author. |
+| `Ground:` | The offset between the lowest point of the whole object and the zero of the author. |
 | `To place:` | The height to write, for each way of placing the object. |
 | Lists | Roadway heights, memory points, animations (doors and other), proxies and, for a model path, classes. |
 
 A class is measured in its start state: parts that a `hide` animation hides at the `initPhase` of the class do
 not count. A model path or a file is measured as a whole, with every part.
 
+### The whole object
+
 A proxy that is an attachment slot in the config is empty on a new object. dayzmake does not count it, and marks
-it in the list. The other proxies are fixed parts of the object. When dayzmake cannot measure a fixed proxy, or a
-limit cuts the walk, `With parts:` says that the size is not complete. `-v` names the models.
+it in the list. The other proxies are fixed parts of the object. The whole object is the visible mesh and the
+visible meshes of these parts. Some objects, such as a fence, have no visible mesh of their own: `Size:` is then
+`none`, and `With parts:` gives the size.
+
+`Ground:`, the lowest point in `To place:` and `model find` use the whole object. When a part is lower than the
+own mesh, `Ground:` has the line `a part reaches lower than the mesh`. A `.p3d` file on disk is measured alone:
+dayzmake does not read its parts.
+
+When dayzmake cannot measure a fixed proxy, or a limit cuts the walk, the size is not complete. `With parts:`
+says so, and `-v` names the models.
+
+An object of parts only:
+
+```text
+$ dayzmake model info Fence
+Class:      Fence (CfgVehicles, vanilla)
+Name:       Fence
+Model:      DZ\gear\camping\fence.p3d   ODOL v56
+Size:       none
+Collision:  W 0.01      H 0.01      L 0.01 m
+With parts: W 4.29      H 3.82      L 2.29 m
+…
+Ground:     author's zero is 0.51 m above the lowest point
+            can sink up to 0.51 m; follows the slope (placement = slopelandcontact)
+…
+```
+
+### Ground and placement
 
 `can sink up to` appears only with a sign that the model is made for the ground: a `placement` property, a Land
-Contact LOD or the property `class = house`.
+Contact LOD or the property `class = house`. It does not appear for a depth that shows as 0.00 m.
 
-`To place:` gives the height at scale 1. There is no `To place:` for an MLOD model, because MLOD stores no centre.
+`follows the slope` appears when the `placement` property begins with `slope`, also for a model that cannot sink.
+The value `slopelandcontact` counts only for a model with a Land Contact LOD.
+
+`To place:` gives the height at scale 1. Ways of placing that show the same height share a block. There is no
+`To place:` for an MLOD model, because MLOD stores no centre.
 
 ### Unreadable models
 
 When the model of a class cannot be read, `Size:` says `unreadable: <reason>`. dayzmake prints the rest that it
-knows and ends with status 0.
+knows and ends with status 0. A `.p3d` file on disk that cannot be read is an error, with status 1.
 
 ### JSON
 
@@ -145,17 +178,17 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `class` | The class path, or `null` for a model path or a file. |
 | `display_name`, `description` | The in-game name and the short description; empty without one. |
 | `source` | `vanilla` or the mod name; `null` for a file. |
-| `placeable` | `false` for a class with `scope = 0`; `null` without a class. |
+| `placeable` | `false` for a class with a `scope` of 0 or without a `scope`; `null` without a class. |
 | `model`, `model_source` | The model path (or the file) and the source of the file that wins. |
 | `format` | `ODOL v<n>` or `MLOD`. |
 | `error` | Why the model is unreadable, else `null`. |
-| `size`, `collision` | `{x, y, z}`: width, height and length. |
+| `size`, `collision` | `{x, y, z}`: width, height and length of the model itself. |
 | `box`, `collision_box` | `{min: {x, y, z}, max: {x, y, z}}` in model space. |
 | `center` | The bounding centre; `null` for MLOD. |
 | `parts_can_be_hidden` | `true` for a model path or file with hide animations. |
-| `ground` | `offset` (zero of the author minus the lowest point), `can_sink`, `follows_slope`, `placement_property`. |
+| `ground` | `offset` (zero of the author minus the lowest point of the whole object), `mesh_offset` (the same for the own mesh, or `null`), `can_sink`, `follows_slope`, `placement_property`. |
 | `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. |
-| `with_parts` | `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. |
+| `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
 | `memory_points` | A list of `{name, x, y, z}`. |
 | `animations` | A list of `{name, source}`. |
@@ -184,7 +217,7 @@ dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 | `--refresh` | off | Read all models and configs again. |
 | `--max <n>` | 120 | Show at most `n` results. `0` shows none. |
 | `--json` | off | Print JSON instead of text. |
-| `--all` | off | Also list the classes with `scope = 0`, which you cannot place. |
+| `--all` | off | Also list the classes with a `scope` of 0 or without one, which you cannot place. |
 | `--regex <regex>` | none | One regular expression, matched against each name, folder, description and tag. |
 | `--min-size <WxHxL>` | none | The smallest width, height and length. An empty part is no limit: `x2x` limits only the height. |
 | `--max-size <WxHxL>` | none | The largest width, height and length. |
@@ -192,6 +225,8 @@ dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 
 A search needs a word, a regular expression or a size limit.
 
+- The size and the depth are those of the whole object (see [above](#the-whole-object)). A size that is not
+  complete has `(not complete)` after it, and a size limit compares it as it is.
 - Each word must match somewhere: in the class name, the file name, a folder name, the in-game name, the
   description, or the model properties `class` and `map`. A word matches a part of a name. Case does not count.
 - `--regex` is matched against each of these texts on its own.
@@ -216,7 +251,6 @@ $ dayzmake model find --max 4 --min-size 2xx --max-size x1.5x --regex fence
 -  4.04 x 0.91 x 0.10 m  0.16 m below zero  DZ\gear\camping\fence_kit_deployed.p3d  vanilla
 -  4.17 x 0.91 x 0.18 m  0.16 m below zero  DZ\gear\camping\fence_kit_deployed_orig.p3d  vanilla
 20 more results left out (raise --max or narrow the query)
-1 entry without a size is not checked against the size limit
 ```
 
 Each result line has the class (or `-`), the in-game name, width x height x length, the depth of the lowest point
@@ -229,6 +263,7 @@ the last line says how many entries have no size. A search without a result prin
 ### JSON
 
 `--json` prints one line: `{"schema": 1, "results": [...], "left_out": n, "without_size": n}`. Each result has
-`class`, `display_name`, `model`, `source`, `model_source`, `placeable`, `size` (`{x, y, z}` or `null`), `depth`
-(how far the lowest point is below the zero of the author, or `null`) and `error`. `left_out` counts the results
+`class`, `display_name`, `model`, `source`, `model_source`, `placeable`, `size` (`{x, y, z}` or `null`), `complete`
+(`false` when a part is not in the size), `depth` (how far the lowest point is below the zero of the author, or
+`null`) and `error`. `left_out` counts the results
 that `--max` cut. `without_size` counts the entries that have no size for the size limit.

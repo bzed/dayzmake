@@ -122,7 +122,7 @@ Options:
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
     --all                       api sub: include indirect subclasses. model find: also list the classes
-                                      that cannot be placed (scope 0).
+                                      that cannot be placed (scope 0 or missing).
     --regex <regex>             model find: a regular expression on the names, folders and descriptions.
     --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
                                       part is no limit (x2x limits the height).
@@ -650,6 +650,7 @@ fn run_model(
             .map_err(|_| error!("--max must be a number, not \"{}\"", args.flag_max))?,
         json: args.flag_json,
         verbose: args.flag_verbose,
+        mcp: false,
     };
     let lines = if args.cmd_info {
         model::info(&ctx, &args.arg_name, output, warnings)?

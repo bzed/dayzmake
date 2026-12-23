@@ -1869,12 +1869,10 @@ mod navmesh {
     }
 }
 
-#[test]
-fn mcp_model_info_and_find() {
+/// A game with the class `Land_Box`, its model and a model `rack` whose proxy is not there.
+fn model_game(game: &Path) {
     use odol_builder::{Knobs, Mesh, build_lods_with};
 
-    let tmp = tempfile::tempdir().expect("tmp");
-    let game = tmp.path().join("game");
     let positions = [[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]];
     let model = build_lods_with(
         Knobs {
@@ -1892,6 +1890,28 @@ fn mcp_model_info_and_find() {
         )],
     );
     let config = "class CfgPatches { class P { requiredAddons[] = {}; }; };\nclass CfgVehicles { class Land_Box { scope = 2; model = \"\\dz\\x\\box.p3d\"; }; };\n";
+    // a model with a proxy that is not there
+    let rack = build_lods_with(
+        Knobs {
+            empty_class_damage: true,
+            ..Knobs::default()
+        },
+        &[(
+            1.0,
+            Mesh {
+                positions: &[[0.0; 3], [1.0; 3], [9.0; 3]],
+                faces: &[&[0, 1, 1], &[2, 2, 2]],
+                selections: &[("proxy:x.001", &[2])],
+                proxy: Some((
+                    [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+                    0,
+                )),
+                proxy_model: Some("\\dz\\x\\gone.p3d"),
+                properties: Some(&[]),
+                ..Mesh::default()
+            },
+        )],
+    );
     for (path, entries, prefix) in [
         (
             "dta/scripts.pbo",
@@ -1900,7 +1920,11 @@ fn mcp_model_info_and_find() {
         ),
         (
             "addons/x.pbo",
-            vec![("config.cpp", config.as_bytes()), ("box.p3d", &model[..])],
+            vec![
+                ("config.cpp", config.as_bytes()),
+                ("box.p3d", &model[..]),
+                ("rack.p3d", &rack[..]),
+            ],
             "dz\\x",
         ),
     ] {
@@ -1909,6 +1933,13 @@ fn mcp_model_info_and_find() {
         let entries: Vec<(&str, &[u8])> = entries;
         fs::write(&path, support::raw_pbo(&entries, &[("prefix", prefix)])).expect("write");
     }
+}
+
+#[test]
+fn mcp_model_info_and_find() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
     let dayz = s(&game);
     let cache = tmp.path().join("cache");
     let replies = run_with(
@@ -1923,6 +1954,7 @@ fn mcp_model_info_and_find() {
                 &json!({"name": "Land_Box", "dayz": dayz, "json": true}),
             ),
             call(5, "model_info", &json!({"name": "nothing", "dayz": dayz})),
+            call(6, "model_info", &json!({"name": "dz/x/rack", "dayz": dayz})),
         ]),
         &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
         tmp.path(),
@@ -1945,5 +1977,10 @@ fn mcp_model_info_and_find() {
         text(&replies[4]).contains("model_find"),
         "{}",
         text(&replies[4])
+    );
+    let rack = text(&replies[5]);
+    assert!(
+        rack.contains("1 proxy model is not measured (json names it)"),
+        "{rack}"
     );
 }

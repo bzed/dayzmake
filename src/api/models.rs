@@ -3,13 +3,11 @@
 //! The catalogue itself is [`dayzmake_core::index::catalogue`]; this module finds the sources, reads their
 //! caches and joins them.
 
-use std::collections::BTreeSet;
 use std::io::Error;
 use std::path::{Path, PathBuf};
 
 use dayzmake_core::error::printable;
-use dayzmake_core::index::catalogue::{Catalogue, ShapeIndex, ShapeOptions, slot_proxies};
-use dayzmake_core::index::config_query::ClassView;
+use dayzmake_core::index::catalogue::{Catalogue, ShapeIndex, ShapeOptions};
 use dayzmake_core::index::files::{FileEntry, FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable::{self, Stringtable};
 use dayzmake_core::warning::{Warning, WarningSink, Warnings};
@@ -21,8 +19,6 @@ use super::{ApiContext, cache, config_of, locate_mods, mod_key, relative_pbos};
 pub struct Loaded {
     /// The catalogue.
     pub catalogue: Catalogue,
-    /// The model keys of the proxies that are attachment slots.
-    pub slots: BTreeSet<String>,
     /// The sources that are selected: `vanilla`, then the mods.
     pub sources: Vec<String>,
 }
@@ -37,10 +33,22 @@ fn source(
 ) -> Result<(Vec<FileEntry>, ShapeIndex), Error> {
     // the walks of `files` and of the build give the warnings of the folders
     let inputs = pbo_files(root, &mut Warnings::new())?;
-    let list = files(root, name, &FileIndexOptions::default(), warnings)?;
+    let mut listed = Warnings::new();
+    let list = files(root, name, &FileIndexOptions::default(), &mut listed)?;
+    let mut built = Warnings::new();
     let shapes = cache::cached(key, &inputs, refresh, warnings, |w| {
-        ShapeIndex::build(root, name, &ShapeOptions::default(), w)
+        let index = ShapeIndex::build(root, name, &ShapeOptions::default(), &mut built);
+        for warning in built.into_warnings() {
+            // the walk of `files` gave this one already
+            if !listed.warnings().contains(&warning) {
+                w.warn(warning);
+            }
+        }
+        index
     })?;
+    for warning in listed.into_warnings() {
+        warnings.warn(warning);
+    }
     Ok((list, shapes))
 }
 
@@ -78,8 +86,6 @@ pub fn load_catalogue(
 ) -> Result<Loaded, Error> {
     let found = locate_mods(ctx, true, warnings)?;
     let config = config_of(ctx, &found, lines, warnings)?;
-    let slots = slot_proxies(&mut ClassView::new(&config));
-
     let key = format!("shapes-vanilla-{}", ctx.branch.name());
     let vanilla = source(&found.game, "vanilla", &key, ctx.refresh, warnings)?;
     let pbos = dayzmake_core::index::config::vanilla_config_pbos(&found.game)?;
@@ -123,9 +129,5 @@ pub fn load_catalogue(
     }
     let lookup = FileLookup::new(lists);
     let catalogue = Catalogue::new(&lookup, shapes, &config, &table, language);
-    Ok(Loaded {
-        catalogue,
-        slots,
-        sources,
-    })
+    Ok(Loaded { catalogue, sources })
 }

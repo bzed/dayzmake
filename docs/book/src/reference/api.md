@@ -599,7 +599,7 @@ dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
 | `-v`, `--verbose` | off | Verbose output. |
 | `--experimental` | off | Use the experimental branch. |
 | `--dayz <dir>` | Steam install | The DayZ directory. |
-| `-m <mods>`, `--mod <mods>` | vanilla only | The mods to index; `-m all` warms the cache for every installed mod. |
+| `-m <mods>`, `--mod <mods>` | vanilla only | The mods to index; `-m all` warms the script cache for every installed mod. |
 
 Behaviour: the command always rebuilds the indexes and never answers a query. It prints one line for each index:
 the cache name, the number of classes and the build. Use it after a game update. Then the first query is not slow.

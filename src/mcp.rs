@@ -345,7 +345,7 @@ const API_COMMON: [(&str, char, &str); 4] = [
     (
         "mods",
         's',
-        "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+        "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
     ),
     (
         "experimental",
@@ -592,7 +592,7 @@ fn tools() -> Value {
                 (
                     "all",
                     'b',
-                    "Also the classes that cannot be placed (scope 0)."
+                    "Also the classes that cannot be placed (scope 0 or missing)."
                 ),
             ],
             &[],
@@ -607,14 +607,14 @@ fn tools() -> Value {
         ),
         api_tool(
             "api_update",
-            "Rebuild the cached indexes now. With mods=all this indexes every installed mod, which warms the caches for later queries.",
+            "Rebuild the cached indexes now. With mods=all this indexes every installed mod, which warms the script indexes for later queries. It does not build the config and model caches.",
             &[],
             &[],
             (false, false)
         ),
         tool(
             "api_mods",
-            "List the installed mods (workshop id, name, directory, whether they have scripts); the names and ids can be used in the mods argument of the other api tools. Reading them is quick; querying all of them with mods=all builds the caches on the first run and can take a while; api_update with mods=all warms them.",
+            "List the installed mods (workshop id, name, directory, whether they have scripts); the names and ids can be used in the mods argument of the other api tools. Reading them is quick; querying all of them with mods=all builds the caches on the first run and can take a while; api_update with mods=all warms the script indexes only, not the config and model caches.",
             &[
                 (
                     "experimental",
@@ -1225,6 +1225,7 @@ fn model_tool_call(
         max: max_arg(args)?,
         json: bool_arg(args, "json")?,
         verbose: false,
+        mcp: true,
     };
     let lines = if name == "model_info" {
         model::info(&ctx, &str_arg(args, "name")?, output, warnings)?

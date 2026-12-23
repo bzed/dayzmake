@@ -8,16 +8,16 @@ No command reads any other variable. The library crate `dayzmake-core` reads var
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `HOME` | `api`, `model`, `build`, `binarize` | The home directory. dayzmake uses it to look for Steam (see below) and as the fallback for the API cache. |
-| `STEAM_ROOT` | `api`, `build --proton-binarize`, `binarize` | The Steam directory. dayzmake checks it before every other location. It must contain `steamapps`. |
+| `HOME` | `api`, `model`, `build`, `binarize` | The home directory. dayzmake uses it to look for Steam (see below) and as the fallback for the cache of `api`, `model` and `mcp`. |
+| `STEAM_ROOT` | `api`, `model`, `mcp`, `build --proton-binarize`, `binarize` | The Steam directory. dayzmake checks it before every other location. It must contain `steamapps`. |
 | `DAYZ_TOOLS` | `build --proton-binarize`, `binarize` | The DayZ Tools directory (the one that contains `Bin/Binarize/binarize.exe`). Default: `<steam>/steamapps/common/DayZ Tools`. |
 | `PROTON` | `build --proton-binarize`, `binarize` | A Proton directory (the one that contains the `proton` script). Default: the first of `Proton Hotfix`, `Proton - Experimental`, `Proton Experimental` in `steamapps/common`, then the alphabetically last folder starting with `Proton` that has a `proton` script. |
 | `BIOUTPUT` | `build`, `binarize` | `1` shows the output of `binarize.exe` (and Proton) while dayzmake binarizes models. Without it, dayzmake shows the output only when a run fails. |
-| `DAYZMAKE_CACHE` | `api`, `model`, `mcp` | The folder of the script API cache. |
+| `DAYZMAKE_CACHE` | `api`, `model`, `mcp` | The folder of the cache of these commands. |
 | `XDG_CACHE_HOME` | `api`, `model`, `mcp` | Linux and macOS: the cache folder is `$XDG_CACHE_HOME/dayzmake/api` when `DAYZMAKE_CACHE` is not set. |
 | `LOCALAPPDATA` | `api`, `model`, `mcp` | Windows: the cache folder is `%LOCALAPPDATA%\dayzmake\api` when `DAYZMAKE_CACHE` is not set. |
 | `TMPDIR` (`TEMP` on Windows) | `build`, `binarize` | The place for the temporary folder of a binarize run. The Proton sandbox of a binarize run is a folder `dayzmake-binarize-<pid>-<n>` below it. dayzmake removes it when the run ends. |
-| `ProgramFiles(x86)`, `ProgramFiles` | `api` (Windows) | dayzmake searches them for `Steam\steamapps` after the registry. |
+| `ProgramFiles(x86)`, `ProgramFiles` | `api`, `model`, `mcp` (Windows) | dayzmake searches them for `Steam\steamapps` after the registry. |
 | `NO_COLOR` | all commands | Any value, even an empty one, switches off the colours of warning and error messages. |
 | `CLICOLOR` | all commands | `0` switches colours off. |
 | `CLICOLOR_FORCE` | all commands | A value other than `0` switches colours on even when the output is piped, and wins over `NO_COLOR`. |

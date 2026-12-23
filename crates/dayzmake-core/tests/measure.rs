@@ -801,3 +801,41 @@ fn open_reads_a_file_and_stops_at_a_size_limit() {
     let why = ModelShape::open(&path).unwrap_err().to_string();
     assert!(why.contains("more than"), "{why}");
 }
+
+/// A part that is hidden at the value 0 of its source still counts for the whole model.
+#[test]
+fn the_whole_model_has_the_parts_that_are_hidden_at_zero() {
+    let knobs = Knobs {
+        hide: Some(HideAnimation {
+            min_value: -1.0,
+            max_value: 0.0,
+            hide_value: 0.5,
+            ..HideAnimation::default()
+        }),
+        ..Knobs::default()
+    };
+    let shape = shape(&model_with_a_part(knobs));
+    assert_eq!(
+        measured(&shape, 0.0).visual,
+        bounds([0.0; 3], [1.0, 1.0, 1.0])
+    );
+    assert_eq!(
+        measure_whole(&shape).visual,
+        bounds([0.0; 3], [1.0, 3.0, 1.0])
+    );
+}
+
+/// Whether a model follows the slope does not depend on whether it can sink.
+#[test]
+fn a_model_that_cannot_sink_can_follow_the_slope() {
+    // the zero is below the lowest point
+    let shape = gate(1.99, &[("Placement", "slope")], &[]);
+    assert!(matches!(
+        measured(&shape, 0.0).ground,
+        Some(Ground::Offset(_))
+    ));
+    assert!(shape.follows_slope());
+    assert_eq!(shape.placement(), Some("slope"));
+    let ignored = gate(1.99, &[("placement", "slopelandcontact")], &[]);
+    assert!(!ignored.follows_slope());
+}

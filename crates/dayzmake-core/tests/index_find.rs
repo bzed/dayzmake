@@ -18,6 +18,7 @@ fn entry(class: &str, display: &str, description: &str, model: &str) -> Catalogu
         "tags": [],
         "start_values": {},
         "measurement": measured([1.0, 1.0, 1.0]),
+        "whole": whole(&measured([1.0, 1.0, 1.0])),
     }))
 }
 
@@ -27,6 +28,21 @@ fn from_json(value: Value) -> CatalogueEntry {
 
 fn measured(size: [f32; 3]) -> Value {
     json!({"Ok": {"visual": {"min": [0.0, 0.0, 0.0], "max": size}, "collision": null, "ground": null}})
+}
+
+/// The whole object of a model without parts and with this measurement.
+fn whole(measurement: &Value) -> Value {
+    let measurement = measurement
+        .get("Ok")
+        .cloned()
+        .unwrap_or_else(|| json!({"visual": null, "collision": null, "ground": null}));
+    json!({"measurement": measurement, "left_out": [], "cut": false})
+}
+
+/// `entry` with the measurement replaced, of a model without parts.
+fn with_measurement(entry: &CatalogueEntry, measurement: Value) -> CatalogueEntry {
+    let entry = with(entry, "whole", whole(&measurement));
+    with(&entry, "measurement", measurement)
 }
 
 /// `entry` with the field `name` replaced.
@@ -39,11 +55,7 @@ fn with(entry: &CatalogueEntry, name: &str, value: Value) -> CatalogueEntry {
 }
 
 fn sized(class: &str, size: [f32; 3]) -> CatalogueEntry {
-    with(
-        &entry(class, "", "", "a\\b.p3d"),
-        "measurement",
-        measured(size),
-    )
+    with_measurement(&entry(class, "", "", "a\\b.p3d"), measured(size))
 }
 
 fn words(words: &[&str]) -> Query {
@@ -229,14 +241,12 @@ fn a_turned_object_matches() {
 
 #[test]
 fn an_unreadable_model_is_found_by_name_but_not_by_size() {
-    let broken = with(
+    let broken = with_measurement(
         &entry("CfgVehicles/Gate_broken", "", "", "a\\x.p3d"),
-        "measurement",
         json!({"Err": "bad"}),
     );
-    let no_mesh = with(
+    let no_mesh = with_measurement(
         &entry("CfgVehicles/Gate_empty", "", "", "a\\x.p3d"),
-        "measurement",
         json!({"Ok": {"visual": null, "collision": null, "ground": null}}),
     );
     let entries = [broken, no_mesh, sized("CfgVehicles/Gate_ok", [1.0; 3])];
@@ -250,6 +260,19 @@ fn an_unreadable_model_is_found_by_name_but_not_by_size() {
     // only entries that match everything else count
     query.words = vec!["empty".to_string()];
     assert_eq!(find(&entries, &query).unwrap().without_size, 1);
+}
+
+/// The size limits are those of the whole object, not of the mesh of the model alone.
+#[test]
+fn the_size_is_that_of_the_whole_object() {
+    let tower = with(
+        &sized("CfgVehicles/Tower", [1.0; 3]),
+        "whole",
+        whole(&measured([1.0, 4.0, 1.0])),
+    );
+    let entries = [tower];
+    assert_eq!(search(&entries, &size("x3x", "")).len(), 1);
+    assert_eq!(search(&entries, &size("", "x2x")), [] as [&str; 0]);
 }
 
 #[test]

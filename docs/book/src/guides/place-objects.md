@@ -6,7 +6,7 @@ This guide shows how to get the size of an object and the height to place it at.
 ## You know the object
 
 1. Run `dayzmake model info Land_Wall_Gate_Wood1`.
-2. Read `Size:` for the room that the object needs.
+2. Read `Size:` for the room that the object needs. Read `With parts:` instead, when it appears.
 3. Read `To place:` for your way of placing the object.
 4. Add the number to the height of the ground at your position, for example from `GetSurfaceY`.
 
@@ -20,11 +20,12 @@ To place:   world file or class name (SetPosition, spawner, .dze):
               y = ground + 0.00 puts the author's zero on the ground
               y = ground + 1.00 puts the lowest point on the ground
             The model follows the slope, so these heights are accurate to some centimetres.
+…
 ```
 
 The first height puts the zero of the author on the ground. Many makers put the zero where the ground belongs.
 A gate with parts below its zero then sinks into uneven ground, as its maker planned. The second height puts the
-whole object above the ground.
+whole object, with its fixed parts, above the ground.
 
 ## You search for an object
 

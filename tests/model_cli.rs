@@ -10,6 +10,7 @@
 // the CLI is run with unix-style environment variables and paths only
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -357,7 +358,8 @@ fn a_proxy_that_is_left_out_makes_the_size_incomplete() {
     let parts = &json["entries"][0]["with_parts"];
     assert_eq!(parts["left_out"][0], "dz\\x\\gone.p3d");
     assert_eq!(parts["cut"], false);
-    assert_eq!(parts["size"], Value::Null);
+    // what is measured: the mesh of the rack itself
+    assert_eq!(parts["size"]["x"], 1.0);
 }
 
 #[test]
@@ -649,4 +651,281 @@ fn max_cuts_the_results_and_the_lists() {
     let entry = &json["entries"][0];
     assert_eq!(entry["classes"].as_array().expect("classes").len(), 1);
     assert!(entry["truncated"].as_u64().expect("truncated") >= 2);
+}
+
+/// One box from `min` to `max` around the centre `centre`, with `properties` and a Land Contact LOD.
+fn solid(min: [f32; 3], max: [f32; 3], centre: [f32; 3], properties: &[(&str, &str)]) -> Vec<u8> {
+    let positions = [min, max];
+    let mesh = || Mesh {
+        positions: &positions,
+        faces: &[&[0, 1, 1]],
+        properties: Some(properties),
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        centre: Some(centre),
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh()), (LAND_CONTACT, mesh())])
+}
+
+/// Proxies of the models `models`, moved by the offsets; `own` adds a box of 1 m.
+fn rack(models: &str, offset: [f32; 3], own: bool) -> Vec<u8> {
+    let positions = [[0.0; 3], [1.0; 3], [9.0; 3]];
+    let [x, y, z] = offset;
+    let faces: &[&[u16]] = if own {
+        &[&[0, 1, 1], &[2, 2, 2]]
+    } else {
+        &[&[2, 2, 2]]
+    };
+    let mesh = Mesh {
+        positions: &positions,
+        faces,
+        selections: &[("proxy:x.001", &[2])],
+        proxy: Some(([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, x, y, z], 0)),
+        proxy_model: Some(models),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let knobs = Knobs {
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    build_lods_with(knobs, &[(1.0, mesh)])
+}
+
+impl World {
+    /// The PBO `name` of the game with the prefix `dz\y`, and a config with one class for each of `classes`.
+    fn add(&self, name: &str, models: &[(&str, &[u8])], classes: &[&str]) {
+        let mut config = String::new();
+        for class in classes {
+            writeln!(
+                config,
+                "class CfgVehicles {{ class Land_{class} {{ scope = 2; model = \"\\dz\\y\\{class}.p3d\"; }}; }};"
+            )
+            .expect("a string takes it");
+        }
+        let mut entries = models.to_vec();
+        entries.push(("config.cpp", config.as_bytes()));
+        write(
+            &self.game.join("Addons").join(name),
+            &support::raw_pbo(&entries, &[("prefix", "dz\\y")]),
+        );
+    }
+}
+
+/// A tower of 1 m whose fixed part reaches 3 m below the mesh.
+fn tower() -> World {
+    let world = World::new();
+    world.add(
+        "t.pbo",
+        &[(
+            "tower.p3d",
+            &rack("\\dz\\x\\chair.p3d", [0.0, -3.0, 0.0], true),
+        )],
+        &["tower"],
+    );
+    world
+}
+
+#[test]
+fn the_whole_object_gives_the_ground_and_the_lowest_point() {
+    let world = tower();
+    let out = world.model("info", &["Land_tower"]);
+    for line in [
+        "Size:       W 1.00 (x)  H 1.00 (y)  L 1.00 (z) m\n",
+        "With parts: W 1.00      H 4.00      L 1.00 m\n",
+        "Ground:     author's zero is 3.00 m above the lowest point\n",
+        "            a part reaches lower than the mesh\n",
+        "y = ground + 3.00 puts the lowest point on the ground\n",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    let json = world.json("info", &["Land_tower"]);
+    let ground = &json["entries"][0]["ground"];
+    assert_eq!(ground["offset"], 3.0);
+    assert_eq!(ground["mesh_offset"], 0.0);
+}
+
+#[test]
+fn find_uses_the_size_of_the_whole_object() {
+    let world = tower();
+    let out = world.model("find", &["--min-size", "x3.5x", "tower"]);
+    assert_eq!(
+        out,
+        "Land_tower  1.00 x 4.00 x 1.00 m  3.00 m below zero  dz\\y\\tower.p3d  vanilla\n"
+    );
+}
+
+#[test]
+fn an_object_of_parts_only_has_their_size() {
+    let world = World::new();
+    world.add(
+        "f.pbo",
+        &[(
+            "fence.p3d",
+            &rack("\\dz\\x\\chair.p3d", [2.0, 0.0, 0.0], false),
+        )],
+        &["fence"],
+    );
+    let out = world.model("info", &["Land_fence"]);
+    assert!(out.contains("Size:       none\n"), "{out}");
+    assert!(
+        out.contains("With parts: W 1.00      H 1.00      L 1.00 m\n"),
+        "{out}"
+    );
+    assert!(out.contains("Ground:     author's zero"), "{out}");
+    let out = world.model("find", &["--max-size", "2x2x2", "fence"]);
+    assert!(out.starts_with("Land_fence  1.00 x 1.00 x 1.00 m"), "{out}");
+}
+
+#[test]
+fn an_incomplete_size_is_marked() {
+    let world = World::new();
+    let chain: Vec<(String, Vec<u8>)> = (1..=5)
+        .map(|at| {
+            let next = format!("\\dz\\y\\p{}.p3d", at + 1);
+            (format!("p{at}.p3d"), rack(&next, [1.0, 0.0, 0.0], true))
+        })
+        .collect();
+    let mut models: Vec<(&str, &[u8])> = chain
+        .iter()
+        .map(|(name, data)| (name.as_str(), data.as_slice()))
+        .collect();
+    let first = rack("\\dz\\y\\p1.p3d", [1.0, 0.0, 0.0], true);
+    models.push(("deep.p3d", &first));
+    world.add("d.pbo", &models, &["deep"]);
+    let out = world.model("info", &["Land_deep"]);
+    assert!(
+        out.contains("(not complete: a limit cut the proxies)\n"),
+        "{out}"
+    );
+    let out = world.model("find", &["Land_deep"]);
+    assert!(out.contains(" m (not complete)  "), "{out}");
+    let json = world.json("find", &["Land_deep"]);
+    assert_eq!(json["results"][0]["complete"], false);
+    let json = world.json("find", &["chair"]);
+    assert_eq!(json["results"][0]["complete"], true);
+}
+
+#[test]
+fn the_slope_and_a_zero_below_the_model_are_named() {
+    let world = World::new();
+    // the zero of the author is 1 m below the centre, and the box is 0.5 m around the centre
+    world.add(
+        "w.pbo",
+        &[(
+            "wire.p3d",
+            &solid(
+                [-0.5; 3],
+                [0.5; 3],
+                [0.0, 1.0, 0.0],
+                &[("Placement", "slope")],
+            ),
+        )],
+        &["wire"],
+    );
+    let out = world.model("info", &["Land_wire"]);
+    for line in [
+        "Ground:     the lowest point is 0.50 m above the author's zero\n",
+        "            follows the slope (placement = slope)\n",
+        "y = ground - 0.50 puts the lowest point on the ground\n",
+        "The model follows the slope, so these heights are accurate to some centimetres.\n",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+    assert!(!out.contains("can sink"), "{out}");
+    let json = world.json("info", &["Land_wire"]);
+    let ground = &json["entries"][0]["ground"];
+    assert_eq!(ground["follows_slope"], true);
+    assert_eq!(ground["can_sink"], false);
+    assert_eq!(ground["placement_property"], "slope");
+}
+
+#[test]
+fn numbers_that_round_to_nothing_have_no_sign_and_make_one_rule() {
+    let world = World::new();
+    world.add(
+        "n.pbo",
+        &[(
+            "near.p3d",
+            &solid(
+                [-0.001, -1.0012, 0.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 0.001, 0.0],
+                &[],
+            ),
+        )],
+        &["near"],
+    );
+    let out = world.model("info", &["Land_near"]);
+    assert!(out.contains("box from (0.00, -1.00, 0.00)"), "{out}");
+    assert!(!out.contains("-0.00"), "{out}");
+    assert!(
+        out.contains("world file, class name or model path (all methods):\n"),
+        "{out}"
+    );
+    assert_eq!(out.matches("puts the lowest point").count(), 1, "{out}");
+}
+
+#[test]
+fn a_model_does_not_sink_by_nothing() {
+    let world = World::new();
+    world.add(
+        "n.pbo",
+        &[(
+            "flat.p3d",
+            &solid(
+                [0.0, -0.003, 0.0],
+                [1.0; 3],
+                [0.0; 3],
+                &[("class", "house")],
+            ),
+        )],
+        &["flat"],
+    );
+    let out = world.model("info", &["Land_flat"]);
+    assert!(!out.contains("can sink"), "{out}");
+}
+
+#[test]
+fn a_loose_file_keeps_its_note_about_parts_with_max_0() {
+    let world = World::new();
+    write(
+        &world.home.join("r.p3d"),
+        &rack("\\dz\\x\\chair.p3d", [2.0, 0.0, 0.0], true),
+    );
+    let (code, out, err) = world.run(&["model", "info", "--max", "0", "r.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("With parts: not measured for a loose file\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_bad_pbo_is_warned_about_once() {
+    let world = World::new();
+    write(&world.game.join("Addons/bad.pbo"), b"not a PBO at all");
+    let game = world.game.to_str().expect("utf-8");
+    let (code, out, err) = world.run(&["model", "find", "--dayz", game, "chair"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(err.matches("[api-bad-pbo]").count(), 1, "{err}");
+}
+
+#[test]
+fn a_mod_that_replaces_the_model_of_a_game_class_is_named() {
+    let world = World::new();
+    let dir = world.tmp.path().join("swap");
+    write(
+        &dir.join("addons/s.pbo"),
+        &support::raw_pbo(&[("table.p3d", &cube(4.0))], &[("prefix", "dz\\x")]),
+    );
+    let mods = dir.to_str().expect("utf-8");
+    let out = world.model("info", &["-m", mods, "Land_Table"]);
+    assert!(
+        out.contains("Model:      dz\\x\\table.p3d   ODOL v56   (file from swap)\n"),
+        "{out}"
+    );
 }

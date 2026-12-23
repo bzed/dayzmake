@@ -29,7 +29,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "mods_only": {
@@ -78,7 +78,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "refresh": {
@@ -123,7 +123,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "name": {
@@ -164,7 +164,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "name": {
@@ -200,7 +200,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "boolean"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "name": {
@@ -263,7 +263,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "name": {
@@ -317,7 +317,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "regex": {
@@ -354,7 +354,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "path": {
@@ -395,7 +395,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "name": {
@@ -419,7 +419,7 @@ expression: "r.result(2)[\"tools\"]"
     "inputSchema": {
       "properties": {
         "all": {
-          "description": "Also the classes that cannot be placed (scope 0).",
+          "description": "Also the classes that cannot be placed (scope 0 or missing).",
           "type": "boolean"
         },
         "dayz": {
@@ -448,7 +448,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "string"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "refresh": {
@@ -495,7 +495,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "integer"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "refresh": {
@@ -513,7 +513,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "api_defines"
   },
   {
-    "description": "Rebuild the cached indexes now. With mods=all this indexes every installed mod, which warms the caches for later queries.",
+    "description": "Rebuild the cached indexes now. With mods=all this indexes every installed mod, which warms the script indexes for later queries. It does not build the config and model caches.",
     "inputSchema": {
       "properties": {
         "dayz": {
@@ -525,7 +525,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "boolean"
         },
         "mods": {
-          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms them), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
+          "description": "Also query these mods, comma separated: cf, cot, dabs, expansion, aliases (those four, if installed), all (every installed mod with scripts; the first run builds the caches and can take a while, later runs are quick; api_update with mods=all warms the script indexes only, not the config and model caches), a workshop id, a mod name or @dir name (see api_mods) or a mod directory. Without it only vanilla is queried.",
           "type": "string"
         },
         "refresh": {
@@ -539,7 +539,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "api_update"
   },
   {
-    "description": "List the installed mods (workshop id, name, directory, whether they have scripts); the names and ids can be used in the mods argument of the other api tools. Reading them is quick; querying all of them with mods=all builds the caches on the first run and can take a while; api_update with mods=all warms them.",
+    "description": "List the installed mods (workshop id, name, directory, whether they have scripts); the names and ids can be used in the mods argument of the other api tools. Reading them is quick; querying all of them with mods=all builds the caches on the first run and can take a while; api_update with mods=all warms the script indexes only, not the config and model caches.",
     "inputSchema": {
       "properties": {
         "dayz": {

@@ -177,7 +177,7 @@ warning: the model index stops at 2 models of 3; the rest is not listed [api-mod
 
 ## api-stringtable-row
 
-Raised by: `model` and `mcp` (`model` shows it with `-v` only), and programs that use the `index` feature of
+Raised by: `model -v`, and programs that use the `index` feature of
 `dayzmake-core`.
 
 dayzmake skips a row of a `stringtable.csv` that has no key. It also warns when a key appears more than once: the

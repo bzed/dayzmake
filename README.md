@@ -565,7 +565,7 @@ Options:
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
     --all                       api sub: include indirect subclasses. model find: also list the classes
-                                      that cannot be placed (scope 0).
+                                      that cannot be placed (scope 0 or missing).
     --regex <regex>             model find: a regular expression on the names, folders and descriptions.
     --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
                                       part is no limit (x2x limits the height).
@@ -687,6 +687,9 @@ dayzmake model find wall gate wood            # search by words
 dayzmake model find --max-size x1.5x --regex fence   # search by size
 ```
 
+The size, the ground and `model find` include the fixed parts of an object. Attachment slots are empty on a new
+object, so they do not count.
+
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.
 
@@ -707,7 +710,7 @@ Tools:
   PBOs and builds no index). `api_mods` takes `experimental`, `dayz` and `json`. The queries also take `json`. All
   queries but `api_chain` take `max` (default 120). `api_update` takes neither. Without `mods`, the tools query only
   vanilla. No tool uses `all` as default. The first `mods=all` run builds the caches and can take a while.
-  `api_update` with `mods=all` warms the caches.
+  `api_update` with `mods=all` warms the script indexes.
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,

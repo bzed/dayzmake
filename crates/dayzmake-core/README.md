@@ -46,7 +46,7 @@ wins, also when its prefix is nested in the prefix of another PBO. This rule was
 
 The catalogue (`index::catalogue`) lists the models and config classes with their sizes. `ShapeIndex::build` reads
 all models of one source. `Catalogue::new` joins the indexes of the selected sources with the merged config.
-`index::find::find` searches the entries of the catalogue.
+`index::find::find` searches the entries of the catalogue by the size of the whole object.
 
 ## Usage
 
@@ -83,8 +83,10 @@ The API only adds items: the existing API does not change.
 - New `index::catalogue`: `ShapeIndex` holds the shapes of all models of one source for the cache. `Catalogue`
   joins these indexes with the merged config and the stringtables. It gives one entry for each class with a model
   and for each model that no placeable class uses, with the measurement of the start state. `Catalogue::resolve`
-  finds a class or a model by name. `Catalogue::model` gives the entry of a model file itself. `Catalogue::with_parts` gives the size with the fixed proxies, names the
-  proxies that are not in it, and says when a limit cut it. `ShapeIndex::build` fails when the system cannot read a
+  finds a class or a model by name. `Catalogue::model` gives the entry
+  of a model file itself. `CatalogueEntry::whole` has the measurement of the whole object: the mesh with its fixed
+  proxies, the ground that follows from it, and what is missing in it. `Catalogue::slots` gives the proxies that
+  are attachment slots. `ShapeIndex::build` fails when the system cannot read a
   PBO. An index that the model limit cut is not used from the cache.
 - New `index::find`: `find` searches the catalogue by words, a regular expression and size limits, with the best
   matches first. `parse_size` reads a size limit as `WxHxL`.
@@ -95,7 +97,8 @@ The API only adds items: the existing API does not change.
 - New module `measure`. `ModelShape::read` reads the shape of an ODOL or MLOD model: the visual and collision
   parts with the hide animations that own them, the bounding centre, proxies, memory points, Roadway heights,
   animations and properties. `measure` gives the boxes and the position of the ground for the values of the
-  animation sources. `measure_whole` gives them for the whole model. `ModelShape::open` reads a model file, with a
+  animation sources. `measure_whole` gives them for the whole model.
+  `ModelShape::follows_slope` and `ModelShape::placement` read the `placement` property. `ModelShape::open` reads a model file, with a
   size limit. `placement_height` gives the height to write for a world file, a class name or a model path,
   as checked in the game.
 - `odol::Odol` has the new fields `visual_min`, `visual_max`, `bounding_center`, `auto_center`, `bones` and `hides`,

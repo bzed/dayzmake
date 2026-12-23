@@ -13,7 +13,6 @@ mod odol_builder;
 mod support;
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::Cursor;
@@ -22,14 +21,14 @@ use std::time::{Duration, SystemTime};
 
 use dayzmake_core::index::cache::{CacheOptions, cached};
 use dayzmake_core::index::catalogue::{
-    Catalogue, CatalogueEntry, SHAPES_FORMAT, ShapeIndex, ShapeOptions, WithParts, model_key,
+    Catalogue, CatalogueEntry, SHAPES_FORMAT, ShapeIndex, ShapeOptions, Whole, model_key,
     slot_proxies, start_values,
 };
 use dayzmake_core::index::config::{build_source, merge_sources};
 use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
-use dayzmake_core::measure::Bounds;
+use dayzmake_core::measure::{Bounds, Ground};
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
@@ -594,24 +593,86 @@ const PROXY_CONFIG: &str = r#"class CfgVehicles {
     class A { scope = 2; model = "\dz\x\a.p3d"; };
 };"#;
 
-/// The bounds of the parts of `entry` without slot proxies.
-fn parts(catalogue: &Catalogue, entry: &CatalogueEntry) -> WithParts {
-    catalogue.with_parts(entry, &BTreeSet::new())
+/// The measurement of the whole object of `entry`.
+fn parts(entry: &CatalogueEntry) -> &Whole {
+    &entry.whole
+}
+
+/// The box of the whole object of `entry`.
+fn whole_box(entry: &CatalogueEntry) -> Option<Bounds> {
+    entry.whole.measurement.visual
+}
+
+/// The box of the own mesh of the test models.
+fn own() -> Bounds {
+    Bounds::new([0.0; 3], [1.0; 3])
 }
 
 #[test]
 fn with_parts_adds_the_boxes_of_the_fixed_proxies() {
     let tmp = proxy_game(PROXY_CONFIG, &with_proxy(AT_4_5_6, false));
+    let fixed = catalogue(&[tmp.path()]);
+    let entry = class(&fixed, "CfgVehicles/A");
+    // the point of the proxy is at `transform * (vertex + centre)`
+    assert_eq!(
+        whole_box(entry),
+        Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0]))
+    );
+    assert!(parts(entry).is_complete(), "{entry:?}");
+    // the measurement of the mesh stays as it was
+    assert_eq!(entry.measurement.as_ref().unwrap().visual, Some(own()));
+
+    // the config names the slots, and a slot proxy adds nothing
+    let config = r#"class CfgVehicles { class A { scope = 2; model = "\dz\x\a.p3d"; }; };
+    class CfgNonAIVehicles { class P { model = "\dz\proxy\thing.p3d"; inventorySlot = "S"; }; };"#;
+    let tmp = proxy_game(config, &with_proxy(AT_4_5_6, false));
+    let slotted = catalogue(&[tmp.path()]);
+    assert_eq!(
+        slotted.slots().iter().collect::<Vec<_>>(),
+        ["dz\\proxy\\thing.p3d"]
+    );
+    let entry = class(&slotted, "CfgVehicles/A");
+    assert_eq!(whole_box(entry), Some(own()));
+    assert!(parts(entry).is_complete(), "{entry:?}");
+}
+
+/// The ground of the whole object is that of the lowest point of all parts.
+#[test]
+fn the_ground_of_the_whole_object_follows_its_parts() {
+    let tmp = proxy_game(PROXY_CONFIG, &with_proxy(moved(0.0, -3.0, 0.0), false));
     let catalogue = catalogue(&[tmp.path()]);
     let entry = class(&catalogue, "CfgVehicles/A");
-    // the point of the proxy is at `transform * (vertex + centre)`
-    let found = parts(&catalogue, entry);
-    assert_eq!(found.bounds, Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0])));
-    assert!(found.left_out.is_empty() && !found.cut, "{found:?}");
-    let slots = BTreeSet::from(["dz\\proxy\\thing.p3d".to_string()]);
-    let found = catalogue.with_parts(entry, &slots);
-    assert_eq!(found.bounds, None);
-    assert!(found.left_out.is_empty() && !found.cut, "{found:?}");
+    let mesh = entry.measurement.as_ref().unwrap();
+    assert_eq!(mesh.ground, Some(Ground::Offset(0.0)));
+    assert_eq!(parts(entry).measurement.ground, Some(Ground::Offset(3.0)));
+    assert_eq!(parts(entry).measurement.collision, mesh.collision);
+    // the entry of the model file has the same
+    let file = catalogue.model("dz/x/a").unwrap();
+    assert_eq!(file.whole, entry.whole);
+}
+
+/// A transform that puts a proxy at a position that is not finite leaves it out.
+#[test]
+fn a_proxy_at_a_position_that_is_not_finite_is_named() {
+    let huge = [
+        f32::MAX,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        f32::MAX,
+        0.0,
+        0.0,
+    ];
+    let tmp = proxy_game(PROXY_CONFIG, &with_proxy(huge, false));
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert_eq!(whole_box(entry), Some(own()));
+    assert_eq!(parts(entry).left_out, ["dz\\proxy\\thing.p3d"]);
 }
 
 #[test]
@@ -623,7 +684,7 @@ fn with_parts_turns_the_eight_corners() {
     let entry = class(&catalogue, "CfgVehicles/A");
     // the box of the proxy with its centre: x 1 to 2, z 0 to 1
     assert_eq!(
-        parts(&catalogue, entry).bounds,
+        whole_box(entry),
         Some(Bounds::new([0.0, 0.0, -2.0], [1.0, 1.0, 1.0]))
     );
 }
@@ -652,7 +713,7 @@ fn with_parts_places_a_proxy_inside_a_proxy() {
     let entry = class(&catalogue, "CfgVehicles/A");
     // own box 0..1; p1: x 10..11, y 0..1, z -2..-1; p2: x 43..45, y 20..21, z -2..-1
     assert_eq!(
-        parts(&catalogue, entry).bounds,
+        whole_box(entry),
         Some(Bounds::new([0.0, 0.0, -2.0], [45.0, 21.0, 1.0]))
     );
 }
@@ -681,8 +742,9 @@ fn with_parts_follows_proxies_to_a_depth_of_four() {
     for (length, cut) in [(4, false), (5, true)] {
         let tmp = chain_of(length);
         let catalogue = catalogue(&[tmp.path()]);
-        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-        assert_eq!(found.bounds.unwrap().max[0], 41.0, "{length}");
+        let entry = class(&catalogue, "CfgVehicles/A");
+        let found = parts(entry);
+        assert_eq!(whole_box(entry).unwrap().max[0], 41.0, "{length}");
         assert_eq!(found.cut, cut, "{length}");
     }
 }
@@ -695,8 +757,9 @@ fn with_parts_ends_a_loop_over_two_models() {
     let second = linked([0.0; 3], to("\\dz\\proxy\\p1.p3d"), 0);
     let tmp = chain_game(&parent, &[("p1.p3d", &first), ("p2.p3d", &second)]);
     let catalogue = catalogue(&[tmp.path()]);
-    let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-    assert_eq!(found.bounds.unwrap().max[0], 21.0);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    let found = parts(entry);
+    assert_eq!(whole_box(entry).unwrap().max[0], 21.0);
     assert!(!found.cut);
 }
 
@@ -709,8 +772,9 @@ fn with_parts_looks_at_one_thousand_proxies() {
             &[("thing.p3d", &cube(1.0))],
         );
         let catalogue = catalogue(&[tmp.path()]);
-        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-        assert_eq!(found.bounds.unwrap().max[0], 11.0, "{copies}");
+        let entry = class(&catalogue, "CfgVehicles/A");
+        let found = parts(entry);
+        assert_eq!(whole_box(entry).unwrap().max[0], 11.0, "{copies}");
         assert_eq!(found.cut, cut, "{copies}");
     }
 }
@@ -727,12 +791,12 @@ fn with_parts_keeps_a_proxy_that_nothing_hides() {
     let catalogue = catalogue(&[tmp.path()]);
     let expected = Some(Bounds::new([0.0; 3], [6.0, 6.0, 7.0]));
     let entry = class(&catalogue, "CfgVehicles/A");
-    assert_eq!(parts(&catalogue, entry).bounds, expected);
+    assert_eq!(whole_box(entry), expected);
     let alone = bare(&catalogue)
         .into_iter()
         .find(|entry| entry.model.ends_with("b.p3d"))
         .unwrap();
-    assert_eq!(parts(&catalogue, alone).bounds, expected);
+    assert_eq!(whole_box(alone), expected);
 }
 
 #[test]
@@ -743,7 +807,7 @@ fn with_parts_leaves_out_a_hidden_proxy_of_the_class_only() {
     let tmp = proxy_game(config, &with_proxy(AT_4_5_6, true));
     let catalogue = catalogue(&[tmp.path()]);
     let entry = class(&catalogue, "CfgVehicles/A");
-    assert_eq!(parts(&catalogue, entry).bounds, None);
+    assert_eq!(whole_box(entry), Some(own()));
 }
 
 #[test]
@@ -761,7 +825,7 @@ fn with_parts_ends_for_a_proxy_that_contains_itself() {
         .into_iter()
         .find(|entry| entry.model.ends_with("thing.p3d"))
         .unwrap();
-    assert_eq!(parts(&catalogue, entry).bounds, None);
+    assert_eq!(whole_box(entry), Some(own()));
 }
 
 #[test]
@@ -770,9 +834,9 @@ fn with_parts_names_the_proxies_that_it_leaves_out() {
     let proxy = Some(("\\dz\\proxy\\None", moved(1.0, 0.0, 0.0)));
     let tmp = chain_game(&linked([0.0; 3], proxy, 0), &[("p.p3d", &cube(1.0))]);
     let first = catalogue(&[tmp.path()]);
-    let found = parts(&first, class(&first, "CfgVehicles/A"));
-    assert_eq!(found.left_out, ["dz\\proxy\\none.p3d"]);
-    assert_eq!(found.bounds, None);
+    let entry = class(&first, "CfgVehicles/A");
+    assert_eq!(parts(entry).left_out, ["dz\\proxy\\none.p3d"]);
+    assert_eq!(whole_box(entry), Some(own()));
 
     // a damaged model, placed four times
     let proxy = Some(("\\dz\\proxy\\p.p3d", moved(1.0, 0.0, 0.0)));
@@ -780,7 +844,7 @@ fn with_parts_names_the_proxies_that_it_leaves_out() {
     damaged.truncate(40);
     let tmp = chain_game(&linked([0.0; 3], proxy, 3), &[("p.p3d", &damaged)]);
     let second = catalogue(&[tmp.path()]);
-    let found = parts(&second, class(&second, "CfgVehicles/A"));
+    let found = parts(class(&second, "CfgVehicles/A"));
     assert_eq!(found.left_out, ["dz\\proxy\\p.p3d"]);
 }
 
@@ -801,9 +865,10 @@ fn with_parts_names_the_proxies_of_an_mlod_model() {
     model.write(&mut bytes).unwrap();
     let tmp = proxy_game(PROXY_CONFIG, &bytes.into_inner());
     let catalogue = catalogue(&[tmp.path()]);
-    let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
-    assert_eq!(found.left_out, ["dz\\proxy\\thing.p3d"]);
-    assert_eq!(found.bounds, None);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert_eq!(parts(entry).left_out, ["dz\\proxy\\thing.p3d"]);
+    let mesh = entry.measurement.as_ref().unwrap().visual;
+    assert_eq!(whole_box(entry), mesh);
 }
 
 /// The engine ignores the case of a path, and so does the catalogue.

@@ -215,7 +215,7 @@ pub enum Ground {
 }
 
 /// The measurements of a shape for one state of its animation sources.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Measurement {
@@ -354,43 +354,53 @@ pub fn measure_whole(shape: &ModelShape) -> Measurement {
 }
 
 /// The ground of a shape with the visible box `visual`.
-fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
+pub(crate) fn ground(shape: &ModelShape, visual: Bounds) -> Option<Ground> {
     let [_, center, _] = shape.center?;
     let [_, lowest, _] = visual.min;
     let offset = -center - lowest;
     if !offset.is_finite() {
         return None;
     }
-    let property = |wanted: &str| {
-        shape
-            .properties
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
-            .map_or("", |(_, value)| value.as_str())
-    };
-    let placement = property("placement");
-    let made_for_the_ground = !placement.is_empty()
+    let made_for_the_ground = shape.placement().is_some()
         || shape.land_contact
-        || property("class").eq_ignore_ascii_case("house");
+        || shape.property("class").eq_ignore_ascii_case("house");
     Some(if offset > SINK_THRESHOLD && made_for_the_ground {
         Ground::CanSink {
             depth: offset,
-            follows_slope: follows_slope(placement, shape.land_contact),
+            follows_slope: shape.follows_slope(),
         }
     } else {
         Ground::Offset(offset)
     })
 }
 
-/// Whether a model with this `placement` property follows the slope of the ground.
-fn follows_slope(placement: &str, land_contact: bool) -> bool {
-    placement
-        .get(..5)
-        .is_some_and(|start| start.eq_ignore_ascii_case("slope"))
-        && (land_contact || !placement.eq_ignore_ascii_case("slopelandcontact"))
-}
-
 impl ModelShape {
+    /// The value of the property `wanted`, without regard to case; empty without one.
+    fn property(&self, wanted: &str) -> &str {
+        self.properties
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+            .map_or("", |(_, value)| value.as_str())
+    }
+
+    /// The `placement` property, unless it is empty. The name is compared without regard to case.
+    #[must_use]
+    pub fn placement(&self) -> Option<&str> {
+        Some(self.property("placement")).filter(|value| !value.is_empty())
+    }
+
+    /// Whether the model follows the slope of the ground: its `placement` property begins with `slope`. The
+    /// value `slopelandcontact` counts only for a model with a Land Contact LOD, because the engine ignores it
+    /// without one. This does not depend on whether the model can sink (see [`Ground::CanSink`]).
+    #[must_use]
+    pub fn follows_slope(&self) -> bool {
+        let placement = self.property("placement");
+        placement
+            .get(..5)
+            .is_some_and(|start| start.eq_ignore_ascii_case("slope"))
+            && (self.land_contact || !placement.eq_ignore_ascii_case("slopelandcontact"))
+    }
+
     /// Reads the shape of the model file at `path`, as [`ModelShape::read`] does with its bytes.
     ///
     /// # Errors

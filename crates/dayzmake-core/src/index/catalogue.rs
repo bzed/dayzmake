@@ -7,7 +7,8 @@
 //!    a PBO of that source changes. [`super::files::pbo_files`] lists the input files for the cache.
 //! 2. [`Catalogue::new`] joins the indexes of all selected sources with the merged config and the stringtables.
 //!    This step depends on the selection of mods, so it is not cached. It measures each model once for each start
-//!    state, not once for each class.
+//!    state, not once for each class. It also measures the whole object of each entry, which is the mesh with its
+//!    fixed proxies ([`CatalogueEntry::whole`]).
 //!
 //! # Entries
 //!
@@ -28,7 +29,8 @@
 //! All input is untrusted. A model file of more than 256 MiB is not read. A class path, a model path, a display name
 //! and a description have at most 4096 bytes. The look-ups of animation sources and the different start states of
 //! all classes together have work limits. A class past a limit has a reason in place of a measurement.
-//! [`Catalogue::with_parts`] follows proxies to a depth of 4 and looks at not more than 1000 proxies for one entry.
+//! The measurement of a whole object follows proxies to a depth of 4 and looks at not more than 1000 proxies for
+//! one entry. All entries together have a work limit too. A [`Whole`] past a limit says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -47,7 +49,9 @@ use super::files::{
 };
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
-use crate::measure::{Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, measure, measure_whole};
+use crate::measure::{
+    Bounds, MAX_MODEL_BYTES, Measurement, ModelShape, ground, measure, measure_whole,
+};
 use crate::odol::hides_at;
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
 use crate::warning::{Warning, WarningSink, Warnings};
@@ -63,15 +67,17 @@ const DEFAULT_THREADS: usize = 4;
 /// Most bytes of a text that an entry keeps.
 const MAX_TEXT: usize = 4096;
 /// Most look-ups of animation sources for all classes together.
-const MAX_SOURCE_LOOKUPS: usize = 1 << 22;
+const MAX_SOURCE_LOOKUPS: usize = 1 << 18;
 /// Most bytes of a config string that is read as a number.
 const MAX_NUMBER: usize = 64;
 /// Most hide and part entries that all measurements of start states visit together.
 const MAX_MEASURE_WORK: usize = 1 << 26;
-/// Deepest proxy that [`Catalogue::with_parts`] follows.
+/// Deepest proxy that the measurement of the whole object follows.
 const MAX_PROXY_DEPTH: usize = 4;
-/// Most proxies that [`Catalogue::with_parts`] looks at for one entry.
+/// Most proxies that the measurement of the whole object looks at for one entry.
 const MAX_PROXIES: usize = 1000;
+/// Most proxies and left out names that the measurements of all whole objects of a catalogue visit together.
+const MAX_PROXY_WORK: usize = 1 << 22;
 /// Most suggestions of a failed [`Catalogue::resolve`].
 const MAX_SUGGESTIONS: usize = 5;
 
@@ -333,7 +339,7 @@ fn locate(root: &Path, files: &[FileEntry]) -> Result<Vec<Result<Stored, String>
         .map(|_| Err("the entry is not in the PBO".to_string()))
         .collect();
     for (pbo, wanted) in by_pbo {
-        let mut reader = open_pbo(root, pbo)?;
+        let mut reader = open_pbo(root, pbo).map_err(|why| cannot_read(root, pbo, &why))?;
         let index = read_index(&mut reader);
         if let Some(why) = &reader.failed {
             return Err(cannot_read(root, pbo, why));
@@ -367,12 +373,12 @@ fn locate(root: &Path, files: &[FileEntry]) -> Result<Vec<Result<Stored, String>
     Ok(jobs)
 }
 
-fn open_pbo(root: &Path, pbo: &str) -> Result<Watched<File>, Error> {
-    let relative = safe_relative_path(pbo)
-        .ok_or_else(|| error!("unsafe path \"{}\" of the PBO", printable(pbo)))?;
+/// The PBO `pbo` below `root`, or the reason why it does not open; the caller names the path.
+fn open_pbo(root: &Path, pbo: &str) -> Result<Watched<File>, String> {
+    let relative = safe_relative_path(pbo).ok_or_else(|| "its path is not safe".to_string())?;
     File::open(root.join(relative))
         .map(Watched::new)
-        .map_err(|why| cannot_read(root, pbo, &why.to_string()))
+        .map_err(|why| why.to_string())
 }
 
 /// The outcome of each job, in the order of the jobs, read by at most `threads` threads.
@@ -440,7 +446,7 @@ fn read_one<'a>(
     if open.as_ref().is_none_or(|(name, _)| *name != pbo) {
         match open_pbo(root, pbo) {
             Ok(reader) => *open = Some((pbo, reader)),
-            Err(why) => return Outcome::Failed(why.to_string()),
+            Err(why) => return Outcome::Failed(why),
         }
     }
     match open.as_mut() {
@@ -537,8 +543,43 @@ pub struct CatalogueEntry {
     /// The animation sources of the start state that the hide animations of the model use and that are not 0,
     /// with lower-case names. Empty for a model without a class.
     pub start_values: BTreeMap<String, f32>,
-    /// The measurement of the start state (of the whole model without a class), or why there is none.
+    /// The measurement of the start state (of the whole model without a class), or why there is none. It is
+    /// that of the mesh of the model; see [`CatalogueEntry::whole`].
     pub measurement: Result<Measurement, String>,
+    /// The measurement of the whole object: the mesh and its fixed parts.
+    pub whole: Whole,
+}
+
+/// The measurement of a whole object: the visible mesh and the visible meshes of its fixed proxies, and of
+/// their proxies.
+///
+/// A proxy whose [`model_key`] is in [`Catalogue::slots`] is an attachment slot and is left out. For a class,
+/// a proxy that the start state hides is left out too; the proxies of a proxy use the start state 0. The
+/// transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy is at
+/// `transform * (vertex + centre)`. A proxy that contains itself ends there.
+///
+/// An entry without a measurement has the default value.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct Whole {
+    /// The box of the whole object in [`Measurement::visual`], with the ground that follows from this box.
+    /// [`Measurement::collision`] is that of the model itself. An object without an own visible mesh has the
+    /// box of its parts.
+    pub measurement: Measurement,
+    /// The [`model_key`]s of the fixed proxies that are not in the box, sorted: the model is not found or does
+    /// not read, the proxy has no transform (MLOD), or the transform puts it at a position that is not finite.
+    pub left_out: Vec<String>,
+    /// A limit cut the walk over the proxies, so the box can be too small: a depth of 4, 1000 proxies of one
+    /// entry, or the limit for all entries together.
+    pub cut: bool,
+}
+
+impl Whole {
+    /// True if no fixed proxy is missing from the box and no limit cut the walk.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.left_out.is_empty() && !self.cut
+    }
 }
 
 /// The model file that wins for one path.
@@ -567,6 +608,7 @@ fn bare(model: &Model) -> CatalogueEntry {
             .as_ref()
             .map(measure_whole)
             .map_err(Clone::clone),
+        whole: Whole::default(),
     }
 }
 
@@ -579,6 +621,8 @@ pub struct Catalogue {
     by_name: BTreeMap<String, Vec<usize>>,
     /// The entries by the [`model_key`] of their model.
     by_model: BTreeMap<String, Vec<usize>>,
+    /// The [`slot_proxies`] of the config.
+    slots: BTreeSet<String>,
 }
 
 /// The key of a model path: [`lookup_key`], with `.p3d` added when the file name has no extension.
@@ -841,12 +885,24 @@ impl Catalogue {
                 .or_default()
                 .push(at);
         }
+        let slots = slot_proxies(&mut ClassView::new(config));
+        let mut wholes = Wholes::new(&models, &slots);
+        for entry in &mut entries {
+            wholes.fill(entry);
+        }
         Self {
             entries,
             models,
             by_name,
             by_model,
+            slots,
         }
+    }
+
+    /// The [`slot_proxies`] of the config of this catalogue.
+    #[must_use]
+    pub fn slots(&self) -> &BTreeSet<String> {
+        &self.slots
     }
 
     /// All entries, in the order that the module documentation gives.
@@ -860,7 +916,9 @@ impl Catalogue {
     /// that no placeable class uses.
     #[must_use]
     pub fn model(&self, model: &str) -> Option<CatalogueEntry> {
-        self.models.get(&model_key(model)).map(bare)
+        let mut entry = bare(self.models.get(&model_key(model))?);
+        Wholes::new(&self.models, &self.slots).fill(&mut entry);
+        Some(entry)
     }
 
     /// The shape of the model at `model`, if the file that wins reads.
@@ -960,61 +1018,6 @@ impl Catalogue {
             )
         }
     }
-
-    /// The size with the fixed parts: the visual box of `entry` united with the visual boxes of its fixed
-    /// proxies, and of their proxies.
-    ///
-    /// A proxy whose [`model_key`] is in `slots` is an attachment slot and is left out (see [`slot_proxies`]).
-    /// For a class, a proxy that the start state hides is left out too; the proxies of a proxy use the start state 0.
-    /// The transform of a proxy places the coordinates of the author of the proxy model, so a point of the proxy
-    /// is at `transform * (vertex + centre)`. A proxy that contains itself ends there.
-    ///
-    /// [`WithParts`] names the fixed proxies that are not in the box, and says when a limit cut the walk: a
-    /// depth of 4, and 1000 proxies that it looks at.
-    #[must_use]
-    pub fn with_parts(&self, entry: &CatalogueEntry, slots: &BTreeSet<String>) -> WithParts {
-        let (Ok(measurement), Some(shape)) = (&entry.measurement, self.shape(&entry.model)) else {
-            return WithParts::default();
-        };
-        // without a class nothing is hidden
-        let hidden = match entry.class {
-            Some(_) => hidden_hides(shape, &entry.start_values),
-            None => Vec::new(),
-        };
-        let mut walk = Proxies {
-            catalogue: self,
-            slots,
-            left: MAX_PROXIES,
-            ancestors: vec![model_key(&entry.model)],
-            measured: BTreeMap::new(),
-            found: None,
-            left_out: BTreeSet::new(),
-            cut: false,
-        };
-        walk.visit(shape, &hidden, &IDENTITY, 1);
-        WithParts {
-            bounds: measurement
-                .visual
-                .zip(walk.found)
-                .map(|(own, found)| own.union(found)),
-            left_out: walk.left_out.into_iter().collect(),
-            cut: walk.cut,
-        }
-    }
-}
-
-/// What [`Catalogue::with_parts`] gives.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct WithParts {
-    /// The box of the entry and its fixed proxies; [`None`] when the entry has no visual box or no fixed proxy
-    /// has a box.
-    pub bounds: Option<Bounds>,
-    /// The [`model_key`]s of the fixed proxies that are not in the box, sorted: the model is not found or does not
-    /// read, or the proxy has no transform (MLOD).
-    pub left_out: Vec<String>,
-    /// A limit of the depth or of the number of proxies cut the walk, so the box can be too small.
-    pub cut: bool,
 }
 
 /// Whether each hide of `shape` hides at the values `start`.
@@ -1091,26 +1094,116 @@ fn placed(matrix: &Affine, bounds: Bounds) -> Option<Bounds> {
 /// The box and the hidden hides of a proxy model at the start state 0.
 type Child = Rc<(Option<Bounds>, Vec<bool>)>;
 
-/// The walk over the proxies of one entry.
-struct Proxies<'a> {
-    catalogue: &'a Catalogue,
-    slots: &'a BTreeSet<String>,
-    /// What is left of [`MAX_PROXIES`].
-    left: usize,
-    /// The model keys of the models on the path to the current one.
-    ancestors: Vec<String>,
-    measured: BTreeMap<String, Child>,
+/// What the walk over the proxies of a model gives.
+#[derive(Default)]
+struct Walked {
     found: Option<Bounds>,
     left_out: BTreeSet<String>,
     cut: bool,
 }
 
-impl Proxies<'_> {
+/// The measurements of the whole objects, one walk for each pair of model and hidden parts.
+struct Wholes<'a> {
+    models: &'a BTreeMap<String, Model>,
+    slots: &'a BTreeSet<String>,
+    measured: BTreeMap<String, Child>,
+    walked: BTreeMap<(String, Vec<bool>), Rc<Walked>>,
+    /// What is left of [`MAX_PROXY_WORK`].
+    work: usize,
+}
+
+impl<'a> Wholes<'a> {
+    fn new(models: &'a BTreeMap<String, Model>, slots: &'a BTreeSet<String>) -> Self {
+        Self {
+            models,
+            slots,
+            measured: BTreeMap::new(),
+            walked: BTreeMap::new(),
+            work: MAX_PROXY_WORK,
+        }
+    }
+
+    /// Sets [`CatalogueEntry::whole`] from the measurement of `entry`.
+    fn fill(&mut self, entry: &mut CatalogueEntry) {
+        let key = model_key(&entry.model);
+        let models = self.models;
+        let (Ok(measurement), Some(shape)) = (
+            &entry.measurement,
+            models.get(&key).and_then(|model| model.shape.as_ref().ok()),
+        ) else {
+            return;
+        };
+        let mut whole = Whole {
+            measurement: *measurement,
+            ..Whole::default()
+        };
+        if !shape.proxies.is_empty() {
+            // without a class nothing is hidden
+            let hidden = match entry.class {
+                Some(_) => hidden_hides(shape, &entry.start_values),
+                None => Vec::new(),
+            };
+            let walked = self.walk(key, shape, hidden);
+            let visual = match (measurement.visual, walked.found) {
+                (Some(own), Some(found)) => Some(own.union(found)),
+                (own, found) => own.or(found),
+            };
+            whole.measurement.visual = visual;
+            whole.measurement.ground = visual.and_then(|visual| ground(shape, visual));
+            whole.cut = walked.cut;
+            // many classes can share one model, so the names count as work too
+            match self.work.checked_sub(walked.left_out.len()) {
+                Some(left) => {
+                    self.work = left;
+                    whole.left_out = walked.left_out.iter().cloned().collect();
+                }
+                None => whole.cut = true,
+            }
+        }
+        entry.whole = whole;
+    }
+
+    fn walk(&mut self, key: String, shape: &ModelShape, hidden: Vec<bool>) -> Rc<Walked> {
+        let state = (key, hidden);
+        if let Some(walked) = self.walked.get(&state) {
+            return Rc::clone(walked);
+        }
+        let mut walk = Proxies {
+            models: self.models,
+            slots: self.slots,
+            left: MAX_PROXIES.min(self.work),
+            ancestors: vec![state.0.clone()],
+            measured: &mut self.measured,
+            walked: Walked::default(),
+        };
+        let before = walk.left;
+        walk.visit(shape, &state.1, &IDENTITY, 1);
+        let used = before - walk.left;
+        let walked = Rc::new(walk.walked);
+        self.work -= used;
+        self.walked.insert(state, Rc::clone(&walked));
+        walked
+    }
+}
+
+/// The walk over the proxies of one entry.
+struct Proxies<'a, 'm> {
+    models: &'a BTreeMap<String, Model>,
+    slots: &'a BTreeSet<String>,
+    /// What is left of [`MAX_PROXIES`] and of the work of all walks.
+    left: usize,
+    /// The model keys of the models on the path to the current one.
+    ancestors: Vec<String>,
+    measured: &'m mut BTreeMap<String, Child>,
+    walked: Walked,
+}
+
+impl Proxies<'_, '_> {
     /// Adds the boxes of the proxies of `shape`, which `place` puts into the space of the entry.
     fn visit(&mut self, shape: &ModelShape, hidden: &[bool], place: &Affine, depth: usize) {
         for proxy in &shape.proxies {
             let Some(left) = self.left.checked_sub(1) else {
-                self.cut = true;
+                self.walked.cut = true;
                 return;
             };
             self.left = left;
@@ -1126,12 +1219,13 @@ impl Proxies<'_> {
                 continue;
             }
             if depth > MAX_PROXY_DEPTH {
-                self.cut = true;
+                self.walked.cut = true;
                 return;
             }
-            let catalogue = self.catalogue;
-            let (Some(transform), Some(child)) = (proxy.transform, catalogue.shape(&key)) else {
-                self.left_out.insert(key);
+            let models = self.models;
+            let child = models.get(&key).and_then(|model| model.shape.as_ref().ok());
+            let (Some(transform), Some(child)) = (proxy.transform, child) else {
+                self.walked.left_out.insert(key);
                 continue;
             };
             let measured = Rc::clone(self.measured.entry(key.clone()).or_insert_with(|| {
@@ -1142,8 +1236,16 @@ impl Proxies<'_> {
             }));
             // an MLOD model holds the coordinates of the author
             let place = compose(place, &transform, child.center.unwrap_or_default());
-            if let Some(bounds) = measured.0.and_then(|bounds| placed(&place, bounds)) {
-                self.found = Some(self.found.map_or(bounds, |found| found.union(bounds)));
+            if let Some(bounds) = measured.0 {
+                match placed(&place, bounds) {
+                    Some(bounds) => {
+                        let found = self.walked.found;
+                        self.walked.found = Some(found.map_or(bounds, |found| found.union(bounds)));
+                    }
+                    None => {
+                        self.walked.left_out.insert(key.clone());
+                    }
+                }
             }
             self.ancestors.push(key);
             self.visit(child, &measured.1, &place, depth + 1);
@@ -1236,6 +1338,7 @@ fn class_entries(
             tags: found.map(|model| model.tags.clone()).unwrap_or_default(),
             start_values,
             measurement,
+            whole: Whole::default(),
         });
     }
     entries
@@ -1244,6 +1347,16 @@ fn class_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The caller names the path, so the reason does not.
+    #[test]
+    fn a_pbo_that_does_not_open_gives_the_plain_reason() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let why = open_pbo(tmp.path(), "addons/none.pbo")
+            .err()
+            .expect("no such file");
+        assert!(!why.contains("none.pbo"), "{why}");
+    }
 
     /// A reader that the system fails.
     struct Broken;
