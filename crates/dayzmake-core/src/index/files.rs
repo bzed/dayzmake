@@ -633,10 +633,7 @@ impl FileLookup {
 /// separator.
 #[must_use]
 pub fn lookup_key(path: &str) -> String {
-    path.to_lowercase()
-        .replace('/', "\\")
-        .trim_matches('\\')
-        .to_string()
+    crate::measure::path_key(path)
 }
 
 /// The noun of one entry, and the warning names of the index that raises them.

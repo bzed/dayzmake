@@ -47,8 +47,10 @@ use super::files::{
 };
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
-use crate::measure::{Bounds, Measurement, ModelShape, measure};
-use crate::odol::hides_at;
+use crate::measure::{
+    Affine, Bounds, IDENTITY, MAX_PROXIES, MAX_PROXY_DEPTH, Measurement, ModelShape, apply,
+    compose, is_hidden, measure,
+};
 use crate::pbo::{IndexEntry, decompress_entry, read_index, safe_relative_path};
 use crate::warning::{Warning, WarningSink, Warnings};
 
@@ -70,10 +72,6 @@ const MAX_SOURCE_LOOKUPS: usize = 1 << 22;
 const MAX_NUMBER: usize = 64;
 /// Most hide and part entries that all measurements of start states visit together.
 const MAX_MEASURE_WORK: usize = 1 << 26;
-/// Deepest proxy that [`Catalogue::with_parts`] follows.
-const MAX_PROXY_DEPTH: usize = 4;
-/// Most proxies that [`Catalogue::with_parts`] looks at for one entry.
-const MAX_PROXIES: usize = 1000;
 /// Most suggestions of a failed [`Catalogue::resolve`].
 const MAX_SUGGESTIONS: usize = 5;
 
@@ -566,16 +564,7 @@ pub struct Catalogue {
 /// The key of a model path: [`lookup_key`], with `.p3d` added when the file name has no extension.
 #[must_use]
 pub fn model_key(model: &str) -> String {
-    let mut key = lookup_key(model);
-    if !key.is_empty()
-        && !key
-            .rsplit('\\')
-            .next()
-            .is_some_and(|name| name.contains('.'))
-    {
-        key.push_str(".p3d");
-    }
-    key
+    crate::measure::model_key(model)
 }
 
 /// The number of a property value; a string counts when it is a number.
@@ -1014,52 +1003,11 @@ pub struct WithParts {
 
 /// Whether each hide of `shape` hides at the values `start`.
 fn hidden_hides(shape: &ModelShape, start: &BTreeMap<String, f32>) -> Vec<bool> {
-    shape
-        .hides
-        .iter()
-        .map(|hide| {
-            let value = start
-                .get(&hide.source.to_ascii_lowercase())
-                .copied()
-                .unwrap_or(0.0);
-            hides_at(
-                value,
-                (hide.min_value, hide.max_value),
-                hide.source_address,
-                hide.hide_value,
-            )
-        })
-        .collect()
-}
-
-/// The rows of a 3×4 matrix.
-type Affine = [[f32; 4]; 3];
-
-const IDENTITY: Affine = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-];
-
-fn apply(matrix: &Affine, [x, y, z]: [f32; 3]) -> [f32; 3] {
-    matrix.map(|[a, b, c, t]| a * x + b * y + c * z + t)
-}
-
-/// The matrix that applies `inner` to `v + centre` and then `outer`.
-#[expect(
-    clippy::many_single_char_names,
-    reason = "the names of the elements of two matrices"
-)]
-fn compose(outer: &Affine, inner: &Affine, centre: [f32; 3]) -> Affine {
-    let [x, y, z] = apply(inner, centre);
-    let [[a, b, c, _], [d, e, f, _], [g, h, i, _]] = *inner;
-    outer.map(|[p, q, r, t]| {
-        [
-            p * a + q * d + r * g,
-            p * b + q * e + r * h,
-            p * c + q * f + r * i,
-            p * x + q * y + r * z + t,
-        ]
+    crate::measure::hidden_hides(&shape.hides, &|source| {
+        start
+            .get(&source.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0.0)
     })
 }
 
@@ -1109,11 +1057,7 @@ impl Proxies<'_> {
                 return;
             };
             self.left = left;
-            if proxy
-                .hides
-                .iter()
-                .any(|hide| hidden.get(*hide).copied().unwrap_or(false))
-            {
+            if is_hidden(&proxy.hides, hidden) {
                 continue;
             }
             let key = model_key(&proxy.model);
