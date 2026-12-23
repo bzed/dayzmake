@@ -269,9 +269,17 @@ as MCP image content. A call that fails has only the text.
 ```
 
 With `target`, the text is `wrote <target> (1024 x 1024 px)`. When the picture is not stored, the text is
-`the picture is not stored (1024 x 1024 px)`. When attachment slots are empty, the text has one more line, for
-example `Not drawn: 14 attachments (empty slots)`. [`model render`](model.md#dayzmake-model-render) says
-what the picture shows and how to read it.
+`the picture is not stored (1024 x 1024 px)`.
+
+The text can have more lines after the first one:
+
+- For a [turned class](model.md#turned-classes), the two `Turned:` lines of `model info`. The picture of a class has
+  the axes of the game.
+- When attachment slots are empty, for example `Not drawn: 14 attachments (empty slots)`.
+
+When the drawing gives warnings, the text starts with `warnings:`, one line for each warning and a blank line (see
+[Results and errors](#results-and-errors)). [`model render`](model.md#dayzmake-model-render) says what the picture
+shows and how to read it.
 
 ### model_find
 

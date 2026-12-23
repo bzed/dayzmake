@@ -110,8 +110,8 @@ an empty string before can give a value.
   and `Drawing`.
 - New: `measure::read_model_file`, and `index::cache::InputStamp` is `Eq`.
 - New in `render`: `model_scene` builds a scene from an ODOL or MLOD model, with `Assets` for the files and
-  `SceneOptions` for the class. It raises `render-missing-texture`, `render-missing-proxy` and
-  `render-texture-budget`.
+  `SceneOptions` for the class. It raises `render-missing-texture`, `render-missing-proxy`,
+  `render-texture-budget` and `render-file-limit`.
 - Bug fix: `index::config::vanilla_config_pbos` also lists the `addons` folders of the maps, such as
   `sakhal/addons`, after `dta` and `addons` (#157). The new `vanilla_config_pbos_with_warnings` passes on the
   warnings of the folder walk.

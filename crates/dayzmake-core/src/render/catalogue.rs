@@ -8,9 +8,10 @@ use super::{Assets, SceneOptions};
 use crate::index::catalogue::{Catalogue, CatalogueEntry};
 use crate::index::config::{ConfigLayer, PropValue};
 use crate::index::config_query::ClassView;
-use crate::index::files::{FileLookup, ReadEntriesOptions, read_entries};
+use crate::index::files::FileLookup;
+use crate::index::headers::PboHeaders;
 
-/// Most bytes of the files of one PBO that [`LookupAssets`] reads for one file.
+/// Most bytes of one file that [`LookupAssets`] reads.
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// Most selections of `hiddenSelections` of a class that are used.
 const MAX_SELECTIONS: usize = 1024;
@@ -18,11 +19,15 @@ const MAX_SELECTIONS: usize = 1024;
 /// The [`Assets`] of a [`FileLookup`]: the file that the engine takes for a path, read from its PBO.
 ///
 /// A file of more than 256 MiB is an error.
+///
+/// The header of each PBO is parsed once and kept, at most 256 MiB for all the PBOs together. A PBO whose
+/// length or time changes is parsed again. The files of a PBO whose header does not fit are errors.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct LookupAssets<'a> {
     lookup: &'a FileLookup,
     roots: BTreeMap<String, PathBuf>,
+    headers: PboHeaders,
 }
 
 impl<'a> LookupAssets<'a> {
@@ -33,6 +38,7 @@ impl<'a> LookupAssets<'a> {
         Self {
             lookup,
             roots: roots.into_iter().collect(),
+            headers: PboHeaders::default(),
         }
     }
 }
@@ -43,13 +49,7 @@ impl Assets for LookupAssets<'_> {
         let Some(root) = self.roots.get(&entry.pbo.source) else {
             return Some(Err(error!("the folder of its source is not known")));
         };
-        read_entries(
-            root,
-            std::slice::from_ref(entry),
-            &ReadEntriesOptions::new(MAX_FILE_BYTES),
-        )
-        .pop()
-        .map(|(_, data)| data)
+        Some(self.headers.read(root, entry, MAX_FILE_BYTES))
     }
 }
 

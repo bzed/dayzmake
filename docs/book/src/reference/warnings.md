@@ -452,6 +452,19 @@ A config that dayzmake must rapify is already rapified. dayzmake copies it uncha
 In file data/pre.cpp: warning: File is already rapified; copying it as-is. [prerapified-file]
 ```
 
+## render-file-limit
+
+Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
+`dayzmake-core`.
+
+One picture needs more than 4096 files (proxy models, materials and textures). dayzmake does not read the files
+after the limit. Their proxy models are not drawn, and their textures are grey. A file that does not load counts
+too. A call raises this warning once.
+
+```text
+warning: The scene needs more than 4096 files. It does not read "dz\data\a_co.paa" and the files after it: their proxy models are not drawn, and their textures are grey. [render-file-limit]   (the message format; no synthetic file in this manual triggers it)
+```
+
 ## render-missing-proxy
 
 Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
@@ -471,8 +484,9 @@ warning: The proxy model "dz\trunk\dz\weapons\attachments\muzzle\bottle_suppress
 Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
 `dayzmake-core`.
 
-A texture (`.paa`) or a material (`.rvmat`) is not found or does not read. The part that needs it is grey. The
-function raises one warning for each file.
+A texture (`.paa`) or a material (`.rvmat`) is not found or does not read. The part that needs it is grey. A
+missing layer or mask of a `Multi` material is left out: the part has the colours of the other layers, and it is
+not grey. The function raises one warning for each file.
 
 ```text
 warning: The texture "dz\t\a_co.paa" of "dz\s\sign.p3d" is not used: it is not found [render-missing-texture]   (the message format, from a test model)

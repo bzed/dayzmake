@@ -173,6 +173,8 @@ To place:   y = ground + 0.18 puts the author's zero on the ground
   It applies to each sample before the downsampling, so the page, the grid and the labels stay. Only `+ - * /` and
   `sqrt` keep the pictures the same on every machine.
 - Fixed proxies (see *Measure*) are drawn with their own model, to a fixed depth. A missing proxy gives a warning.
+- One picture reads at most 4096 files. The triangles cover at most 2^31 samples, and these samples read at most 2^32
+  maps. Each PBO header is read once, and the kept headers take at most 256 MiB.
 - With a class name, the `hiddenSelectionsTextures` and `hiddenSelectionsMaterials` of the class apply, so a red and a green
   variant of one model look different. A path draws the model as it is.
 - MCP returns the picture as MCP image content together with the path of the file, so the agent sees it at once.

@@ -29,11 +29,13 @@ const MAX_PATH_BYTES: usize = 1024;
 /// The colour of a surface without a texture.
 const GREY: [u8; 4] = [128, 128, 128, 255];
 /// The warning of a texture or material that is missing or does not read.
+const MAX_FILES: usize = 4096;
 pub(super) const MISSING_TEXTURE: &str = "render-missing-texture";
 /// The warning of a proxy model that is not drawn.
 pub(super) const MISSING_PROXY: &str = "render-missing-proxy";
 /// The warning of textures that are over the budget.
 pub(super) const TEXTURE_BUDGET: &str = "render-texture-budget";
+pub(super) const FILE_LIMIT: &str = "render-file-limit";
 
 /// The files that a scene needs besides the model: textures, materials and proxy models.
 ///
@@ -95,6 +97,9 @@ pub struct SceneOptions {
     /// the textures of layers, which are not counted: about one third on top, and at most the same again for
     /// textures that are one texel wide.
     pub max_texture_bytes: u64,
+    /// The most files that the scene asks [`Assets`] for: models of proxies, materials and textures. A file
+    /// that does not load counts too. After it the scene asks for no more files.
+    pub max_files: usize,
 }
 
 impl Default for SceneOptions {
@@ -110,6 +115,7 @@ impl Default for SceneOptions {
             model_path: String::new(),
             max_triangles: MAX_TRIANGLES,
             max_texture_bytes: MAX_TEXTURE_BYTES,
+            max_files: MAX_FILES,
         }
     }
 }
@@ -146,6 +152,8 @@ impl Default for SceneOptions {
 ///   warning for each file. A path of more than 1024 bytes is not looked for; one warning tells about the
 ///   first such path.
 /// - `render-missing-proxy`: a proxy model is not drawn. One warning for each model.
+/// - `render-file-limit`: the scene needs more files than [`SceneOptions::max_files`]. Once; the other
+///   proxy models are not drawn and the other textures are grey.
 /// - `render-texture-budget`: the textures are over the budget. The other textures are grey.
 ///
 /// # Errors
@@ -225,19 +233,21 @@ pub fn model_scene(
         proxies_left: MAX_PROXIES,
         cut: false,
         without_transform: BTreeSet::new(),
+        asked: BTreeSet::new(),
+        over_files: false,
     };
     builder.scene.ground = Some(0.0);
     let name = match options.model_path.as_str() {
         "" => "the model".to_owned(),
         path => printable(path),
     };
-    let part = builder.part(model, &name, Some(options))?;
+    let mut part = builder.part(model, &name, Some(options))?;
     let mut ancestors = Vec::new();
     if !options.model_path.is_empty() {
         ancestors.push(model_key(&options.model_path));
     }
     let origin = part.center;
-    builder.add(&part, &IDENTITY, origin)?;
+    builder.add_model(std::mem::take(&mut part.triangles), origin)?;
     builder.proxies(&part, &IDENTITY, origin, 1, &mut ancestors)?;
     let mut scene = builder.scene;
     if options.reversed {
@@ -248,6 +258,20 @@ pub fn model_scene(
         }
     }
     Ok(scene)
+}
+
+/// `triangle` where `place` puts it, moved by `origin`.
+fn placed(triangle: &Triangle, place: &Affine, origin: [f32; 3]) -> Triangle {
+    let linear = place.map(|[a, b, c, _]| [a, b, c, 0.0]);
+    let mut placed = *triangle;
+    for position in &mut placed.positions {
+        let moved = apply(place, *position);
+        *position = [0, 1, 2].map(|axis| sum(moved, origin, axis));
+    }
+    for normal in &mut placed.normals {
+        *normal = apply(&linear, *normal);
+    }
+    placed
 }
 
 /// What a model gives to the scene, in its model space.
@@ -294,6 +318,10 @@ const NO_LOOK: Look<'static> = Look {
     material: Material::None,
 };
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags, each for a warning that is raised once"
+)]
 struct Builder<'a> {
     assets: &'a mut dyn Assets,
     options: &'a SceneOptions,
@@ -317,6 +345,9 @@ struct Builder<'a> {
     cut: bool,
     /// The models that are named for proxies without a transform.
     without_transform: BTreeSet<String>,
+    /// The files that the scene asked for, at most [`SceneOptions::max_files`].
+    asked: BTreeSet<String>,
+    over_files: bool,
 }
 
 impl Builder<'_> {
@@ -324,26 +355,36 @@ impl Builder<'_> {
         self.warnings.warn(Warning::new(Some(name), message));
     }
 
-    /// Adds the triangles of `part`, which `place` puts into the space of the model, moved by `origin`.
-    fn add(&mut self, part: &Part, place: &Affine, origin: [f32; 3]) -> Result<(), Error> {
+    /// An error when the scene has no room for `count` triangles more.
+    fn room_for(&self, count: usize) -> Result<(), Error> {
         let limit = self.options.max_triangles.min(MAX_TRIANGLES);
-        if part.triangles.len() > limit.saturating_sub(self.scene.triangles.len()) {
+        if count > limit.saturating_sub(self.scene.triangles.len()) {
             return Err(error!(
                 "The scene has too many triangles; the limit is {limit}."
             ));
         }
-        let linear = place.map(|[a, b, c, _]| [a, b, c, 0.0]);
-        for triangle in &part.triangles {
-            let mut placed = *triangle;
-            for position in &mut placed.positions {
-                let moved = apply(place, *position);
-                *position = [0, 1, 2].map(|axis| sum(moved, origin, axis));
-            }
-            for normal in &mut placed.normals {
-                *normal = apply(&linear, *normal);
-            }
-            self.scene.triangles.push(placed);
+        Ok(())
+    }
+
+    /// Makes the triangles of the model of the caller the first ones of the scene, moved by `origin`. They are
+    /// moved in place, so the scene does not hold them twice.
+    fn add_model(&mut self, mut triangles: Vec<Triangle>, origin: [f32; 3]) -> Result<(), Error> {
+        self.room_for(triangles.len())?;
+        for triangle in &mut triangles {
+            *triangle = placed(triangle, &IDENTITY, origin);
         }
+        self.scene.triangles = triangles;
+        Ok(())
+    }
+
+    /// Adds the triangles of `part`, which `place` puts into the space of the model, moved by `origin`.
+    fn add(&mut self, part: &Part, place: &Affine, origin: [f32; 3]) -> Result<(), Error> {
+        self.room_for(part.triangles.len())?;
+        let moved = part
+            .triangles
+            .iter()
+            .map(|triangle| placed(triangle, place, origin));
+        self.scene.triangles.extend(moved);
         Ok(())
     }
 
@@ -418,6 +459,10 @@ impl Builder<'_> {
     fn model(&mut self, key: &str, parent: &str) -> Option<Rc<Part>> {
         if let Some(part) = self.models.get(key) {
             return part.clone();
+        }
+        if !self.may_read(key) {
+            self.models.insert(key.to_owned(), None);
+            return None;
         }
         let name = printable(key);
         let part = match self.assets.read(key) {
@@ -710,6 +755,10 @@ impl Builder<'_> {
         if let Some(material) = self.materials.get(&key) {
             return material.clone();
         }
+        if !self.may_read(&key) {
+            self.materials.insert(key, None);
+            return None;
+        }
         let material = match self.assets.read(&key) {
             None => Err("it is not found".to_owned()),
             Some(Err(error)) => Err(error.to_string()),
@@ -770,19 +819,23 @@ impl Builder<'_> {
         if path.starts_with('#') {
             return procedural_colour(path).map(|colour| LayerImage::Colour(bytes_of(colour)));
         }
-        let key = path_key(path);
-        if let Some(image) = self.images.get(&key) {
-            return image.clone().map(LayerImage::Texture);
+        self.image(&path_key(path), model).map(LayerImage::Texture)
+    }
+
+    /// The image of the texture `key`, loaded once; [`None`] when it does not load or is over a limit.
+    fn image(&mut self, key: &str, model: &str) -> Option<Arc<RgbaImage>> {
+        if let Some(image) = self.images.get(key) {
+            return image.clone();
         }
-        let image = match self.load(&key) {
+        let image = match self.load(key) {
             Ok(image) => image.map(Arc::new),
             Err(reason) => {
-                self.missing("texture", &key, model, &reason);
+                self.missing("texture", key, model, &reason);
                 None
             }
         };
-        self.images.insert(key, image.clone());
-        image.map(LayerImage::Texture)
+        self.images.insert(key.to_owned(), image.clone());
+        image
     }
 
     fn missing(&mut self, what: &str, path: &str, model: &str, reason: &str) {
@@ -825,23 +878,44 @@ impl Builder<'_> {
         if let Some(surface) = self.textures.get(&key) {
             return *surface;
         }
-        let surface = match self.load(&key) {
-            Ok(Some(image)) => {
-                self.scene.surfaces.push(Surface::Texture(image));
-                self.scene.surfaces.len() - 1
-            }
-            Ok(None) => self.colour(GREY),
-            Err(reason) => {
-                self.missing("texture", &key, model, &reason);
-                self.colour(GREY)
-            }
+        let surface = if let Some(image) = self.image(&key, model) {
+            self.scene.surfaces.push(Surface::Texture(image));
+            self.scene.surfaces.len() - 1
+        } else {
+            self.colour(GREY)
         };
         self.textures.insert(key, surface);
         surface
     }
 
-    /// The image of the texture `key`; [`None`] when it is over the budget.
+    /// Whether the file `key` can be asked for: it is one of the first [`SceneOptions::max_files`] files of the
+    /// scene. One warning for the first file that is not.
+    fn may_read(&mut self, key: &str) -> bool {
+        if self.asked.contains(key) {
+            return true;
+        }
+        if self.asked.len() < self.options.max_files {
+            self.asked.insert(key.to_owned());
+            return true;
+        }
+        if !self.over_files {
+            self.over_files = true;
+            let message = format!(
+                "The scene needs more than {} files. It does not read \"{}\" and the files after it: their \
+                 proxy models are not drawn, and their textures are grey.",
+                self.options.max_files,
+                printable(key)
+            );
+            self.warn(FILE_LIMIT, message);
+        }
+        false
+    }
+
+    /// The image of the texture `key`; [`None`] when it is over the budget or the file limit.
     fn load(&mut self, key: &str) -> Result<Option<RgbaImage>, String> {
+        if !self.may_read(key) {
+            return Ok(None);
+        }
         let bytes = self
             .assets
             .read(key)

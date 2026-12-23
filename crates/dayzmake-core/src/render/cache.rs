@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use super::scene::{MISSING_PROXY, MISSING_TEXTURE, TEXTURE_BUDGET};
+use super::scene::{FILE_LIMIT, MISSING_PROXY, MISSING_TEXTURE, TEXTURE_BUDGET};
 use super::{RenderOptions, View};
 use crate::index::cache::{InputStamp, cache_warning, write_atomic};
 use crate::warning::{Warning, WarningKind, WarningSink};
@@ -32,7 +32,7 @@ const MAX_NOTES: usize = 64 * 1024;
 /// A temporary file of this age was left by a process that was stopped; a write takes much less.
 const OLD_TEMP: Duration = Duration::from_hours(1);
 /// The names of the warnings that the drawing gives. The notes of a picture hold only these.
-const WARNINGS: [&str; 3] = [MISSING_TEXTURE, MISSING_PROXY, TEXTURE_BUDGET];
+const WARNINGS: [&str; 4] = [MISSING_TEXTURE, MISSING_PROXY, TEXTURE_BUDGET, FILE_LIMIT];
 
 /// A drawn picture.
 #[derive(Debug, Clone, PartialEq, Eq)]

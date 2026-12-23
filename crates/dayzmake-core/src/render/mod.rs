@@ -50,7 +50,16 @@
 //!
 //! The sides of a picture are [`MIN_SIDE`] to [`MAX_SIDE`] pixels, and a scene has at most
 //! [`MAX_TRIANGLES`] triangles. A scene that covers the picture so often that the drawing would
-//! take minutes is an error: the limit is 2^31 samples (4 samples for each pixel).
+//! take minutes is an error. The triangles can cover at most 2^31 samples together (4 samples for each
+//! pixel). The samples can read at most 2^32 maps: a sample of a [`Surface::Layered`] reads each of its
+//! maps, a sample of another surface reads once. At these limits, a drawing takes about one to one and a half
+//! minutes on a current processor.
+//!
+//! [`model_scene`] has limits for the triangles, the bytes of the textures and the number of files
+//! (the fields of [`SceneOptions`]). At all limits, a scene and its drawing take about 2 GiB of memory.
+//! The triangles take about 500 MiB, and the parts of the proxy models can take as much again. The textures
+//! take 512 MiB, and the mipmaps of the layer textures a third more. The headers that `LookupAssets` keeps
+//! take at most 256 MiB.
 //!
 //! # Example
 //!
@@ -70,6 +79,68 @@
 //! assert_eq!(picture.dimensions(), (256, 256));
 //! # Ok(())
 //! # }
+//! ```
+//!
+//! # Example with the files of the game
+//!
+//! With the feature `index`, [`LookupAssets`] reads the files of an install and its mods,
+//! [`entry_scene_options`] gives the options of an entry of the catalogue and [`PictureCache`] keeps the
+//! pictures.
+//!
+//! ```no_run
+//! # #[cfg(feature = "index")]
+//! # fn main() -> std::io::Result<()> {
+//! use std::io::Cursor;
+//! use std::path::PathBuf;
+//!
+//! use dayzmake_core::image::ImageFormat;
+//! use dayzmake_core::index::cache::stamps;
+//! use dayzmake_core::index::catalogue::{Catalogue, CatalogueEntry};
+//! use dayzmake_core::index::config::ConfigLayer;
+//! use dayzmake_core::index::files::{FileLookup, pbo_files};
+//! use dayzmake_core::render::{
+//!     Assets, Drawing, LookupAssets, PictureCache, PictureKey, RenderOptions, entry_scene_options,
+//!     model_scene, render,
+//! };
+//! use dayzmake_core::warning::Warnings;
+//!
+//! fn picture(
+//!     lookup: &FileLookup,
+//!     game: PathBuf,
+//!     catalogue: &Catalogue,
+//!     config: &ConfigLayer,
+//!     entry: &CatalogueEntry,
+//! ) -> std::io::Result<PathBuf> {
+//!     let options = entry_scene_options(catalogue, config, entry);
+//!     let size = RenderOptions::new(1024, 1024, None);
+//!     let mut warnings = Warnings::new();
+//!     // the key names all that decides the picture, also the stamps of the files that can be read
+//!     let pbos = pbo_files(&game, &mut warnings)?;
+//!     let inputs = stamps(&pbos)?;
+//!     let object = format!("{} {options:?}", entry.model);
+//!     let key = PictureKey::new(object, size, inputs.clone());
+//!     let cache = PictureCache::new(PathBuf::from("/var/tmp/pictures"), "my tool 1.0");
+//!     let (path, _drawing) = cache.get_or_draw(&key, false, &mut warnings, |warnings| {
+//!         let mut assets = LookupAssets::new(lookup, [("vanilla".to_owned(), game)]);
+//!         let model = assets
+//!             .read(&entry.model)
+//!             .ok_or_else(|| std::io::Error::other("the model is not there"))??;
+//!         let scene = model_scene(&model, &mut assets, &options, warnings)?;
+//!         let mut png = Cursor::new(Vec::new());
+//!         render(&scene, &size)?
+//!             .write_to(&mut png, ImageFormat::Png)
+//!             .map_err(std::io::Error::other)?;
+//!         let mut drawing = Drawing::new(png.into_inner(), scene.empty_slots);
+//!         // a picture of files that changed during the drawing is not stored
+//!         drawing.keep = stamps(&pbos)? == inputs;
+//!         Ok(drawing)
+//!     })?;
+//!     Ok(path)
+//! }
+//! # Ok(())
+//! # }
+//! # #[cfg(not(feature = "index"))]
+//! # fn main() {}
 //! ```
 
 use std::io::Error;
@@ -150,7 +221,7 @@ pub enum Surface {
     /// One colour, as RGBA.
     Colour([u8; 4]),
     /// A colour map.
-    Texture(RgbaImage),
+    Texture(Arc<RgbaImage>),
     /// Colour layers that a mask selects.
     Layered(Box<Layered>),
 }
@@ -309,6 +380,9 @@ pub fn render(scene: &Scene, options: &RenderOptions) -> Result<RgbaImage, Error
 const BAND_ROWS: u32 = 128;
 /// The largest number of samples that the triangles of a picture may cover together.
 const MAX_WORK: f64 = 2_147_483_648.0;
+/// The largest number of map reads that these samples may take together: a sample of a [`Surface::Layered`]
+/// reads each of its maps, a sample of another surface reads once.
+const MAX_READS: f64 = 4_294_967_296.0;
 
 fn check(scene: &Scene, options: &RenderOptions) -> Result<(), Error> {
     for side in [options.width, options.height] {
@@ -354,6 +428,15 @@ fn check(scene: &Scene, options: &RenderOptions) -> Result<(), Error> {
     Ok(())
 }
 
+/// The reads of a map that one sample of the surface takes, at least 1.
+fn texture_reads(surface: &Surface) -> f64 {
+    let Surface::Layered(layered) = surface else {
+        return 1.0;
+    };
+    let maps = layered.layers.iter().chain([&layered.mask]).flatten();
+    f64::from(u32::try_from(maps.count()).unwrap_or(u32::MAX).max(1))
+}
+
 fn render_in_bands(
     scene: &Scene,
     options: &RenderOptions,
@@ -363,10 +446,19 @@ fn render_in_bands(
     let panels = sheet::panels(scene, options);
     let triangles = || scene.triangles.iter().filter(|t| raster::drawable(t));
 
-    let mut work = 0.0;
+    let reads: Vec<f64> = scene.surfaces.iter().map(texture_reads).collect();
+    let (mut work, mut map_reads) = (0.0, 0.0);
     for panel in &panels {
         for triangle in triangles() {
-            work += raster::cost(&panel.frame, panel.plot(), triangle);
+            let (samples, rows) = raster::cost(&panel.frame, panel.plot(), triangle);
+            work += samples + rows;
+            map_reads += samples * reads.get(triangle.surface).copied().unwrap_or(1.0) + rows;
+            if map_reads > MAX_READS {
+                return Err(error!(
+                    "The layered surfaces of the scene cover the picture too many times: more than \
+                     {MAX_READS} reads of their maps (the work limit). Use a smaller picture."
+                ));
+            }
             if work > MAX_WORK {
                 return Err(error!(
                     "The triangles of the scene cover the picture too many times: more than \
@@ -462,7 +554,7 @@ mod tests {
         let mut scene = Scene::new(
             vec![triangle(0.5, 0), triangle(-0.4, 1), triangle(0.1, 2)],
             vec![
-                Surface::Texture(texture),
+                Surface::Texture(Arc::new(texture)),
                 Surface::Colour([40, 180, 70, 255]),
                 Surface::Layered(Box::new(layered)),
             ],

@@ -979,7 +979,7 @@ pub(crate) fn prefix_of(extensions: &[(String, String)]) -> Option<String> {
 /// `\`-separated.
 ///
 /// The answer is `None` when there is no value, or a value of separators only.
-fn trim_prefix(value: Option<&str>) -> Option<String> {
+pub(super) fn trim_prefix(value: Option<&str>) -> Option<String> {
     let value = value?.trim().trim_matches(['\\', '/']);
     (!value.is_empty()).then(|| value.replace('/', "\\"))
 }
@@ -1015,7 +1015,7 @@ fn separator(letter: char) -> char {
 }
 
 /// `name` with every separator as `\`.
-fn separators(name: &str) -> String {
+pub(super) fn separators(name: &str) -> String {
     name.chars().map(separator).collect()
 }
 

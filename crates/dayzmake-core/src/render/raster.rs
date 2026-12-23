@@ -227,11 +227,12 @@ pub(super) fn rows(frame: &Frame, plot: Plot, triangle: &Triangle) -> (u32, u32)
     (pixel(first), pixel(end + i64::from(SAMPLES) - 1))
 }
 
-/// The number of samples (about) that drawing the triangle costs.
-pub(super) fn cost(frame: &Frame, plot: Plot, triangle: &Triangle) -> f64 {
+/// The cost of drawing the triangle: the number of samples (about) that it covers, and the fixed cost of its
+/// rows in samples.
+pub(super) fn cost(frame: &Frame, plot: Plot, triangle: &Triangle) -> (f64, f64) {
     let corners = triangle.positions.map(|p| frame.project(p));
     let Some(edges) = Edges::new(&corners) else {
-        return 0.0;
+        return (0.0, 0.0);
     };
     let samples = f64::from(SAMPLES);
     let extent = |axis: usize, size: u32| {
@@ -243,7 +244,7 @@ pub(super) fn cost(frame: &Frame, plot: Plot, triangle: &Triangle) -> f64 {
     };
     let (width, height) = (extent(0, plot.width), extent(1, plot.height));
     // Each row of samples has a fixed cost too.
-    (edges.area / 2.0).min(width * height) + 4.0 * height
+    ((edges.area / 2.0).min(width * height), 4.0 * height)
 }
 
 /// How the light falls on a triangle.

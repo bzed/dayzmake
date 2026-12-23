@@ -334,7 +334,24 @@ dayzmake does not apply the macro maps of `Multi` materials. So some parts of a 
 look white.
 
 A texture that is not found gives the warning [`render-missing-texture`](warnings.md#render-missing-texture), and
-the part is grey. A proxy model that is not drawn gives [`render-missing-proxy`](warnings.md#render-missing-proxy).
+the part is grey. A missing layer or mask of a `Multi` material is left out. A proxy model that is not drawn gives [`render-missing-proxy`](warnings.md#render-missing-proxy).
+
+### Limits
+
+A model from a mod can ask for much time and memory. So each picture has limits:
+
+| Limit | Value | Past the limit |
+|---|---|---|
+| Triangles | 4,000,000 | The command fails. |
+| Files that the picture reads | 4096 | [`render-file-limit`](warnings.md#render-file-limit) |
+| Decoded textures | 512 MiB | [`render-texture-budget`](warnings.md#render-texture-budget) |
+| Samples that the triangles cover (4 samples for each pixel) | 2^31 | The command fails. |
+| Texture maps that these samples read (a `Multi` material reads each of its maps) | 2^32 | The command fails. |
+| Headers of the PBOs that are read | 256 MiB | The files of the other PBOs do not load. |
+
+A drawing at the limit of the samples or of the maps takes about one to one and a half minutes. At all limits, a
+picture takes about 2 GiB of memory. The vanilla models that we tried are far below the limits of files and
+textures. A large building from above at 4096 pixels reads about 3.7 * 10^9 texture maps.
 
 ### The picture cache
 

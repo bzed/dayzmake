@@ -1363,3 +1363,88 @@ fn a_reversed_scene_is_turned_about_y() {
         assert_eq!(turned.uvs, straight.uvs);
     }
 }
+
+/// Options with a limit of `files` files for one scene.
+fn at_most(files: usize) -> SceneOptions {
+    let mut options = SceneOptions::default();
+    options.max_files = files;
+    options
+}
+
+#[test]
+fn a_scene_asks_for_at_most_max_files_files() {
+    let mut files = Files::default().textures();
+    let (drawn, warnings) = scene_with(&model(&base()), &mut files, &at_most(2));
+    assert_eq!(files.reads, [TEX_A, TEX_B]);
+    assert_eq!(colours(&drawn), [RED, GREEN, GREY]);
+    assert_eq!(names(&warnings), ["render-file-limit"]);
+    // at the limit nothing is left out
+    let mut files = Files::default().textures();
+    let (_, warnings) = scene_with(&model(&base()), &mut files, &at_most(3));
+    assert_eq!(files.reads.len(), 3);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_file_that_does_not_load_counts_for_the_file_limit() {
+    let mut files = Files::default();
+    let (_, warnings) = scene_with(&model(&base()), &mut files, &at_most(1));
+    assert_eq!(files.reads, [TEX_A]);
+    assert_eq!(
+        names(&warnings),
+        ["render-missing-texture", "render-file-limit"]
+    );
+}
+
+#[test]
+fn a_proxy_model_counts_for_the_file_limit() {
+    let mut files = Files::default().with(CHILD, child([0.0; 3]));
+    let bytes = parent(IDENTITY, [0.0; 3], 0);
+    let (drawn, warnings) = scene_with(&bytes, &mut files, &at_most(0));
+    assert!(files.reads.is_empty(), "{:?}", files.reads);
+    assert_eq!(drawn.triangles.len(), 1);
+    assert_eq!(names(&warnings), ["render-file-limit"]);
+}
+
+#[test]
+fn a_scene_asks_for_4096_files_without_a_limit_of_the_caller() {
+    assert_eq!(SceneOptions::default().max_files, 4096);
+    let mut lod = LOD::new(1.0);
+    for coords in [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)] {
+        let mut point = Point::new();
+        point.coords = coords;
+        lod.points.push(point);
+    }
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    lod.faces = (0..4100)
+        .map(|at| face(&[0, 1, 2], &format!("dz\\many\\{at}_co.paa")))
+        .collect();
+    let mut mlod = P3D::new(257);
+    mlod.lods.push(lod);
+    let mut bytes = Vec::new();
+    mlod.write(&mut bytes).expect("writes");
+    let mut files = Files::default();
+    let (drawn, warnings) = scene(&bytes, &mut files);
+    assert_eq!(files.reads.len(), 4096);
+    assert_eq!(drawn.triangles.len(), 4100);
+    let limits = names(&warnings)
+        .into_iter()
+        .filter(|name| *name == "render-file-limit")
+        .count();
+    assert_eq!(limits, 1);
+}
+
+#[test]
+fn a_texture_of_a_section_and_of_a_layer_is_loaded_once() {
+    let stages = stages_of([TEX_A, LAYERS[1], LAYERS[2], LAYERS[3]], MASK);
+    let bytes = layered_model(&[multi(&stages)], None);
+    let mut files = layer_files();
+    scene(&bytes, &mut files);
+    let reads = files.reads.iter().filter(|path| *path == TEX_A).count();
+    assert_eq!(reads, 1, "{:?}", files.reads);
+    // and it warns once when it is not there
+    let mut files = layer_files();
+    files.files.remove(TEX_A);
+    let (_, warnings) = scene(&bytes, &mut files);
+    assert_eq!(names(&warnings), ["render-missing-texture"]);
+}

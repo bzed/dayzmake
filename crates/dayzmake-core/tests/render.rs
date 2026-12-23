@@ -369,7 +369,7 @@ fn four_texels() -> Surface {
     texture.put_pixel(1, 0, Rgba(GREEN));
     texture.put_pixel(0, 1, Rgba(BLUE));
     texture.put_pixel(1, 1, Rgba(WHITE));
-    Surface::Texture(texture)
+    Surface::Texture(Arc::new(texture))
 }
 
 fn textured_wall(offset: f32) -> Scene {
@@ -446,7 +446,7 @@ fn alpha_below_half_is_not_drawn() {
     let behind = self::wall([0.0, 1.0], [0.0, 1.0], 1.0, 1);
     let scene = Scene::new(
         [wall, behind.to_vec()].concat(),
-        vec![Surface::Texture(texture), Surface::Colour(BLUE)],
+        vec![Surface::Texture(Arc::new(texture)), Surface::Colour(BLUE)],
     );
     let picture = draw(&scene, 128, Some(View::Front));
     let red = bbox(&picture, 0).expect("the left half is red");
@@ -715,7 +715,10 @@ fn limits_are_errors() {
     let error = render(&missing, &RenderOptions::default()).expect_err("no such surface");
     assert!(error.to_string().contains("surface"), "{error}");
 
-    let empty = Scene::new(vec![one], vec![Surface::Texture(RgbaImage::new(0, 4))]);
+    let empty = Scene::new(
+        vec![one],
+        vec![Surface::Texture(Arc::new(RgbaImage::new(0, 4)))],
+    );
     let error = render(&empty, &RenderOptions::default()).expect_err("an empty texture");
     assert!(error.to_string().contains("texture"), "{error}");
 }
@@ -919,8 +922,8 @@ fn textured_gate() -> Scene {
         triangles,
         vec![
             Surface::Colour([120, 120, 125, 255]),
-            Surface::Texture(planks),
-            Surface::Texture(lattice),
+            Surface::Texture(Arc::new(planks)),
+            Surface::Texture(Arc::new(lattice)),
         ],
     );
     scene.ground = Some(0.0);
@@ -1221,4 +1224,18 @@ fn two_full_channels_of_the_mask_blend_in_the_order_red_green_blue() {
         let got = at_uv(&picture, 0.5, 0.5);
         assert!(close(got, shade(LAYERS[wanted])), "{wanted}: {got:?}");
     }
+}
+
+/// The work of a layered surface counts the reads of its maps: a drawing whose samples are within the limit
+/// is too much when each sample reads four layers and a mask.
+#[test]
+fn the_work_limit_counts_the_maps_of_a_layered_surface() {
+    let layered = Layered::new(solid_layers(), four_mask());
+    let triangles: Vec<Triangle> = (0..24)
+        .flat_map(|_| wall([0.0, 1.0], [0.0, 1.0], 0.0, 0))
+        .collect();
+    let scene = Scene::new(triangles, vec![Surface::Layered(Box::new(layered))]);
+    let options = RenderOptions::new(4096, 4096, Some(View::Front));
+    let error = render(&scene, &options).expect_err("too much work");
+    assert!(error.to_string().contains("reads of their maps"), "{error}");
 }
