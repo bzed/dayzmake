@@ -301,15 +301,19 @@ struct Framed {
 
 /// The views of a picture with their framing.
 pub(super) fn panels(scene: &Scene, options: &RenderOptions) -> Vec<Panel> {
-    // The sizes are along the model axes, not along the axes of a camera.
-    let identity = Camera {
-        right: [1.0, 0.0, 0.0],
-        up: [0.0, 1.0, 0.0],
-        forward: [0.0, 0.0, 1.0],
-    };
-    let sizes = ranges(scene, identity).map(Range::length);
+    // The ranges of each view, once: each round of the margins uses them again.
+    let front = ranges(scene, camera(View::Front));
+    let views: Vec<[Range; 3]> = cells(options)
+        .iter()
+        .map(|&(view, _)| match view {
+            View::Front => front,
+            _ => ranges(scene, camera(view)),
+        })
+        .collect();
+    // The camera of the front view has the model axes, so its ranges give the sizes of the model.
+    let sizes = front.map(Range::length);
     let mut margins = vec![Margins::default(); cells(options).len()];
-    let mut panels = framed_panels(scene, options, sizes, &margins);
+    let mut panels = framed_panels(scene, options, &views, sizes, &margins);
     // The margins change the scale, and the scale can change the numbers of the grid. The
     // margins only grow, so a few rounds are sufficient.
     for _ in 0..4 {
@@ -328,7 +332,7 @@ pub(super) fn panels(scene: &Scene, options: &RenderOptions) -> Vec<Panel> {
             break;
         }
         margins = needed;
-        panels = framed_panels(scene, options, sizes, &margins);
+        panels = framed_panels(scene, options, &views, sizes, &margins);
     }
     panels
 }
@@ -336,6 +340,7 @@ pub(super) fn panels(scene: &Scene, options: &RenderOptions) -> Vec<Panel> {
 fn framed_panels(
     scene: &Scene,
     options: &RenderOptions,
+    views: &[[Range; 3]],
     sizes: Vector,
     margins: &[Margins],
 ) -> Vec<Panel> {
@@ -348,8 +353,7 @@ fn framed_panels(
     // The largest side of the model (with the ground) gives the grid step.
     let mut largest = 0.0_f64;
     let mut framed: Vec<Framed> = Vec::new();
-    for cell in cells {
-        let ranges = ranges(scene, camera(cell.view));
+    for (cell, ranges) in cells.zip(views) {
         let ground = ground.filter(|_| matches!(cell.view, View::Front | View::Side));
         let mut shown = [ranges[0], ranges[1]];
         if let Some(ground) = ground {
