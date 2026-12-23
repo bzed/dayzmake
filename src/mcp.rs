@@ -588,7 +588,7 @@ fn tools() -> Value {
         ),
         api_tool(
             "model_render",
-            "A picture of one object of DayZ, so you can see it: give a class name, a model path or a .p3d file, as for model_info. The picture (PNG) shows four views (front along z, side along x, top, angled) with a metre grid and the ground line at the zero of the author; view gives one of them. A class is drawn with its textures and start state. The light is not that of the game. The answer is the picture and the path of its file.",
+            "A picture of one object of DayZ, so you can see it: give a class name, a model path or a .p3d file, as for model_info. The picture (PNG) shows four views (front along z, side along x, top, angled) with a metre grid and the ground line at the zero of the author; view gives one of them. A class is drawn with its textures and start state, and with the axes of the game. The light is not that of the game. The answer is the picture and the path of its file.",
             &[
                 (
                     "name",
