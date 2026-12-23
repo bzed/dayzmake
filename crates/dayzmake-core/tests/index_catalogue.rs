@@ -1013,3 +1013,95 @@ fn a_pbo_that_does_not_open_is_an_error() {
     .to_string();
     assert!(why.contains("m.pbo"), "{why}");
 }
+
+/// A model and its proxy models: file name and bytes.
+#[cfg(feature = "render")]
+type Game = (Vec<u8>, Vec<(String, Vec<u8>)>);
+
+/// The proxy walk of [`model_scene`] and that of `with_parts` give the same parts and end at the same limits.
+#[cfg(feature = "render")]
+#[test]
+fn a_scene_has_the_parts_of_with_parts() {
+    use std::collections::BTreeMap;
+
+    use dayzmake_core::render::{Assets, SceneOptions, model_scene};
+
+    struct Files(BTreeMap<String, Vec<u8>>);
+    impl Assets for Files {
+        fn read(&mut self, path: &str) -> Option<Result<Vec<u8>, std::io::Error>> {
+            self.0.get(path).map(|bytes| Ok(bytes.clone()))
+        }
+    }
+
+    // a turn about y, then a move
+    let turn = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 10.0, 0.0, 0.0];
+    let to = |name, matrix| Some((name, matrix));
+    let step = moved(10.0, 0.0, 0.0);
+    let inner = linked(
+        [1.0, 0.0, 0.0],
+        to("\\dz\\proxy\\p2.p3d", moved(0.0, 20.0, 30.0)),
+        0,
+    );
+    let end = boxed([0.0; 3], [1.0, 1.0, 2.0], [0.0, 0.0, 3.0], &[]);
+    let chain = |length: usize| -> Vec<(String, Vec<u8>)> {
+        (1..=length)
+            .map(|at| {
+                let next = format!("\\dz\\proxy\\p{}.p3d", at + 1);
+                let proxy = (at < length).then_some((next.as_str(), step));
+                (format!("p{at}.p3d"), linked([0.0; 3], proxy, 0))
+            })
+            .collect()
+    };
+    let games: Vec<Game> = vec![
+        (
+            linked([0.0, 5.0, 0.0], to("\\dz\\proxy\\p1.p3d", turn), 0),
+            vec![("p1.p3d".to_owned(), inner), ("p2.p3d".to_owned(), end)],
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 0),
+            chain(4),
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 0),
+            chain(5),
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 999),
+            chain(1),
+        ),
+        (
+            linked([0.0; 3], to("\\dz\\proxy\\p1.p3d", step), 1000),
+            chain(1),
+        ),
+    ];
+    for (at, (parent, proxies)) in games.iter().enumerate() {
+        let entries: Vec<(&str, &[u8])> = proxies
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.as_slice()))
+            .collect();
+        let tmp = chain_game(parent, &entries);
+        let catalogue = catalogue(&[tmp.path()]);
+        let found = parts(&catalogue, class(&catalogue, "CfgVehicles/A"));
+
+        let mut files = Files(
+            proxies
+                .iter()
+                .map(|(name, data)| (format!("dz\\proxy\\{name}"), data.clone()))
+                .collect(),
+        );
+        let mut warnings = Warnings::new();
+        let scene =
+            model_scene(parent, &mut files, &SceneOptions::default(), &mut warnings).unwrap();
+        // the scene has the coordinates of the author: the centre of the model is added
+        let centre = if at == 0 { 5.0 } else { 0.0 };
+        let drawn = scene
+            .triangles
+            .iter()
+            .flat_map(|triangle| triangle.positions)
+            .map(|[x, y, z]| [x, y - centre, z])
+            .map(|point| Bounds::new(point, point))
+            .reduce(Bounds::union);
+        assert_eq!(drawn, found.bounds, "{at}");
+        assert_eq!(!warnings.into_warnings().is_empty(), found.cut, "{at}");
+    }
+}

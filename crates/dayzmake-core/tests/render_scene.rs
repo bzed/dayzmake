@@ -912,3 +912,287 @@ fn an_mlod_has_its_second_uv_set() {
     let (drawn, _) = scene(&bytes, &mut Files::default());
     assert_eq!(drawn.triangles[0].second_uvs, [[0.75, 0.5]; 3]);
 }
+
+#[test]
+fn the_later_of_two_overlapping_sections_wins() {
+    let mesh = Mesh {
+        sections: &[(0, 24, 0, -1), (8, 16, 1, -1)],
+        ..base()
+    };
+    let (drawn, _) = scene(&model(&mesh), &mut Files::default().textures());
+    assert_eq!(colours(&drawn), [RED, GREEN, RED]);
+}
+
+/// Sections that all cover all faces cost one walk over the triangles, not one for each section.
+#[test]
+fn many_overlapping_sections_end_soon() {
+    let face: &[u16] = &[0, 1, 2];
+    let faces = vec![face; 1_000_000];
+    let sections = vec![(0, 8_000_000, -1, -1); 65_000];
+    let mesh = Mesh {
+        faces: &faces,
+        sections: &sections,
+        ..base()
+    };
+    let (drawn, _) = scene(&model(&mesh), &mut Files::default());
+    assert_eq!(drawn.triangles.len(), 1_000_000);
+}
+
+/// A long texture name is not compared or copied for each triangle.
+#[test]
+fn a_long_texture_name_ends_soon() {
+    let face: &[u16] = &[0, 1, 2];
+    let faces = vec![face; 200_000];
+    let long = format!("dz\\{}_co.paa", "x".repeat(60_000));
+    let mesh = Mesh {
+        faces: &faces,
+        sections: &[(0, 1_600_000, 0, -1)],
+        textures: Some(&[&long]),
+        ..base()
+    };
+    let mut files = Files::default();
+    let (drawn, warnings) = scene(&model(&mesh), &mut files);
+    assert_eq!(colour(&drawn, 0), GREY);
+    assert_eq!(names(&warnings), ["render-missing-texture"]);
+    assert!(warnings[0].message.len() < 1000);
+    assert!(files.reads.is_empty());
+}
+
+// Proxies of proxies.
+
+/// A model of one triangle of its own and `copies + 1` proxies of `next`, each moved by 10 m in x.
+fn link(next: Option<&str>, copies: usize) -> Vec<u8> {
+    const POSITIONS: [[f32; 3]; 6] = [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [90.0, 90.0, 90.0],
+        [90.0, 91.0, 90.0],
+        [91.0, 90.0, 90.0],
+    ];
+    let mut matrix = IDENTITY;
+    matrix[9] = 10.0;
+    let mesh = Mesh {
+        positions: &POSITIONS,
+        faces: if next.is_some() {
+            &[&[0, 1, 2], &[3, 4, 5]]
+        } else {
+            &[&[0, 1, 2]]
+        },
+        selections: &[("proxy:x.001", &[3, 4, 5])],
+        selection_faces: &[("proxy:x.001", &[1])],
+        proxy: next.map(|_| (matrix, 0)),
+        proxy_model: next,
+        extra_proxies: copies,
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    build_lods_with(Knobs::default(), &[(1.0, mesh)])
+}
+
+#[test]
+fn proxies_are_followed_to_a_depth_of_four() {
+    for (length, warned) in [(4, false), (5, true)] {
+        let path = |at: usize| format!("dz\\proxy\\p{at}.p3d");
+        let mut files = Files::default();
+        for at in 1..=length {
+            let next = path(at + 1);
+            let next = (at < length).then_some(next.as_str());
+            files = files.with(&path(at), link(next, 0));
+        }
+        let (drawn, warnings) = scene(&link(Some(&path(1)), 0), &mut files);
+        assert_eq!(drawn.triangles.len(), 5, "{length}");
+        let expected: &[&str] = if warned {
+            &["render-missing-proxy"]
+        } else {
+            &[]
+        };
+        assert_eq!(names(&warnings), expected, "{length}");
+    }
+}
+
+#[test]
+fn one_thousand_proxies_are_drawn() {
+    for (copies, warned) in [(999, 0), (1000, 1)] {
+        let mut files = Files::default().with(CHILD, child([0.0; 3]));
+        let (drawn, warnings) = scene(&link(Some(CHILD), copies), &mut files);
+        assert_eq!(drawn.triangles.len(), 1001, "{copies}");
+        assert_eq!(warnings.len(), warned, "{copies}: {warnings:?}");
+    }
+}
+
+#[test]
+fn the_class_of_the_model_does_not_change_its_proxies() {
+    // the child: a textured triangle in the selection `camo`, and one that the source `hide` hides
+    let mesh = Mesh {
+        positions: &POSITIONS,
+        faces: FACES,
+        sections: &[(0, 24, 0, -1)],
+        selections: &[("camo", &[0, 1, 2]), ("Bone_B", &[3, 4, 5])],
+        selection_faces: &[("camo", &[0]), ("Bone_B", &[1])],
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let child = model(&mesh);
+    let mut files = Files::default().textures().with(CHILD, child);
+    let mut options = SceneOptions::default();
+    options.textures = textures(&[("camo", STAGE)]);
+    options.hidden = BTreeSet::from(["camo".to_owned()]);
+    options.start_values = Some(BTreeMap::from([("hide".to_owned(), 1.0)]));
+    let (drawn, _) = scene_with(&parent(IDENTITY, [0.0; 3], 0), &mut files, &options);
+    assert_eq!(drawn.triangles.len(), 4);
+    assert_eq!(colours(&drawn)[1..], [RED, RED, RED]);
+}
+
+#[test]
+fn a_hide_animation_hides_a_proxy() {
+    const POSITIONS: [[f32; 3]; 6] = [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [90.0, 90.0, 90.0],
+        [90.0, 91.0, 90.0],
+        [91.0, 90.0, 90.0],
+    ];
+    let proxy = "proxy:\\dz\\proxy\\thing.001";
+    let mesh = Mesh {
+        positions: &POSITIONS,
+        faces: &[&[0, 1, 2], &[3, 4, 5]],
+        selections: &[(proxy, &[3, 4, 5]), ("Bone_B", &[3, 4, 5])],
+        selection_faces: &[(proxy, &[1]), ("Bone_B", &[1])],
+        proxy: Some((IDENTITY, 0)),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let bytes = build_lods_with(Knobs::default(), &[(1.0, mesh)]);
+    for (value, triangles) in [(0.0, 2), (1.0, 1)] {
+        let mut files = Files::default().with(CHILD, child([0.0; 3]));
+        let mut options = SceneOptions::default();
+        options.start_values = Some(BTreeMap::from([("hide".to_owned(), value)]));
+        let (drawn, _) = scene_with(&bytes, &mut files, &options);
+        assert_eq!(drawn.triangles.len(), triangles, "{value}");
+    }
+}
+
+#[test]
+fn the_normals_and_uvs_of_a_model_are_kept_and_a_proxy_turns_its_normals() {
+    let mesh = Mesh {
+        positions: &POSITIONS[..3],
+        normals: &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        uvs: &[[0.0, 0.0], [0.25, 1.0], [1.0, 0.5]],
+        faces: &[&[0, 1, 2]],
+        ..Mesh::default()
+    };
+    let bytes = build_lods(&[(1.0, mesh)]);
+    let close = |got: &[f32], want: &[f32]| {
+        got.iter()
+            .zip(want)
+            .all(|(got, want)| (got - want).abs() < 1e-3)
+    };
+    let (drawn, _) = scene(&bytes, &mut Files::default());
+    let own = drawn.triangles[0];
+    assert!(
+        close(own.normals.as_flattened(), mesh.normals.as_flattened()),
+        "{own:?}"
+    );
+    assert!(
+        close(own.uvs.as_flattened(), mesh.uvs.as_flattened()),
+        "{own:?}"
+    );
+    let mut files = Files::default().with(CHILD, bytes);
+    let (drawn, _) = scene(&parent(TURNED, [0.0; 3], 0), &mut files);
+    // x turns to z and z to -x; the move of the proxy does not move a normal
+    let turned = [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]];
+    let placed = drawn.triangles[1];
+    assert!(
+        close(placed.normals.as_flattened(), turned.as_flattened()),
+        "{placed:?}"
+    );
+}
+
+#[test]
+fn a_class_material_of_an_mlod_selection_is_used() {
+    let mut lod = LOD::new(1.0);
+    for coords in [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 0.0)] {
+        let mut point = Point::new();
+        point.coords = coords;
+        lod.points.push(point);
+    }
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    lod.faces = vec![face(&[0, 1, 2], "")];
+    let mut camo = vec![1; lod.points.len()];
+    camo.push(1);
+    lod.taggs.push(Tagg::new(1, "Camo", camo));
+    let mut mlod = P3D::new(257);
+    mlod.lods.push(lod);
+    let mut bytes = Vec::new();
+    mlod.write(&mut bytes).expect("writes");
+    let mut files = Files::default().textures().with(
+        "a\\m.rvmat",
+        b"class Stage1 { texture = \"dz\\stage_co.paa\"; };".to_vec(),
+    );
+    let mut options = SceneOptions::default();
+    options.materials = textures(&[("camo", "a\\m.rvmat")]);
+    let (drawn, _) = scene_with(&bytes, &mut files, &options);
+    assert_eq!(colours(&drawn), [BLUE]);
+}
+
+#[test]
+fn one_file_with_two_spellings_warns_once() {
+    let child = model(&Mesh {
+        sections: &[(0, 24, 0, -1)],
+        textures: Some(&["/dz/GONE_co.paa"]),
+        ..base()
+    });
+    let textures = ["DZ\\Gone_co.paa"];
+    let mesh = Mesh {
+        positions: &POSITIONS,
+        faces: &[&[0, 1, 2], &[3, 4, 5]],
+        sections: &[(0, 8, 0, -1)],
+        selections: &[("proxy:x.001", &[3, 4, 5])],
+        selection_faces: &[("proxy:x.001", &[1])],
+        proxy: Some((IDENTITY, 0)),
+        textures: Some(&textures),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let mut files = Files::default().with(CHILD, child);
+    let (drawn, warnings) = scene(&model(&mesh), &mut files);
+    assert_eq!(colours(&drawn), [GREY; 4]);
+    assert_eq!(names(&warnings), ["render-missing-texture"]);
+}
+
+/// A DXT1 texture of 1024 px whose largest mipmap does not decompress; the mipmap of 512 px is good if
+/// `good`, else damaged too.
+fn damaged_paa(good: bool) -> Vec<u8> {
+    let mut bytes = 0xff01_u16.to_le_bytes().to_vec();
+    bytes.extend(0_u16.to_le_bytes()); // no palette
+    let mut mipmap = |width: u16, data: &[u8]| {
+        bytes.extend(width.to_le_bytes());
+        bytes.extend((width & 0x7FFF).to_le_bytes());
+        bytes.extend(&u32::try_from(data.len()).expect("small").to_le_bytes()[..3]);
+        bytes.extend(data);
+    };
+    mipmap(1024 | 0x8000, &[1, 2, 3]);
+    if good {
+        mipmap(512, &vec![0; 512 * 512 / 2]);
+    } else {
+        mipmap(512 | 0x8000, &[1, 2, 3]);
+    }
+    bytes.extend(0_u16.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn only_the_mipmap_that_is_used_is_decompressed() {
+    let mut files = Files::default().textures().with(TEX_A, damaged_paa(true));
+    let (drawn, warnings) = scene(&model(&base()), &mut files);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(colour(&drawn, 0), [0, 0, 0, 255]);
+    // over the budget nothing of the texture is decompressed
+    let mut files = Files::default().textures().with(TEX_A, damaged_paa(false));
+    let mut options = SceneOptions::default();
+    options.max_texture_bytes = 0;
+    let (_, warnings) = scene_with(&model(&base()), &mut files, &options);
+    assert_eq!(names(&warnings), ["render-texture-budget"]);
+}

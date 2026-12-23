@@ -24,6 +24,8 @@ use crate::warning::{Warning, WarningSink};
 const MAX_TEXTURE_BYTES: u64 = 512 * 1024 * 1024;
 /// The smallest mipmap of a texture that is at least this wide is loaded.
 const MIPMAP_WIDTH: u16 = 512;
+/// The longest path of a texture or material that is looked for. No game path is as long.
+const MAX_PATH_BYTES: usize = 1024;
 /// The colour of a surface without a texture.
 const GREY: [u8; 4] = [128, 128, 128, 255];
 /// The warning of a texture or material that is missing or does not read.
@@ -122,7 +124,8 @@ impl Default for SceneOptions {
 /// # Warnings
 ///
 /// - `render-missing-texture`: a texture or material is not found or does not read. The part is grey. One
-///   warning for each file.
+///   warning for each file. A path of more than 1024 bytes is not looked for; one warning tells about the
+///   first such path.
 /// - `render-missing-proxy`: a proxy model is not drawn. One warning for each model.
 /// - `render-texture-budget`: the textures are over the budget. The other textures are grey.
 ///
@@ -199,6 +202,7 @@ pub fn model_scene(
         models: BTreeMap::new(),
         texture_bytes: 0,
         over_budget: false,
+        long_path: false,
         proxies_left: MAX_PROXIES,
         cut: false,
         without_transform: BTreeSet::new(),
@@ -281,6 +285,7 @@ struct Builder<'a> {
     models: BTreeMap<String, Option<Rc<Part>>>,
     texture_bytes: u64,
     over_budget: bool,
+    long_path: bool,
     proxies_left: usize,
     cut: bool,
     /// The models that are named for proxies without a transform.
@@ -467,7 +472,8 @@ impl Builder<'_> {
         let by_caller = (hidden_selections, caller_hidden.as_slice());
         part.proxies = part_proxies(mesh, &proxies, &flags, by_caller, &mut selected)?;
 
-        let mut surfaces: BTreeMap<Look<'_>, usize> = BTreeMap::new();
+        // the surface of each look, made when a triangle first uses it
+        let mut surfaces: Vec<Option<usize>> = vec![None; looks.table.len()];
         for (index, corners) in mesh.triangles.iter().enumerate() {
             let set = groups
                 .get(index)
@@ -485,10 +491,17 @@ impl Builder<'_> {
             else {
                 continue;
             };
-            let look = looks.get(index).copied().unwrap_or(NO_LOOK);
-            let surface = *surfaces
-                .entry(look)
-                .or_insert_with(|| self.surface(look, Some(lod), name));
+            let at = looks.of.get(index).copied().unwrap_or(0);
+            let surface = if let Some(surface) = surfaces.get(at).copied().flatten() {
+                surface
+            } else {
+                let look = looks.table.get(at).copied().unwrap_or(NO_LOOK);
+                let surface = self.surface(look, Some(lod), name);
+                if let Some(slot) = surfaces.get_mut(at) {
+                    *slot = Some(surface);
+                }
+                surface
+            };
             let triangle = Triangle::new(
                 [first, second, third],
                 vertices.map(|v| mesh.normals.get(v).copied().unwrap_or_default()),
@@ -649,6 +662,9 @@ impl Builder<'_> {
 
     /// The material file at `path`; [`None`] with a warning if it does not read.
     fn material_file(&mut self, path: &str, model: &str) -> Option<Rc<Info>> {
+        if self.too_long("material", path, model) {
+            return None;
+        }
         let key = path_key(path);
         if let Some(material) = self.materials.get(&key) {
             return material.clone();
@@ -709,6 +725,9 @@ impl Builder<'_> {
     /// The image of a layer; [`None`] for an unknown procedural texture, and for a texture that does not load
     /// or is over the budget.
     fn layer_image(&mut self, path: &str, model: &str) -> Option<LayerImage> {
+        if self.too_long("texture", path, model) {
+            return None;
+        }
         if path.starts_with('#') {
             return procedural_colour(path).map(|colour| LayerImage::Colour(bytes_of(colour)));
         }
@@ -744,7 +763,22 @@ impl Builder<'_> {
         })
     }
 
+    /// Whether `path` is too long to be looked for, with one warning for the first such path.
+    fn too_long(&mut self, what: &str, path: &str, model: &str) -> bool {
+        let too_long = path.len() > MAX_PATH_BYTES;
+        if too_long && !self.long_path {
+            self.long_path = true;
+            let start: String = path.chars().take(80).collect();
+            let reason = format!("its name is longer than {MAX_PATH_BYTES} bytes");
+            self.missing(what, &start, model, &reason);
+        }
+        too_long
+    }
+
     fn texture(&mut self, path: &str, model: &str) -> usize {
+        if self.too_long("texture", path, model) {
+            return self.colour(GREY);
+        }
         if path.starts_with('#') {
             return self.colour(procedural_colour(path).map_or(GREY, bytes_of));
         }
@@ -774,10 +808,12 @@ impl Builder<'_> {
             .read(key)
             .ok_or_else(|| "it is not found".to_owned())?
             .map_err(|error| error.to_string())?;
-        let paa = Paa::read(&mut Cursor::new(bytes)).map_err(|error| error.to_string())?;
+        let mut input = Cursor::new(bytes);
+        // the headers first: only the mipmap that is used is decompressed, and only if it fits
+        let sizes = Paa::mipmap_dimensions(&mut input).map_err(|error| error.to_string())?;
         // the mipmaps are largest first
-        let (index, (width, height)) = paa
-            .mipmap_sizes()
+        let (index, (width, height)) = sizes
+            .into_iter()
             .enumerate()
             .take_while(|(index, (width, _))| *index == 0 || *width >= MIPMAP_WIDTH)
             .last()
@@ -800,7 +836,9 @@ impl Builder<'_> {
             }
             return Ok(None);
         }
-        let image = paa.mipmap_image(index).map_err(|error| error.to_string())?;
+        let image = Paa::read_one(&mut input, index)
+            .and_then(|paa| paa.mipmap_image(0))
+            .map_err(|error| error.to_string())?;
         self.texture_bytes += size;
         Ok(Some(image.into_rgba8()))
     }
@@ -848,7 +886,8 @@ impl Info {
             .stages
             .iter()
             .enumerate()
-            .filter(|(_, stage)| !stage.texture.is_empty())
+            // a longer name is not looked for, so it is not copied either
+            .filter(|(_, stage)| !stage.texture.is_empty() && stage.texture.len() <= MAX_PATH_BYTES)
             .map(|(number, stage)| Stage {
                 number,
                 texture: stage.texture.clone(),
@@ -1033,7 +1072,7 @@ fn part_proxies(
 /// Puts the textures and materials of `class` on the triangles of their selections, and gives the triangles
 /// that the caller hides.
 fn apply_class<'a>(
-    looks: &mut [Look<'a>],
+    looks: &mut Looks<'a>,
     mesh: &OdolMesh,
     selected: &mut Selected<'_>,
     class: &'a SceneOptions,
@@ -1047,14 +1086,24 @@ fn apply_class<'a>(
         if texture.is_none() && material.is_none() && !hidden {
             continue;
         }
+        // the look of the class for each look that the selection covers
+        let mut replaced: BTreeMap<usize, usize> = BTreeMap::new();
         for triangle in selected.of(selection)? {
-            if let Some(look) = looks.get_mut(triangle) {
-                if let Some(texture) = texture {
-                    look.texture = texture;
-                }
-                if let Some(material) = material {
-                    look.material = Material::File(material);
-                }
+            if (texture.is_some() || material.is_some())
+                && let Some(at) = looks.of.get_mut(triangle)
+            {
+                let table = &mut looks.table;
+                *at = *replaced.entry(*at).or_insert_with(|| {
+                    let mut look = table.get(*at).copied().unwrap_or(NO_LOOK);
+                    if let Some(texture) = texture {
+                        look.texture = texture;
+                    }
+                    if let Some(material) = material {
+                        look.material = Material::File(material);
+                    }
+                    table.push(look);
+                    table.len() - 1
+                });
             }
             if let Some(flag) = hidden_triangles.get_mut(triangle) {
                 *flag |= hidden;
@@ -1096,25 +1145,78 @@ fn lower_entry<'a>(map: &'a BTreeMap<String, String>, key: &str) -> Option<&'a s
         .filter(|path| !path.is_empty())
 }
 
-/// The texture and material of each triangle from its section.
-fn section_looks<'a>(lod: &'a OdolLod, mesh: &OdolMesh) -> Vec<Look<'a>> {
-    let mut looks = vec![NO_LOOK; mesh.triangles.len()];
-    for section in &mesh.sections {
-        let texture = section
-            .texture
-            .and_then(|index| lod.textures.get(usize::try_from(index).ok()?))
-            .map_or("", String::as_str);
-        let material = section
-            .material
-            .and_then(|index| usize::try_from(index).ok())
-            .map_or(Material::None, Material::Embedded);
+/// The looks of an ODOL LOD: each look once, and for each triangle the index of its look.
+struct Looks<'a> {
+    table: Vec<Look<'a>>,
+    of: Vec<usize>,
+}
+
+/// The texture and material of each triangle from its section; of two sections over one triangle, the later
+/// one counts.
+///
+/// Sections can overlap, so the sections are walked from the last one and each triangle is written once: the
+/// cost is that of the sections plus that of the triangles.
+fn section_looks<'a>(lod: &'a OdolLod, mesh: &OdolMesh) -> Looks<'a> {
+    let count = mesh.triangles.len();
+    let mut looks = Looks {
+        table: vec![NO_LOOK],
+        of: vec![0; count],
+    };
+    // sections with the same texture and material share a look, which is found without a look at the names
+    let mut known: BTreeMap<(Option<u32>, Option<u32>), usize> = BTreeMap::new();
+    // `free[n]` leads to the first triangle from `n` on that has no section yet
+    let mut free: Vec<usize> = (0..=count).collect();
+    for section in mesh.sections.iter().rev() {
         let first = usize::try_from(section.first_triangle).unwrap_or(usize::MAX);
-        let count = usize::try_from(section.triangle_count).unwrap_or(usize::MAX);
-        for look in looks.iter_mut().skip(first).take(count) {
-            *look = Look { texture, material };
+        let end =
+            first.saturating_add(usize::try_from(section.triangle_count).unwrap_or(usize::MAX));
+        let end = end.min(count);
+        let mut triangle = next_free(&mut free, first);
+        if triangle >= end {
+            continue;
+        }
+        let table = &mut looks.table;
+        let look = *known
+            .entry((section.texture, section.material))
+            .or_insert_with(|| {
+                let texture = section
+                    .texture
+                    .and_then(|index| lod.textures.get(usize::try_from(index).ok()?))
+                    .map_or("", String::as_str);
+                let material = section
+                    .material
+                    .and_then(|index| usize::try_from(index).ok())
+                    .map_or(Material::None, Material::Embedded);
+                table.push(Look { texture, material });
+                table.len() - 1
+            });
+        while triangle < end {
+            if let Some(slot) = looks.of.get_mut(triangle) {
+                *slot = look;
+            }
+            if let Some(slot) = free.get_mut(triangle) {
+                *slot = triangle + 1;
+            }
+            triangle = next_free(&mut free, triangle + 1);
         }
     }
     looks
+}
+
+/// The first free triangle from `from` on; the last index of `free` if there is none. It shortens the way for
+/// the next search.
+fn next_free(free: &mut [usize], from: usize) -> usize {
+    let mut at = from.min(free.len().saturating_sub(1));
+    while let Some(&next) = free.get(at)
+        && next != at
+    {
+        let after = free.get(next).copied().unwrap_or(next);
+        if let Some(slot) = free.get_mut(at) {
+            *slot = after;
+        }
+        at = after;
+    }
+    at
 }
 
 /// The looks of the faces of an MLOD LOD, and which faces the caller hides.
