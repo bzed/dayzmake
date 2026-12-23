@@ -126,8 +126,10 @@ impl Bounds {
 /// The point `point` of a model, in the axes of the game, for an object of a class with `reversed` that is not 0:
 /// the game turns the model of such a class by 180 degrees about the vertical axis, so x and z change their sign.
 ///
-/// An object that is placed by the path of its model has no class, so the game does not turn it. This was checked
-/// in the game (DayZ server 1.30.164484).
+/// The game turns an object that is placed by the name of such a class. It does not turn an object that is placed
+/// by the path of its model. An object of a world file is turned only when the game gives it such a class. That
+/// happens when the model has a `class` property (tested: `house`) and the config has a class `Land_<name of the
+/// model file>`. This was checked in the game (DayZ server 1.30.164484).
 #[must_use]
 pub fn reversed_point([x, y, z]: [f32; 3]) -> [f32; 3] {
     // a subtraction from 0, so that there is no -0

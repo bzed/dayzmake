@@ -421,11 +421,15 @@ impl<'a> Solid<'a> {
     ) -> Option<()> {
         let planes = self.planes.get(from..)?;
         let faces = self.faces.get_mut(from..)?;
-        let mut tests = 0_usize;
+        let mut left = *work;
         for at in points {
             let point = *self.points.get(at)?;
             for (plane, face) in planes.iter().zip(faces.iter_mut()) {
-                tests += 1;
+                let Some(rest) = left.checked_sub(1) else {
+                    *work = 0;
+                    return None;
+                };
+                left = rest;
                 let height = plane.height(point);
                 if height >= -plane.error && sees(plane, face, point, height) {
                     // a far point; which one does not change the result, so the floats are enough
@@ -437,7 +441,7 @@ impl<'a> Solid<'a> {
                 }
             }
         }
-        *work = work.checked_sub(tests)?;
+        *work = left;
         Some(())
     }
 
@@ -674,6 +678,13 @@ mod tests {
             work: 100,
         };
         assert_eq!(extreme_points(&points, &mut budget), None);
+        // the limit is reached while the points are assigned: all of it is used
+        let mut budget = Budget {
+            points: usize::MAX,
+            work: 700,
+        };
+        assert_eq!(extreme_points(&points, &mut budget), None);
+        assert_eq!(budget.work, 0);
         let mut budget = Budget {
             points: needed * 2,
             work: usize::MAX,

@@ -45,6 +45,10 @@
 //! The measurement of a whole object follows proxies to a depth of 4 and looks at not more than 1000 proxies for
 //! one entry. All entries together have a work limit too. A [`Whole`] past a limit says so.
 //!
+//! The box of a turned part can be an upper bound, and no mark says so: for a part without
+//! [`ShapePart::hull`](crate::measure::ShapePart::hull), and past the limit of 2²⁶ placed points for all entries
+//! together.
+//!
 //! # Example
 //!
 //! The catalogue of the game, with the two steps and the caches, as `dayzmake model` builds it. Each mod that
@@ -651,7 +655,12 @@ pub struct CatalogueEntry {
     #[serde(default)]
     pub all_parts_hidden: bool,
     /// The class has a `reversed` value that is a number and not 0, its own or from a base class: the game turns
-    /// its model by 180 degrees about the vertical axis. A class without the value is not turned.
+    /// its model by 180 degrees about the vertical axis. dayzmake takes a class without the value as not turned;
+    /// this was not checked in the game.
+    ///
+    /// This is true for an object that is placed by the class name, and for an object of a world file that the
+    /// game gives this class (see [`reversed_point`](crate::measure::reversed_point)). Other objects of a world file
+    /// and objects placed by the model path have the axes of the file.
     ///
     /// [`CatalogueEntry::measurement`] and [`CatalogueEntry::whole`] of such an entry are in the axes of the game,
     /// with x and z of the other sign than in the file. The sizes and heights are the same. Turn other points of

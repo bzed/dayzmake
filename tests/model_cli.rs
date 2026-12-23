@@ -1146,9 +1146,9 @@ fn a_turned_class_shows_the_axes_of_the_game() {
             &[("prefix", "dz\\turned")],
         ),
     );
-    let note = "Turned:     the game turns this class by 180 degrees (reversed = 1); x and z are the \
-                game's.\n            An object that is placed by its model path is not turned and looks \
-                the other way.\n";
+    let note = "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are \
+                the game's.\n            An object in the world file or placed by its model path has the axes of the \
+                model.\n";
     let turned = world.json("info", &["Land_Turned"]);
     let file = world.json("info", &["dz\\turned\\t.p3d"]);
     let (turned, file) = (&turned["entries"][0], &file["entries"][0]);

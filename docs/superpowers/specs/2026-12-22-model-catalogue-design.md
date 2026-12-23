@@ -280,6 +280,20 @@ set 0. An object that is placed by its model path has no class and is not turned
 A ray from above gave the same: the bonnet of the class is on the +z side, that of the object by path on the -z side. A class entry of the catalogue has
 the axes of the game; an entry of a model file has the axes of the file.
 
+**Turned classes in a world file** (`8WVR`, converted by `binarize.exe`, DayZ server 1.30.164484; a test box off the centre, yaw 0, ray from above).
+The object is turned only when the game gives it a class with `reversed` that is not 0. That happens when the model has a `class` property
+(tested: `house`) and a config class `Land_<file name without .p3d>` exists.
+
+| Object in the world file | Class it gets | Turned |
+|---|---|---|
+| model with `class = house`, `Land_<name>` with `reversed = 1` | `Land_<name>` | yes |
+| the same with `reversed = 0` | `Land_<name>` | no |
+| model without `class` property, `Land_<name>` with `reversed = 1` exists | none | no |
+| `55galdrum.p3d` (model of `Barrel_Green`, `reversed = 1`) | none | no: `ce_radius` at (-0.426, -0.303), as in the file |
+
+A class `Land_...` with `reversed = 1` that a script places is turned. In the game, the `Land_*` and `StaticObj_*` classes have `reversed = 0`, so the
+usual objects of a world are not turned.
+
 **The example above.** The first visual LOD of `Wall_Gate_Wood1` has a post that goes down to 1.00 m below the author's zero. The second visual LOD begins
 1.5 cm above it. So the choice of the LOD matters, and sizes come from the mesh of the first LOD, never from the boxes of the header.
 

@@ -822,11 +822,12 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
     }
     if info.reversed {
         lines.push(
-            "Turned:     the game turns this class by 180 degrees (reversed = 1); x and z are the game's."
+            "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x and z are \
+             the game's."
                 .to_string(),
         );
         lines.push(format!(
-            "{INDENT}An object that is placed by its model path is not turned and looks the other way."
+            "{INDENT}An object in the world file or placed by its model path has the axes of the model."
         ));
     }
     lines.push(match &info.size {
