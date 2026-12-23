@@ -30,7 +30,7 @@ float_cmp = "deny"
 
 [package]
 name = "dayzmake"
-version = "3.2.6"
+version = "3.3.0"
 description = "DayZ modding tools: PBO, config, models, PAA, signing, script API index and navmesh generation"
 license.workspace = true
 keywords = ["dayz", "pbo", "paa", "modding", "bohemia"]
@@ -52,7 +52,7 @@ serde = { version = "1.0", features = ["derive"] }
 regex = "1.10"
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
-dayzmake-core = { path = "crates/dayzmake-core", version = "0.6.4", features = ["index", "render"] }
+dayzmake-core = { path = "crates/dayzmake-core", version = "0.7.0", features = ["index", "render"] }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
