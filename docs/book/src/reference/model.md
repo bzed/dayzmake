@@ -47,7 +47,8 @@ dayzmake model check [-v] [--json] <model>...
 
 The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
 any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
-a folder. It does follow a link to a file, and a link that you name.
+a folder. It does follow a link to a file, and a link that you name. A model that you name two times, or also through
+its folder, is checked and counted two times.
 
 Each finding is one line: the file, the severity, the LOD, the text and the name of the rule. [Warnings](warnings.md)
 describes each rule. A summary is the last line.

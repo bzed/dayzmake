@@ -293,10 +293,10 @@ fn with_warnings(text: &str, warnings: &[String]) -> String {
     format!("warnings:\n{}\n\n{text}", warnings.join("\n"))
 }
 
-/// The byte window (`offset`, `length`) the call asks for. Only the tools that return whole files
-/// (`api_source` with `cat`, `pbo_cat`) take `offset` and `length`; the others start at 0.
+/// The byte window (`offset`, `length`) the call asks for. Only the tools with long results (`api_source`
+/// with `cat`, `pbo_cat` and `model_check`) take `offset` and `length`; the others start at 0.
 fn window_args(name: &str, args: &Args) -> Result<(usize, usize), Error> {
-    if !matches!(name, "api_source" | "pbo_cat") {
+    if !matches!(name, "api_source" | "pbo_cat" | "model_check") {
         return Ok((0, MAX_OUTPUT));
     }
     let number = |key: &str, default: usize| -> Result<usize, Error> {
@@ -626,6 +626,8 @@ fn tools() -> Value {
                     'b',
                     "Also show the notes. The summary and the JSON always have them."
                 ),
+                OFFSET_ARG,
+                LENGTH_ARG,
             ],
             &["paths"],
         ),

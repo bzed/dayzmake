@@ -771,7 +771,8 @@ Tools:
   `api_update` with `mods=all` warms the script indexes.
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
-- `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json` and `notes`.
+- `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
+  `offset` and `length`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
@@ -784,8 +785,8 @@ The tools take file paths as given (relative to the working directory of the ser
 of the user who runs the server. They can read and create any file that this user can, and with `force` they can
 overwrite it. Register the server only with a client that you trust to do this.
 
-The output is limited to 200 000 bytes. To get the rest, `api_source` (with `cat`) and `pbo_cat` take `offset` and
-`length` (bytes). `api_source` also takes `target` to write the files instead. Warnings come first in the result, so
+The output is limited to 200 000 bytes. To get the rest, `api_source` (with `cat`), `pbo_cat` and `model_check` take
+`offset` and `length` (bytes). `api_source` also takes `target` to write the files instead. Warnings come first in the result, so
 a cut never removes them. A failure is a result with `isError: true`.
 
 ## Inspecting models and checking their textures

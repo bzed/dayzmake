@@ -2216,3 +2216,24 @@ fn notes_print_with_verbose_only() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(out, format!("box.p3d: {NO_AUTOCENTER}\n{summary}"));
 }
+
+#[test]
+fn check_with_warnings_only_ends_with_0() {
+    let world = World::new();
+    let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read");
+    let mut data = b"class".to_vec();
+    data.resize(64, 0);
+    data.extend_from_slice(&[b'a'; 63]);
+    data.resize(128, 0);
+    model.lods[0].taggs.push(Tagg::new(1, "#Property#", data));
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("box.p3d"), &bytes);
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(
+        out,
+        "box.p3d: warning: LOD 0 (Geometry): property \"class\": the value has 63 bytes; other tools \
+         cut it there [model-long-property]\nchecked 1 model: 0 errors, 1 warning, 0 notes\n"
+    );
+}

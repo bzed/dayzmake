@@ -2215,3 +2215,34 @@ fn mcp_model_check_needs_no_install() {
         "checked 0 models: 0 errors, 0 warnings, 0 notes\nno models to check"
     );
 }
+
+#[test]
+fn mcp_model_check_reads_a_long_result_in_parts() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    // the same model many times: each time gives its lines again
+    let paths = vec!["a.p3d"; 1000];
+    let r = run(
+        &[
+            call(1, "model_check", &json!({"paths": paths})),
+            call(
+                2,
+                "model_check",
+                &json!({"paths": paths, "offset": 200_000}),
+            ),
+            call(3, "model_check", &json!({"paths": paths, "length": 100})),
+        ],
+        tmp.path(),
+    );
+    let first = text(&r.replies[0]);
+    assert!(
+        first.contains("call again with offset=200000]"),
+        "not cut: {}",
+        first.len()
+    );
+    let second = text(&r.replies[1]);
+    assert!(second.contains("\nchecked 1000 models: "), "{second}");
+    assert!(second.contains("\nthe check found "), "{second}");
+    let short = text(&r.replies[2]);
+    assert!(short.contains("showing bytes 0-100 of "), "{short}");
+}
