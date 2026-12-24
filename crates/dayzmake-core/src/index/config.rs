@@ -1255,15 +1255,19 @@ pub fn vanilla_config_pbos_with_warnings(
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<(PathBuf, String)>, Error> {
     let mut out: Vec<(PathBuf, String)> = Vec::new();
+    // the top folders that cannot be read: the walk of the map folders does not report them a second time
+    let mut unreadable: Vec<PathBuf> = Vec::new();
     // these two folders are looked up by name, so that a symbolic link to one of them is followed
     for folder in ["dta", "addons"] {
         // a game directory that cannot be listed ends in the "no PBOs found" error below
-        if let Some(dir) = child_ignore_case(game, folder).ok().flatten() {
-            top_folder_pbos(&dir, &mut out, warnings);
+        if let Some(dir) = child_ignore_case(game, folder).ok().flatten()
+            && !top_folder_pbos(&dir, &mut out, warnings)
+        {
+            unreadable.push(dir);
         }
     }
     sort_by_name(&mut out);
-    let mut maps = map_config_pbos(game, warnings)?;
+    let mut maps = map_config_pbos(game, &unreadable, warnings)?;
     sort_by_name(&mut maps);
     out.append(&mut maps);
     if out.is_empty() {
@@ -1276,8 +1280,12 @@ pub fn vanilla_config_pbos_with_warnings(
 }
 
 /// Adds the `*.pbo` files of `dir` (the `dta` or `addons` folder of the game) to `out`. What cannot be read is
-/// left out with the warning `api-config-limit`.
-fn top_folder_pbos(dir: &Path, out: &mut Vec<(PathBuf, String)>, warnings: &mut dyn WarningSink) {
+/// left out with the warning `api-config-limit`. Returns `false` when the folder itself cannot be read.
+fn top_folder_pbos(
+    dir: &Path,
+    out: &mut Vec<(PathBuf, String)>,
+    warnings: &mut dyn WarningSink,
+) -> bool {
     let unread = |path: &Path, why: &Error, warnings: &mut dyn WarningSink| {
         let shown = printable(&path.display().to_string());
         warnings.warn(
@@ -1290,29 +1298,25 @@ fn top_folder_pbos(dir: &Path, out: &mut Vec<(PathBuf, String)>, warnings: &mut 
     };
     match std::fs::metadata(dir) {
         Ok(found) if found.is_dir() => {}
-        Ok(_) => return,
+        Ok(_) => return true,
         Err(e) => {
-            if !is_absent(&e) {
-                unread(dir, &e, warnings);
+            if is_absent(&e) {
+                return true;
             }
-            return;
+            unread(dir, &e, warnings);
+            return false;
         }
     }
-    let entries = match std::fs::read_dir(dir) {
+    // `dir/.` fails for a folder that can be listed but whose entries cannot be read
+    let entries = std::fs::read_dir(dir)
+        .and_then(|entries| std::fs::metadata(dir.join(".")).map(|_| entries));
+    let entries = match entries {
         Ok(entries) => entries,
         Err(e) => {
-            // the walk of the map folders also meets this folder and warns, but it does not follow a link
-            if dir.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-                unread(dir, &e, warnings);
-            }
-            return;
+            unread(dir, &e, warnings);
+            return false;
         }
     };
-    // `dir/.` fails for a folder that can be listed but whose entries cannot be read
-    if let Err(e) = std::fs::metadata(dir.join(".")) {
-        unread(dir, &e, warnings);
-        return;
-    }
     let dir_name = dir
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -1344,6 +1348,7 @@ fn top_folder_pbos(dir: &Path, out: &mut Vec<(PathBuf, String)>, warnings: &mut 
             }
         }
     }
+    true
 }
 
 /// The PBOs of the addons folders of the maps below `game`: every walked PBO that is not in the top `addons`
@@ -1351,13 +1356,16 @@ fn top_folder_pbos(dir: &Path, out: &mut Vec<(PathBuf, String)>, warnings: &mut 
 /// [`FileIndexOptions::skip_mod_folders`](super::files::FileIndexOptions::skip_mod_folders)).
 fn map_config_pbos(
     game: &Path,
+    unreadable: &[PathBuf],
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<(PathBuf, String)>, Error> {
     if !game.is_dir() {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    for path in super::files::walked_pbos(game, true, &CONFIG_NAMES, warnings)? {
+    let walked =
+        super::files::walked_pbos_without(game, true, unreadable, &CONFIG_NAMES, warnings)?;
+    for path in walked {
         let Ok(relative) = path.strip_prefix(game) else {
             continue;
         };

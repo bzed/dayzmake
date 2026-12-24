@@ -136,6 +136,9 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   that it cannot reach. For a mod that is not installed, the error now has the kind `NotFound`.
 - Bug fix: `index::config::vanilla_config_pbos_with_warnings` gives `api-config-limit` also for a `dta` or `addons`
   folder that is a link, or whose entries it cannot read (#195).
+- Bug fix: the folder walk of the indexes skips an addons folder whose entries it cannot read, with a warning.
+  `index::config::vanilla_config_pbos_with_warnings` listed the PBOs of such a folder of a map (#197). The warnings
+  about folders name the folder, and one unreadable addons folder gives one warning.
 - Bug fix: an index whose build gives `api-bad-mod` can be stored in the cache.
 - Bug fix: `index::cache::cached` gives the warnings of the build again when it uses a cache file (#192). If your
   program stores these warnings itself, remove that code, or you get each warning two times. A cache file is now

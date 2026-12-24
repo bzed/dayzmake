@@ -41,6 +41,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   mods. A workshop mod that dayzmake cannot reach is not "not installed" (#195).
 - Bug fix: an unreadable `dta` or `addons` folder of the game always gives the warning `api-config-limit` (#195).
   Before, a linked folder, or a folder with a list but no access to its entries, gave no warning.
+- Bug fix: `api config` no longer fails for a map folder with a list but no access to its entries (#197). It gives
+  the warning `api-config-limit` and reads the other PBOs. The warnings about folders name the folder, and one
+  unreadable addons folder gives one warning.
 - Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them
   only on the run that built the index. dayzmake builds each old cache file again one time.
 - Bug fix: `model` does not keep the warnings about folders that it cannot read in its cache (#192). Each run gives

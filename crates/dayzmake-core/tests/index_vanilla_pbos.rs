@@ -81,3 +81,66 @@ fn an_unreadable_linked_folder_gives_a_warning() {
         &["addons/b.pbo"],
     );
 }
+
+/// Locks `locked` and checks the list and that there is exactly one warning, which names `named`.
+fn one_warning(game: &Path, locked: &Path, mode: u32, in_message: &Path, kept: &[&str]) {
+    let Some(_lock) = Locked::new(locked, mode) else {
+        return;
+    };
+    let mut warnings = Warnings::new();
+    let pbos = vanilla_config_pbos_with_warnings(game, &mut warnings).expect("some PBOs");
+    let names: Vec<&str> = pbos.iter().map(|(_, name)| name.as_str()).collect();
+    let case = format!("{} {mode:o}: {:?}", locked.display(), warnings.warnings());
+    assert_eq!(names, kept, "{case}");
+    assert_eq!(warnings.warnings().len(), 1, "one warning: {case}");
+    let warning = warnings.warnings().first().expect("a warning");
+    assert_eq!(warning.name, Some("api-config-limit"), "{case}");
+    assert!(
+        warning.message.contains(&in_message.display().to_string())
+            && warning.message.contains("Permission denied"),
+        "{case}"
+    );
+}
+
+#[test]
+fn an_unreadable_folder_gives_one_warning_that_names_it() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let game = tmp.path().join("game");
+    folder(&game.join("dta"), "a.pbo");
+    folder(&game.join("addons"), "b.pbo");
+    folder(&game.join("map/addons"), "m.pbo");
+    let all = ["addons/b.pbo", "dta/a.pbo", "map/addons/m.pbo"];
+    for mode in [0o000, 0o600] {
+        one_warning(
+            &game,
+            &game.join("dta"),
+            mode,
+            &game.join("dta"),
+            &[all[0], all[2]],
+        );
+        one_warning(
+            &game,
+            &game.join("addons"),
+            mode,
+            &game.join("addons"),
+            &all[1..],
+        );
+        let maps = game.join("map/addons");
+        one_warning(&game, &maps, mode, &maps, &all[..2]);
+    }
+    // the folder of the map itself: its entries cannot be read
+    one_warning(
+        &game,
+        &game.join("map"),
+        0o000,
+        &game.join("map"),
+        &all[..2],
+    );
+    one_warning(
+        &game,
+        &game.join("map"),
+        0o600,
+        &game.join("map/addons"),
+        &all[..2],
+    );
+}

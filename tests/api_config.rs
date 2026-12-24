@@ -292,6 +292,29 @@ fn delete_removes_the_class_and_a_missing_path_is_a_clear_error() {
 }
 
 #[test]
+fn a_map_folder_without_access_to_its_entries_is_a_warning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = World::new();
+    let maps = w.game.join("map/addons");
+    write(&maps.join("m.pbo"), &config_pbo(ADDON_MOD, true));
+    let mode = |mode| fs::set_permissions(&maps, fs::Permissions::from_mode(mode)).expect("mode");
+    mode(0o600);
+    let locked = fs::metadata(maps.join("m.pbo")).is_err();
+    let (code, out, err) = w.run(&["api", "config", "CfgVehicles/Hatch"]);
+    mode(0o755);
+    if !locked {
+        return;
+    }
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Hatch"), "{out}");
+    assert!(
+        err.contains("api-config-limit") && err.contains(&maps.display().to_string()),
+        "{err}"
+    );
+}
+
+#[test]
 fn an_inheritance_cycle_is_an_error() {
     let w = World::new();
     write(

@@ -880,9 +880,20 @@ pub(crate) fn walked_pbos(
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<PathBuf>, Error> {
+    walked_pbos_without(root, skip_mod_folders, &[], names, warnings)
+}
+
+/// [`walked_pbos`] without the folders `reported`: the caller cannot read them and has said so.
+pub(crate) fn walked_pbos_without(
+    root: &Path,
+    skip_mod_folders: bool,
+    reported: &[PathBuf],
+    names: &WarningNames,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<PathBuf>, Error> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut stopped = false;
-    for folder in addon_folders(root, skip_mod_folders, names, warnings)? {
+    for folder in addon_folders(root, skip_mod_folders, reported, names, warnings)? {
         for file in pbo_files_of(&folder, names, warnings) {
             if out.len() >= MAX_PBOS {
                 stopped = true;
@@ -917,6 +928,7 @@ pub(crate) fn walked_pbos(
 fn addon_folders(
     root: &Path,
     skip_mod_folders: bool,
+    reported: &[PathBuf],
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<PathBuf>, Error> {
@@ -930,6 +942,9 @@ fn addon_folders(
         MAX_DEPTH
     };
     while let Some((folder, depth)) = stack.pop() {
+        if reported.contains(&folder) {
+            continue;
+        }
         if is_addons(&folder) {
             out.push(folder.clone());
         }
@@ -951,13 +966,17 @@ fn addon_folders(
                 ));
             }
             Err(why) => {
-                warnings.warn(Warning::new(
-                    Some(names.capped),
-                    format!(
-                        "a folder of the walk is not listed; some {}s are missing: {why}",
-                        names.noun
-                    ),
-                ));
+                // an addons folder is named when its PBOs are listed
+                if !is_addons(&folder) {
+                    warnings.warn(Warning::new(
+                        Some(names.capped),
+                        format!(
+                            "the folder \"{}\" is not listed; some {}s are missing: {why}",
+                            printable(&folder.display().to_string()),
+                            names.noun
+                        ),
+                    ));
+                }
                 continue;
             }
         };
@@ -989,7 +1008,10 @@ fn pbo_files_of(
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Vec<PathBuf> {
-    let listed = match fs::read_dir(folder) {
+    // `folder/.` fails for a folder that can be listed but whose entries cannot be read
+    let listed =
+        fs::read_dir(folder).and_then(|listed| fs::metadata(folder.join(".")).map(|_| listed));
+    let listed = match listed {
         Ok(listed) => listed,
         Err(why) => {
             warnings.warn(

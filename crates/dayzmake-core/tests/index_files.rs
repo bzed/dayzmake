@@ -880,15 +880,15 @@ fn files_warns_on_a_folder_of_the_walk_it_cannot_list() {
     unlock(&addons);
 
     assert!(listed.is_empty(), "{listed:?}");
-    let names: Vec<Option<&str>> = warnings
-        .warnings()
-        .iter()
-        .map(|warning| warning.name)
-        .collect();
-    assert_eq!(
-        names,
-        [Some("api-files-capped"), Some("api-files-capped")],
-        "the folder warns in the walk and in the reading of its PBOs"
+    // one warning, which names the folder
+    let [warning] = warnings.warnings() else {
+        panic!("one warning: {:?}", warnings.warnings());
+    };
+    assert_eq!(warning.name, Some("api-files-capped"));
+    assert!(
+        warning.message.contains(&addons.display().to_string()),
+        "{}",
+        warning.message
     );
 }
 
