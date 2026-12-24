@@ -146,8 +146,7 @@ impl Default for SceneOptions {
 /// smaller mipmaps of the layers itself.
 ///
 /// The proxies are placed to a depth of 4, and the walk looks at not more than 1000 proxies. A proxy that
-/// contains itself ends there. dayzmake does not draw the
-/// proxies of an MLOD model.
+/// contains itself ends there. dayzmake does not draw the proxies of an MLOD model.
 ///
 /// # Warnings
 ///

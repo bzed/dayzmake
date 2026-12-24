@@ -5,7 +5,7 @@ shows how to change a model with your own script. The commands `model edit`, `mo
 no DayZ install. [`model edit`](../reference/model.md#dayzmake-model-edit) is the reference. The
 examples use a small crate that was made with the axes of Blender.
 
-The command always writes a `<target>` file. Keep your source file until you have checked the result.
+`model edit` always writes a `<target>` file. Keep your source file until you have checked the result.
 
 ## A model from Blender
 

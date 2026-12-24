@@ -278,8 +278,8 @@ are the position in the model, in metres: x, y (up) and z. A number must be fini
 - `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
   point. If the model has no Memory LOD, the command makes one at the end.
 - `--add-proxy` adds a triangle to each visual LOD, with the axes of the model. `<model>` is the path of the model
-  without `proxy:` and without `.p3d`. The proxy gets the first number from 1 that is free in all visual LODs. It is an error without a
-  visual LOD.
+  without `proxy:` and without `.p3d`. The proxy gets the first number from 1 that is free in all visual LODs. It is
+  an error without a visual LOD.
 
 An edit can fail for a tag that it cannot keep:
 
