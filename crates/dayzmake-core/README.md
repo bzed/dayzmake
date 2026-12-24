@@ -97,6 +97,9 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 - Bug fix: `odol::OdolProxy::transform` is not transposed (#180). Its first three columns are the local axes of the
   proxy, as its documentation says. The size with the parts and the pictures of turned proxies change.
 - `index::catalogue::SHAPES_FORMAT` is 4, and the names of the pictures in `render::PictureCache` change.
+- New: `p3d::TagData` decodes and encodes the data of the tags of MLOD models, with `p3d::LodCounts`,
+  `p3d::Weights` and `p3d::LOD::decode`.
+- New: `p3d::LodKind` and `p3d::LOD::kind` tell what a LOD is for.
 
 ### 0.7.1
 

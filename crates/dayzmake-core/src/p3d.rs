@@ -3,6 +3,9 @@
 //! [`crate::p3d::P3D`] handles the editable MLOD format and keeps everything the file holds, so that
 //! `write(read(x))` reproduces `x` byte for byte. Binarized ODOL models are only recognised
 //! (format and version); they are produced by BI's binarize.exe, not by this crate.
+//!
+//! [`crate::p3d::LodKind`] tells what a LOD is for. [`crate::p3d::TagData`] decodes and encodes the
+//! data of the tags of a LOD.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -14,6 +17,12 @@ use byteorder::{LittleEndian, ReadBytesExt, WriteBytesExt};
 use crate::error::{ErrorExt, printable};
 use crate::io::{ReadExt, WriteExt};
 use crate::warning::{Warning, WarningSink};
+
+mod kind;
+mod tags;
+
+pub use kind::LodKind;
+pub use tags::{LodCounts, TagData, Weights};
 
 fn invalid<S: Into<String>>(msg: S) -> Error {
     Error::new(ErrorKind::InvalidData, msg.into())
@@ -286,24 +295,7 @@ impl Tagg {
 /// Human readable name of a LOD resolution, for the values that are well known.
 #[must_use]
 pub fn lod_name(resolution: f32) -> Option<&'static str> {
-    const NAMES: &[(f32, &str)] = &[
-        (1.0e3, "View - Gunner"),
-        (1.1e3, "View - Pilot"),
-        (1.2e3, "View - Cargo"),
-        (1.0e4, "Shadow Volume"),
-        (1.0e13, "Geometry"),
-        (1.0e15, "Memory"),
-        (2.0e15, "Land Contact"),
-        (3.0e15, "Roadway"),
-        (4.0e15, "Paths"),
-        (5.0e15, "Hit-points"),
-        (6.0e15, "View Geometry"),
-        (7.0e15, "Fire Geometry"),
-    ];
-    NAMES
-        .iter()
-        .find(|(r, _)| (resolution - r).abs() <= r * 1e-4)
-        .map(|(_, n)| *n)
+    kind::named(resolution).map(|&(_, _, name)| name)
 }
 
 /// Name of a LOD resolution: the well known name, else "Resolution N" or the number itself.
