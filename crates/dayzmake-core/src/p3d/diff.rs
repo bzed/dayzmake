@@ -1,7 +1,7 @@
 //! The differences between two MLOD models.
 //!
 //! [`diff`] lists what is different. With the default tolerance 0, the list is empty if and only if
-//! [`P3D::write`] gives the same bytes for both models. (This statement is about models that
+//! [`P3D::write`] gives the same bytes for both models. (This statement is about each model that
 //! [`P3D::write`] accepts.)
 //!
 //! LODs pair by the bits of their resolution number. LODs with the same number pair in file order.
@@ -15,8 +15,9 @@
 //! of a frame, to the resolution number or to the unused fourth corner of a triangle.
 //!
 //! When two LODs have a different number of points, normals or faces, the elements of that list are
-//! not compared. The tags whose size depends on that number are then not compared, but a tag that
-//! is only in one model is still in the list.
+//! not compared. The tags whose size depends on that number are then not compared. This also
+//! applies to UV sets when the number of face corners differs. A pair with an inactive tag is
+//! compared in all cases, and a tag that is only in one model is still in the list.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -566,7 +567,8 @@ fn compare_tags(a: &LOD, b: &LOD, sizes: Sizes, tolerance: f32, report: &mut Rep
         } else if let Some((_, in_b)) = pairs.next_if(|&(in_a, _)| in_a == index)
             && let Some(other) = b.taggs.get(in_b)
             && (tag.active != other.active || tag.data != other.data)
-            && comparable(&tag.name, sizes)
+            // the size of an inactive tag does not depend on the counts
+            && (tag.active == 0 || other.active == 0 || comparable(&tag.name, sizes))
         {
             compare_pair(tag, other, sizes, tolerance, report);
         }

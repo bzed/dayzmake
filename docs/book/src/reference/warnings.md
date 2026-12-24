@@ -16,8 +16,8 @@ severity `error`. `build --check-models` raises the errors and the warnings of t
 them there. It does not raise the notes. The MCP argument `check_models` of `pbo_build` raises the same warnings,
 but you cannot mute them there. A build shows such a warning as
 `In file <model>: warning: LOD 1 (Geometry): <text> [<name>]`. `model check` prints the notes only with `-v`. It also
-ends with status 1 when it cannot read a file, and when there is no model to check. The examples of these sections give the format of
-`model check`: the file, the severity, the LOD, the text and the name.
+ends with status 1 when it cannot read a file, and when there is no model to check. The examples of these sections
+give the format of `model check`: the file, the severity, the LOD, the text and the name.
 
 Each section lists the commands that can raise the warning, what triggers it and an example.
 

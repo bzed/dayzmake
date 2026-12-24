@@ -265,6 +265,56 @@ fn a_tag_that_depends_on_a_count_is_still_missed() {
 }
 
 #[test]
+fn inactive_tags_are_compared_when_a_count_differs() {
+    // the size of an inactive tag does not depend on the counts
+    let small = |points: usize, data: &[u8]| {
+        let mut lod = LOD::new(1.0);
+        lod.points = (0..points).map(|_| Point::new()).collect();
+        lod.taggs.push(Tagg::new(0, "door", data.to_vec()));
+        let mut p3d = P3D::new(0x101);
+        p3d.lods.push(lod);
+        p3d
+    };
+    let found = diff(&small(1, b"x"), &small(2, b"yy"), &DiffOptions::new(0.0));
+    let whats: Vec<&str> = found.iter().map(|d| d.what).collect();
+    assert_eq!(whats, ["point-count", "tag"], "{found:?}");
+}
+
+#[test]
+fn a_selection_that_is_active_on_one_side_is_compared_when_a_count_differs() {
+    for in_a in [true, false] {
+        let mut b = model();
+        b.lods[0].points.push(Point::new());
+        for tag in &mut b.lods[0].taggs {
+            match tag.name.as_str() {
+                // an inactive selection, of any size
+                "door" => tag.active = 0,
+                // the other tags that depend on the number of points stay healthy
+                "#Mass#" => tag.data.extend(floats(&[1.0])),
+                "#Animation#" => tag.data.extend(floats(&[0.0; 3])),
+                "#Selected#" | "#Lock#" | "#Hide#" => tag.data.insert(4, 0),
+                name if !name.starts_with('#') && tag.active != 0 => tag.data.insert(4, 0),
+                _ => {}
+            }
+        }
+        bytes(&b);
+        let a = model();
+        let found = if in_a {
+            diff(&a, &b, &DiffOptions::new(0.0))
+        } else {
+            diff(&b, &a, &DiffOptions::new(0.0))
+        };
+        let tags: Vec<&Difference> = found.iter().filter(|d| d.what == "tag").collect();
+        // the model has two tags "door"
+        assert_eq!(tags.len(), 2, "{found:?}");
+        assert!(
+            tags[0].message.contains("\"door\": the active byte"),
+            "{found:?}"
+        );
+    }
+}
+
+#[test]
 fn only_in_one_model() {
     let found = one("property", |p| {
         p.lods[0].taggs.remove(0);
