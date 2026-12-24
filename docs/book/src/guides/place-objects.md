@@ -52,9 +52,10 @@ page](../reference/mcp.md#model_find).
 2. Run `dayzmake model render <name> look.png`. An agent calls `model_render` and gets the picture in the answer.
 3. Read the views of the sheet. Compare them with your place: its width, its length and its height.
 4. Read the ground line to see which parts go into the ground.
-5. Look at the other sides too: add `--turn 180` (`turn` in `model_render`). The first sheet shows only the sides
-   towards -z and -x. A door can be on one of the others.
-6. If parts of the object are white and hard to see, add `--background dark` (`background` in `model_render`).
+5. Look at the other sides too: run `dayzmake model render --turn 180 <name> look-back.png` (`turn` in
+   `model_render`). The first sheet shows only the sides towards -z and -x. A door can be on one of the others.
+6. If parts of the object are white and hard to see, run
+   `dayzmake model render --background dark <name> look-dark.png` (`background` in `model_render`).
 7. Note which side of the object points along +z. You need it to choose the yaw.
 8. Run `dayzmake model info <name>` and write the position with its `To place:` height.
 
