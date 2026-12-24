@@ -111,6 +111,30 @@ an area below 1e-4 times the square of their longest edge.
 
 A tag that cannot be decoded is a warning, and must not stop the check.
 
+### Calibration of the finished check
+
+Read with `dayzmake model check` on the same 296 files after plan 2 was done. 292 models have no error, and 225 have
+notes only or no finding. The two fixtures of this repository with faults on purpose are in the counts. The table
+leaves out the codes that no model has.
+
+| Code | Severity | Models |
+|---|---|---|
+| `model-no-autocenter` | note | 224 (76 %) |
+| `model-no-pos-center` | note | 167 (56 %) |
+| `model-edge-direction` | note / warning | 38 (13 %) / 6 (2 %) |
+| `model-normals-mixed` | warning | 27 (9 %) |
+| `model-part-not-convex` | warning | 26 (9 %) |
+| `model-part-inside-out` | note / warning | 21 (7 %) / 10 (3 %) |
+| `model-open-edges` | warning | 14 (5 %) |
+| `model-component-parts`, `model-normals-budget` | warning | 4 (1 %) each |
+| `model-memory-faces` | warning | 3 (1 %) |
+| `model-normals-against-winding`, `model-part-without-component` | error | 2 each |
+| `model-face-without-component` | warning | 2 |
+| `model-mass-outside-geometry` | error | 1 |
+| `model-bad-tag`, `model-axis-without-selection`, `model-thin-face`, `model-absolute-path` | warning | 1 each |
+
+No error or warning is above 10 %. All 435 files together take 3 seconds.
+
 ## Tag data (plan 1)
 
 `TagData` is the one decoder and encoder for tags. Check, diff, edit and JSON all use it. `inspect` shows for MLOD
