@@ -11,7 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 dayzmake = { path = ".." }
-dayzmake-core = { path = "../crates/dayzmake-core", features = ["index", "render"] }
+dayzmake-core = { path = "../crates/dayzmake-core", features = ["index", "p3d-json", "render"] }
 rust_lzo1x = { package = "rust-lzo1x", version = "0.4.0" }
 
 [workspace]
@@ -131,6 +131,13 @@ bench = false
 [[bin]]
 name = "render_model"
 path = "fuzz_targets/render_model.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "p3d_json"
+path = "fuzz_targets/p3d_json.rs"
 test = false
 doc = false
 bench = false

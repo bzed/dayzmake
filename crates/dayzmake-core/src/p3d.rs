@@ -28,6 +28,9 @@ use crate::warning::{Warning, WarningSink};
 pub mod check;
 pub mod diff;
 mod edit;
+#[cfg(feature = "p3d-json")]
+#[cfg_attr(docsrs, doc(cfg(feature = "p3d-json")))]
+pub mod json;
 mod kind;
 mod proxy;
 mod tags;

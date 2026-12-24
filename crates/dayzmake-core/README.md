@@ -20,13 +20,14 @@ limits recursion.
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
+| `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
 models (the `measure` module). The `index` feature is off by
 default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
-JSON cache. The `render` feature is off by default too.
+JSON cache. The `render` and `p3d-json` features are off by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
@@ -37,6 +38,11 @@ Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces 
 turns, mirrors and scales a model, and `p3d::P3D::convert_from_blender` converts the axes of Blender to the axes of
 DayZ. An edit that fails changes nothing, and a tag that an edit does not change keeps its bytes. The command
 `dayzmake model edit` uses these methods.
+
+With the `p3d-json` feature, `p3d::json::to_json` writes an MLOD model as JSON, for scripts in any language.
+`p3d::json::from_json` reads it again. For each model that `P3D::write` accepts, the model that comes back gives the
+same bytes. The limit is 256 MiB of MLOD data. The [API documentation](https://docs.rs/dayzmake-core) of the module
+gives the format.
 
 ## Pictures of models
 
@@ -110,6 +116,8 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
 
 ### Unreleased
 
+- New feature `p3d-json` (off by default; it adds the dependencies `serde` and `serde_json`): `p3d::json::to_json`
+  and `p3d::json::from_json` convert an MLOD model to JSON and back. `write` gives the same bytes before and after.
 - New: `p3d::LOD` edits MLOD models (`set_selection`, `remove_selection`, `set_property`, `remove_property`,
   `set_total_mass`, `remove_mass`, `set_memory_point`, `triangulate`, `make_double_sided`). An edit that fails changes
   nothing. `p3d::P3D`, `p3d::LOD`, `p3d::Face`, `p3d::Vertex` and `p3d::Point` are `Clone` and `PartialEq`.

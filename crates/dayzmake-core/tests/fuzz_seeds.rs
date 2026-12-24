@@ -17,6 +17,8 @@ use dayzmake_core::navmesh::islands::filter_islands;
 use dayzmake_core::navmesh::wire::{TileInput, WorldParams};
 use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
 use dayzmake_core::p3d::check::CheckOptions;
+#[cfg(feature = "p3d-json")]
+use dayzmake_core::p3d::json::{from_json, to_json};
 use dayzmake_core::p3d::{P3D, TagData};
 use dayzmake_core::paa::Paa;
 use dayzmake_core::pbo::PBO;
@@ -85,6 +87,28 @@ fn paa_read_seeds() -> io::Result<()> {
             // one index past the last one covers the error of an index that is not there
             for index in 0..=paa.mipmap_count() {
                 let _ = paa.mipmap(index);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "p3d-json")]
+#[test]
+fn p3d_json_seeds() -> io::Result<()> {
+    for data in seeds("p3d_json")? {
+        // the same calls as the fuzz target `p3d_json`
+        let text = std::str::from_utf8(&data);
+        let from_text = text.ok().and_then(|text| from_json(text).ok());
+        for model in [from_text, P3D::read(&mut &data[..]).ok()]
+            .into_iter()
+            .flatten()
+        {
+            let mut bytes = Vec::new();
+            if model.write(&mut bytes).is_ok() {
+                let mut again = Vec::new();
+                from_json(&to_json(&model)?)?.write(&mut again)?;
+                assert_eq!(again, bytes);
             }
         }
     }

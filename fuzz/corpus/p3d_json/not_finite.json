@@ -1,0 +1,3 @@
+{"format":"dayzmake-mlod","format_version":1,"version":257,"lods":[
+{"resolution":"0x7fc00000","version":[28,256],"flags":7,"points":[["0x7f800000","0xff800000",-0.0,1]],"normals":[],"faces":[],"tags":[{"mass":["0x7fc01234"]},{"selection":{"name":"#Selected#","points":[[0,255]],"faces":[]}},{"raw":{"name":"gone","active":0,"hex":"010203"}}]}
+]}

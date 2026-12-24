@@ -11,7 +11,7 @@ input as hostile.
 | Path | Content |
 |---|---|
 | `crates/dayzmake-core/` | library crate `dayzmake-core`: the file formats and their plumbing |
-| `crates/dayzmake-core/src/` | `pbo`, `config`, `p3d`, `odol`, `measure`, `paa`, `rvmat`, `lzss`, `sign`, `io` (readers and writers), `extract`, `preprocess`, `eval`, `binarize`, `fileid`, `error`, `warning`; `render/` (feature `render`: pictures of models, a software rasteriser); `index/` (feature `index`: the indexes of an install and of mods); `navmesh/` (feature `navmesh`: data-server client and wire format, captures, the Recast/Detour tile builder, the `.nm` reader and writer, the generator; Rust ports of Recast and Detour, zlib licence) |
+| `crates/dayzmake-core/src/` | `pbo`, `config`, `p3d` (feature `p3d-json`: MLOD models as JSON), `odol`, `measure`, `paa`, `rvmat`, `lzss`, `sign`, `io` (readers and writers), `extract`, `preprocess`, `eval`, `binarize`, `fileid`, `error`, `warning`; `render/` (feature `render`: pictures of models, a software rasteriser); `index/` (feature `index`: the indexes of an install and of mods); `navmesh/` (feature `navmesh`: data-server client and wire format, captures, the Recast/Detour tile builder, the `.nm` reader and writer, the generator; Rust ports of Recast and Detour, zlib licence) |
 | `crates/dayzmake-core/tests/` | library tests (config, preprocessor, BI golden files, navmesh builder and generator against a fake data server, fuzz seeds of the format readers); `navmesh_live` is ignored (needs game data) |
 | `crates/dayzmake-core/benches/` | `criterion` benchmarks (`preprocess`, `config`) |
 | `src/*.rs` | root crate `dayzmake`: the CLI (`run.rs`, `main.rs`, `commands/`), the MCP server (`mcp.rs`) and the script API index (`api/`) |
@@ -55,7 +55,7 @@ with `--locked`. Fuzzing and Miri need `nightly` (see below).
   a running server. CLI tests set `HOME` and the `XDG_*` variables to temp dirs.
 - Code that calls external tools (`binarize.exe`, Proton, DayZ) is tested in CI against fakes. Tests that need the
   real tools are `#[ignore = "needs <tool>"]` and run explicitly; they do not replace the faked tests.
-- Parsers for untrusted input (PBO, config, P3D, PAA, keys, signatures) have a fuzz target (`make fuzz`).
+- Parsers for untrusted input (PBO, config, P3D and its JSON, PAA, keys, signatures) have a fuzz target (`make fuzz`).
   A crash found by fuzzing gets a regression test in `tests/` with the minimised input, in the same commit as
   the fix. The fuzz corpus seeds also run as ordinary tests in `make test` (`tests/fuzz_seeds.rs` and `crates/dayzmake-core/tests/fuzz_seeds.rs`).
 
@@ -149,7 +149,7 @@ The lints are configured once, in `[workspace.lints]` in the root `Cargo.toml`; 
   slices, iterators or ordered `Vec`s.
 - `dayzmake-core` has its own semver, independent of the CLI. A removed or changed public item is a breaking
   change; the CLI depends on a compatible `dayzmake-core` version.
-- Features `sign`, `image` and `render` stay additive: the crate builds, tests and documents without them.
+- Features `sign`, `image`, `render` and `p3d-json` stay additive: the crate builds, tests and documents without them.
 
 ## Documentation
 
@@ -209,7 +209,7 @@ Run `make check`. It must pass, because CI runs the same steps:
 | lint | `make lint` | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | rustdoc | `make doc` | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"` |
 | dependencies | `make deny` | `cargo deny check`: licences, advisories, bans, sources |
-| features | `make features` | `dayzmake-core` builds with no features, `sign` only, `image` only, `navmesh` only and `render` only; the tests of `render` run |
+| features | `make features` | `dayzmake-core` builds with no features, `sign` only, `image` only, `navmesh` only, `render` only and `p3d-json` only; the tests of `render` and `p3d-json` run |
 | docs.rs | `make docsrs` | `cargo +nightly doc -p dayzmake-core --all-features` with `--cfg docsrs` and warnings as errors; skipped without nightly |
 | book | `make book` | `mdbook build docs/book` into the target dir; skipped without `mdbook`. `tests/book_sources.rs` (in `make test`) fails when a command, option, MCP tool or warning has no page in `docs/book/src/reference/` |
 | packaging | `make package-check` | `cargo package --workspace`; CI runs it without `--allow-dirty` |
