@@ -31,7 +31,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - Bug fix: `extract` of a game folder also reads the `addons` folders of the maps, such as `sakhal/addons`. Before,
   it left them out without a message (#158). The new warning `extract-folder-unreadable` names a folder that it
-  cannot list.
+  cannot read.
 
 ### 3.3.0
 
@@ -178,7 +178,7 @@ With dayzmake-core 0.3.0.
   output, `--json` prints an object, `--refresh` rebuilds the cached index of each source. An inheritance cycle is an
   error. An `#include` in a mod `config.cpp` is resolved from the entries of the same PBO only, never from the file system (#97). The MCP tool is `api_config`; new warnings `api-config-order`, `api-config-base-changed` and `api-config-limit` (#89).
 - `extract [-f] [--derapify] [--only <pattern>]... [-x <pattern>]... <source> <targetfolder>` unpacks every PBO in the
-  `dta` and `addons` folders of a DayZ install (also the `addons` folders of the maps) or mod, or a single PBO, into `<targetfolder>/<prefix>/`, optionally
+  `dta` and `addons` folders of a DayZ install or mod, or a single PBO, into `<targetfolder>/<prefix>/`, optionally
   derapifying the rapified `.bin` files to `.cpp`, and writes `pbo-map.tsv` (prefix with `/` separators, TAB, PBO path; `\`, TAB, CR and LF are escaped as `\\`, `\t`, `\r`, `\n`). The tree is
   written to a staging folder and swapped in, so a re-run drops stale files and a failure keeps the old tree; `-f`
   only replaces an empty folder or an earlier result (one with a `pbo-map.tsv`) and never one that contains or lies

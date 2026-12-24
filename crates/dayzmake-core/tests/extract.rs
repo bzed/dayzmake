@@ -390,13 +390,22 @@ fn the_addons_folders_of_the_maps_belong_to_a_game_folder() {
 fn the_maps_come_after_dta_and_addons() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("game");
-    // "aaa" sorts before "addons" and "dta"
-    write_pbo(&src.join("aaa/addons/m.pbo"), "p", &[("x.txt", b"map")]);
+    // "aaa" and "bbb" sort before "dta"
+    write_pbo(&src.join("bbb/addons/a.pbo"), "p", &[("x.txt", b"map b")]);
+    write_pbo(&src.join("aaa/addons/m.pbo"), "p", &[("x.txt", b"map a")]);
     write_pbo(&src.join("addons/b.pbo"), "p", &[("x.txt", b"addons")]);
     write_pbo(&src.join("dta/a.pbo"), "p", &[("x.txt", b"dta")]);
     let (_, warnings) = extracted_pbos(&src);
-    assert_eq!(names(&warnings), ["duplicate-path", "duplicate-path"]);
-    assert_eq!(fs::read(tmp.path().join("out/p/x.txt")).unwrap(), b"map");
+    let kept: Vec<&str> = warnings
+        .warnings()
+        .iter()
+        .map(|w| w.message.rsplit("keeping the one of ").next().unwrap())
+        .collect();
+    assert_eq!(
+        kept,
+        ["dta/a.pbo.", "aaa/addons/m.pbo.", "bbb/addons/a.pbo."]
+    );
+    assert_eq!(fs::read(tmp.path().join("out/p/x.txt")).unwrap(), b"map b");
 }
 
 #[test]
@@ -412,20 +421,49 @@ fn a_folder_without_dta_is_a_mod_and_has_no_maps() {
 #[test]
 fn an_unreadable_folder_of_the_game_is_a_warning() {
     use std::os::unix::fs::PermissionsExt;
+    // the folder of the map cannot be listed; it can be listed but not entered; its addons folder cannot be listed
+    for (locked, mode) in [
+        ("sakhal", 0o000),
+        ("sakhal", 0o444),
+        ("sakhal/addons", 0o000),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("game");
+        write_pbo(&src.join("dta/a.pbo"), "a", &[("x.txt", b"x")]);
+        write_pbo(&src.join("sakhal/addons/b.pbo"), "b", &[("x.txt", b"x")]);
+        let locked = src.join(locked);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
+        // root can read every folder, so there is nothing to test
+        let is_root = fs::read_dir(src.join("sakhal/addons")).is_ok();
+        let result = std::panic::catch_unwind(|| extracted_pbos(&src));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let (pbos, warnings) = result.unwrap();
+        if !is_root {
+            assert_eq!(pbos, ["dta/a.pbo"], "{mode:o}");
+            assert_eq!(names(&warnings), ["extract-folder-unreadable"], "{mode:o}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_addons_folder_is_read_once() {
+    use std::os::unix::fs::symlink;
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("game");
     write_pbo(&src.join("dta/a.pbo"), "a", &[("x.txt", b"x")]);
-    let locked = src.join("locked");
-    fs::create_dir(&locked).unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    // root can list every folder, so there is nothing to test
-    let is_root = fs::read_dir(&locked).is_ok();
+    write_pbo(&src.join("addons/b.pbo"), "b", &[("x.txt", b"x")]);
+    // a server tree can link a map of an install
+    let install = tmp.path().join("install/sakhal");
+    write_pbo(&install.join("addons/c.pbo"), "c", &[("x.txt", b"x")]);
+    symlink(&install, src.join("sakhal")).unwrap();
+    symlink("addons", install.join("Addons")).unwrap();
+    symlink(".", src.join("self")).unwrap();
+    symlink("missing", src.join("sakhal/ADDONS")).unwrap();
     let (pbos, warnings) = extracted_pbos(&src);
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(pbos, ["dta/a.pbo"]);
-    if !is_root {
-        assert_eq!(names(&warnings), ["extract-folder-unreadable"]);
-    }
+    assert_eq!(pbos.len(), 3, "{pbos:?}");
+    assert!(pbos.iter().any(|p| p == "sakhal/Addons/c.pbo"), "{pbos:?}");
+    assert!(names(&warnings).is_empty(), "{:?}", names(&warnings));
 }
 
 #[test]

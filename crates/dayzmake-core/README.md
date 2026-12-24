@@ -91,7 +91,7 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 ### Unreleased
 
 - Bug fix: `extract::extract` of a game folder (a folder with a `dta` folder) also reads the `addons` folders of the
-  maps, after `dta` and `addons` (#158). It raises `extract-folder-unreadable` for a folder that it cannot list.
+  maps, after `dta` and `addons` (#158). It raises `extract-folder-unreadable` for a folder that it cannot read.
 
 ### 0.7.0
 

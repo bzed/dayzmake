@@ -389,8 +389,10 @@ Behaviour:
   in any case (DayZ uses `Addons`). A folder without PBOs is an error.
 - A folder that has a `dta` folder is a game folder. For a game folder, dayzmake also reads every `*.pbo` in the
   `addons` folders of the maps, such as `sakhal/addons`. It looks for `<folder>/addons` only, not for deeper
-  levels. It does not read the folders of mods in the game folder (names that start with `@` or `!`). When it
-  cannot list a folder, it skips the folder with the warning `extract-folder-unreadable`.
+  levels. It does not read the folders of mods in the game folder (names that start with `@` or `!`). It cannot
+  identify a mod folder without such a name, so it reads that folder as a map. When it cannot read one of these
+  folders, it skips the folder with the warning `extract-folder-unreadable`. It follows symbolic links, but it reads
+  each `addons` folder only once. A `dta` or top `addons` folder that it cannot read is an error.
 - dayzmake processes the PBOs of `dta` and `addons` first, then the PBOs of the maps. Each group is in sorted order
   of the path relative to `<source>`, so the result is deterministic.
 - The entries of a PBO go to `<targetfolder>/<prefix>/<entry>`. An empty prefix means the file name of the PBO
