@@ -260,6 +260,7 @@ dependencies = [
  "encoding_rs",
  "getrandom",
  "image",
+ "libm",
  "linked-hash-map",
  "lzokay-native",
  "peg",

@@ -6,7 +6,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 use image::{Rgba, RgbaImage};
 
 use super::raster::{Camera, Frame, Plot, Vector, dot, drawable, floor_i64, wide};
-use super::{RenderOptions, Scene, View, glyphs};
+use super::{RenderOptions, Scene, Turn, View, glyphs};
 
 /// The default background.
 pub(super) const PAGE: [u8; 4] = [236, 238, 242, 255];
@@ -22,7 +22,7 @@ const TINY: f64 = 1e-6;
 const INSET: u32 = 2;
 const COS_30: f64 = 0.866_025_403_784_438_6;
 
-fn camera(view: View) -> Camera {
+fn camera(view: View, turn: Turn) -> Camera {
     let (right, up, forward) = match view {
         View::Front => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
         View::Side => ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
@@ -37,7 +37,25 @@ fn camera(view: View) -> Camera {
             )
         }
     };
-    Camera { right, up, forward }
+    Camera {
+        right: turn.apply(right),
+        up: turn.apply(up),
+        forward: turn.apply(forward),
+    }
+}
+
+/// The name of the axis of the model along `direction`, and 1 when its values grow in that direction, else -1.
+/// Only for a direction along an axis.
+fn axis_along(direction: Vector) -> (&'static str, f64) {
+    let [x, y, z] = direction;
+    let (name, value) = if x.abs() > 0.5 {
+        ("+x", x)
+    } else if y.abs() > 0.5 {
+        ("+y", y)
+    } else {
+        ("+z", z)
+    };
+    (name, if value < 0.0 { -1.0 } else { 1.0 })
 }
 
 /// The range of values on one axis.
@@ -175,6 +193,76 @@ fn header(sizes: Vector, outer: Plot) -> Vec<String> {
     lines
 }
 
+/// One axis of a [`Marker`]: its name, the end of its line and the top left corner of its name.
+type MarkerAxis = (&'static str, (i64, i64), (i64, i64));
+
+/// The marker of the axes in the angled view. All positions are relative to its origin, y down.
+struct Marker {
+    axes: [MarkerAxis; 3],
+    /// How far the marker reaches to the left of its origin, above it and below it.
+    left: i64,
+    above: i64,
+    below: i64,
+}
+
+impl Marker {
+    fn new(camera: Camera, scale: u32) -> Self {
+        let line = i64::from(line_height(scale));
+        let gap = i64::from(2 * scale);
+        let height = i64::from(glyphs::HEIGHT * scale);
+        let end = |axis: Vector| {
+            #[expect(clippy::cast_precision_loss, reason = "a marker of some pixels")]
+            let reach = (2 * line) as f64;
+            (
+                floor_i64(dot(axis, camera.right) * reach),
+                -floor_i64(dot(axis, camera.up) * reach),
+            )
+        };
+        let half = |name| i64::from(glyphs::width(name, scale) / 2);
+        // +y goes straight up, with its name above it.
+        let up = end([0.0, 1.0, 0.0]);
+        let up_name = (up.0 - half("+y"), up.1 - line + gap);
+        let level = |name, axis| {
+            let end = end(axis);
+            let above = if end.1 < 0 { line } else { 0 };
+            // The name is beside the end, so that it is clear of the line of +y.
+            let side = if end.0 < 0 { -1 } else { 1 };
+            let left = end.0 + side * (half(name) + gap) - half(name);
+            let mut top = end.1 - above + gap;
+            let width = i64::from(glyphs::width(name, scale));
+            let room = i64::from(scale);
+            let beside_up = left < up_name.0 + width + room && up_name.0 < left + width + room;
+            if beside_up && top < up_name.1 + height + room {
+                // An axis that points away from the viewer ends below the name of +y.
+                top = end.1 - height / 2;
+            }
+            (name, end, (left, top))
+        };
+        let axes = [
+            level("+x", [1.0, 0.0, 0.0]),
+            ("+y", up, up_name),
+            level("+z", [0.0, 0.0, 1.0]),
+        ];
+        let (mut left, mut above, mut below) = (0, 0, 0);
+        for (_, end, name) in axes {
+            left = left.max(-end.0).max(-name.0);
+            above = above.max(-end.1).max(-name.1);
+            below = below.max(end.1).max(name.1 + height);
+        }
+        Self {
+            axes,
+            left,
+            above,
+            below,
+        }
+    }
+
+    /// The rows that the marker needs.
+    fn height(&self) -> u32 {
+        u32::try_from(self.above + self.below).unwrap_or(u32::MAX)
+    }
+}
+
 /// The margins that the numbers of the grid need.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Margins {
@@ -207,7 +295,7 @@ impl Cell {
     }
 
     /// `needed` are the margins for the numbers of the grid, 0 while they are not known.
-    fn new(view: View, outer: Plot, needed: Margins, sizes: Vector) -> Self {
+    fn new(view: View, turn: Turn, outer: Plot, needed: Margins, sizes: Vector) -> Self {
         let text = glyph_scale(outer);
         let line = line_height(text);
         let mut header = if view == View::Angled {
@@ -217,7 +305,9 @@ impl Cell {
         };
         // Room for the labels of the vertical axis; in the angled view for the axis marker.
         let (usual, bottom) = if view == View::Angled {
-            (0, 4 * line)
+            // Some turns need more room, because an axis points down on the page.
+            let marker = Marker::new(camera(view, turn), text).height();
+            (0, (4 * line).max(marker.saturating_add(2 * INSET)))
         } else {
             (
                 glyphs::width("-00.00", text) + 2 * text + INSET,
@@ -316,15 +406,16 @@ struct Framed {
 /// The views of a picture with their framing.
 pub(super) fn panels(scene: &Scene, options: &RenderOptions) -> Vec<Panel> {
     // The ranges of each view, once: each round of the margins uses them again.
-    let front = ranges(scene, camera(View::Front));
+    let front = ranges(scene, camera(View::Front, Turn::default()));
+    let turned = options.turn != Turn::default();
     let views: Vec<[Range; 3]> = cells(options)
         .iter()
         .map(|&(view, _)| match view {
-            View::Front => front,
-            _ => ranges(scene, camera(view)),
+            View::Front if !turned => front,
+            _ => ranges(scene, camera(view, options.turn)),
         })
         .collect();
-    // The camera of the front view has the model axes, so its ranges give the sizes of the model.
+    // The front view without a turn has the model axes, so its ranges give the sizes of the model.
     let sizes = front.map(Range::length);
     let mut margins = vec![Margins::default(); cells(options).len()];
     let mut panels = framed_panels(scene, options, &views, sizes, &margins);
@@ -363,7 +454,7 @@ fn framed_panels(
         .zip(margins)
         .map(|((view, outer), &needed)| {
             if options.decorations {
-                Cell::new(view, outer, needed, sizes)
+                Cell::new(view, options.turn, outer, needed, sizes)
             } else {
                 Cell::plain(view, outer)
             }
@@ -435,7 +526,7 @@ fn framed_panels(
             };
             Panel {
                 frame: Frame {
-                    camera: camera(cell.view),
+                    camera: camera(cell.view, options.turn),
                     scale,
                     centre: (
                         f64::from(cell.plot.width) / 2.0,
@@ -579,19 +670,19 @@ impl Panel {
         let Some((columns, rows)) = self.grid().filter(|_| text > 0) else {
             return Margins::default();
         };
-        let widest = |lines: &Lines| {
+        let widest = |lines: &Lines, sign: f64| {
             lines
                 .at
                 .iter()
-                .map(|&(_, value)| glyphs::width(&metres(value, self.step.1), text))
+                .map(|&(_, value)| glyphs::width(&metres(sign * value, self.step.1), text))
                 .max()
                 .unwrap_or(0)
         };
-        // The side view prints the values with the other sign, so keep room for a minus.
+        // An axis can go to the left and print the values with the other sign, so keep room for a minus.
         let minus = glyphs::width("-", text) + text;
         Margins {
-            left: widest(&rows) + 2 * text + INSET,
-            right: u32::midpoint(widest(&columns), minus) + INSET,
+            left: widest(&rows, axis_along(self.frame.camera.up).1) + 2 * text + INSET,
+            right: u32::midpoint(widest(&columns, 1.0), minus) + INSET,
         }
     }
 
@@ -612,18 +703,23 @@ impl Panel {
         let step = format!("{}m", metres(self.step.0, decimals));
         labels.place((x0, i64::from(outer.y) + gap), &step);
 
-        // On the side view the page goes towards -z.
-        let (horizontal, vertical, sign) = match self.cell.view {
-            View::Side => ("+z", "+y", -1.0),
-            View::Top => ("+x", "+z", 1.0),
-            _ => ("+x", "+y", 1.0),
-        };
+        // The page can go against an axis: on the side view without a turn, it goes towards -z.
+        let (horizontal, sign) = axis_along(self.frame.camera.right);
+        let (vertical, up_sign) = axis_along(self.frame.camera.up);
         // The name of an axis stands at the end where its values grow.
         let name = i64::from(glyphs::width(horizontal, scale));
         let right = x0 + i64::from(plot.width) - name - gap;
         let end = if sign < 0.0 { x0 + gap } else { right };
         labels.place((end, bottom - height - gap), horizontal);
-        labels.place((x0 + gap, y0 + gap), vertical);
+        let top = if up_sign > 0.0 {
+            y0 + gap
+        } else if sign < 0.0 {
+            // Both names belong into the bottom left corner: one above the other.
+            bottom - 2 * (height + gap)
+        } else {
+            bottom - height - gap
+        };
+        labels.place((x0 + gap, top), vertical);
 
         // Label every line, or every second one and so on where the labels would touch.
         let spacing = floor_i64(self.step.0 * self.frame.scale).max(1);
@@ -637,7 +733,7 @@ impl Panel {
         let skip = every(height);
         for &(pixel, value) in &rows.at {
             if is_multiple(number(value), skip) {
-                let label = metres(value, decimals);
+                let label = metres(up_sign * value, decimals);
                 let left = x0 - gap - i64::from(glyphs::width(&label, scale));
                 labels.place((left, y0 + i64::from(pixel) - height / 2), &label);
             }
@@ -672,29 +768,19 @@ impl Panel {
             top += line;
         }
 
-        let length = 2 * line;
-        #[expect(clippy::cast_precision_loss, reason = "a marker of some pixels")]
-        let reach = length as f64;
-        let name_width = i64::from(glyphs::width("+x", scale));
+        let marker = Marker::new(self.frame.camera, scale);
+        let reach = f64::from(2 * line_height(scale));
+        // The usual place is that of the marker without a turn; an axis can need more room.
+        let usual =
+            floor_i64(reach * FRAC_1_SQRT_2) + 1 + gap + i64::from(glyphs::width("+x", scale));
+        let bottom = i64::from(outer.y + outer.height);
         let origin = (
-            i64::from(outer.x) + inset + floor_i64(reach * FRAC_1_SQRT_2) + 1 + gap + name_width,
-            i64::from(outer.y + outer.height) - line,
+            i64::from(outer.x) + inset + marker.left.max(usual),
+            bottom - line.max(marker.below + inset),
         );
-        let camera = self.frame.camera;
-        let marker = [
-            ("+x", [1.0, 0.0, 0.0]),
-            ("+y", [0.0, 1.0, 0.0]),
-            ("+z", [0.0, 0.0, 1.0]),
-        ]
-        .map(|(name, axis)| {
-            let end = (
-                origin.0 + floor_i64(dot(axis, camera.right) * reach),
-                origin.1 - floor_i64(dot(axis, camera.up) * reach),
-            );
-            let half = i64::from(glyphs::width(name, scale) / 2);
-            let above = if end.1 < origin.1 { line } else { 0 };
-            let beside = (end.0 - origin.0).signum() * (half + gap);
-            (name, end, (end.0 + beside - half, end.1 - above + gap))
+        let marker = marker.axes.map(|(name, end, at)| {
+            let from_origin = |(x, y): (i64, i64)| (origin.0 + x, origin.1 + y);
+            (name, from_origin(end), from_origin(at))
         });
         // The marker is drawn as a whole or not at all.
         if marker.iter().all(|&(name, _, at)| labels.fits(at, name)) {
@@ -798,7 +884,34 @@ pub(super) fn page(options: &RenderOptions) -> RgbaImage {
 
 #[cfg(test)]
 mod tests {
-    use super::grid_step;
+    use super::super::{Turn, View, glyphs};
+    use super::{Marker, camera, grid_step, line_height};
+
+    #[test]
+    fn the_names_of_the_marker_never_touch() {
+        for degrees in 0..720 {
+            let turn = Turn::from_degrees(f64::from(degrees) / 2.0).expect("finite");
+            for scale in 1..=6 {
+                let marker = Marker::new(camera(View::Angled, turn), scale);
+                let names = marker.axes.map(|(name, _, at)| (name, at));
+                let width = i64::from(glyphs::width("+x", scale));
+                let height = i64::from(glyphs::HEIGHT * scale);
+                let gap = i64::from(scale);
+                for (at, (name, a)) in names.iter().enumerate() {
+                    for (other, b) in names.iter().skip(at + 1) {
+                        let apart =
+                            (a.0 - b.0).abs() >= width + gap || (a.1 - b.1).abs() >= height + gap;
+                        assert!(
+                            apart,
+                            "{turn:?}, scale {scale}: {name} {a:?}, {other} {b:?}"
+                        );
+                    }
+                }
+                // The room below the plot without a turn is four lines.
+                assert!(marker.height() <= 5 * line_height(scale), "{turn:?}");
+            }
+        }
+    }
 
     #[test]
     fn steps_give_a_readable_grid_for_every_size() {

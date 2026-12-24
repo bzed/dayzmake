@@ -37,6 +37,7 @@ of the module gives the directions of the views and the limits.
 
 `RenderOptions::without_decorations` gives a picture of the model alone, without the grid, the labels and the ground
 line. `RenderOptions::with_background` sets the colour behind the model; it can be transparent.
+`RenderOptions::with_turn` turns the camera around the vertical axis, for example by 180 degrees to show the back.
 
 `render::model_scene` makes the scene from the bytes of an ODOL or MLOD model. It takes the textures, the materials
 and the proxy models from your `render::Assets`. It shows the triangles that `measure::measure` counts, and the
@@ -91,6 +92,12 @@ zlib notice. They also say that they were ported to Rust, that they were altered
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
+
+### Unreleased
+
+- New in `render`: `RenderOptions::turn` with the builder `with_turn`, and the type `Turn` (#174). It turns the camera
+  around the vertical axis, clockwise seen from above. `RenderOptions::check` checks the options without a scene.
+  Without a turn, the pictures do not change. The names of the pictures in `render::PictureCache` change.
 
 ### 0.7.1
 

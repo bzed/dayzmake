@@ -20,6 +20,23 @@
 //! | `Top` | -y | +x | +z |
 //! | `Angled` | 45 degrees round, 30 degrees down | +x and -z | +y |
 //!
+//! [`RenderOptions::with_turn`] turns the camera around the vertical axis, clockwise seen from above, as the heading
+//! of an object in the game. All views turn together. `Front` then looks along these axes:
+//!
+//! | Turn | `Front` looks along | Face that it shows | Page right |
+//! |---|---|---|---|
+//! | 0 | +z | -z | +x |
+//! | 90 | +x | -x | -z |
+//! | 180 | -z | +z | -x |
+//! | 270 | -x | +x | +z |
+//!
+//! So `Front` at 90 degrees is the picture of `Side` without a turn. `Side` looks 90 degrees further than `Front`.
+//! `Top` still looks down, and the direction of `Front` is up on its page. `Angled` can have any turn. `Front`,
+//! `Side`, `Top` and the sheet need a multiple of 90 degrees, because only then an axis of the model goes along the page.
+//!
+//! The model does not turn: the numbers of the grid, the names of the axes, the marker of the axes and the sizes
+//! stay those of the model. The name of an axis is at the end of the page where its values grow.
+//!
 //! Without a view, the picture is a sheet of four: front and side above, top and angled below.
 //! Front, side and top have one scale, a grid in metres and the numbers of the grid. The angled
 //! view has its own scale, the sizes of the model and a marker of the axes. Front and side draw
@@ -48,7 +65,7 @@
 //!
 //! # Light and tone
 //!
-//! The light comes from one fixed direction: a sample has 0.45 of its colour without it and all of it facing
+//! The light comes from one fixed direction of the page, so it turns with the camera: a sample has 0.45 of its colour without it and all of it facing
 //! the light. Then one fixed tone curve lifts each colour channel of the sample: `v' = (v + sqrt(v)) / 2`,
 //! with `v` from 0 to 1. The curve keeps black and white, and lifts dark colours, so that rocks are not
 //! nearly black. The background, the grid, the ground line and the labels are not changed. The curve applies to each
@@ -192,12 +209,14 @@ mod scene;
 mod sheet;
 #[cfg(feature = "index")]
 mod size;
+mod turn;
 
 #[cfg(feature = "index")]
 pub use cache::{Drawing, PictureCache, PictureKey};
 #[cfg(feature = "index")]
 pub use catalogue::{LookupAssets, entry_scene_options};
 pub use scene::{Assets, SceneOptions, model_scene};
+pub use turn::Turn;
 
 /// The smallest side of a picture, in pixels.
 pub const MIN_SIDE: u32 = 64;
@@ -355,7 +374,7 @@ impl Scene {
     }
 }
 
-/// A direction to look at a model.
+/// A direction to look at a model, for a camera without a [`Turn`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum View {
@@ -386,6 +405,9 @@ pub struct RenderOptions {
     /// The colour behind the model, as RGBA with straight alpha. The default is the page colour (236, 238, 242),
     /// opaque.
     pub background: [u8; 4],
+    /// The turn of the camera around the vertical axis. The default is 0. Only [`View::Angled`] can have a turn
+    /// that is not a multiple of 90 degrees.
+    pub turn: Turn,
 }
 
 impl RenderOptions {
@@ -398,6 +420,7 @@ impl RenderOptions {
             view,
             decorations: true,
             background: sheet::PAGE,
+            turn: Turn::default(),
         }
     }
 
@@ -414,6 +437,36 @@ impl RenderOptions {
         self.background = background;
         self
     }
+
+    /// The same options with this turn of the camera: see [`RenderOptions::turn`].
+    #[must_use]
+    pub fn with_turn(mut self, turn: Turn) -> Self {
+        self.turn = turn;
+        self
+    }
+
+    /// Checks the options without a scene. [`render()`] does this too; a caller can do it before it reads a model.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a side of the picture is outside [`MIN_SIDE`] to [`MAX_SIDE`], and when the turn is
+    /// not a multiple of 90 degrees for another view than [`View::Angled`] or for the sheet.
+    pub fn check(&self) -> Result<(), Error> {
+        for side in [self.width, self.height] {
+            if !(MIN_SIDE..=MAX_SIDE).contains(&side) {
+                return Err(error!(
+                    "A side of {side} pixels: the sides of a picture are {MIN_SIDE} to {MAX_SIDE}."
+                ));
+            }
+        }
+        if self.view != Some(View::Angled) && !self.turn.is_quarter() {
+            return Err(error!(
+                "A turn of {} degrees: only the angled view can have a turn that is not a multiple of 90.",
+                self.turn.degrees()
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Default for RenderOptions {
@@ -426,7 +479,7 @@ impl Default for RenderOptions {
 ///
 /// # Errors
 ///
-/// Returns an error when a side of the picture is outside [`MIN_SIDE`] to [`MAX_SIDE`], the
+/// Returns the errors of [`RenderOptions::check`], and an error when the
 /// scene has more than [`MAX_TRIANGLES`] triangles, a triangle names a surface that the scene
 /// does not have, a texture is empty, or the scene covers the picture too many times to draw.
 pub fn render(scene: &Scene, options: &RenderOptions) -> Result<RgbaImage, Error> {
@@ -442,13 +495,7 @@ const MAX_WORK: f64 = 2_147_483_648.0;
 const MAX_READS: f64 = 4_294_967_296.0;
 
 fn check(scene: &Scene, options: &RenderOptions) -> Result<(), Error> {
-    for side in [options.width, options.height] {
-        if !(MIN_SIDE..=MAX_SIDE).contains(&side) {
-            return Err(error!(
-                "A side of {side} pixels: the sides of a picture are {MIN_SIDE} to {MAX_SIDE}."
-            ));
-        }
-    }
+    options.check()?;
     let count = scene.triangles.len();
     if count > MAX_TRIANGLES {
         return Err(error!(
@@ -579,7 +626,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        LayerImage, Layered, RenderOptions, Scene, Surface, TextureMap, Triangle, UvSet,
+        LayerImage, Layered, RenderOptions, Scene, Surface, TextureMap, Triangle, Turn, UvSet,
         UvTransform, View, glyphs, render, render_in_bands,
     };
 
@@ -707,6 +754,48 @@ mod tests {
             let options = RenderOptions::new(side, side, view);
             let picture = render(&scene, &options).expect("draws");
             assert!(prints(&picture, "12", 1), "{options:?}");
+        }
+    }
+
+    #[test]
+    fn a_turned_view_has_the_coordinates_of_the_model() {
+        // x is near 11 and z is near -31, so each number belongs to one axis.
+        let scene = boxed([10.0, 0.0, -32.0], [12.0, 1.0, -30.0]);
+        for (view, degrees, numbers) in [
+            (View::Front, 180.0, ["11", "0.4"]),
+            (View::Front, 270.0, ["-31", "0.4"]),
+            (View::Side, 180.0, ["-31", "0.4"]),
+            (View::Top, 90.0, ["11", "-31"]),
+            (View::Top, 180.0, ["11", "-31"]),
+        ] {
+            let turn = Turn::from_degrees(degrees).expect("finite");
+            let options = RenderOptions::new(512, 512, Some(view)).with_turn(turn);
+            let picture = render(&scene, &options).expect("draws");
+            for number in numbers {
+                assert!(prints(&picture, number, 2), "{options:?}: {number}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_turned_view_names_its_axes_and_keeps_the_sizes() {
+        let scene = boxed([-1.0, 0.0, -2.0], [1.4, 1.5, 2.0]);
+        let named = |view, degrees, names: &[&str]| {
+            let turn = Turn::from_degrees(degrees).expect("finite");
+            let options = RenderOptions::new(512, 512, Some(view)).with_turn(turn);
+            let picture = render(&scene, &options).expect("draws");
+            for name in names {
+                assert!(prints(&picture, name, 2), "{options:?}: {name}");
+            }
+        };
+        for degrees in [0.0, 90.0, 180.0, 270.0] {
+            named(View::Top, degrees, &["+x", "+z"]);
+        }
+        named(View::Front, 90.0, &["+z", "+y"]);
+        named(View::Side, 90.0, &["+x", "+y"]);
+        for degrees in [0.0, 45.0, 90.0, 133.0, 180.0, 225.0, 270.0, 315.0] {
+            let texts = ["+x", "+y", "+z", "x 2.4m", "y 1.5m", "z 4m"];
+            named(View::Angled, degrees, &texts);
         }
     }
 
