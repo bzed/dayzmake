@@ -12,6 +12,11 @@
 
 ## Global Constraints
 
+- Read `docs/superpowers/specs/2026-12-24-mlod-toolkit-design.md` before you start. Its tables are binding. The *Review Focus*
+  list of this plan is binding too: a line there that belongs to your task needs a test.
+- A `Some("kebab-case")` in the sources counts as the name of a warning in `tests/book_sources.rs`. Do not write one for
+  anything else.
+- `tests/fixtures/mlod/small.p3d` has UV sets of the wrong size on purpose. It is not a healthy model.
 - `AGENTS.md` binds every task: test first, no panics on file data, checked arithmetic, no truncating casts, no
   `unsafe`, library code never prints, `#[expect(lint, reason)]` instead of `#[allow]`, docs in ASD-STE100.
 - Public data types are `#[non_exhaustive]` and have a constructor. Every public item has rustdoc. No `HashMap` in the
@@ -36,6 +41,22 @@
 - NaN or infinite coordinates in a proxy triangle: an error from `LOD::proxy`, no panic and no NaN frame.
 
 ---
+
+### Task 0: The orientation of ODOL proxies (issue #180)
+
+**Files:**
+- Create: `tests/fixtures/bi/binarize/proxy/` (own input, script, BI output)
+- Modify: `crates/dayzmake-core/src/odol.rs` (`matrix_rows` and the rustdoc of `OdolProxy::transform`), `tests/fixtures/bi/README.md`, `docs/superpowers/specs/2026-11-16-odol-v56-layout.md` (line 176: the three vectors are the axes, the columns of the matrix), the version constants of the cached catalogue and of the cached pictures, `README.md` and `crates/dayzmake-core/README.md` (*Changes*)
+- Test: `crates/dayzmake-core/tests/odol_mesh.rs`, plus existing tests and pictures that have the wrong orientation in them
+
+The file has, for each proxy, the local x, y and z axis in the space of the parent, then the position. `transform` must hold them as
+columns, so that `transform * (x, y, z, 1)` places a point.
+
+- [ ] **Step 1:** Make the fixture. `mkproxy.py` writes an MLOD with a visual LOD (a small box and three proxies made as anchor, anchor + s·y, anchor + 2·s·z of a raw frame: the identity at (3, 0, 0), a yaw of 30° at (0, 2, 1), a rotation of 25° around (1, 2, 3) at (-1, 0.5, 2)) and a Geometry LOD (the box, `Component01`, `#Mass#`, the property `autocenter = 0`; binarize ignores this property in a visual LOD). A working draft is `/tmp/claude-1000/-home-bzed-workspace-dayz-tools-dayzmake/69258ea1-b012-4a5f-aaa5-3da3f8078062/scratchpad/planreview/mkproxy2.py`. Binarize with `timeout 600 dayzmake build --proton-binarize` of this repo and unpack. DayZ Tools and Proton work on this machine. Commit input, script and ODOL, and describe them in `tests/fixtures/bi/README.md`.
+- [ ] **Step 2:** Failing test `a_turned_proxy_has_its_axes_as_columns`: with `Odol::read_with` and `MeshLods::All`, column i of `transform` is row i of the engine frame of the design (`M` · raw rows) within 1e-3, and the last column plus `bounding_center` is the anchor.
+- [ ] **Step 3:** Correct `matrix_rows`. Look at each other test that changes: decide from the meaning of its input if the test had the wrong orientation. List these in the report.
+- [ ] **Step 4:** Check on the installed game: `dayzmake model info` for the building models `Mil_Barracks4` and `HouseBlock_2F3` (find their paths with `model find`) before and after. The `With parts:` box must not grow. If the result contradicts the issue, stop and report `BLOCKED` with the numbers.
+- [ ] **Step 5:** Commit `fix(core): the transform of an ODOL proxy is not transposed (#180)`.
 
 ### Task 1: LOD kinds and `TagData`
 
@@ -83,14 +104,17 @@ impl Weights {
     pub fn face_indices(&self) -> impl Iterator<Item = usize> + '_;
     pub fn weight(byte: u8) -> f32;              // 0 -> 0.0, 1 -> 1.0, b -> 1 - (b - 1) / 255
     pub fn byte(weight: f32) -> Option<u8>;      // None for NaN and outside 0..=1; 0.0 -> 0, 1.0 -> 1,
-}                                                // else round((1 - w) * 255) + 1, clamped to 2..=255
+}                                                // else round((1 - w) * 255) + 1, clamped to 1..=255
 ```
 
 Decode rules: an inactive tag (`active == 0`) and an unknown `#…#` name give `Other` with the raw bytes. A known tag whose
 size does not fit the table of the spec is an error. `Property` reads both names up to the first NUL, lossy UTF-8, as
 `Tagg::property`. `encode` of a `Property` is an error if a name or value contains NUL or has more than 63 bytes in UTF-8.
 
-`LodKind::of` is negative or NaN safe: both give `None`. `lod_name` keeps its results for the numbers it knows today
+`Property` is lossy: bytes after the NUL and bytes that are not UTF-8 are lost. The rustdoc says that code that keeps or
+compares bytes uses `Tagg::data`.
+
+`LodKind::of` gives `None` for a negative number and for NaN. The special numbers win over the visual range (999.95 is `ViewGunner`). `lod_name` keeps its results for the numbers it knows today
 (ODOL output uses it); do not make it return names for more numbers.
 
 - [ ] **Step 1: Write the failing tests** in `p3d_tags.rs`, with LODs built through `LOD::new`, `Point::new`, `Face::new`:
@@ -123,8 +147,9 @@ impl LOD {
     pub fn uv_sets(&self) -> Result<Vec<(u32, Vec<(f32, f32)>)>, Error>;     // file order
 }
 impl P3D {
-    pub fn lod(&self, kind: LodKind) -> Option<&LOD>;                        // first in the file
-    /// As `Odol::memory_points`: the points of each selection of the Memory LOD, in file order of the selections.
+    pub fn lod(&self, kind: LodKind) -> Option<&LOD>;    // first in the file; for Visual the one with the lowest number
+    /// The points of each selection of the Memory LOD, in file order, with the names as in the file.
+    /// (`Odol::memory_points` has the names in lower case and sorted.)
     pub fn memory_points(&self) -> Result<Vec<(String, Vec<[f32; 3]>)>, Error>;
 }
 ```
@@ -141,11 +166,11 @@ without points.
 ### Task 3: Proxies
 
 **Files:**
-- Create: `crates/dayzmake-core/src/p3d/proxy.rs`, `crates/dayzmake-core/src/p3d/LICENSE-py3d`, `tests/fixtures/bi/binarize/proxy/` (own input and BI output)
-- Modify: `tests/fixtures/bi/README.md`, `README.md` (*Third-party code*)
+- Create: `crates/dayzmake-core/src/p3d/proxy.rs`, `crates/dayzmake-core/src/p3d/LICENSE-py3d` (from `/tmp/claude-1000/-home-bzed-workspace-dayz-tools-dayzmake/69258ea1-b012-4a5f-aaa5-3da3f8078062/scratchpad/py3d/repo/LICENSE`)
+- Modify: `README.md` and `crates/dayzmake-core/README.md` (both have a section *Third-party code*)
 - Test: `crates/dayzmake-core/tests/p3d_proxy.rs`
 
-**Interfaces — Consumes:** Tasks 1 and 2; `proxy_path` and `without_number` in `measure.rs` (use them for the name; make them `pub(crate)`). **Produces:**
+**Interfaces — Consumes:** Tasks 0 (the fixture) to 2; `proxy_path` and `without_number` in `measure.rs` (already `pub(crate)`; use them for the name). **Produces:**
 
 ```rust
 #[derive(Debug, Clone, PartialEq)] #[non_exhaustive]
@@ -165,16 +190,15 @@ impl LOD {
 }
 pub(crate) fn engine_from_raw(frame: [[f64; 3]; 3]) -> [[f64; 3]; 3];  // its own inverse
 pub(crate) fn frame_of(triangle: [[f64; 3]; 3]) -> Option<([usize; 3], [[f64; 3]; 3], bool)>;  // corner order, frame, ambiguous
-pub(crate) fn proxy_faces(lod: &LOD) -> Vec<bool>;           // one flag per face: it is the triangle of a proxy
 ```
 
 Well-formed: an active selection whose name `proxy_path` accepts, with exactly one face, a triangle, and as its points
 exactly the three different points of that triangle, all finite, and an area above zero. `frame_of` uses the rule of the
 spec, in `f64`, corners in the order of the face, and a stable sort on the angles. `None` for a triangle without area.
 
-- [ ] **Step 1:** Make the fixture. Write `mkproxy.py` next to it (as `mkmlod.py`): one visual LOD with a small box, the property `autocenter = 0`, and three proxies made as anchor, anchor + s·y, anchor + 2·s·z of a raw frame: the identity, a yaw of 30° and a rotation of 25° around a tilted axis. Binarize it with `dayzmake build --proton-binarize` from this repo (DayZ Tools is installed on this machine; run it with `timeout 600`). Commit input, script and the ODOL output, and describe them in `tests/fixtures/bi/README.md`. If Proton does not work here, stop and report `NEEDS_CONTEXT`.
-- [ ] **Step 2:** Failing tests: `the_engine_frame_is_the_one_binarize_writes` (reads both files; for each proxy, position and the 3×3 part of `OdolProxy::transform` agree with `position` and `engine_frame()` within 1e-3; `OdolProxy::transform` has rows of a matrix for column vectors, so find out and document in the test whether the frame is its rows or its columns), `the_order_of_the_corners_does_not_matter` (all 6 orders give one frame), `an_isosceles_triangle_is_ambiguous`, `a_malformed_proxy_has_a_reason` (quad, two faces, four points, NaN, no area), `proxies_leave_malformed_ones_out`.
-- [ ] **Step 3:** They fail. Implement. If BI's matrix disagrees with `M · raw` of the spec, BI is right: change the spec and say so in the report.
+- [ ] **Step 1:** The module doc names py3d as the source of the frame rule. Any helper that only a later plan uses is not part of this task (`dead_code` is an error).
+- [ ] **Step 2:** Failing tests: `the_engine_frame_is_the_one_binarize_writes` (reads both files of the fixture; row i of `engine_frame()` is column i of `OdolProxy::transform`, and `position` is its last column plus `bounding_center`, within 1e-3), `the_order_of_the_corners_does_not_matter` (all 6 orders give one frame), `an_isosceles_triangle_is_ambiguous`, `a_malformed_proxy_has_a_reason` (quad, two faces, four points, NaN, no area), `proxies_leave_malformed_ones_out`.
+- [ ] **Step 3:** They fail. Implement.
 - [ ] **Step 4:** They pass.
 - [ ] **Step 5:** Commit `feat(core): read the proxies of MLOD models with their frames`.
 
@@ -204,8 +228,8 @@ Memory points:
 - axis: (0, 0, 0), (0, 1, 0)
 ```
 
-A selection or tag that cannot be decoded shows `(unreadable)` in place of the counts or the value; `inspect` still ends
-with status 0. Names go through `printable`.
+A selection or tag that cannot be decoded shows `(unreadable)` in place of the counts or the value, and an inactive one
+shows `old (inactive)`; `inspect` still ends with status 0. Names go through `printable`.
 
 - [ ] **Step 1:** Failing tests in `tests/p3d.rs`: `inspect_lists_mass_proxies_and_memory_points`, `inspect_survives_a_bad_tag`.
 - [ ] **Step 2:** Implement, run `cargo test --test p3d --test golden_cli --test golden_mcp --test book_sources -j4`, and update the golden files after you read their diff.

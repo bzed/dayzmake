@@ -47,7 +47,9 @@ View Geometry; 7e15 Fire Geometry.
 **Proxy.** A selection `proxy:<path>.<index>` with one triangle. The corner with the largest angle is the anchor. The
 corner with the middle angle lies in local +y, the one with the smallest angle in local +z. `x = y × z`, then
 `z = x × y`. The rows (x, y, z) are the raw frame. The engine frame is `M · raw` with
-`M = [[-1,0,0],[0,0,1],[0,1,0]]` (`M` is its own inverse). Plan 1 confirms this against the output of `binarize.exe`.
+`M = [[-1,0,0],[0,0,1],[0,1,0]]` (`M` is its own inverse). The rows of the engine frame are the local axes of the proxy in the
+space of the parent, so they are the columns of the matrix that places it. The output of `binarize.exe` for an own model with
+three proxies confirms this.
 
 ## Measurements on real models
 
@@ -78,7 +80,18 @@ So the sign of the volume of each closed part tells if the part is inside out. I
 LOD. It replaces the three rules that guess from the centre. A visual part with a positive volume can be a room that
 the player sees from inside, so it is only a note.
 
-One real file has a `#UVSet#` of the wrong size. A tag that cannot be decoded is a warning, and must not stop the check.
+More results, from the review of the plans on all 296 files:
+
+- 45 collision LODs in 17 files have one dummy vector for all normals. On visual LODs, most disagreeing faces have a twin on
+  the same corners. So the rules for normals read visual LODs only, and faces with a twin do not vote.
+- 47 of 132 Geometry LODs have solids that touch at an edge. An edge of such a part is used four times. So a part is closed
+  when each edge is used equally often in both directions.
+- `model-edge-direction` fires on 49 files by position and on 38 by point index. Sheets that only touch have no common
+  direction, so the rule uses point indices.
+- An inside-out visual LOD (all closed parts positive) occurs in 2 files. It is the usual fault of a Blender export, so it is
+  a warning.
+
+A tag that cannot be decoded is a warning, and must not stop the check.
 
 ## Tag data (plan 1)
 
@@ -106,10 +119,10 @@ message. The codes are the names of the warnings that `build --check-models` rai
 | `model-face-without-component` | warning | other faces, or points of faces, in no component |
 | `model-open-edges` | warning | collision LOD: an edge that an odd number of faces use |
 | `model-degenerate-face` | warning | collision LOD: a face without area |
-| `model-part-inside-out` | error / warning / note | closed parts with a positive volume. Collision LOD: error if all closed parts have it, else warning. Visual LOD: note. |
-| `model-normals-against-winding` | error | below 10 % of the faces agree with their normals |
-| `model-normals-mixed` | warning | 10 to 90 % agree |
-| `model-edge-direction` | warning | two neighbour faces run their edge the same way |
+| `model-part-inside-out` | error / warning / note | closed parts with a positive volume. Collision LOD: error if all closed parts have it, else warning. Visual LOD: warning if all closed parts have it, else note. Limit: the volume is a sum, so a turned box that touches a healthy one can cancel out. |
+| `model-normals-against-winding` | error | visual LOD: below 10 % of the faces agree with their normals |
+| `model-normals-mixed` | warning | visual LOD: 10 to 90 % agree |
+| `model-edge-direction` | warning | two faces that share two points run that edge the same way |
 | `model-no-pos-center` | note | Memory without `pos center` |
 | `model-box-placing` | warning | only one of `box_placing_min` and `box_placing_max` |
 | `model-axis-points` | error | `flag_mast_axis` does not have two points |
@@ -126,7 +139,8 @@ the types and `P3D::write` of dayzmake exclude these states.
 
 CLI: `dayzmake model check [--json] <model>...`. Each `<model>` is a file or a folder, which is searched for `.p3d` files.
 The status is 1 when a model has an error, when a file cannot be read, and when nothing was checked (the reference
-prints "ALL PASSED" then). In a folder, binarized models are counted and left out; as a named file they are an error.
+prints "ALL PASSED" then). In a folder, binarized models are counted and left out; as a named file they are an error. Notes
+are always counted, and `-v` prints them, because most healthy models have some.
 
 `build --check-models` is off by default. It raises errors and warnings (not notes) as warnings. A warning never stops
 the build.
@@ -152,3 +166,10 @@ Blender to DayZ: `(x, y, z)` becomes `(x, z, y)`, the order of the corners stays
 
 `dayzmake model export` writes a model as JSON and `import` builds a model from it. The round trip gives the same bytes
 for every model that `P3D::write` accepts (the JSON of the reference loses data). It is for scripts in any language.
+
+## Not ported
+
+- The recipe of the reference (`from_dict`: a model from a short description, with a mass from the density). Our JSON holds
+  the whole model.
+- `P3D.save` with a backup. The CLI and the MCP server write through `AtomicTarget`, which is atomic and keeps links and
+  permissions. `P3D::write` refuses a bad model before it writes a byte. A library function has no user yet.
