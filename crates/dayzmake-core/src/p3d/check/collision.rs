@@ -1,7 +1,7 @@
 //! The rules for collision geometry.
 
 use super::parts::{self, Mesh, Part};
-use super::{Report, Severity};
+use super::{Report, Severity, count};
 use crate::error::printable;
 use crate::p3d::{LOD, LodKind};
 
@@ -26,11 +26,6 @@ pub(super) fn check(lod: &LOD, proxies: &[bool], report: &mut Report<'_>) {
         degenerate_faces(&mesh, report);
     }
     inside_out(&parts, collision, report);
-}
-
-/// "1 face" or "2 faces".
-fn count(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// Whether `name` is `component` and then zero or more other characters, in any case. Gives the

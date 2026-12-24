@@ -16,6 +16,7 @@ use dayzmake_core::navmesh::islands::filter_islands;
 #[cfg(feature = "navmesh")]
 use dayzmake_core::navmesh::wire::{TileInput, WorldParams};
 use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
+use dayzmake_core::p3d::check::CheckOptions;
 use dayzmake_core::p3d::{P3D, TagData};
 use dayzmake_core::paa::Paa;
 use dayzmake_core::pbo::PBO;
@@ -96,6 +97,7 @@ fn p3d_read_seeds() -> io::Result<()> {
         let mut input = &data[..];
         // the same calls as the fuzz target `p3d_read`
         if let Ok(model) = P3D::read(&mut input) {
+            let _ = model.check(&CheckOptions::new());
             for lod in &model.lods {
                 let counts = lod.counts();
                 for tagg in &lod.taggs {

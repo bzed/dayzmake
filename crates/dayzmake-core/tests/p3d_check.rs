@@ -334,16 +334,26 @@ fn the_codes_are_sorted() {
         codes(),
         [
             "model-absolute-path",
+            "model-axis-empty-selection",
+            "model-axis-points",
+            "model-axis-short",
+            "model-axis-without-selection",
             "model-bad-tag",
+            "model-box-placing",
             "model-component-name",
             "model-degenerate-face",
+            "model-edge-direction",
             "model-face-without-component",
             "model-inconsistent",
             "model-long-property",
             "model-mass-outside-geometry",
+            "model-memory-faces",
             "model-no-autocenter",
             "model-no-component",
+            "model-no-pos-center",
+            "model-normals-against-winding",
             "model-normals-budget",
+            "model-normals-mixed",
             "model-open-edges",
             "model-part-inside-out",
             "model-part-without-component",
@@ -849,4 +859,304 @@ fn a_lod_without_faces_has_no_component_finding() {
     add_proxy(&mut lod, "proxy:dz\\a.001");
     select_all(&mut lod, "component_x");
     assert_eq!(found(lod), NONE);
+}
+
+/// A visual LOD of `count` separate triangles. The normals of the first `agreeing` of them agree
+/// with the winding, and the normals of the other ones point the other way.
+fn triangles(count: u16, agreeing: u16) -> LOD {
+    let mut lod = LOD::new(1.0);
+    // The cross product of each triangle points to +z.
+    lod.face_normals = vec![(0.0, 0.0, 1.0), (0.0, 0.0, -1.0)];
+    for index in 0..count {
+        let first = lod.points.len();
+        let x = f32::from(index) * 2.0;
+        for coords in [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]] {
+            lod.points.push(point(coords));
+        }
+        add_face(&mut lod, &[first, first + 1, first + 2]);
+        if index >= agreeing {
+            for vertex in &mut lod.faces.last_mut().unwrap().vertices {
+                vertex.normal_index = 1;
+            }
+        }
+    }
+    lod
+}
+
+#[test]
+fn turned_normals_are_an_error() {
+    let finding = one(triangles(20, 1));
+    assert_eq!(finding.code, "model-normals-against-winding");
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(
+        finding.to_string(),
+        "error: LOD 0 (Resolution 1): 1 of 20 faces agree with their normals; the normals and \
+         the winding disagree, but this does not tell which one is wrong (model-part-inside-out \
+         tells about the winding) [model-normals-against-winding]"
+    );
+}
+
+#[test]
+fn half_turned_normals_warn() {
+    let finding = one(triangles(4, 2));
+    assert_eq!(finding.code, "model-normals-mixed");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.to_string(),
+        "warning: LOD 0 (Resolution 1): 2 of 4 faces agree with their normals \
+         [model-normals-mixed]"
+    );
+}
+
+#[test]
+fn the_shares_of_10_and_90_percent_are_mixed() {
+    for (agreeing, codes) in [
+        (0, &["model-normals-against-winding"][..]),
+        (1, &["model-normals-mixed"]),
+        (9, &["model-normals-mixed"]),
+        (10, &[]),
+    ] {
+        assert_eq!(found(triangles(10, agreeing)), codes, "{agreeing}");
+    }
+}
+
+#[test]
+fn a_face_that_cannot_vote_does_not_count() {
+    // Zero, NaN and a dot of 0 for the second face; the first one agrees.
+    for normal in [(0.0, 0.0, 0.0), (f32::NAN, 0.0, 1.0), (1.0, 0.0, 0.0)] {
+        let mut lod = triangles(2, 1);
+        lod.face_normals[1] = normal;
+        assert_eq!(found(lod), NONE, "{normal:?}");
+    }
+    let mut lod = triangles(2, 1);
+    lod.points[3].coords.0 = f32::INFINITY;
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn a_model_with_zero_normals_has_no_normal_finding() {
+    let mut lod = triangles(4, 0);
+    lod.face_normals = vec![(0.0, 0.0, 0.0); 2];
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn a_double_sided_sheet_has_no_normal_finding() {
+    let mut lod = triangles(1, 0);
+    // The other side, on the same points.
+    add_face(&mut lod, &[2, 1, 0]);
+    assert_eq!(found(copy(&lod)), NONE);
+    // The other side, on points of its own.
+    for at in [2, 1, 0] {
+        let coords = lod.points[at].coords.into();
+        lod.points.push(point(coords));
+    }
+    lod.faces.pop();
+    add_face(&mut lod, &[3, 4, 5]);
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn a_collision_lod_with_dummy_normals_has_no_normal_finding() {
+    let mut lod = component_box();
+    lod.face_normals = vec![(1.0, 1.0, 1.0)];
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn the_normals_of_a_proxy_triangle_do_not_count() {
+    let mut lod = LOD::new(1.0);
+    lod.face_normals.push((-1.0, 0.0, 0.0));
+    add_proxy(&mut lod, "proxy:dz\\a.001");
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn one_turned_face_gives_an_edge_direction_warning() {
+    for resolution in [1.0, GEOMETRY] {
+        let mut lod = boxed(resolution);
+        lod.faces[5].vertices.reverse();
+        select_all(&mut lod, "Component01");
+        let finding = check(lod)
+            .into_iter()
+            .find(|f| f.code == "model-edge-direction")
+            .unwrap();
+        assert_eq!(finding.severity, Severity::Warning);
+        assert_eq!(
+            finding.message,
+            "4 edges run the same way in both of their faces; the first is at face 0"
+        );
+    }
+    // Sheets that only touch have points of their own.
+    let mut lod = triangles(1, 1);
+    for coords in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 1.0]] {
+        lod.points.push(point(coords));
+    }
+    add_face(&mut lod, &[3, 4, 5]);
+    assert_eq!(found(lod), NONE);
+}
+
+const MEMORY: f32 = 1.0e15;
+
+/// A Memory LOD with one selection for each entry, with a point at each of these heights.
+fn memory(selections: &[(&str, &[f32])]) -> LOD {
+    let mut lod = LOD::new(MEMORY);
+    let mut ranges = Vec::new();
+    for &(name, heights) in selections {
+        let first = lod.points.len();
+        lod.points
+            .extend(heights.iter().map(|&y| point([0.0, y, 0.0])));
+        ranges.push((name, first..lod.points.len()));
+    }
+    for (name, range) in ranges {
+        select(&mut lod, name, &range.collect::<Vec<_>>(), &[]);
+    }
+    lod
+}
+
+/// A visual LOD of one triangle with one selection, which has its points or none.
+fn visual(name: &str, filled: bool) -> LOD {
+    let mut lod = triangles(1, 1);
+    let points: &[usize] = if filled { &[0, 1, 2] } else { &[] };
+    select(&mut lod, name, points, &[]);
+    lod
+}
+
+const CENTER: (&str, &[f32]) = ("pos center", &[0.0]);
+
+#[test]
+fn memory_without_pos_center_is_a_note() {
+    let finding = one(memory(&[]));
+    assert_eq!(finding.code, "model-no-pos-center");
+    assert_eq!(finding.severity, Severity::Note);
+    assert_eq!(finding.message, "the LOD has no point \"pos center\"");
+    assert_eq!(
+        found(memory(&[("pos center", &[])])),
+        ["model-no-pos-center"]
+    );
+    assert_eq!(found(memory(&[("Pos Center", &[0.0])])), NONE);
+}
+
+#[test]
+fn one_box_placing_point_warns() {
+    for (name, other) in [
+        ("box_placing_min", "box_placing_max"),
+        ("Box_Placing_Max", "box_placing_min"),
+    ] {
+        let finding = one(memory(&[CENTER, (name, &[0.0])]));
+        assert_eq!(finding.code, "model-box-placing");
+        assert_eq!(finding.severity, Severity::Warning);
+        assert!(finding.message.contains(other), "{}", finding.message);
+        assert_eq!(
+            found(memory(&[CENTER, (name, &[0.0]), (other, &[1.0])])),
+            NONE
+        );
+    }
+}
+
+#[test]
+fn a_flag_mast_axis_needs_two_points() {
+    for heights in [&[][..], &[0.0], &[0.0, 1.0, 2.0]] {
+        let finding = one(memory(&[CENTER, ("Flag_Mast_Axis", heights)]));
+        assert_eq!(finding.code, "model-axis-points", "{heights:?}");
+        assert_eq!(finding.severity, Severity::Error);
+    }
+    assert_eq!(
+        found(memory(&[CENTER, ("flag_mast_axis", &[0.0, 1.0])])),
+        NONE
+    );
+}
+
+#[test]
+fn any_byte_that_is_not_zero_is_a_point_of_the_axis() {
+    let mut lod = memory(&[CENTER, ("flag_mast_axis", &[0.0, 1.0])]);
+    lod.taggs[1].data = vec![0, 255, 2];
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn a_short_flag_mast_axis_warns() {
+    for heights in [[0.0, 0.0], [1.0, 0.95]] {
+        let finding = one(memory(&[CENTER, ("flag_mast_axis", &heights)]));
+        assert_eq!(finding.code, "model-axis-short", "{heights:?}");
+        assert_eq!(finding.severity, Severity::Warning);
+    }
+    assert_eq!(
+        found(memory(&[CENTER, ("flag_mast_axis", &[1.0, 0.875])])),
+        NONE
+    );
+}
+
+#[test]
+fn memory_with_faces_warns() {
+    let mut lod = triangle(MEMORY);
+    select(&mut lod, "pos center", &[0], &[]);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-memory-faces");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "the LOD has 1 face, but a Memory LOD has points only"
+    );
+
+    // The triangle of a proxy is not a face.
+    let mut lod = LOD::new(MEMORY);
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    add_proxy(&mut lod, "proxy:dz\\a.001");
+    assert_eq!(found(lod), ["model-no-pos-center"]);
+}
+
+/// The findings of the Memory LOD of a model with these visual LODs.
+fn axis(name: &str, visuals: Vec<LOD>) -> Vec<Finding> {
+    let mut lods = visuals;
+    lods.push(memory(&[CENTER, (name, &[0.0, 1.0])]));
+    model(lods).check(&CheckOptions::new())
+}
+
+#[test]
+fn an_axis_without_selection_warns() {
+    let findings = axis("Doors_Axis", vec![visual("window", true)]);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].code, "model-axis-without-selection");
+    assert_eq!(findings[0].severity, Severity::Warning);
+    assert_eq!(
+        findings[0].message,
+        "1 axis has no selection of its name in a visual LOD; the first is \"Doors_Axis\""
+    );
+    assert_eq!(axis("Doors_Axis", vec![visual("doors", true)]), []);
+}
+
+#[test]
+fn a_model_without_a_visual_lod_has_no_axis_finding() {
+    assert_eq!(axis("doors_axis", Vec::new()), []);
+}
+
+#[test]
+fn an_axis_selection_without_points_warns() {
+    let findings = axis("doors_axis", vec![visual("Doors", false)]);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].code, "model-axis-empty-selection");
+    assert_eq!(findings[0].severity, Severity::Warning);
+    assert_eq!(
+        findings[0].message,
+        "1 axis has a selection without points in the visual LODs; the first is \"doors_axis\""
+    );
+}
+
+#[test]
+fn an_axis_selection_in_the_second_visual_lod_counts() {
+    for first in [visual("window", true), visual("doors", false)] {
+        assert_eq!(axis("doors_axis", vec![first, visual("doors", true)]), []);
+    }
+}
+
+#[test]
+fn many_axes_and_selections_are_checked_in_a_short_time() {
+    let mut first = triangles(1, 1);
+    let mut second = memory(&[CENTER]);
+    for index in 0..100_000 {
+        select(&mut first, &format!("s{index}"), &[0], &[]);
+        select(&mut second, &format!("s{index}_axis"), &[0], &[]);
+    }
+    assert_eq!(model(vec![first, second]).check(&CheckOptions::new()), []);
 }

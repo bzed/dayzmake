@@ -388,6 +388,65 @@ Builder, remove the drive letter from the path of the face.
 box.p3d: warning: LOD 0 (Resolution 1): 12 faces have a path with a drive letter; the first is face 0: "P:\t\data\a_co.paa" [model-absolute-path]
 ```
 
+## model-axis-empty-selection
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has a selection `<name>_axis`. A visual LOD has the selection `<name>`, but no
+visual LOD has a point in it. The case of the letters does not count.
+
+The animation that uses the axis has nothing to move.
+
+To correct it, add the points of the moving part to the selection `<name>` in the visual LODs.
+
+```text
+box.p3d: warning: LOD 1 (Memory): 1 axis has a selection without points in the visual LODs; the first is "doors_axis" [model-axis-empty-selection]
+```
+
+## model-axis-points
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. The selection `flag_mast_axis` of the Memory LOD does not have two points.
+
+The game needs the two points to move the flag along the mast.
+
+To correct it, give the selection exactly two points, one at the bottom and one at the top of the way of the flag.
+
+```text
+box.p3d: error: LOD 1 (Memory): "flag_mast_axis" has 1 point, not 2 [model-axis-points]
+```
+
+## model-axis-short
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The two points of `flag_mast_axis` are less than 0.1 m apart in height (y).
+
+The flag can move only along that height.
+
+To correct it, move the points apart. Put one at the bottom and one at the top of the way of the flag.
+
+```text
+box.p3d: warning: LOD 1 (Memory): the points of "flag_mast_axis" are 0.050 m apart in y, less than 0.1 m [model-axis-short]
+```
+
+## model-axis-without-selection
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has a selection `<name>_axis`, but no visual LOD has the selection `<name>`. The
+case of the letters does not count. A model without a visual LOD has no such finding.
+
+The part that the axis is for does not move. `model.cfg` can give an axis any name. If your `model.cfg` uses the axis
+with a different selection, you can ignore this finding.
+
+To correct it, give the moving part of the visual LODs the selection `<name>`.
+
+```text
+box.p3d: warning: LOD 1 (Memory): 1 axis has no selection of its name in a visual LOD; the first is "doors_axis" [model-axis-without-selection]
+```
+
 ## model-bad-tag
 
 Raised by: `model check`, `build --check-models`.
@@ -402,6 +461,20 @@ UV set and make it again.
 
 ```text
 box.p3d: warning: LOD 0 (Resolution 1): tag "#UVSet#" has 36 bytes, which is the wrong size for 3 points, 1 faces and 3 face corners [model-bad-tag]
+```
+
+## model-box-placing
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has only one of the points `box_placing_min` and `box_placing_max`.
+
+The two points are the corners of one box. One point alone does not give a box.
+
+To correct it, add the other point, or remove the point that you do not need.
+
+```text
+box.p3d: warning: LOD 1 (Memory): the LOD has the point "box_placing_min" but not "box_placing_max" [model-box-placing]
 ```
 
 ## model-component-name
@@ -434,6 +507,21 @@ To correct it, remove the face or move its points apart. In Object Builder, merg
 
 ```text
 box.p3d: warning: LOD 1 (Geometry): 1 face has no area; the first is face 6 [model-degenerate-face]
+```
+
+## model-edge-direction
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. In a visual or collision LOD, two faces that share two points run that edge the same way. Only
+edges that exactly two faces use count. The triangle of a proxy does not count.
+
+One of the two faces is usually turned the wrong way.
+
+To correct it, turn the face that points to the wrong side. In Object Builder, select it and reverse it.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): 4 edges run the same way in both of their faces; the first is at face 0 [model-edge-direction]
 ```
 
 ## model-face-without-component
@@ -497,6 +585,20 @@ To correct it, remove the mass from all points of that LOD. Set the mass in the 
 box.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag (tag 0), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
 ```
 
+## model-memory-faces
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has faces. The triangle of a proxy does not count.
+
+The game reads the points of the Memory LOD only.
+
+To correct it, delete the faces and keep the points.
+
+```text
+box.p3d: warning: LOD 1 (Memory): the LOD has 1 face, but a Memory LOD has points only [model-memory-faces]
+```
+
 ## model-no-autocenter
 
 Raised by: `model check`.
@@ -529,6 +631,37 @@ Builder, use "Find components".
 box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]
 ```
 
+## model-no-pos-center
+
+Raised by: `model check`.
+
+Severity: note. The Memory LOD has no point in a selection `pos center`. The case of the letters does not count.
+
+The game and scripts can use this point as the centre of the object. Many healthy models do not have it.
+
+To correct it, add a point to the Memory LOD and give it the selection `pos center`, if your object needs it.
+
+```text
+box.p3d: note: LOD 1 (Memory): the LOD has no point "pos center" [model-no-pos-center]
+```
+
+## model-normals-against-winding
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. In a visual LOD, fewer than 10 % of the faces agree with their normals. A face agrees when its
+corner normals point to the same side as the order of its corners. A face does not count when its normals or its area
+are zero, when another face is on the same corners, or when it is the triangle of a proxy.
+
+The game can light the surface from the wrong side. The finding does not tell if the normals or the order of the
+corners are wrong. Look at `model-part-inside-out`, which tells about the order of the corners.
+
+To correct it, calculate the normals again, or turn the faces.
+
+```text
+box.p3d: error: LOD 0 (Resolution 1): 1 of 20 faces agree with their normals; the normals and the winding disagree, but this does not tell which one is wrong (model-part-inside-out tells about the winding) [model-normals-against-winding]
+```
+
 ## model-normals-budget
 
 Raised by: `model check`, `build --check-models`.
@@ -541,6 +674,21 @@ To correct it, make the LOD simpler, split the model into proxies, or let faces 
 
 ```text
 box.p3d: warning: LOD 0 (Resolution 1): the LOD has 40000 normals, more than 32768 [model-normals-budget]
+```
+
+## model-normals-mixed
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. In a visual LOD, from 10 % to 90 % of the faces agree with their normals. The faces count as for
+`model-normals-against-winding`.
+
+Some parts of the surface can have the wrong light.
+
+To correct it, find the parts that are different, and calculate their normals again or turn their faces.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): 2 of 4 faces agree with their normals [model-normals-mixed]
 ```
 
 ## model-open-edges

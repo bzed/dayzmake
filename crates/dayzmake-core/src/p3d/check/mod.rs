@@ -3,9 +3,10 @@
 //! [`P3D::check`](crate::p3d::P3D::check) gives the faults of a model as [`Finding`]s. A finding has a
 //! [`Severity`], a code and a message, and usually the LOD. [`codes`] lists the codes.
 //!
-//! The rules find faults in the structure, in the names and in the collision geometry. The triangle of
-//! a proxy does not count as a face. A *part* is the faces that share corner positions, and a
-//! *component* is a selection `Component` and a number.
+//! The rules find faults in the structure, in the names, in the collision geometry, in the normals
+//! and the direction of the edges, and in the Memory LOD. The triangle of a proxy does not count as
+//! a face. A *part* is the faces that share corner positions, and a *component* is a selection
+//! `Component` and a number.
 //!
 //! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
@@ -17,22 +18,34 @@ use super::{LOD, P3D};
 use crate::error::printable;
 
 mod collision;
+mod memory;
 mod names;
+mod normals;
 mod parts;
 
 /// The codes of all findings, sorted.
 const CODES: &[&str] = &[
     "model-absolute-path",
+    "model-axis-empty-selection",
+    "model-axis-points",
+    "model-axis-short",
+    "model-axis-without-selection",
     "model-bad-tag",
+    "model-box-placing",
     "model-component-name",
     "model-degenerate-face",
+    "model-edge-direction",
     "model-face-without-component",
     "model-inconsistent",
     "model-long-property",
     "model-mass-outside-geometry",
+    "model-memory-faces",
     "model-no-autocenter",
     "model-no-component",
+    "model-no-pos-center",
+    "model-normals-against-winding",
     "model-normals-budget",
+    "model-normals-mixed",
     "model-open-edges",
     "model-part-inside-out",
     "model-part-without-component",
@@ -137,6 +150,11 @@ pub fn codes() -> &'static [&'static str] {
     CODES
 }
 
+/// "1 face" or "2 faces".
+fn count(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
 /// Takes the findings of one LOD.
 struct Report<'a> {
     findings: &'a mut Vec<Finding>,
@@ -162,19 +180,25 @@ impl P3D {
     #[must_use]
     pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {
         let mut findings = Vec::new();
+        let visuals = memory::Visuals::new(self);
         for (index, lod) in self.lods.iter().enumerate() {
             let mut report = Report {
                 findings: &mut findings,
                 index,
                 name: lod.name(),
             };
-            check_lod(lod, options, &mut report);
+            check_lod(lod, options, &visuals, &mut report);
         }
         findings
     }
 }
 
-fn check_lod(lod: &LOD, options: &CheckOptions, report: &mut Report<'_>) {
+fn check_lod(
+    lod: &LOD,
+    options: &CheckOptions,
+    visuals: &memory::Visuals,
+    report: &mut Report<'_>,
+) {
     if let Err(error) = lod.validate(report.index) {
         // The text starts with the LOD, which the finding has too.
         let text = error.to_string();
@@ -186,4 +210,6 @@ fn check_lod(lod: &LOD, options: &CheckOptions, report: &mut Report<'_>) {
     let proxies = parts::proxy_faces(lod);
     names::check(lod, &proxies, options, report);
     collision::check(lod, &proxies, report);
+    normals::check(lod, &proxies, report);
+    memory::check(lod, &proxies, visuals, report);
 }
