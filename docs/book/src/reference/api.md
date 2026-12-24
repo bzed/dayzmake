@@ -501,8 +501,8 @@ dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 Which configs: the command reads every rapified `config.bin` and every plain `config.cpp` of the PBOs in the `dta`
 folder and in each `addons` folder of the game (any case). These include the folders of the maps, such as
 `sakhal/addons`. The command does not read the folders of mods in the game directory (names that start with `@` or
-`!`); use `-m` for mods. This includes the files in folders of a PBO (the weapon PBOs keep one
-for each weapon). It also reads the `addons` folder of each selected mod. `-m all` selects the installed mods that
+`!`) or `addons` folders deeper than `<folder>/addons`, such as the workshop items in `steamapps/workshop`. Use `-m`
+for mods. The command also reads the configs in the folders of a PBO (the weapon PBOs keep one for each weapon). It also reads the `addons` folder of each selected mod. `-m all` selects the installed mods that
 have scripts or a config, so it includes retexture and tweak mods that have only a config. The command does not read
 anything else in the PBOs.
 

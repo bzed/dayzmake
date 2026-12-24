@@ -13,7 +13,8 @@ point that the maker of the model used as zero.
   such as `sakhal/addons`. They read the merged config and the stringtables. In-game names and descriptions are
   English.
 - A game or server folder can hold mods. The commands do not read the folders below it whose names start with `@`
-  or `!` as part of the game. Name these mods with `-m`. This rule is only for the game folder: the folder of a mod
+  or `!` as part of the game. They also do not read `addons` folders deeper than `<folder>/addons`, such as the
+  workshop items in `steamapps/workshop` of a server. Name these mods with `-m`. This rule is only for the game folder: the folder of a mod
   can have such a name.
 - The first run reads all models and stores them in the cache. For the game this takes some seconds. Later runs
   use the cache. A changed PBO rebuilds the cache of its source only (see [Environment and

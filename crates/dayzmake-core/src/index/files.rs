@@ -8,7 +8,9 @@
 //!
 //! Only the header block of each PBO is read, never the entry data, so the listing is cheap for an install with
 //! many hundred MB of PBOs. The walk has a depth limit, a limit of folders and a limit of PBOs. It does not follow
-//! a symbolic link to a folder, so that a link loop cannot keep it running.
+//! a symbolic link to a folder, so that a link loop cannot keep it running. For a game folder,
+//! [`FileIndexOptions::without_mod_folders`] leaves out the mods inside it: the folders whose names start with `@`
+//! or `!`, and the addons folders deeper than `<folder>/addons`.
 //!
 //! All input is untrusted: PBO bytes and the names in a folder. An entry name that is not a safe relative path
 //! (`..`, an absolute path, a drive letter, a device name, a control character) is skipped, the number of entries
@@ -38,6 +40,12 @@ const DEFAULT_MAX_BYTES_PER_PBO: u64 = 1 << 30;
 
 /// Deepest folder below the root that the walk reads (an addons folder of a map is two levels down).
 const MAX_DEPTH: usize = 6;
+
+/// Deepest folder below a game folder that the walk reads without the mods: the addons folder of a map.
+///
+/// `SteamCMD` can put the workshop items of a server into the server folder, at
+/// `steamapps/workshop/content/221100/<id>/addons`. They are not part of the game.
+const MAX_GAME_DEPTH: usize = 2;
 
 /// Most folders the walk opens.
 const MAX_FOLDERS: usize = 100_000;
@@ -110,8 +118,9 @@ pub struct FileIndexOptions {
     /// The extensions to list; an empty list lists every entry. A leading `.` is ignored, and the comparison
     /// ignores the case.
     pub extensions: Vec<String>,
-    /// Leave out every folder below the root whose name starts with `@` or `!`. These folders of a game folder
-    /// hold mods, which are not part of the game. The root itself can have such a name. Set it for a game folder,
+    /// Leave out the mods inside a game folder, which are not part of the game: every folder below the root whose
+    /// name starts with `@` or `!`, and every addons folder deeper than `<folder>/addons`, such as the workshop
+    /// items in `steamapps/workshop` of a server. The root itself can have such a name. Set it for a game folder,
     /// not for a mod; see [`FileIndexOptions::without_mod_folders`].
     pub skip_mod_folders: bool,
 }
@@ -792,8 +801,8 @@ struct Skipped {
 
 /// The PBO files of every addons folder below `root`, as absolute paths, sorted.
 ///
-/// The walk reads the folders down to [`MAX_DEPTH`] levels below the root, opens at most [`MAX_FOLDERS`]
-/// folders and returns at most [`MAX_PBOS`] PBO files.
+/// The walk reads the folders down to [`MAX_DEPTH`] levels below the root ([`MAX_GAME_DEPTH`] with
+/// `skip_mod_folders`), opens at most [`MAX_FOLDERS`] folders and returns at most [`MAX_PBOS`] PBO files.
 ///
 /// # Errors
 ///
@@ -832,8 +841,8 @@ pub(crate) fn walked_pbos(
 
 /// The addons folders below `root`, sorted.
 ///
-/// The walk reads the folders down to [`MAX_DEPTH`] levels below the root and opens at most [`MAX_FOLDERS`]
-/// folders. It does not follow a symbolic link to a folder, so a link loop stops.
+/// The walk reads the folders down to [`MAX_DEPTH`] levels below the root ([`MAX_GAME_DEPTH`] with
+/// `skip_mod_folders`) and opens at most [`MAX_FOLDERS`] folders. It does not follow a symbolic link to a folder, so a link loop stops.
 ///
 /// # Errors
 ///
@@ -848,11 +857,16 @@ fn addon_folders(
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     let mut opened = 0usize;
     let mut stopped = false;
+    let max_depth = if skip_mod_folders {
+        MAX_GAME_DEPTH
+    } else {
+        MAX_DEPTH
+    };
     while let Some((folder, depth)) = stack.pop() {
         if is_addons(&folder) {
             out.push(folder.clone());
         }
-        if depth >= MAX_DEPTH {
+        if depth >= max_depth {
             continue;
         }
         if opened >= MAX_FOLDERS {

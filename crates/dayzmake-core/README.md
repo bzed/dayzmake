@@ -51,7 +51,8 @@ applied, so some vehicle parts look white.
 The `index` feature gives a program the indexes of an install and of the mods a user selected. The file index
 (`index::files`) reads only the header block of each PBO, so a listing of a large install is cheap.
 
-- `files` lists every entry of every PBO of every `addons` folder below a root.
+- `files` lists every entry of every PBO of every `addons` folder below a root. For a game folder, the option
+  `without_mod_folders()` leaves out the mods inside it.
   `FileIndexOptions::with_extensions` keeps only the entries of some extensions.
 - `read_entry` reads one entry. `read_entries` reads many entries and opens each PBO once.
 - `FileIndex::build` makes the index of one source. `index::cache::cached` stores it and builds it again when a PBO
@@ -87,6 +88,12 @@ zlib notice. They also say that they were ported to Rust, that they were altered
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
+
+### Unreleased
+
+- Bug fix: the option `skip_mod_folders` of `index::files::FileIndexOptions` and `index::catalogue::ShapeOptions` also
+  leaves out the `addons` folders deeper than `<folder>/addons`, such as the workshop items in `steamapps/workshop` of
+  a server (#166). `index::config::vanilla_config_pbos` follows the same rule.
 
 ### 0.7.0
 
