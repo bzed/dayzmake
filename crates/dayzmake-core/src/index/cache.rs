@@ -107,6 +107,19 @@ fn store<T: Serialize>(dir: &Path, key: &str, index: &T) -> Result<(), Error> {
 /// Write `bytes` to the file `name` of `dir` through an exclusively created temp file in the same directory
 /// and a rename.
 pub(crate) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
+    write_renamed(dir, name, bytes, true)
+}
+
+/// [`write_atomic`] that does not wait for the disk. After a power loss the file can be empty or damaged, so use
+/// it only for a file that its reader checks. The picture cache does: it reads the start and the end of a PNG
+/// file and the SHA-1 of the picture in the notes, and draws a damaged picture again.
+#[cfg(feature = "render")]
+pub(crate) fn write_unsynced(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
+    write_renamed(dir, name, bytes, false)
+}
+
+/// The body of [`write_atomic`]; `sync` waits until the bytes are on the disk before the rename.
+fn write_renamed(dir: &Path, name: &str, bytes: &[u8], sync: bool) -> Result<(), Error> {
     let mut attempts = 0;
     let (tmp, mut file) = loop {
         let nanos = SystemTime::now()
@@ -122,7 +135,7 @@ pub(crate) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), E
     // Whatever fails from here on, do not leave the temp file behind. Its removal error adds nothing.
     let result = file
         .write_all(bytes)
-        .and_then(|()| file.sync_all())
+        .and_then(|()| if sync { file.sync_all() } else { Ok(()) })
         .map_err(|e| error!("{}: {e}", tmp.display()))
         .and_then(|()| {
             fs::rename(&tmp, dir.join(name)).map_err(|e| error!("cannot store {name}: {e}"))

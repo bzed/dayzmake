@@ -316,9 +316,380 @@ fn old_files_that_a_killed_process_left_are_removed() {
         file("other.tmp".to_string(), true),
         file("other.json".to_string(), true),
     ];
+    // without the size file, the next store scans the folder
+    fs::remove_file(dir.join(".size")).expect("remove");
     cache.get(&key("b"), false);
     assert_eq!(gone.map(|path| path.exists()), [false; 3]);
     assert_eq!(stay.map(|path| path.exists()), [true; 5]);
+}
+
+/// Stores a picture of 1,000 bytes and some more for `object`.
+fn put(cache: &PictureCache, object: &str) {
+    cache
+        .get_or_draw(&key(object), false, &mut Warnings::new(), |_| {
+            Ok(drawing(0, 1_000))
+        })
+        .expect("a picture");
+}
+
+/// Plants notes without a picture in the folder of `cache`. A scan of the folder removes them.
+fn plant(cache: &PictureCache) -> PathBuf {
+    fs::create_dir_all(&cache.dir).expect("dir");
+    let path = cache
+        .dir
+        .join("0123456789012345678901234567890123456789.json");
+    fs::write(&path, b"planted").expect("write");
+    path
+}
+
+/// The total size of the pictures and their notes in `dir`.
+fn total(dir: &Path) -> u64 {
+    fs::read_dir(dir)
+        .expect("dir")
+        .map(|entry| entry.expect("an entry"))
+        .filter(|entry| {
+            let path = entry.path();
+            path.extension().is_some_and(|e| e == "png" || e == "json")
+        })
+        // another thread can remove a file at any time
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|meta| meta.len())
+        .sum()
+}
+
+/// The total that the file `.size` of `dir` has.
+fn size_file(dir: &Path) -> u64 {
+    let text = fs::read_to_string(dir.join(".size")).expect("the size file");
+    let (total, time) = text
+        .strip_suffix('\n')
+        .and_then(|text| text.split_once(' '))
+        .expect("two numbers");
+    time.parse::<u64>().expect("the time of the scan");
+    total.parse().expect("the total")
+}
+
+/// Seconds since the start of 1970.
+fn now() -> u64 {
+    SystemTime::UNIX_EPOCH
+        .elapsed()
+        .expect("the time")
+        .as_secs()
+}
+
+#[test]
+fn a_folder_below_the_limit_is_scanned_once() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    let planted = plant(&cache);
+    put(&cache, "first");
+    assert!(!planted.exists(), "the first store scans");
+    let planted = plant(&cache);
+    for i in 0..300 {
+        put(&cache, &i.to_string());
+    }
+    assert!(planted.exists(), "no store below the limit scans");
+}
+
+#[test]
+fn a_full_folder_is_not_scanned_at_each_store() {
+    const STORES: usize = 500;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    // all pictures have the same size; room for 100 of them
+    let one = total(&cache.dir);
+    cache.max_bytes = 100 * one;
+    let mut scans = 0;
+    for i in 0..STORES {
+        let planted = plant(&cache);
+        // the planted notes are not there for the check of the size
+        put(&cache, &i.to_string());
+        if planted.exists() {
+            fs::remove_file(planted).expect("remove");
+        } else {
+            scans += 1;
+        }
+        assert!(total(&cache.dir) <= cache.max_bytes, "store {i}");
+    }
+    // A scan leaves at most 90 pictures, so the next one is at least 11 stores later.
+    assert!(scans > 0, "the folder was full");
+    assert!(scans <= STORES / 11 + 1, "{scans} scans");
+}
+
+#[test]
+fn caches_of_one_folder_share_its_size() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "a");
+    assert_eq!(size_file(&cache.dir), total(&cache.dir));
+    let mut other = Counted::new(tmp.path()).cache;
+    let planted = plant(&other);
+    put(&other, "b");
+    assert!(planted.exists(), "another cache does not scan again");
+    fs::remove_file(planted).expect("remove");
+    assert_eq!(size_file(&cache.dir), total(&cache.dir));
+    other.dir = tmp.path().join("other");
+    let planted = plant(&other);
+    put(&other, "c");
+    assert!(!planted.exists(), "the new folder is scanned");
+}
+
+#[test]
+fn a_size_file_that_does_not_tell_the_size_leads_to_one_scan() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    let size = cache.dir.join(".size");
+    let day = 24 * 60 * 60;
+    let contents = [
+        None,
+        Some(String::new()),
+        Some("not a size\n".to_string()),
+        Some(format!("5 {}", now())),
+        Some(format!("-5 {}\n", now())),
+        Some("1".repeat(100_000)),
+        Some(format!("5 {}\n", now() - day - 60)),
+        Some(format!("5 {}\n", now() + 3600)),
+        Some(format!("{} {}\n", u64::MAX, now())),
+    ];
+    for (i, content) in contents.iter().enumerate() {
+        match content {
+            Some(text) => fs::write(&size, text).expect("write"),
+            None => fs::remove_file(&size).expect("remove"),
+        }
+        let planted = plant(&cache);
+        put(&cache, &format!("a{i}"));
+        assert!(!planted.exists(), "{content:?} leads to a scan");
+        assert_eq!(size_file(&cache.dir), total(&cache.dir), "{content:?}");
+        let planted = plant(&cache);
+        put(&cache, &format!("b{i}"));
+        assert!(planted.exists(), "{content:?}: one scan only");
+        fs::remove_file(planted).expect("remove");
+    }
+}
+
+/// Stores `count` pictures whose names start with `prefix`; fails on a warning.
+fn put_many(cache: &PictureCache, prefix: &str, count: usize) {
+    for i in 0..count {
+        let mut warnings = Warnings::new();
+        cache
+            .get_or_draw(&key(&format!("{prefix}-{i}")), false, &mut warnings, |_| {
+                Ok(drawing(0, 1_000))
+            })
+            .expect("a picture");
+        assert!(warnings.warnings().is_empty(), "{:?}", warnings.warnings());
+    }
+}
+
+/// Runs 4 threads with one cache each on the folder of `cache`.
+fn in_threads(cache: &PictureCache, count: usize) {
+    std::thread::scope(|scope| {
+        for thread in 0..4 {
+            let mut own = PictureCache::new(cache.dir.clone(), "1.0");
+            own.max_bytes = cache.max_bytes;
+            scope.spawn(move || put_many(&own, &thread.to_string(), count));
+        }
+    });
+}
+
+#[test]
+fn threads_count_each_picture() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    // the first scan is done, so no scan sees a picture that its writer adds later
+    put(&cache, "first");
+    let one = total(&cache.dir);
+    in_threads(&cache, 80);
+    assert_eq!(total(&cache.dir), 321 * one);
+    assert_eq!(size_file(&cache.dir), 321 * one);
+}
+
+#[test]
+fn threads_keep_the_limit() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    cache.max_bytes = 20 * total(&cache.dir);
+    in_threads(&cache, 80);
+    assert!(total(&cache.dir) <= cache.max_bytes);
+    // count before the loop, which removes a picture that does not load
+    let pictures: Vec<PathBuf> = fs::read_dir(&cache.dir)
+        .expect("dir")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "png"))
+        .collect();
+    let mut loaded = vec![];
+    for object in (0..4).flat_map(|t| (0..80).map(move |i| format!("{t}-{i}"))) {
+        let mut drawn = false;
+        let (path, _) = cache
+            .get_or_draw(&key(&object), false, &mut Warnings::new(), |_| {
+                drawn = true;
+                let mut found = drawing(0, 1_000);
+                found.keep = false;
+                Ok(found)
+            })
+            .expect("a picture");
+        if !drawn {
+            loaded.push(path);
+        }
+    }
+    let first = cache.dir.join(format!("{}.png", stem_of(&cache, "first")));
+    assert_ne!(loaded, Vec::<PathBuf>::new());
+    assert!(
+        pictures
+            .iter()
+            .all(|path| *path == first || loaded.contains(path)),
+        "every picture that is left loads"
+    );
+}
+
+/// The name of the picture of `object`, without the extension.
+fn stem_of(cache: &PictureCache, object: &str) -> String {
+    let (path, _) = cache
+        .get_or_draw(&key(object), false, &mut Warnings::new(), |_| {
+            let mut found = drawing(0, 1_000);
+            found.keep = false;
+            Ok(found)
+        })
+        .expect("a picture");
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a name")
+        .to_string()
+}
+
+/// The environment variables that make [`a_child_process_stores`] work: the folder and the start of the names.
+const CHILD_DIR: &str = "DAYZMAKE_TEST_CACHE_DIR";
+const CHILD_PREFIX: &str = "DAYZMAKE_TEST_CACHE_PREFIX";
+
+/// Not a test on its own: [`processes_count_each_picture`] runs it in two processes.
+#[test]
+fn a_child_process_stores() {
+    let (Some(dir), Ok(prefix)) = (std::env::var_os(CHILD_DIR), std::env::var(CHILD_PREFIX)) else {
+        return;
+    };
+    put_many(&PictureCache::new(dir.into(), "1.0"), &prefix, 150);
+}
+
+#[test]
+fn processes_count_each_picture() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    let one = total(&cache.dir);
+    let exe = std::env::current_exe().expect("the test program");
+    let children: Vec<_> = ["x", "y"]
+        .into_iter()
+        .map(|prefix| {
+            std::process::Command::new(&exe)
+                .args(["a_child_process_stores", "--exact"])
+                .env(CHILD_DIR, &cache.dir)
+                .env(CHILD_PREFIX, prefix)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("a child process")
+        })
+        .collect();
+    for child in children {
+        let output = child.wait_with_output().expect("the child ends");
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_eq!(total(&cache.dir), 301 * one);
+    assert_eq!(size_file(&cache.dir), 301 * one);
+}
+
+#[cfg(unix)]
+#[test]
+fn without_a_usable_size_file_each_store_scans() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    let one = total(&cache.dir);
+    let size = cache.dir.join(".size");
+    fs::remove_file(&size).expect("remove");
+    fs::create_dir(&size).expect("a folder in the place of the file");
+    cache.max_bytes = 5 * one;
+    let planted = plant(&cache);
+    put_many(&cache, "a", 20);
+    assert!(!planted.exists());
+    assert!(total(&cache.dir) <= cache.max_bytes);
+    assert!(total(&cache.dir) > 0);
+}
+
+/// Another program can stop while it holds the lock. The picture is stored nevertheless, and the limit applies.
+#[test]
+fn a_size_file_that_stays_locked_does_not_stop_a_store() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    let holder = fs::File::open(cache.dir.join(".size")).expect("open");
+    holder.lock().expect("the lock");
+    let planted = plant(&cache);
+    let (done, stored) = std::sync::mpsc::channel();
+    let user = cache.clone();
+    std::thread::spawn(move || {
+        put(&user, "second");
+        done.send(()).expect("the test waits");
+    });
+    stored
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the store ends while the file is locked");
+    assert!(!planted.exists(), "the store scans the folder");
+    drop(holder);
+}
+
+/// A folder in the place of a file cannot be removed like a file. It stays, so its size stays in the total.
+#[test]
+fn files_that_cannot_be_removed_stay_in_the_size() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut cache = Counted::new(tmp.path()).cache;
+    put(&cache, "a");
+    let one = total(&cache.dir);
+    let picture = cache.dir.join(format!("{}.png", "0".repeat(40)));
+    let notes = cache.dir.join(format!("{}.json", "0".repeat(40)));
+    let orphan = cache.dir.join(format!("{}.json", "1".repeat(40)));
+    for folder in [&picture, &notes, &orphan] {
+        fs::create_dir(folder).expect("a folder");
+        fs::write(folder.join("file"), b"x").expect("write");
+    }
+    fs::remove_file(cache.dir.join(".size")).expect("remove");
+    cache.max_bytes = one;
+    put(&cache, "b");
+    assert!(picture.exists() && notes.exists() && orphan.exists());
+    assert_eq!(size_file(&cache.dir), total(&cache.dir));
+}
+
+/// A link in the place of the size file, which another user of a shared folder can make, is not written through.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_place_of_the_size_file_is_not_written() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    let size = cache.dir.join(".size");
+    let other = tmp.path().join("other");
+    fs::write(&other, "keep me").expect("write");
+    fs::remove_file(&size).expect("remove");
+    std::os::unix::fs::symlink(&other, &size).expect("a link");
+    put_many(&cache, "a", 2);
+    assert_eq!(fs::read_to_string(other).expect("read"), "keep me");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_size_file_has_the_mode_of_its_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: PathBuf| fs::metadata(path).expect("a file").permissions().mode() & 0o777;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "a");
+    assert_eq!(mode(cache.dir.join(".size")), 0o600);
+    let shared = PictureCache::new(tmp.path().join("shared"), "1.0");
+    fs::create_dir(&shared.dir).expect("dir");
+    fs::set_permissions(&shared.dir, fs::Permissions::from_mode(0o770)).expect("mode");
+    put(&shared, "a");
+    assert_eq!(mode(shared.dir.join(".size")), 0o660);
 }
 
 #[test]

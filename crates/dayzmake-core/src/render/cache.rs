@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Error;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
 use super::scene::{FILE_LIMIT, MISSING_PROXY, MISSING_TEXTURE, TEXTURE_BUDGET};
-use super::{RenderOptions, View};
-use crate::index::cache::{InputStamp, cache_warning, write_atomic};
+use super::{RenderOptions, View, size};
+use crate::index::cache::{InputStamp, cache_warning, write_unsynced};
 use crate::warning::{Warning, WarningKind, WarningSink};
 
 /// The default of [`PictureCache::max_bytes`].
@@ -128,13 +128,21 @@ impl PictureKey {
 ///
 /// The warnings of a drawing are stored with the picture, and each call for a stored picture gives them again.
 /// Thus each call gives the warnings of its picture.
+///
+/// Many threads and programs can use one folder at the same time. The file `.size` in it has the size of the
+/// folder, which they all share. A user of the folder reads the whole folder only when that file is missing or
+/// damaged, when the size is over its [`PictureCache::max_bytes`], and after 24 hours. So the smallest limit
+/// applies when its user stores. A picture that is stored again counts twice until the folder is read. Where the
+/// file cannot be opened, or another program holds its lock for more than two seconds, a store reads the folder.
+/// On unix, a new `.size` file gets the read and write bits of the folder. Thus a folder that a group can write
+/// is usable for its members.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PictureCache {
     /// The folder of the pictures. It is created when it is missing, with mode 0700 on unix.
     pub dir: PathBuf,
-    /// Past this total size of the pictures and their notes, the oldest ones are removed. The default is
-    /// 256 MiB.
+    /// Past this total size of the pictures and their notes, the oldest ones are removed, until at most 9/10 of
+    /// it are left. The default is 256 MiB.
     pub max_bytes: u64,
     /// The version of the program that draws; a picture of another version is not used.
     pub tool_version: String,
@@ -303,22 +311,33 @@ impl PictureCache {
             warnings,
         };
         let notes = serde_json::to_vec(&notes).map_err(|e| error!("{e}"))?;
-        write_atomic(&self.dir, &name, &drawing.png)?;
-        if replayable && notes.len() <= MAX_NOTES {
-            write_atomic(&self.dir, &notes_name, &notes)?;
-        } else {
-            // most pictures have no old notes
-            let _ = fs::remove_file(self.dir.join(&notes_name));
+        let notes = (replayable && notes.len() <= MAX_NOTES).then_some(notes);
+        let written = write_unsynced(&self.dir, &name, &drawing.png).and_then(|()| {
+            if let Some(notes) = &notes {
+                write_unsynced(&self.dir, &notes_name, notes)
+            } else {
+                // most pictures have no old notes
+                let _ = fs::remove_file(self.dir.join(&notes_name));
+                Ok(())
+            }
+        });
+        if written.is_err() {
+            // a part can be stored; the next store reads the folder
+            size::forget(&self.dir);
+            return written;
         }
-        self.trim(&name)
+        let added = drawing.png.len() + notes.map_or(0, |notes| notes.len());
+        let added = u64::try_from(added).unwrap_or(u64::MAX);
+        size::account(&self.dir, self.max_bytes, added, || self.trim(&name))
     }
 
-    /// Removes the oldest pictures until the total size is within the limit; `keep` stays. Also removes notes
-    /// without a picture and old temporary files.
-    fn trim(&self, keep: &str) -> Result<(), Error> {
+    /// When the total size is over the limit, removes the oldest pictures until at most 9/10 of the limit are
+    /// left; `keep` stays. Also removes notes without a picture and old temporary files. Returns the size that is
+    /// left.
+    fn trim(&self, keep: &str) -> Result<u64, Error> {
         let fail = |e: Error| error!("{}: {e}", self.dir.display());
         let mut total = 0_u64;
-        let mut pictures: Vec<(SystemTime, String, u64)> = Vec::new();
+        let mut pictures: Vec<(SystemTime, String, u64, u64)> = Vec::new();
         for entry in fs::read_dir(&self.dir).map_err(fail)? {
             let entry = entry.map_err(fail)?;
             let Ok(name) = entry.file_name().into_string() else {
@@ -337,31 +356,45 @@ impl PictureCache {
             } else if let Some(stem) = stem_of(&name, ".json")
                 && !self.dir.join(format!("{stem}.png")).exists()
             {
-                let _ = fs::remove_file(entry.path()); // as above
+                if !removed(&entry.path()) {
+                    total = total.saturating_add(meta.len());
+                }
             } else if let Some(stem) = stem_of(&name, ".png") {
-                let notes = fs::metadata(self.dir.join(format!("{stem}.json")));
-                let size = meta
-                    .len()
-                    .saturating_add(notes.map_or(0, |notes| notes.len()));
-                total = total.saturating_add(size);
+                let notes = fs::metadata(self.dir.join(format!("{stem}.json")))
+                    .map_or(0, |notes| notes.len());
+                total = total.saturating_add(meta.len()).saturating_add(notes);
                 if name != keep {
                     let time = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    pictures.push((time, name, size));
+                    pictures.push((time, name, meta.len(), notes));
                 }
             }
         }
         pictures.sort();
-        for (_, name, size) in pictures {
-            if total <= self.max_bytes {
+        // 9/10 of the limit, so that the next stores do not have to scan
+        let target = if total > self.max_bytes {
+            self.max_bytes - self.max_bytes.div_ceil(10)
+        } else {
+            self.max_bytes
+        };
+        for (_, name, picture, notes) in pictures {
+            if total <= target {
                 break;
             }
-            // a picture that cannot be removed only takes room
-            let _ = fs::remove_file(self.dir.join(name.replace(".png", ".json")));
-            let _ = fs::remove_file(self.dir.join(&name));
-            total = total.saturating_sub(size);
+            // a file that cannot be removed takes room, so its size stays in the total
+            if removed(&self.dir.join(name.replace(".png", ".json"))) {
+                total = total.saturating_sub(notes);
+            }
+            if removed(&self.dir.join(&name)) {
+                total = total.saturating_sub(picture);
+            }
         }
-        Ok(())
+        Ok(total)
     }
+}
+
+/// Removes a file; whether it is gone. Another process can remove it first.
+fn removed(path: &Path) -> bool {
+    fs::remove_file(path).map_or_else(|e| e.kind() == ErrorKind::NotFound, |()| true)
 }
 
 /// `bytes` as hex digits.
