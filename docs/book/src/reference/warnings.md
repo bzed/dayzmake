@@ -954,8 +954,8 @@ warning: The scene needs more than 4096 files. It does not read "dz\data\a_co.pa
 Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
 `dayzmake-core`.
 
-A proxy model is not in the picture. The model is not found or does not read, or an editable (MLOD) model stores no
-transform for its proxies. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
+A proxy model is not in the picture. The model is not found or does not read, or the parent is an editable (MLOD)
+model: dayzmake does not draw the proxies of an MLOD model. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
 function raises one warning for each model.
 
 ```text

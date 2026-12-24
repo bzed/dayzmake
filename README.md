@@ -878,6 +878,11 @@ models differ, and also when a file cannot be read.
 (`--double-sided`), split quads (`--triangulate`), and set the mass (`--mass`) and memory points (`--memory-point`).
 The edits run in the order of the usage line. A failed edit writes nothing.
 
+`dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
+scripts in any language. `dayzmake model import <source> <target>` makes a model from this JSON again. An unchanged
+JSON file gives the same bytes as the source model. The JSON text of a model can have at most 512 MiB. A failed
+import writes nothing.
+
 ## Navigation meshes
 
 `dayzmake navmesh generate` builds the navmesh (`.nm`) of a terrain mod. It asks the navmesh data server of
@@ -928,7 +933,8 @@ them for DayZ. The files keep the original copyright line and the zlib notice. T
 Rust and altered, and that they are not the original software. The zlib licence is compatible with
 GPL-2.0-or-later.
 
-The frame rule of MLOD proxies and the rules of the model check in `dayzmake-core` come from
+The frame rule of MLOD proxies, the rules of the model check and the ideas for the edits of MLOD models
+(double-sided faces, memory points and the conversion from Blender) in `dayzmake-core` come from
 [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c) 2017 Felix Wiegand). The file
 `crates/dayzmake-core/src/p3d/LICENSE-py3d` holds the licence text.
 <!-- ANCHOR_END: thirdparty -->

@@ -620,7 +620,7 @@ fn an_mlod_is_drawn() {
     );
     assert_eq!(drawn.triangles[0].normals[0], [0.0, 0.0, -1.0]);
     assert_eq!(drawn.triangles[0].uvs[0], [0.25, 0.5]);
-    // the proxy has no transform
+    // dayzmake does not draw the proxy of an MLOD model
     assert_eq!(names(&warnings), ["render-missing-proxy"]);
     assert!(!files.reads.iter().any(|path| path == CHILD));
     let mut options = SceneOptions::default();

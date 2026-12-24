@@ -861,7 +861,7 @@ fn with_parts_names_the_proxies_that_it_leaves_out() {
     assert_eq!(found.left_out, ["dz\\proxy\\p.p3d"]);
 }
 
-/// An MLOD model has no transform for its proxies.
+/// dayzmake gives no transform for the proxies of an MLOD model.
 #[test]
 fn with_parts_names_the_proxies_of_an_mlod_model() {
     let path = concat!(

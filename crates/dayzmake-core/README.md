@@ -111,7 +111,8 @@ by Mikko Mononen (zlib licence), altered for DayZ. The ported source files keep 
 zlib notice. They also say that they were ported to Rust, that they were altered and that they are not the original
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
-The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (`p3d::check`) come from
+The frame rule of MLOD proxies (`p3d::Proxy`), the rules of the model check (`p3d::check`) and the ideas for the
+edits of MLOD models (double-sided faces, memory points and the conversion from Blender) come from
 [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c) 2017 Felix Wiegand). The file
 `src/p3d/LICENSE-py3d` holds the licence text.
 
@@ -131,7 +132,8 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
 - Bug fix: `p3d::P3D::write` refuses a tag with the name `#EndOfFile#`, also an inactive one (#182). The reader stops
   at this name, so the tags after it were lost.
 - Bug fix: `odol::OdolProxy::transform` is not transposed (#180). Its first three columns are the local axes of the
-  proxy, as its documentation says. The size with the parts and the pictures of turned proxies change.
+  proxy, as its documentation says. The size with the parts and the pictures of turned proxies change. If your code
+  transposed this transform to correct it, remove that step.
 - `index::catalogue::SHAPES_FORMAT` is 4, and the names of the pictures in `render::PictureCache` change.
 - New: `p3d::TagData` decodes and encodes the data of the tags of MLOD models, with `p3d::LodCounts`,
   `p3d::Weights` and `p3d::LOD::decode`.

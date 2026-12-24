@@ -146,7 +146,8 @@ impl Default for SceneOptions {
 /// smaller mipmaps of the layers itself.
 ///
 /// The proxies are placed to a depth of 4, and the walk looks at not more than 1000 proxies. A proxy that
-/// contains itself ends there. An MLOD model stores no transform for its proxies, so they are not drawn.
+/// contains itself ends there. dayzmake does not draw the
+/// proxies of an MLOD model.
 ///
 /// # Warnings
 ///
@@ -438,7 +439,7 @@ impl Builder<'_> {
         }
         if no_transform && self.without_transform.insert(part.name.clone()) {
             let message = format!(
-                "The proxies of \"{}\" are not drawn: an MLOD model stores no transform for them.",
+                "The proxies of \"{}\" are not drawn: dayzmake does not draw the proxies of an MLOD model.",
                 part.name
             );
             self.warn(MISSING_PROXY, message);

@@ -329,7 +329,8 @@ The limits are 256 MiB of MLOD data and 512 MiB of JSON text. The command refuse
 
 - A point is x, y, z and its flags. A corner is the index of its point, the index of its normal, u and v.
 - `spare` is the unused fourth corner of a triangle. It can be missing.
-- `name` of a LOD helps you to find the LOD. `import` ignores it, so a change of `name` has no effect.
+- `name` of a LOD helps you to find the LOD. `import` ignores it, so a change of `name` has no effect. It can be
+  missing.
 - An entry of a selection is an index and its weight byte. The tags `#Selected#`, `#Lock#` and `#Hide#` are
   selections too.
 - A tag has a typed form only if it is active and if the typed form gives the same bytes. Each other tag is `raw`,
