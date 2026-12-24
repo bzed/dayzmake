@@ -30,6 +30,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ### Unreleased
 
 - Bug fix: without `-f`, a command does not replace a target that another process made during the run (#189).
+- Bug fix: without `-f`, `navmesh generate` (and the MCP tool `navmesh_generate`) does not replace a target or a
+  `--record` file that another process made during the run (#194). It saves the mesh to a new file next to the target,
+  such as `mymap.kept.nm`, and the error names that file.
 - Bug fix: a mod folder that dayzmake cannot read is an error or the warning `api-bad-mod`, not a mod without PBOs
   (#193).
 - Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them

@@ -29,6 +29,7 @@
 //!   `navmesh`).
 //! - `index`: the config index with the class lookup, the file index, the catalogue of models and classes and its
 //!   search, the stringtables, mod discovery and the Steam lookup (feature `index`).
+//! - `persist`: a rename that does not replace what is at the target (feature `no-replace`).
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton, with the files of the game that a model names.
 //! - [`warning`]: the warnings that library calls raise.
@@ -60,6 +61,7 @@
 //!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` too.
 //! - `p3d-json`: the `p3d::json` module, the JSON form of MLOD models. It adds the `serde` and `serde_json`
 //!   dependencies.
+//! - `no-replace`: the `persist` module. `navmesh` enables it. It adds the `tempfile` dependency.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
 //! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with
@@ -145,6 +147,9 @@ pub mod odol;
 pub mod p3d;
 pub mod paa;
 pub mod pbo;
+#[cfg(feature = "no-replace")]
+#[cfg_attr(docsrs, doc(cfg(feature = "no-replace")))]
+pub mod persist;
 pub mod preprocess;
 #[cfg(feature = "render")]
 #[cfg_attr(docsrs, doc(cfg(feature = "render")))]

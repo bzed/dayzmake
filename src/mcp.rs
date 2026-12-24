@@ -1770,7 +1770,12 @@ fn mcp_continue_line(summary: &str, args: &GenerateArgs, target: &Path) -> Strin
     let mut text = String::new();
     for line in summary.lines() {
         if line.starts_with("to continue: ") {
-            text.push_str(&navmesh::resume_args(args, target));
+            // the run can have saved the mesh next to the target
+            let saved = summary
+                .lines()
+                .find_map(|l| l.strip_prefix("wrote "))
+                .map_or(target, Path::new);
+            text.push_str(&navmesh::resume_args(args, saved));
         } else {
             text.push_str(line);
         }
@@ -1904,5 +1909,19 @@ mod tests {
         let out = with_warnings(&window(&"a".repeat(500), 0, 10), &warnings);
         assert!(out.starts_with("warnings:\nw1 [x]\n\n"), "{out}");
         assert!(out.contains("[truncated:"), "{out}");
+    }
+
+    #[test]
+    fn the_continue_call_names_the_file_that_has_the_mesh() {
+        // the target was taken during the run, so the run saved the mesh next to it (#194)
+        let text = mcp_continue_line(
+            "wrote o.kept.nm\nto continue: dayzmake navmesh generate o.kept.nm\n",
+            &GenerateArgs::default(),
+            Path::new("o.nm"),
+        );
+        assert!(
+            text.contains("target=o.kept.nm, base=o.kept.nm, "),
+            "{text}"
+        );
     }
 }

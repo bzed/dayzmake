@@ -19,6 +19,7 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
+| `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
@@ -120,6 +121,12 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- New feature `no-replace` (the feature `navmesh` enables it; it adds the dependency `tempfile`): the module `persist`
+  with `rename_new`, a rename that does not replace what is at the target.
+- New: `navmesh::detour::NavMeshSet::write_new`, which writes a mesh only to a free path (#194).
+- New: `navmesh::generate::GenerateOptions::keep_existing`. With it, the first checkpoint does not replace a file, and
+  the recording must not exist. `GenerateReport::checkpoint_written` says that the file at the checkpoint path is a
+  file of the run. The option is off by default.
 - Bug fix: `index::mods::resolve_mod` gives an error when the mod folder, its `addons` folder or a PBO entry there
   cannot be read (#193). `installed_mods` gives the warning `api-bad-mod` for such a mod.
 - Bug fix: `index::cache::cached` gives the warnings of the build again when it uses a cache file (#192). If your

@@ -10,7 +10,6 @@ use std::rc::Rc;
 
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
-use tempfile::TempPath;
 
 /// Input source: a file, or an in-memory buffer (stdin).
 pub enum Input {
@@ -414,30 +413,10 @@ fn rename_over(temp: &Path, target: &Path) -> io::Result<()> {
 /// Renames `temp` to `target` and does not replace what is there. `given` is the target in the words of the
 /// caller, for the error.
 fn rename_new(temp: &Path, target: &Path, given: &Path) -> io::Result<()> {
-    let source = TempPath::try_from_path(temp).prepend_error(replace_failure(target))?;
-    match source.persist_noclobber(target) {
-        Ok(()) => Ok(()),
-        Err(mut refused) => {
-            // the temp file stays: the fallback renames it, and `AtomicTarget` removes it after a failure
-            refused.path.disable_cleanup(true);
-            rename_after_refusal(&refused.error, temp, target, given)
-        }
+    match dayzmake_core::persist::rename_new(temp, target) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(existing_target(given)),
+        result => result.prepend_error(replace_failure(target)),
     }
-}
-
-/// What to do when the rename without replacement failed. "Already exists" refuses. Any other error can mean that
-/// the file system has neither such a rename nor hard links: check again for the target (a dangling link counts),
-/// then rename. A real fault shows again in that rename.
-fn rename_after_refusal(
-    error: &io::Error,
-    temp: &Path,
-    target: &Path,
-    given: &Path,
-) -> io::Result<()> {
-    if error.kind() == io::ErrorKind::AlreadyExists || std::fs::symlink_metadata(target).is_ok() {
-        return Err(existing_target(given));
-    }
-    rename_over(temp, target)
 }
 
 impl Write for AtomicTarget {
@@ -476,54 +455,4 @@ pub fn open_failure(path: &Path, what: &str) -> String {
 /// Returns an error if the file cannot be opened.
 pub fn open_input(path: &Path, what: &str) -> io::Result<File> {
     File::open(path).prepend_error(open_failure(path, what))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A temp file and a target in a new folder, with the error of a file system without the rename.
-    fn refused() -> (tempfile::TempDir, PathBuf, PathBuf, io::Error) {
-        let dir = tempfile::tempdir().unwrap();
-        let temp = dir.path().join("temp");
-        std::fs::write(&temp, b"mine").unwrap();
-        let target = dir.path().join("target");
-        (dir, temp, target, io::ErrorKind::Unsupported.into())
-    }
-
-    #[test]
-    fn without_the_rename_a_free_target_is_renamed_to() {
-        let (_dir, temp, target, error) = refused();
-        rename_after_refusal(&error, &temp, &target, &target).unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"mine");
-        assert!(!temp.exists());
-    }
-
-    #[test]
-    fn without_the_rename_a_taken_target_is_kept() {
-        let (_dir, temp, target, error) = refused();
-        std::fs::write(&target, b"theirs").unwrap();
-        let text = rename_after_refusal(&error, &temp, &target, &target)
-            .unwrap_err()
-            .to_string();
-        assert!(text.contains("already exists. Use --force"), "{text}");
-        assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn without_the_rename_a_dangling_link_is_kept() {
-        let (_dir, temp, target, error) = refused();
-        std::os::unix::fs::symlink("nowhere", &target).unwrap();
-        assert!(rename_after_refusal(&error, &temp, &target, &target).is_err());
-        assert_eq!(std::fs::read_link(&target).unwrap(), Path::new("nowhere"));
-    }
-
-    #[test]
-    fn already_exists_refuses_without_a_second_look() {
-        let (_dir, temp, target, _) = refused();
-        let error = io::ErrorKind::AlreadyExists.into();
-        assert!(rename_after_refusal(&error, &temp, &target, &target).is_err());
-        assert!(!target.exists());
-    }
 }

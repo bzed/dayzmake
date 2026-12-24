@@ -540,3 +540,221 @@ fn generate_negative_or_huge_counts_are_errors() {
         assert!(!nm.exists());
     }
 }
+
+// ---- a target that comes during the run (#194) ----
+
+use dayzmake::commands::navmesh::{GenerateArgs, ProgressSink, run_generate};
+use dayzmake_core::navmesh::detour::NavMeshSet;
+use dayzmake_core::navmesh::generate::Progress;
+use dayzmake_core::warning::{Warning, WarningSink, Warnings};
+
+/// Writes `theirs` to the file at its first call: another process that makes the file during the run.
+struct Intruder(Option<PathBuf>);
+
+impl Intruder {
+    fn act(&mut self) {
+        if let Some(path) = self.0.take() {
+            fs::write(path, b"theirs").expect("intrude");
+        }
+    }
+}
+
+impl ProgressSink for Intruder {
+    fn update(&mut self, _progress: &Progress) {
+        self.act();
+    }
+}
+
+impl WarningSink for Intruder {
+    fn warn(&mut self, _warning: Warning) {
+        self.act();
+    }
+}
+
+fn tiles_of(path: &Path) -> usize {
+    let mut file = fs::File::open(path).expect("open nm");
+    NavMeshSet::read(&mut file).expect("read nm").tiles.len()
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("list")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Runs `generate` from the synthetic capture while `intruder` makes a file during the run.
+fn run_with_intruder(
+    env: &Env,
+    args: &GenerateArgs,
+    target: &Path,
+    intruder: &Path,
+) -> (Result<(), String>, String) {
+    let mut args = args.clone();
+    args.capture = Some(s(&env.capture()).to_owned());
+    args.threads = Some("2".to_owned());
+    let mut out = Vec::new();
+    let result = run_generate(
+        &args,
+        target,
+        &mut out,
+        &mut Warnings::new(),
+        &mut Intruder(Some(intruder.to_path_buf())),
+    );
+    (
+        result.map_err(|e| e.to_string()),
+        String::from_utf8(out).expect("utf-8"),
+    )
+}
+
+#[test]
+fn generate_keeps_a_target_made_during_the_run() {
+    let env = Env::new();
+    let nm = env.path("map.nm");
+    let kept = env.path("map.kept.nm");
+    let (result, out) = run_with_intruder(&env, &GenerateArgs::default(), &nm, &nm);
+    let error = result.expect_err("the target was taken");
+    assert_eq!(fs::read(&nm).expect("read"), b"theirs");
+    assert_eq!(tiles_of(&kept), 9);
+    assert!(error.contains(s(&kept)), "{error}");
+    assert!(error.contains("--force"), "{error}");
+    assert!(out.contains(&format!("wrote {}\n", s(&kept))), "{out}");
+    assert_eq!(
+        names_in(env.tmp.path()),
+        ["home", "map.kept.nm", "map.nm", "world.dzgeo"]
+    );
+}
+
+#[test]
+fn generate_keeps_every_older_saved_mesh() {
+    let env = Env::new();
+    let nm = env.path("map.nm");
+    fs::write(env.path("map.kept.nm"), b"older").expect("write");
+    let (result, _) = run_with_intruder(&env, &GenerateArgs::default(), &nm, &nm);
+    result.expect_err("the target was taken");
+    assert_eq!(fs::read(env.path("map.kept.nm")).expect("read"), b"older");
+    assert_eq!(tiles_of(&env.path("map.kept-2.nm")), 9);
+}
+
+/// The first checkpoint (after tile 2) finds the file that came after tile 1.
+#[test]
+fn generate_first_checkpoint_keeps_a_target_made_during_the_run() {
+    let env = Env::new();
+    let nm = env.path("map.nm");
+    let kept = env.path("map.kept.nm");
+    let args = GenerateArgs {
+        checkpoint: Some("2".to_owned()),
+        ..GenerateArgs::default()
+    };
+    let (result, out) = run_with_intruder(&env, &args, &nm, &nm);
+    let error = result.expect_err("the target was taken");
+    assert_eq!(fs::read(&nm).expect("read"), b"theirs");
+    assert!(error.contains(s(&kept)), "{error}");
+    assert!(out.contains("stopped: "), "{out}");
+    // the command that continues the run reads and writes the saved mesh
+    assert!(
+        out.contains(&format!(
+            "to continue: dayzmake navmesh generate --base {} ",
+            s(&kept)
+        )),
+        "{out}"
+    );
+    assert!(tiles_of(&kept) >= 2);
+}
+
+#[test]
+fn generate_later_writes_replace_the_own_checkpoint() {
+    let env = Env::new();
+    let cap = env.capture();
+    let nm = env.path("map.nm");
+    let out = env.run(&[
+        "navmesh",
+        "generate",
+        "--capture",
+        s(&cap),
+        "--checkpoint",
+        "1",
+        "--threads",
+        "2",
+        s(&nm),
+    ]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(tiles_of(&nm), 9);
+    assert_eq!(names_in(env.tmp.path()), ["home", "map.nm", "world.dzgeo"]);
+}
+
+#[test]
+fn generate_force_replaces_a_target_made_during_the_run() {
+    let env = Env::new();
+    let nm = env.path("map.nm");
+    let args = GenerateArgs {
+        force: true,
+        checkpoint: Some("2".to_owned()),
+        ..GenerateArgs::default()
+    };
+    let (result, _) = run_with_intruder(&env, &args, &nm, &nm);
+    result.expect("forced");
+    assert_eq!(tiles_of(&nm), 9);
+}
+
+/// The note about a record outside the world comes after the check of `--record` and before the run
+/// makes the recording.
+#[test]
+fn generate_keeps_a_recording_made_during_the_run() {
+    let env = Env::new();
+    let (params, mut tiles) = synthetic_world();
+    let cap = env.path("outside.dzgeo");
+    let file = fs::File::create(&cap).expect("create capture");
+    let mut writer = CaptureWriter::new(file, &params).expect("header");
+    // one record outside the grid, in place of the last tile
+    if let Some(last) = tiles.last_mut() {
+        last.x = 99;
+    }
+    for tile in &tiles {
+        writer.add(tile).expect("tile");
+    }
+    let rec = env.path("rec.dzgeo");
+    let nm = env.path("map.nm");
+    let args = GenerateArgs {
+        capture: Some(s(&cap).to_owned()),
+        record: Some(s(&rec).to_owned()),
+        threads: Some("2".to_owned()),
+        ..GenerateArgs::default()
+    };
+    let result = run_generate(
+        &args,
+        &nm,
+        &mut Vec::new(),
+        &mut Intruder(Some(rec.clone())),
+        &mut dayzmake::commands::navmesh::NoProgress,
+    );
+    let error = result.expect_err("the recording was taken").to_string();
+    assert!(error.contains("cannot create"), "{error}");
+    assert_eq!(fs::read(&rec).expect("read"), b"theirs");
+    assert!(!nm.exists());
+}
+
+/// A dangling link is a file that the run did not make.
+#[test]
+fn generate_keeps_a_dangling_link_without_force() {
+    let env = Env::new();
+    let cap = env.capture();
+    for option in ["target", "record"] {
+        let link = env.path(&format!("{option}-link"));
+        std::os::unix::fs::symlink(env.path("nowhere"), &link).expect("symlink");
+        let nm = env.path("map.nm");
+        let mut args = vec!["navmesh", "generate", "--capture", s(&cap)];
+        if option == "record" {
+            args.extend(["--record", s(&link), s(&nm)]);
+        } else {
+            args.push(s(&link));
+        }
+        let out = env.run(&args);
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert!(out.stderr.contains("already exists"), "{}", out.stderr);
+        assert!(!env.path("nowhere").exists());
+        assert!(link.symlink_metadata().expect("link").is_symlink());
+    }
+}

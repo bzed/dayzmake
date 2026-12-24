@@ -1009,3 +1009,83 @@ fn an_empty_range_indexes_no_tile() {
     assert!(!file.covers(Some([0, 0, 1, 1])));
     assert!(format!("{file:?}").contains("CaptureFile"));
 }
+
+// ---- a file that the run did not make (#194) ----
+
+#[test]
+fn keep_existing_stops_at_a_taken_checkpoint_path() {
+    let (params, tiles) = synthetic_world();
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let path = dir.path().join("out.nm");
+    std::fs::write(&path, b"theirs").expect("write");
+    let mut options = opts();
+    options.keep_existing = true;
+    options.checkpoint = Some((1, path.clone()));
+    let (report, _) = run(Source::Capture(capture_of(&params, &tiles)), &options);
+    let stopped = report.stopped.expect("stopped");
+    assert!(stopped.contains("checkpoint"), "{stopped}");
+    assert!(!report.checkpoint_written);
+    assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
+    // the temporary file is gone
+    assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 1);
+}
+
+#[test]
+fn keep_existing_replaces_its_own_checkpoints() {
+    let (params, tiles) = synthetic_world();
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let path = dir.path().join("out.nm");
+    let mut options = opts();
+    options.range = Some([0, 0, 2, 0]);
+    options.keep_existing = true;
+    options.checkpoint = Some((1, path.clone()));
+    let (report, _) = run(Source::Capture(capture_of(&params, &tiles)), &options);
+    assert_eq!(report.stopped, None);
+    assert!(report.checkpoint_written);
+    let set = NavMeshSet::read(&mut std::fs::File::open(&path).expect("file")).expect("readable");
+    assert_eq!(set.tiles.len(), 3);
+}
+
+#[test]
+fn a_checkpoint_replaces_a_file_by_default() {
+    let (params, tiles) = synthetic_world();
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let path = dir.path().join("out.nm");
+    std::fs::write(&path, b"old").expect("write");
+    let mut options = opts();
+    options.range = Some([0, 0, 0, 0]);
+    options.checkpoint = Some((1, path.clone()));
+    let (report, _) = run(Source::Capture(capture_of(&params, &tiles)), &options);
+    assert!(report.checkpoint_written);
+    assert_ne!(std::fs::read(&path).expect("read"), b"old");
+}
+
+#[test]
+fn keep_existing_does_not_replace_a_recording() {
+    let (params, tiles) = synthetic_world();
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let path = dir.path().join("rec.dzgeo");
+    std::fs::write(&path, b"theirs").expect("write");
+    let mut options = opts();
+    options.keep_existing = true;
+    options.record = Some(path.clone());
+    let (result, _, _) = generate_watched(Source::Capture(capture_of(&params, &tiles)), &options);
+    let error = result.expect_err("taken").to_string();
+    assert!(error.contains("cannot create"), "{error}");
+    assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
+}
+
+#[test]
+fn write_new_does_not_replace() {
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let path = dir.path().join("out.nm");
+    let (params, tiles) = synthetic_world();
+    let (report, _) = run(Source::Capture(capture_of(&params, &tiles)), &opts());
+    report.set.write_new(&path).expect("free target");
+    assert_eq!(std::fs::read(&path).expect("read"), bytes_of(&report.set));
+    std::fs::write(&path, b"theirs").expect("write");
+    let error = report.set.write_new(&path).expect_err("taken");
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
+    assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 1);
+}
