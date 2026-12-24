@@ -678,7 +678,7 @@ Build the navmesh (`.nm`) of a terrain mod from a navmesh data server or a captu
 | `no_island_filter` | boolean | no | Do not flag polygons that the seed cannot reach. |
 | `force` | boolean | no | Overwrite existing target and record files. |
 
-Result: the summary of `dayzmake navmesh generate` (`built <n> tiles, ...`, `wrote <target>`), after the warnings. The tool reports no progress. A run that stopped or that lost tiles gives an error result. This result starts with the same summary. Then, when a continuation is possible, it has the `navmesh_generate` arguments that continue the run (`to continue with navmesh_generate: target=..., base=..., skip_existing=true, force=true, ...`). It ends with `failed: <reason>`. The tool saves the partial mesh in all cases. More than 256 `threads` or `connections` gives an error. See [navmesh](navmesh.md).
+Result: the summary of `dayzmake navmesh generate` (`built <n> tiles, ...`, `wrote <target>`), after the warnings. The tool reports no progress. A run that stopped or that lost tiles gives an error result. This result starts with the same summary. Then, when a continuation is possible, it has the `navmesh_generate` arguments that continue the run (`to continue with navmesh_generate: target=..., base=..., skip_existing=true, force=true, ...`). It ends with `failed: <reason>`. The tool saves the partial mesh in all cases. Without `force`, the tool does not replace a file that another process made during the run. It saves the mesh to a new file next to `target`, and the error names that file. See [A file that comes during the run](navmesh.md#a-file-that-comes-during-the-run). More than 256 `threads` or `connections` gives an error. See [navmesh](navmesh.md).
 
 ### navmesh_info
 

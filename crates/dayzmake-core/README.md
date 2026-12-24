@@ -19,6 +19,7 @@ limits recursion.
 | `image` | yes | `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the re-exported `image` crate |
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
+| `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
@@ -80,7 +81,7 @@ The `index` feature gives a program the indexes of an install and of the mods a 
   `FileIndexOptions::with_extensions` keeps only the entries of some extensions.
 - `read_entry` reads one entry. `read_entries` reads many entries and opens each PBO once.
 - `FileIndex::build` makes the index of one source. `index::cache::cached` stores it and builds it again when a PBO
-  changes.
+  changes. It also stores the warnings of the build and gives them again with the stored index.
 - `FileLookup` gives the file that the game opens for a path, over the game and the mods in their load order.
 
 The first PBO of a prefix owns that prefix, and the engine does not mount another PBO with the same prefix: the files
@@ -117,6 +118,39 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 `src/p3d/LICENSE-py3d` holds the licence text.
 
 ## Changes
+
+### Unreleased
+
+- New feature `no-replace` (the feature `navmesh` enables it; it adds the dependency `tempfile`): the module `persist`
+  with `rename_new`, a rename that does not replace what is at the target.
+- New: `navmesh::detour::NavMeshSet::write_new`, which writes a mesh only to a free path (#194).
+- New: `navmesh::generate::GenerateOptions::keep_existing`. With it, the first checkpoint does not replace a file, and
+  the recording must not exist. `GenerateReport::checkpoint_file` is the identity of the last checkpoint of the
+  run. The option is off by default.
+- Bug fix: without `force`, `extract::extract` does not replace a target folder that another process made during
+  the run, and `pbo::unpack` does not replace such a file. Each gives an error (#196).
+- Bug fix: `index::mods::resolve_mod` gives an error when the mod folder, its `addons` folder or a PBO entry there
+  cannot be read (#193). `installed_mods` gives the warning `api-bad-mod` for such a mod.
+- Bug fix: `index::mods::installed_mods` gives the warning `api-bad-mod` for a workshop or game folder that it cannot
+  list, and for an entry that it cannot read (#195). `resolve_mod` gives an error with the reason for a workshop mod
+  that it cannot reach. For a mod that is not installed, the error now has the kind `NotFound`.
+- Bug fix: `index::config::vanilla_config_pbos_with_warnings` gives `api-config-limit` also for a `dta` or `addons`
+  folder that is a link, or whose entries it cannot read (#195).
+- Bug fix: the folder walk of the indexes skips an addons folder whose entries it cannot read, with a warning.
+  `index::config::vanilla_config_pbos_with_warnings` listed the PBOs of such a folder of a map (#197). The warnings
+  about folders name the folder, and one unreadable addons folder gives one warning.
+- Bug fix: an index whose build gives `api-bad-mod` can be stored in the cache.
+- Bug fix: `index::cache::cached` gives the warnings of the build again when it uses a cache file (#192). If your
+  program stores these warnings itself, remove that code, or you get each warning two times. A cache file is now
+  `{"warnings": [...], "index": {...}}`, and an old file is built again one time. The codes of `p3d::check` are
+  known warning names, so an index whose build checks models is stored.
+- New: `index::catalogue::ShapeOptions::folder_warnings` and `without_folder_warnings` leave out the warnings about
+  folders that cannot be read. Use it if your program stores the index and gets these warnings from
+  `index::files::files`.
+- New: `CacheOptions::warning_names` and `CacheOptions::with_warning_names` for the warning names of your program.
+  An index whose build gave an unknown name is not stored.
+- New: `measure::ModelShape::binarized_center`, the bounding centre of an MLOD model as `binarize.exe` computes it
+  (#191). `measure::placement_height` now answers for MLOD models. `index::catalogue::SHAPES_FORMAT` is 6.
 
 ### 0.7.2
 

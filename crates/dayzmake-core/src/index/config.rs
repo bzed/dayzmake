@@ -26,7 +26,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::cache::{Cacheable, InputStamp};
 use super::files::WarningNames;
-use super::mods::child_ignore_case;
+use super::steam::is_absent;
 use crate::config::{
     Config, ConfigArray, ConfigArrayElement, ConfigClass, ConfigEntry, is_rapified,
 };
@@ -1243,7 +1243,8 @@ pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error>
 /// A folder whose name starts with `@` or `!` holds mods, so the list does not include it. The list also does not
 /// include deeper addons folders, such as the workshop items in `steamapps/workshop` of a server.
 ///
-/// A folder that the walk cannot list, or a limit of the walk, gives the warning `api-config-limit`.
+/// A folder that cannot be read (also `dta` and `addons`), or a limit of the walk, gives the warning
+/// `api-config-limit`.
 ///
 /// # Errors
 ///
@@ -1253,31 +1254,25 @@ pub fn vanilla_config_pbos_with_warnings(
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<(PathBuf, String)>, Error> {
     let mut out: Vec<(PathBuf, String)> = Vec::new();
+    // the top folders that cannot be read: the walk of the map folders does not report them a second time
+    let mut unreadable: Vec<PathBuf> = Vec::new();
+    let mut top = Warnings::new();
+    top.unlimited();
     // these two folders are looked up by name, so that a symbolic link to one of them is followed
     for folder in ["dta", "addons"] {
-        let Some(dir) = child_ignore_case(game, folder).filter(|d| d.is_dir()) else {
-            continue;
-        };
-        let dir_name = dir
-            .file_name()
-            .map_or_else(|| folder.to_string(), |n| n.to_string_lossy().into_owned());
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            if path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("pbo"))
-            {
-                let rel = format!("{dir_name}/{}", entry.file_name().to_string_lossy());
-                out.push((path, rel));
-            }
+        // the walk of the map folders reports a game directory, or an entry of it, that cannot be read
+        if let Some(dir) = readable_child(game, folder)
+            && !top_folder_pbos(&dir, &mut out, &mut top)
+        {
+            unreadable.push(dir);
         }
     }
     sort_by_name(&mut out);
-    let mut maps = map_config_pbos(game, warnings)?;
+    let mut walk = Warnings::new();
+    walk.unlimited();
+    let maps = map_config_pbos(game, &unreadable, &mut walk);
+    warn_once_for_each_file(top, walk, warnings);
+    let mut maps = maps?;
     sort_by_name(&mut maps);
     out.append(&mut maps);
     if out.is_empty() {
@@ -1289,18 +1284,127 @@ pub fn vanilla_config_pbos_with_warnings(
     Ok(out)
 }
 
+/// The child of `game` with this name in any case; an entry that cannot be read does not hide it.
+fn readable_child(game: &Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(game)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(name)
+        })
+        .map(|entry| entry.path())
+        .min()
+}
+
+/// Passes on the warnings `first`, then those of `second` about files and folders that `first` does not name. The
+/// walk of the map folders also visits the top folders, so it can meet the same fault again.
+fn warn_once_for_each_file(first: Warnings, second: Warnings, warnings: &mut dyn WarningSink) {
+    let first = first.into_warnings();
+    let named: BTreeSet<String> = first.iter().filter_map(|w| w.file.clone()).collect();
+    for warning in first {
+        warnings.warn(warning);
+    }
+    for warning in second.into_warnings() {
+        if !warning
+            .file
+            .as_ref()
+            .is_some_and(|file| named.contains(file))
+        {
+            warnings.warn(warning);
+        }
+    }
+}
+
+/// Adds the `*.pbo` files of `dir` (the `dta` or `addons` folder of the game) to `out`. What cannot be read is
+/// left out with the warning `api-config-limit`. Returns `false` when the folder itself cannot be read.
+fn top_folder_pbos(
+    dir: &Path,
+    out: &mut Vec<(PathBuf, String)>,
+    warnings: &mut dyn WarningSink,
+) -> bool {
+    let unread = |path: &Path, why: &Error, warnings: &mut dyn WarningSink| {
+        let shown = printable(&path.display().to_string());
+        warnings.warn(
+            Warning::new(
+                Some(CONFIG_NAMES.capped),
+                format!("cannot read \"{shown}\"; some configs are missing: {why}"),
+            )
+            .in_file(shown),
+        );
+    };
+    match std::fs::metadata(dir) {
+        Ok(found) if found.is_dir() => {}
+        Ok(_) => return true,
+        Err(e) => {
+            if is_absent(&e) {
+                return true;
+            }
+            unread(dir, &e, warnings);
+            return false;
+        }
+    }
+    // `dir/.` fails for a folder that can be listed but whose entries cannot be read
+    let entries = std::fs::read_dir(dir)
+        .and_then(|entries| std::fs::metadata(dir.join(".")).map(|_| entries));
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(e) => {
+            unread(dir, &e, warnings);
+            return false;
+        }
+    };
+    let dir_name = dir
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                unread(dir, &e, warnings);
+                continue;
+            }
+        };
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("pbo"))
+        {
+            continue;
+        }
+        match std::fs::metadata(&path) {
+            Ok(found) if found.is_file() => {
+                let rel = format!("{dir_name}/{}", entry.file_name().to_string_lossy());
+                out.push((path, rel));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                if !is_absent(&e) {
+                    unread(&path, &e, warnings);
+                }
+            }
+        }
+    }
+    true
+}
+
 /// The PBOs of the addons folders of the maps below `game`: every walked PBO that is not in the top `addons`
 /// folder and not below a mod folder (the rule of
 /// [`FileIndexOptions::skip_mod_folders`](super::files::FileIndexOptions::skip_mod_folders)).
 fn map_config_pbos(
     game: &Path,
+    unreadable: &[PathBuf],
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<(PathBuf, String)>, Error> {
     if !game.is_dir() {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    for path in super::files::walked_pbos(game, true, &CONFIG_NAMES, warnings)? {
+    let walked =
+        super::files::walked_pbos_without(game, true, unreadable, &CONFIG_NAMES, warnings)?;
+    for path in walked {
         let Ok(relative) = path.strip_prefix(game) else {
             continue;
         };
@@ -1402,6 +1506,21 @@ mod tests {
             ["config.bin", "config.cpp"].map(str::to_string).to_vec(),
             Vec::new(),
         )
+    }
+
+    #[test]
+    fn a_file_that_the_top_folders_name_is_not_reported_again() {
+        let sink = |files: &[&str]| {
+            let mut sink = Warnings::new();
+            for file in files {
+                sink.warn(Warning::new(Some("api-config-limit"), "x").in_file(*file));
+            }
+            sink
+        };
+        let mut all = Warnings::new();
+        warn_once_for_each_file(sink(&["g/dta"]), sink(&["g/dta", "g/map/addons"]), &mut all);
+        let files: Vec<_> = all.warnings().iter().map(|w| w.file.as_deref()).collect();
+        assert_eq!(files, [Some("g/dta"), Some("g/map/addons")]);
     }
 
     #[test]

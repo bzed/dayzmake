@@ -9,6 +9,7 @@ use std::path::Path;
 use crate::error::ErrorExt;
 use crate::navmesh::bytes::Reader;
 use crate::navmesh::detour::tile::TileData;
+use crate::persist::rename_new;
 
 /// The set file magic: the bytes `TESM`.
 pub const SET_MAGIC: i32 = i32::from_le_bytes(*b"TESM");
@@ -307,6 +308,24 @@ impl NavMeshSet {
     /// Returns an error when [`NavMeshSet::write`] fails or the file cannot be created, synced or
     /// renamed.
     pub fn write_atomic(&self, path: &Path) -> io::Result<()> {
+        self.write_to(path, |tmp| fs::rename(tmp, path))
+            .prepend_error(format!("writing {}:", path.display()))
+    }
+
+    /// Like [`NavMeshSet::write_atomic`], but it does not replace what is at `path` (see
+    /// [`rename_new`](crate::persist::rename_new)).
+    ///
+    /// # Errors
+    ///
+    /// An error of the kind [`io::ErrorKind::AlreadyExists`] when there is something at `path`; else the errors
+    /// of [`NavMeshSet::write_atomic`].
+    pub fn write_new(&self, path: &Path) -> io::Result<()> {
+        self.write_to(path, |tmp| rename_new(tmp, path))
+            .map_err(|e| io::Error::new(e.kind(), format!("writing {}:\n{e}", path.display())))
+    }
+
+    /// Writes a temporary file next to `path`, then puts it in place with `place`.
+    fn write_to(&self, path: &Path, place: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let name = path
             .file_name()
             .ok_or_else(|| error!("{} has no file name", path.display()))?
@@ -335,12 +354,14 @@ impl NavMeshSet {
             self.write(&mut w)?;
             let file = w.into_inner().map_err(io::IntoInnerError::into_error)?;
             file.sync_all()?;
-            fs::rename(&tmp, path)
+            // closed before the rename, which Windows needs
+            drop(file);
+            place(&tmp)
         })();
         if result.is_err() {
             // Best effort: the original error is what the caller needs.
             let _ = fs::remove_file(&tmp);
         }
-        result.prepend_error(format!("writing {}:", path.display()))
+        result
     }
 }

@@ -144,10 +144,12 @@ impl Output {
 }
 
 /// A target file written atomically: data goes to a temp file next to `path`, which
-/// [`commit`](AtomicTarget::commit) renames over `path`; dropped without `commit`, the temp file is removed.
+/// [`commit`](AtomicTarget::commit) renames to `path`; dropped without `commit`, the temp file is removed.
 ///
-/// `std::fs::rename` replaces an existing file on every platform (on Windows it uses `MoveFileExW` with
-/// `MOVEFILE_REPLACE_EXISTING`). An existing target keeps its permissions; a symlink target is written
+/// With `force`, `commit` uses `std::fs::rename`, which replaces an existing file on every platform (on Windows it
+/// uses `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`). Without `force`, `commit` does not replace a file that
+/// came after [`create`](AtomicTarget::create). On a file system that has neither a rename without replacement nor
+/// hard links, it can only check again immediately before the rename. An existing target keeps its permissions; a symlink target is written
 /// through (the link stays, the file it points to is replaced). Hard links to the target are detached:
 /// they keep the old content.
 pub struct AtomicTarget {
@@ -157,6 +159,8 @@ pub struct AtomicTarget {
     temp: PathBuf,
     file: Option<File>,
     done: bool,
+    /// whether `commit` can replace a file at the target
+    force: bool,
     /// a device, FIFO or pipe: written in place, no temp file, no rename
     direct: bool,
 }
@@ -276,10 +280,7 @@ impl AtomicTarget {
             device = open_device(path, failure)?;
         }
         if !force && device.is_none() && path.exists() {
-            return Err(error!(
-                "Target file \"{}\" already exists. Use --force to overwrite.",
-                path.display()
-            ));
+            return Err(existing_target(path));
         }
         if path.is_dir() {
             return Err(error!("Target \"{}\" is a directory.", path.display()));
@@ -300,6 +301,7 @@ impl AtomicTarget {
                 temp: PathBuf::new(),
                 file: Some(file),
                 done: true,
+                force,
                 direct: true,
             });
         }
@@ -329,6 +331,7 @@ impl AtomicTarget {
                         temp,
                         file: Some(file),
                         done: false,
+                        force,
                         direct: false,
                     };
                     if !private && let Ok(meta) = std::fs::metadata(&target.path) {
@@ -360,12 +363,13 @@ impl AtomicTarget {
         ))
     }
 
-    /// Flushes the data to disk and renames the temp file over the target. A device, FIFO or pipe is written in
+    /// Flushes the data to disk and renames the temp file to the target. A device, FIFO or pipe is written in
     /// place and is only flushed; anything else non-regular (a socket) is opened directly and fails.
     ///
     /// # Errors
     ///
-    /// Returns an error if syncing or renaming fails; the temp file is removed then.
+    /// Returns an error if syncing or renaming fails, or if, without `force`, a file is now at the target; the temp
+    /// file is removed then.
     pub fn commit(mut self) -> io::Result<()> {
         if self.direct {
             // devices, FIFOs and pipes cannot be synced; flushing is all there is
@@ -380,13 +384,39 @@ impl AtomicTarget {
                 .prepend_error("Failed to write output file:")?;
             // closed before the rename, which Windows needs
             drop(file);
-            std::fs::rename(&self.temp, &self.path).prepend_error(format!(
-                "Failed to replace output file \"{}\":",
-                self.path.display()
-            ))?;
+            if self.force {
+                rename_over(&self.temp, &self.path)?;
+            } else {
+                rename_new(&self.temp, &self.path, &self.given)?;
+            }
             self.done = true;
         }
         Ok(())
+    }
+}
+
+/// The error for a target that is there, without `--force`.
+pub(crate) fn existing_target(path: &Path) -> io::Error {
+    error!(
+        "Target file \"{}\" already exists. Use --force to overwrite.",
+        path.display()
+    )
+}
+
+fn replace_failure(target: &Path) -> String {
+    format!("Failed to replace output file \"{}\":", target.display())
+}
+
+fn rename_over(temp: &Path, target: &Path) -> io::Result<()> {
+    std::fs::rename(temp, target).prepend_error(replace_failure(target))
+}
+
+/// Renames `temp` to `target` and does not replace what is there. `given` is the target in the words of the
+/// caller, for the error.
+fn rename_new(temp: &Path, target: &Path, given: &Path) -> io::Result<()> {
+    match dayzmake_core::persist::rename_new(temp, target) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(existing_target(given)),
+        result => result.prepend_error(replace_failure(target)),
     }
 }
 

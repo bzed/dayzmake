@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::fmt::Write as _;
 use std::io::{self, BufReader, Error, IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::cli_io::open_input;
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
+use dayzmake_core::fileid::FileId;
 use dayzmake_core::navmesh::build::DoorPolicy;
 use dayzmake_core::navmesh::capture::{CaptureFile, CaptureFileOptions};
 use dayzmake_core::navmesh::client::{Client, Host, RetryPolicy};
@@ -504,6 +505,62 @@ impl WarningSink for LineEnding<'_> {
     }
 }
 
+/// Whether there is something at `path`; a link that points to nothing counts.
+fn taken(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// The most names that [`save_next_to`] tries.
+const KEPT_NAMES: u32 = 1000;
+
+/// Writes `set` to a new file next to `target`, `<name>.kept.<extension>`, then `<name>.kept-2.<extension>` and so
+/// on. Nothing is replaced.
+fn save_next_to(set: &NavMeshSet, target: &Path) -> Result<PathBuf, Error> {
+    let stem = target.file_stem().unwrap_or_default();
+    for n in 1..=KEPT_NAMES {
+        let mut name = stem.to_os_string();
+        name.push(if n == 1 {
+            ".kept".to_owned()
+        } else {
+            format!(".kept-{n}")
+        });
+        if let Some(extension) = target.extension() {
+            name.push(".");
+            name.push(extension);
+        }
+        let path = target.with_file_name(name);
+        // not to write the whole mesh again for each name that is in use
+        if taken(&path) {
+            continue;
+        }
+        match set.write_new(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(error!("no free file name next to \"{}\"", target.display()))
+}
+
+/// Saves the mesh of a run. Without `replace`, a file at `target` stays; the mesh then goes to a new file next to
+/// it. Returns the path of the mesh and whether it is that new file.
+fn save(set: &NavMeshSet, target: &Path, replace: bool) -> Result<(PathBuf, bool), Error> {
+    let failure = || format!("Failed to save {}:", target.display());
+    let written = if replace {
+        set.write_atomic(target)
+    } else {
+        set.write_new(target)
+    };
+    match written {
+        Ok(()) => Ok((target.to_path_buf(), false)),
+        Err(e) if !replace && e.kind() == io::ErrorKind::AlreadyExists => {
+            let kept = save_next_to(set, target).prepend_error(failure())?;
+            Ok((kept, true))
+        }
+        Err(e) => Err(e).prepend_error(failure()),
+    }
+}
+
 fn existing_target_error(path: &Path) -> Error {
     error!(
         "Target file \"{}\" already exists. Use --force to overwrite.",
@@ -710,7 +767,8 @@ fn write_summary(report: &GenerateReport, out: &mut dyn Write) -> Result<(), Err
 /// # Errors
 ///
 /// Returns an error for an existing target without `--force`, invalid arguments, unreadable inputs, a
-/// failed run, or a run that did not complete.
+/// failed run, or a run that did not complete. Without `--force`, a target that came during the run is not
+/// replaced: the mesh goes to a new file next to it, and the error names that file.
 pub fn cmd_navmesh_generate(
     args: &GenerateArgs,
     target: &Path,
@@ -739,7 +797,7 @@ pub fn run_generate(
     warnings: &mut dyn WarningSink,
     progress: &mut dyn ProgressSink,
 ) -> Result<(), Error> {
-    if !args.force && target.exists() {
+    if !args.force && taken(target) {
         return Err(existing_target_error(target));
     }
     if args.capture.is_some() && !args.servers.is_empty() {
@@ -750,6 +808,7 @@ pub fn run_generate(
     options.seed = args.seed.as_deref().map(parse_seed).transpose()?;
     options.skip_existing = args.skip_existing;
     options.island_filter = !args.no_island_filter;
+    options.keep_existing = !args.force;
     if let Some(text) = &args.threads {
         options.threads = parse_count(text, "--threads")?;
     }
@@ -774,7 +833,7 @@ pub fn run_generate(
     }
     if let Some(record) = &args.record {
         let record = Path::new(record);
-        if !args.force && record.exists() {
+        if !args.force && taken(record) {
             return Err(existing_target_error(record));
         }
         options.record = Some(record.to_path_buf());
@@ -800,18 +859,29 @@ pub fn run_generate(
 
     let result = generate(source, &options, &mut |p| progress.update(p), warnings);
     progress.finish();
-    let report = result?;
+    let mut report = result?;
 
-    report
-        .set
-        .write_atomic(target)
-        .prepend_error(format!("Failed to save {}:", target.display()))?;
+    // the run can replace the target if a checkpoint of this run made it; the identity holds the file open, so it
+    // goes before the rename
+    let own = report
+        .checkpoint_file
+        .take()
+        .is_some_and(|file| FileId::of(target).as_ref() == Some(&*file));
+    let replace = args.force || own;
+    let (saved, target_taken) = save(&report.set, target, replace)?;
     write_summary(&report, out)?;
-    writeln!(out, "wrote {}", target.display())?;
+    writeln!(out, "wrote {}", saved.display())?;
     let partial =
         report.stopped.is_some() || (report.failed.is_empty() && !report.fetch_errors.is_empty());
     if partial {
-        writeln!(out, "to continue: {}", resume_hint(args, target))?;
+        writeln!(out, "to continue: {}", resume_hint(args, &saved))?;
+    }
+    if target_taken {
+        return Err(error!(
+            "Target file \"{}\" was made during the run and was not replaced. The mesh is in \"{}\". Use --force to overwrite.",
+            target.display(),
+            saved.display()
+        ));
     }
     if let Some(message) = &report.stopped {
         return Err(error!("the run was stopped: {message}"));

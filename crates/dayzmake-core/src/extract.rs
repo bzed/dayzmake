@@ -270,6 +270,15 @@ fn resolve_for_comparison(path: &Path) -> Option<PathBuf> {
     Some(resolved)
 }
 
+/// The error for a target that is there: `meta` is its own, not that of what a link points to.
+fn taken_target(meta: &fs::Metadata, shown: &str) -> Error {
+    if meta.is_dir() {
+        error!("Target folder \"{shown}\" already exists. Use --force to replace it.")
+    } else {
+        error!("Target \"{shown}\" exists and is not a folder.")
+    }
+}
+
 /// Checks the target before anything is written: an existing one needs `force`, must be a real folder
 /// that is empty or an earlier result, and must neither contain nor lie inside the source.
 fn check_target(
@@ -281,13 +290,8 @@ fn check_target(
     let shown = printable(&target.display().to_string());
     match fs::symlink_metadata(target) {
         Ok(meta) => {
-            if !meta.is_dir() {
-                return Err(error!("Target \"{shown}\" exists and is not a folder."));
-            }
-            if !force {
-                return Err(error!(
-                    "Target folder \"{shown}\" already exists. Use --force to replace it."
-                ));
+            if !meta.is_dir() || !force {
+                return Err(taken_target(&meta, &shown));
             }
             // paths that cannot be compared count as overlapping: better refuse than delete the source
             let outer = target.canonicalize();
@@ -736,6 +740,42 @@ fn read_at<F: Read + Seek>(file: &mut F, offset: u64, size: u64) -> Result<Vec<u
     Ok(data)
 }
 
+/// Moves the finished `staging` folder to `target` and does not replace what another process made there during
+/// the run.
+///
+/// std has no rename without replacement. On unix, `create_dir` takes the free name in one step, and the rename
+/// replaces this empty folder; it fails on a folder with content, a file and a link. One window stays: if
+/// another process removes the empty folder and makes its own empty folder between the two steps, the rename
+/// replaces that one. On Windows, a rename does not replace a folder, so there is only a check before it, and what
+/// another process makes between the two can be replaced.
+fn move_to_free_target(staging: &mut Staging, target: &Path) -> Result<(), Error> {
+    let shown = printable(&target.display().to_string());
+    let context = format!("Failed to move the new tree to \"{shown}\":");
+    let taken = || fs::symlink_metadata(target).map(|meta| taken_target(&meta, &shown));
+    #[cfg(unix)]
+    if let Err(e) = fs::create_dir(target) {
+        return match taken() {
+            Ok(taken) => Err(taken),
+            Err(_) => Err(e).prepend_error(context),
+        };
+    }
+    #[cfg(not(unix))]
+    if let Ok(taken) = taken() {
+        return Err(taken);
+    }
+    if let Err(e) = fs::rename(&staging.path, target) {
+        // takes our empty folder away again; it fails on anything that another process made
+        #[cfg(unix)]
+        let _ = fs::remove_dir(target);
+        return match taken() {
+            Ok(taken) => Err(taken),
+            Err(_) => Err(e).prepend_error(context),
+        };
+    }
+    staging.armed = false;
+    Ok(())
+}
+
 /// Replaces `target` with the finished `staging` folder. The old tree is renamed away first, so a failure
 /// puts it back.
 fn swap(staging: &mut Staging, target: &Path, warnings: &mut dyn WarningSink) -> Result<(), Error> {
@@ -805,7 +845,7 @@ fn swap(staging: &mut Staging, target: &Path, warnings: &mut dyn WarningSink) ->
 ///
 /// Returns an error if the source has no PBO or cannot be read, a PBO is malformed or an entry is truncated
 /// (its data ends past the end of the file), an entry cannot be read or decompressed, the target exists and
-/// `options.force` is not set, the target is not a folder, is inside the source or contains it, the target
+/// `options.force` is not set (also when another process makes it during the run; it stays as it is), the target is not a folder, is inside the source or contains it, the target
 /// folder is neither empty nor the result of an earlier extract (no `pbo-map.tsv`), or the tree cannot be
 /// written. A failure leaves an existing target alone.
 pub fn extract(
@@ -844,6 +884,10 @@ pub fn extract(
         pbos: sources.len(),
         files: run.files,
     };
-    swap(&mut staging, target, warnings)?;
+    if options.force {
+        swap(&mut staging, target, warnings)?;
+    } else {
+        move_to_free_target(&mut staging, target)?;
+    }
     Ok(summary)
 }

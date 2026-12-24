@@ -70,6 +70,14 @@ impl FileId {
 }
 
 impl FileId {
+    /// The identity of an open file, or `None` when the system does not give it. The id holds a duplicate of
+    /// the handle.
+    pub(crate) fn of_open(file: &std::fs::File) -> Option<FileId> {
+        same_file::Handle::from_file(file.try_clone().ok()?)
+            .ok()
+            .map(FileId)
+    }
+
     /// The identity of the file standard output is redirected to, or `None` unless that is a regular file: a
     /// terminal, a device, a closed stdout or a failed duplicate all give `None`.
     ///

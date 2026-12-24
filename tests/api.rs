@@ -1732,6 +1732,11 @@ mod from_pbo {
 
     use super::fixture;
 
+    /// The index in the JSON of a cache file.
+    fn cached_index(file: &serde_json::Value) -> ApiIndex {
+        serde_json::from_value(file["index"].clone()).expect("an index")
+    }
+
     fn copy_dir(from: &Path, to: &Path) {
         fs::create_dir_all(to).expect("mkdir");
         for e in fs::read_dir(from).expect("read_dir") {
@@ -1963,7 +1968,8 @@ mod from_pbo {
         let (code, _, err) = w.run(&["api", "class", "Base"]);
         assert_eq!(code, 0, "{err}");
         let text = fs::read_to_string(w.cache_file("vanilla-stable.json")).expect("read");
-        let idx: ApiIndex = serde_json::from_str(&text).expect("valid json again");
+        let file: serde_json::Value = serde_json::from_str(&text).expect("valid json again");
+        let idx = cached_index(&file);
         assert!(idx.classes.contains_key("Base"));
         let names: Vec<String> = fs::read_dir(&w.cache)
             .expect("dir")
@@ -1977,16 +1983,19 @@ mod from_pbo {
         let w = World::new();
         assert_eq!(w.run(&["api", "class", "Base"]).0, 0);
         let file = w.cache_file("vanilla-stable.json");
-        let mut idx: ApiIndex =
+        let mut v: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
+        let mut idx = cached_index(&v);
         idx.format = INDEX_FORMAT + 1;
         idx.classes.clear();
-        fs::write(&file, serde_json::to_vec(&idx).expect("ser")).expect("write");
+        v["index"] = serde_json::to_value(&idx).expect("ser");
+        fs::write(&file, serde_json::to_vec(&v).expect("ser")).expect("write");
         let (code, out, err) = w.run(&["api", "class", "Base"]);
         assert_eq!(code, 0, "{err}");
         assert!(out.contains("class Base"));
-        let idx: ApiIndex = serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
-        assert_eq!(idx.format, INDEX_FORMAT);
+        let v: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
+        assert_eq!(cached_index(&v).format, INDEX_FORMAT);
     }
 
     #[test]
@@ -2671,6 +2680,151 @@ mod from_pbo {
         assert!(String::from_utf8_lossy(&out.stderr).contains("not installed"));
     }
 
+    /// A folder with mode 000 (#193). `None` when that does not stop this process (it runs as root).
+    #[cfg(unix)]
+    fn lock(path: &Path) -> Option<impl Drop> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Locked(PathBuf);
+        impl Drop for Locked {
+            fn drop(&mut self) {
+                fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755)).expect("restored");
+            }
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("mode");
+        let locked = Locked(path.to_path_buf());
+        fs::read_dir(path).is_err().then_some(locked)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_loop_in_addons_does_not_hide_the_mod() {
+        let w = World::new();
+        let dir = w.cf_mod();
+        std::os::unix::fs::symlink("loop.pbo", dir.join("addons/loop.pbo")).expect("link");
+        let game = w.root.join("steamapps/common/DayZ");
+        std::os::unix::fs::symlink(&dir, game.join("@CF")).expect("link");
+        let (code, out, err) = w.run(&["api", "class", "CFBase", "-m", "all", "-v"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("CFBase"), "{out}");
+        assert!(!err.contains("api-bad-mod"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mod_that_cannot_be_read_is_skipped_or_is_an_error() {
+        let w = World::new();
+        let ws = w.root.join("steamapps/workshop/content/221100");
+        make_pbo(
+            &fixture("mod/JM/CF"),
+            &[],
+            Some("jm\\cf"),
+            &ws.join("1559212036/addons/jm_cf.pbo"),
+        );
+        let locked = ws.join("1559212036/addons");
+        let dir = ws.join("1559212036").to_string_lossy().into_owned();
+        let Some(_lock) = lock(&locked) else {
+            return;
+        };
+        let skipped = |args: &[&str]| {
+            let (code, _, err) = w.run(args);
+            assert_eq!(code, 0, "{args:?}: {err}");
+            assert!(
+                err.contains("api-bad-mod") && err.contains("Permission denied"),
+                "{args:?}: {err}"
+            );
+            assert!(!err.contains("not installed"), "{args:?}: {err}");
+        };
+        skipped(&["api", "mods"]);
+        skipped(&["api", "class", "Base", "-m", "all"]);
+        // `aliases`: the installed one cannot be read, the three others are not installed
+        skipped(&["api", "class", "Base", "-m", "aliases"]);
+        let (_, _, err) = w.run(&["api", "class", "Base", "-m", "aliases"]);
+        assert_eq!(err.matches("api-bad-mod").count(), 1, "{err}");
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "all,aliases"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(err.matches("api-bad-mod").count(), 1, "{err}");
+        for named in ["cf", "1559212036", dir.as_str(), "aliases,cf"] {
+            let (code, _, err) = w.run(&["api", "class", "Base", "-m", named]);
+            assert_eq!(code, 1, "{named}: {err}");
+            assert!(err.contains("Permission denied"), "{named}: {err}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_workshop_folder_that_cannot_be_read_is_not_an_empty_one() {
+        let w = World::new();
+        let ws = w.root.join("steamapps/workshop/content/221100");
+        make_pbo(
+            &fixture("mod/JM/CF"),
+            &[],
+            Some("jm\\cf"),
+            &ws.join("1559212036/addons/jm_cf.pbo"),
+        );
+        let Some(_lock) = lock(&ws) else {
+            return;
+        };
+        for args in [
+            &["api", "mods"][..],
+            &["api", "class", "Base", "-m", "all"],
+            &["api", "class", "Base", "-m", "aliases"],
+        ] {
+            let (code, _, err) = w.run(args);
+            assert_eq!(code, 0, "{args:?}: {err}");
+            assert!(
+                err.contains("api-bad-mod") && err.contains("Permission denied"),
+                "{args:?}: {err}"
+            );
+            assert!(!err.contains("not installed"), "{args:?}: {err}");
+            assert_eq!(err.matches("api-bad-mod").count(), 1, "{args:?}: {err}");
+        }
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "all,aliases"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(err.matches("api-bad-mod").count(), 1, "{err}");
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "aliases"]);
+        assert_eq!(code, 0, "{err}");
+        for alias in ["cf", "cot", "dabs", "expansion"] {
+            assert!(err.contains(alias), "{alias}: {err}");
+        }
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "cf"]);
+        assert_eq!(code, 1, "{err}");
+        assert!(
+            err.contains("Permission denied") && !err.contains("not installed"),
+            "{err}"
+        );
+    }
+
+    /// The workshop folder cannot be listed, but its mods can be reached: the mod that cannot be read is named.
+    #[cfg(unix)]
+    #[test]
+    fn a_locked_alias_is_named_in_a_workshop_folder_without_a_listing() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = World::new();
+        let ws = w.root.join("steamapps/workshop/content/221100");
+        make_pbo(
+            &fixture("mod/JM/CF"),
+            &[],
+            Some("jm\\cf"),
+            &ws.join("1559212036/addons/jm_cf.pbo"),
+        );
+        let locked = ws.join("1559212036");
+        let Some(_mod_lock) = lock(&locked) else {
+            return;
+        };
+        fs::set_permissions(&ws, fs::Permissions::from_mode(0o311)).expect("mode");
+        let runs = ["aliases", "all,aliases"].map(|m| w.run(&["api", "class", "Base", "-m", m]));
+        fs::set_permissions(&ws, fs::Permissions::from_mode(0o755)).expect("mode");
+        for (code, _, err) in runs {
+            assert_eq!(code, 0, "{err}");
+            assert!(
+                err.lines()
+                    .any(|l| l.contains("skipping mod cf") && l.contains("1559212036")),
+                "{err}"
+            );
+        }
+    }
+
     #[test]
     fn api_src_cat_json() {
         let w = World::new();
@@ -2695,15 +2849,15 @@ mod from_pbo {
         let file = w.cache_file("vanilla-stable.json");
         let mut v: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
-        v["version"] = serde_json::json!("0.0.0-old");
-        v["classes"] = serde_json::json!({});
+        v["index"]["version"] = serde_json::json!("0.0.0-old");
+        v["index"]["classes"] = serde_json::json!({});
         fs::write(&file, serde_json::to_vec(&v).expect("ser")).expect("write");
         let (code, out, err) = w.run(&["api", "class", "Base"]);
         assert_eq!(code, 0, "{err}");
         assert!(out.contains("class Base"));
         let v: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
-        assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(v["index"]["version"], env!("CARGO_PKG_VERSION"));
     }
 
     fn one_class_mod(dir: &Path, class: &str) {

@@ -455,6 +455,32 @@ fn unpack_conflict_writes_nothing() {
     assert_eq!(walk(&target), 1, "files or folders were created");
 }
 
+/// #196: on a case-insensitive file system the entry `$pboprefix$` is the file that the headers gave. Elsewhere it is a
+/// second file. Both work without `force`.
+#[test]
+fn unpack_takes_a_prefix_entry_in_another_case() {
+    let mut pbo = PBO::new();
+    pbo.set_header_extension("prefix", "p");
+    for (name, data) in [("$pboprefix$", "prefix=p\n"), ("a.txt", "a")] {
+        pbo.insert_entry(name, data.as_bytes().to_vec()).unwrap();
+    }
+    let bytes = pack_bytes(&pbo);
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("out");
+    unpack(
+        &mut Cursor::new(&bytes),
+        &target,
+        &UnpackOptions::default(),
+        &mut Warnings::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(target.join("$pboprefix$")).unwrap(),
+        "prefix=p\n"
+    );
+    assert_eq!(fs::read_to_string(target.join("a.txt")).unwrap(), "a");
+}
+
 /// Counts the files and folders below `dir`.
 #[expect(clippy::unwrap_used, reason = "test helper")]
 fn walk(dir: &Path) -> usize {
@@ -1273,4 +1299,57 @@ fn insert_entry_over_a_windows_1252_name_stores_the_new_names_bytes() {
     let header = headers.iter().find(|h| h.name_bytes == name.as_bytes());
     assert!(header.is_some(), "{headers:?}");
     assert!(!headers.iter().any(|h| h.name_bytes.contains(&0x97)));
+}
+
+/// #196: a file that comes at the path of an entry during the run is not replaced without `force`.
+#[test]
+fn unpack_keeps_a_file_that_is_made_during_the_run() {
+    use dayzmake_core::warning::{Warning, WarningSink};
+
+    /// Writes the file at the first warning, which the unpack raises between two entries.
+    struct Meanwhile(std::path::PathBuf);
+    impl WarningSink for Meanwhile {
+        fn warn(&mut self, _warning: Warning) {
+            std::fs::write(&self.0, b"theirs").unwrap();
+        }
+    }
+
+    let data = support::raw_pbo(&[("../evil", b"e"), ("a.txt", b"mine")], &[]);
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out");
+    let file = target.join("a.txt");
+    let err = unpack(
+        &mut data.as_slice(),
+        &target,
+        &UnpackOptions::default(),
+        &mut Meanwhile(file.clone()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        err,
+        format!(
+            "Target folder \"{}\" already contains files of this PBO (first: \"a.txt\"). Use --force to overwrite.",
+            target.display()
+        )
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+}
+
+/// Without `force` the entry `$PBOPREFIX$` still replaces the file that the run made from the headers.
+#[test]
+fn unpack_lets_the_prefix_entry_replace_the_prefix_file_of_the_run() {
+    let data = support::raw_pbo(&[("$PBOPREFIX$", b"entry")], &[("prefix", "p")]);
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out");
+    let mut warnings = dayzmake_core::warning::Warnings::new();
+    unpack(
+        &mut data.as_slice(),
+        &target,
+        &UnpackOptions::default(),
+        &mut warnings,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(target.join("$PBOPREFIX$")).unwrap(), b"entry");
+    assert!(warnings.warnings().is_empty(), "{:?}", warnings.warnings());
 }

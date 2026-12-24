@@ -1032,7 +1032,7 @@ fn another_version_or_format_rebuilds() {
     ] {
         let mut json: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        json[field] = value;
+        json["index"][field] = value;
         fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
         shapes(&dir, &root, "shapes-m", false, &builds);
     }

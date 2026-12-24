@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::Error;
-use std::path::PathBuf;
+use std::io::{Error, ErrorKind};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
@@ -19,7 +19,7 @@ use source::{
     InstalledMod, ModSource, ModSpec, build_mod, build_vanilla, index_entry_name, installed_mods,
     installed_source, match_installed, parse_mods, resolve_mod, script_texts,
 };
-use steam::{Branch, find_game, libraries, steam_roots};
+use steam::{Branch, find_game, libraries, steam_roots, workshop_dir};
 
 /// What to load: the branch, where DayZ is, which mods.
 #[derive(Debug, Clone)]
@@ -93,15 +93,9 @@ fn locate(ctx: &ApiContext, warnings: &mut dyn WarningSink) -> Result<Located, E
     locate_mods(ctx, false, warnings)
 }
 
-/// Like [`locate`]; with `configs`, `-m all` also selects the mods that have a config but no scripts (the
-/// config index reads those, the script index has nothing to take from them).
-fn locate_mods(
-    ctx: &ApiContext,
-    configs: bool,
-    warnings: &mut dyn WarningSink,
-) -> Result<Located, Error> {
-    let libs = libraries(&steam_roots());
-    let (scripts_pbo, build, game) = if let Some(dir) = &ctx.dayz {
+/// The script PBO of the game, its build and its folder: of `--dayz` or of the Steam install.
+fn game_files(ctx: &ApiContext, libs: &[PathBuf]) -> Result<(PathBuf, String, PathBuf), Error> {
+    let found = if let Some(dir) = &ctx.dayz {
         let pbo = dir.join("dta/scripts.pbo");
         if !pbo.is_file() {
             return Err(error!(
@@ -115,7 +109,7 @@ fn locate_mods(
             dir.clone(),
         )
     } else {
-        let game = find_game(ctx.branch, &libs).ok_or_else(|| {
+        let game = find_game(ctx.branch, libs).ok_or_else(|| {
             error!(
                 "no DayZ {} install found in the Steam libraries; pass the install directory with --dayz <dir>",
                 ctx.branch.name()
@@ -128,6 +122,18 @@ fn locate_mods(
             game.dir.clone(),
         )
     };
+    Ok(found)
+}
+
+/// Like [`locate`]; with `configs`, `-m all` also selects the mods that have a config but no scripts (the
+/// config index reads those, the script index has nothing to take from them).
+fn locate_mods(
+    ctx: &ApiContext,
+    configs: bool,
+    warnings: &mut dyn WarningSink,
+) -> Result<Located, Error> {
+    let libs = libraries(&steam_roots());
+    let (scripts_pbo, build, game) = game_files(ctx, &libs)?;
     let mut mods: Vec<ModSource> = Vec::new();
     if !ctx.mods.trim().is_empty() {
         let explicit: Vec<String> = ctx
@@ -136,14 +142,25 @@ fn locate_mods(
             .map(|t| t.trim().to_ascii_lowercase())
             .collect();
         let specs = parse_mods(&ctx.mods)?;
+        let mut reported = Reported {
+            inner: &mut *warnings,
+            bad_mods: Vec::new(),
+        };
         let installed = if specs
             .iter()
             .any(|s| matches!(s, ModSpec::All | ModSpec::Name(_)))
         {
-            installed_mods(ctx.branch, &libs, game_dir(ctx, &libs).as_deref(), warnings)
+            installed_mods(
+                ctx.branch,
+                &libs,
+                game_dir(ctx, &libs).as_deref(),
+                &mut reported,
+            )
         } else {
             Vec::new()
         };
+        // the aliases that are left out, with their folder and the reason
+        let mut unread: Vec<(&str, Option<PathBuf>, Error)> = Vec::new();
         let mut add = |m: ModSource| {
             let canon = m.dir.canonicalize().unwrap_or_else(|_| m.dir.clone());
             if !mods
@@ -160,19 +177,31 @@ fn locate_mods(
                         .iter()
                         .filter(|m| m.has_scripts || (configs && m.has_config))
                     {
-                        add(installed_source(m)?);
+                        match installed_source(m) {
+                            Ok(source) => add(source),
+                            Err(e) => reported.warn(skipped_mod(&m.name, Some(&m.dir), &e)),
+                        }
                     }
                 }
                 ModSpec::Name(token) => add(installed_source(match_installed(token, &installed)?)?),
                 _ => match resolve_mod(&spec, ctx.branch, &libs) {
                     Ok(m) => add(m),
                     // `aliases` means the installed aliases; an alias that is named explicitly must be there.
-                    Err(_) if matches!(&spec, ModSpec::Alias(a, _) if !explicit.iter().any(|e| e == a)) =>
-                        {}
-                    Err(e) => return Err(e),
+                    Err(e) => match &spec {
+                        ModSpec::Alias(alias, id) if !explicit.iter().any(|x| x == alias) => {
+                            // nothing to say about an alias that is not installed
+                            if e.kind() != ErrorKind::NotFound {
+                                let dir =
+                                    workshop_dir(ctx.branch, &libs).map(|w| w.join(id.to_string()));
+                                unread.push((alias, dir, e));
+                            }
+                        }
+                        _ => return Err(e),
+                    },
                 },
             }
         }
+        reported.skipped_aliases(unread);
     }
     unique_names(&mut mods);
     Ok(Located {
@@ -181,6 +210,76 @@ fn locate_mods(
         build,
         mods,
     })
+}
+
+/// Passes the warnings on and keeps those about mods (`api-bad-mod`), so that one folder that cannot be read is
+/// reported once, also when the listing of the installed mods and several aliases meet it.
+struct Reported<'a> {
+    inner: &'a mut dyn WarningSink,
+    bad_mods: Vec<Warning>,
+}
+
+impl WarningSink for Reported<'_> {
+    fn warn(&mut self, warning: Warning) {
+        if warning.name == Some("api-bad-mod") {
+            self.bad_mods.push(warning.clone());
+        }
+        self.inner.warn(warning);
+    }
+
+    fn is_suppressed(&self, name: Option<&str>) -> bool {
+        self.inner.is_suppressed(name)
+    }
+}
+
+impl Reported<'_> {
+    /// Warns about the aliases that are left out: not for what has a warning already, and one warning for all
+    /// aliases with the same reason (the workshop folder cannot be read).
+    fn skipped_aliases(&mut self, unread: Vec<(&str, Option<PathBuf>, Error)>) {
+        let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut groups: Vec<(String, Vec<&str>, Option<PathBuf>, Error)> = Vec::new();
+        for (alias, mut dir, mut e) in unread {
+            // when the folder that holds the mod cannot be read, it is the reason for all its mods
+            if let Some(content) = dir.as_deref().and_then(Path::parent)
+                // `content/.` fails when the entries cannot be reached; a folder that only cannot be listed is
+                // not the reason
+                && let Err(why) = std::fs::metadata(content.join("."))
+            {
+                let shown = printable(&content.display().to_string());
+                e = error!("cannot read \"{shown}\": {why}");
+                dir = Some(content.to_path_buf());
+            }
+            let reason = e.to_string();
+            let folder = dir.as_deref().map(canonical);
+            let known = self.bad_mods.iter().any(|w| {
+                w.message.contains(&reason)
+                    || (folder.is_some()
+                        && w.file.as_deref().map(|f| canonical(Path::new(f))) == folder)
+            });
+            if known {
+                continue;
+            }
+            match groups.iter_mut().find(|g| g.0 == reason) {
+                Some(group) => group.1.push(alias),
+                None => groups.push((reason, vec![alias], dir, e)),
+            }
+        }
+        for (_, aliases, dir, e) in groups {
+            self.warn(skipped_mod(&aliases.join(", "), dir.as_deref(), &e));
+        }
+    }
+}
+
+/// The warning for a selected mod that is left out.
+fn skipped_mod(name: &str, dir: Option<&Path>, reason: &Error) -> Warning {
+    let warning = Warning::new(
+        Some("api-bad-mod"),
+        format!("skipping mod {}: {reason}", printable(name)),
+    );
+    match dir {
+        Some(dir) => warning.in_file(dir.display().to_string()),
+        None => warning,
+    }
 }
 
 /// Make the index names unique and different from `vanilla`: a clash gets `-<workshop id>`, else `-2`, `-3`, ...

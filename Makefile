@@ -75,6 +75,7 @@ features:
 	$(CARGO) clippy -p dayzmake-core --no-default-features --lib $(LOCKED) -- -D warnings
 	$(CARGO) clippy -p dayzmake-core --no-default-features --features sign --lib $(LOCKED) -- -D warnings
 	$(CARGO) clippy -p dayzmake-core --no-default-features --features image --lib $(LOCKED) -- -D warnings
+	$(CARGO) clippy -p dayzmake-core --no-default-features --features no-replace --lib $(LOCKED) -- -D warnings
 	$(CARGO) clippy -p dayzmake-core --no-default-features --features navmesh --lib $(LOCKED) -- -D warnings
 	$(CARGO) clippy -p dayzmake-core --no-default-features --features navmesh-testing --lib $(LOCKED) -- -D warnings
 	$(CARGO) clippy -p dayzmake-core --no-default-features --features index --lib $(LOCKED) -- -D warnings

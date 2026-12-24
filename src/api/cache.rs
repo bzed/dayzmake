@@ -15,6 +15,19 @@ use dayzmake_core::warning::{Warning, WarningSink};
 
 /// The version of this program; a cache of another version is stale.
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The names of the warnings of this program. A test reads the sources and fails when one is missing.
+const WARNINGS: &[&str] = &[
+    "api-bad-config",
+    "api-bad-entry",
+    "api-bad-mod",
+    "api-bad-pbo",
+    "api-cache",
+    "api-stringtable-row",
+    "api-unsafe-entry",
+    "api-unsafe-prefix",
+    "prebinarized-file",
+    "prerapified-file",
+];
 
 /// The cache directory, created (mode 0700 on unix) when missing: `$DAYZMAKE_CACHE`, else
 /// `$XDG_CACHE_HOME/dayzmake/api`, else `$HOME/.cache/dayzmake/api` (Windows: `%LOCALAPPDATA%\dayzmake\api`).
@@ -84,6 +97,8 @@ fn check_key(key: &str) -> Result<(), Error> {
 /// Returns an error when `key` has characters outside `[A-Za-z0-9_.-]`, an input cannot be read or `build`
 /// fails. A cache directory that cannot be found or written is a warning (`api-cache`): the freshly built
 /// index is returned.
+///
+/// A cached index gives the warnings of its build again, see [`dayzmake_core::index::cache::cached`].
 pub fn cached<T: Cacheable>(
     key: &str,
     inputs: &[PathBuf],
@@ -104,11 +119,64 @@ pub fn cached<T: Cacheable>(
         return Ok(index);
     };
     dayzmake_core::index::cache::cached(
-        &CacheOptions::new(dir, TOOL_VERSION),
+        &CacheOptions::new(dir, TOOL_VERSION).with_warning_names(WARNINGS),
         key,
         inputs,
         refresh,
         warnings,
         build,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    use super::{WARNINGS, fs};
+
+    /// The literals after `Some(` in the sources of `dir` that have the form of a warning name.
+    fn names_in_sources(dir: &Path, names: &mut BTreeSet<String>) {
+        for entry in fs::read_dir(dir).expect("a source folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                names_in_sources(&path, names);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = fs::read_to_string(&path).expect("a source file");
+            for rest in text.split("Some(").skip(1) {
+                if let Some((name, _)) = rest
+                    .trim_start()
+                    .strip_prefix('"')
+                    .and_then(|lit| lit.split_once('"'))
+                    && name.contains('-')
+                    && !name.starts_with('-')
+                    && !name.ends_with('-')
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                {
+                    names.insert(name.to_string());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_has_every_warning_name_of_the_sources() {
+        let mut names = BTreeSet::new();
+        names_in_sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut names,
+        );
+        assert!(names.len() >= 8, "the scan found only {names:?}");
+        let missing: Vec<&String> = names
+            .iter()
+            .filter(|name| !WARNINGS.contains(&name.as_str()))
+            .collect();
+        assert!(missing.is_empty(), "not in WARNINGS: {missing:?}");
+    }
 }

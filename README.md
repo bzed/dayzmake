@@ -27,6 +27,33 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- Bug fix: without `-f`, a command does not replace a target that another process made during the run (#189).
+- Bug fix: without `-f`, `navmesh generate` (and the MCP tool `navmesh_generate`) does not replace a target or a
+  `--record` file that another process made during the run (#194). It saves the mesh to a new file next to the target,
+  such as `mymap.kept.nm`, and the error names that file.
+- Bug fix: without `-f`, `extract` and `unpack` also keep what another process made at their target during the
+  run (#196). `extract` moved such a folder away and deleted it.
+- Bug fix: a mod folder that dayzmake cannot read is an error or the warning `api-bad-mod`, not a mod without PBOs
+  (#193).
+- Bug fix: a workshop or game folder that dayzmake cannot read gives the warning `api-bad-mod`, not a list without
+  mods. A workshop mod that dayzmake cannot reach is not "not installed" (#195).
+- Bug fix: an unreadable `dta` or `addons` folder of the game always gives the warning `api-config-limit` (#195).
+  Before, a linked folder, or a folder with a list but no access to its entries, gave no warning.
+- Bug fix: `api config` no longer fails for a map folder with a list but no access to its entries (#197). It gives
+  the warning `api-config-limit` and reads the other PBOs. The warnings about folders name the folder, and one
+  unreadable addons folder gives one warning.
+- Bug fix: `model` gives the warning `api-files-capped` when it cannot read an entry of a folder (#195). Before, such an
+  entry was missing without a warning.
+- Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them
+  only on the run that built the index. dayzmake builds each old cache file again one time.
+- Bug fix: `model` does not keep the warnings about folders that it cannot read in its cache (#192). Each run gives
+  them again, and only while the folder cannot be read.
+- `model info` (and the MCP tool `model_info`) shows the heights under `To place:` also for MLOD models (#191). The
+  JSON has the new fields `binarized_center`, the centre that `binarize.exe` computes, and `follows_slope`. The next
+  run reads the models again.
+
 ### 3.4.0
 
 With dayzmake-core 0.7.2.
@@ -728,8 +755,9 @@ cargo add dayzmake-core
 Features: `sign` (BI keys and signatures), `image` (PAA from and to images), `navmesh` (the navmesh generator:
 the data-server client, the tile builder and the `.nm` reader and writer), `navmesh-testing` (the fake data
 server and the synthetic world for tests), `index` (the config index, the file index, the stringtables, mod
-discovery and the Steam lookup) and `render` (pictures of models, drawn on the processor). `sign`, `image` and
-`navmesh` are on by default; `navmesh-testing`, `index` and `render` are off by default.
+discovery and the Steam lookup), `render` (pictures of models, drawn on the processor), `p3d-json` (MLOD models
+as JSON) and `no-replace` (a rename that does not replace the target). `sign`, `image` and `navmesh` are on by
+default; `navmesh-testing`, `index`, `render` and `p3d-json` are off by default. `no-replace` is on with `navmesh`.
 `default-features = false` builds without the default features. The
 [API documentation](https://docs.rs/dayzmake-core) has a complete example (key, PAA, pack, sign, verify).
 The licence is GPL-2.0-or-later, so GPLv3 and AGPLv3 projects can link it. `dayzmake-core` has its own version
@@ -772,7 +800,8 @@ dayzmake api update                           # rebuild the cache now
 - **Cache:** one JSON file for each index in `$DAYZMAKE_CACHE`, else `$XDG_CACHE_HOME/dayzmake/api`, else
   `~/.cache/dayzmake/api` (Windows: `%LOCALAPPDATA%\dayzmake\api`). dayzmake rebuilds it automatically when the size
   or modification time of a PBO changes, or when the index format changes. `--refresh` forces a rebuild. dayzmake
-  replaces a corrupt file. If dayzmake cannot find or write the cache (read-only directory, no `HOME`), it gives a
+  replaces a corrupt file. The file also keeps the warnings of the build, and each query that uses the file gives
+  them again (at most 100 of each name in a file). If dayzmake cannot find or write the cache (read-only directory, no `HOME`), it gives a
   warning (`api-cache`). The query still runs on the index that dayzmake just built.
 - PBO contents are untrusted. dayzmake skips entries and prefixes with unsafe paths and gives a warning. It does not
   extract anything to disk.

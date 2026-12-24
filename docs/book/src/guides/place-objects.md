@@ -199,4 +199,21 @@ about 3 cm on a slope of 20 %. Do not rely on these heights to the centimetre.
 
 ## MLOD models
 
-An editable MLOD file has no stored centre. `model info` shows its size, but no height to place it at.
+An editable MLOD file has no stored centre. `binarize.exe` computes the centre when it converts the model. dayzmake
+computes the same centre. So `model info` shows the heights under `To place:`, and `model info --json` gives the
+centre as `binarized_center`. These numbers are for the model after `binarize.exe`.
+
+The points of an MLOD model, and its box on the `Origin:` line, are in the coordinates of the author. They do not
+count from the centre. For a point `a` of the MLOD model, use `v = a - centre` in
+[the table above](#where-the-object-is), with `binarized_center` as `centre`.
+
+`binarize.exe` computes the centre as follows:
+
+- The centre is the middle of the box around the points of all LODs. Points without a face count, such as memory
+  points.
+- An Edit LOD (resolution 20000 to below 30000) does not count. Another LOD without points counts as one point at
+  (0, 0, 0).
+- The property `autocenter` in the Geometry LOD can set the centre to (0, 0, 0). It does so when its value starts
+  with no number other than 0, such as `0`, `false` or `yes`. An empty value has no effect.
+- `binarize.exe` loses the kind and the properties of a LOD that has an inactive tag. Then the `autocenter` of this LOD
+  has no effect, and an Edit LOD counts.

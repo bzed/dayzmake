@@ -292,6 +292,29 @@ fn delete_removes_the_class_and_a_missing_path_is_a_clear_error() {
 }
 
 #[test]
+fn a_map_folder_without_access_to_its_entries_is_a_warning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = World::new();
+    let maps = w.game.join("map/addons");
+    write(&maps.join("m.pbo"), &config_pbo(ADDON_MOD, true));
+    let mode = |mode| fs::set_permissions(&maps, fs::Permissions::from_mode(mode)).expect("mode");
+    mode(0o600);
+    let locked = fs::metadata(maps.join("m.pbo")).is_err();
+    let (code, out, err) = w.run(&["api", "config", "CfgVehicles/Hatch"]);
+    mode(0o755);
+    if !locked {
+        return;
+    }
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Hatch"), "{out}");
+    assert!(
+        err.contains("api-config-limit") && err.contains(&maps.display().to_string()),
+        "{err}"
+    );
+}
+
+#[test]
 fn an_inheritance_cycle_is_an_error() {
     let w = World::new();
     write(
@@ -426,6 +449,28 @@ fn config_cpp_is_indexed_and_a_broken_config_is_a_warning() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("v = 1"), "{out}");
     assert!(err.contains("api-bad-config"), "{err}");
+}
+
+/// #192: the second run reads the cache and says the same as the first.
+#[test]
+fn a_cached_config_index_gives_its_warnings_again() {
+    let w = World::new();
+    let dir = w.home.join("@Broken");
+    write(
+        &dir.join("addons/broken.pbo"),
+        &config_pbo("class CfgVehicles {", false),
+    );
+    let mod_path = dir.to_string_lossy().into_owned();
+    let args = ["api", "config", "CfgVehicles/Hatch", "-m", &mod_path];
+    for run in 0..2 {
+        let (code, _, err) = w.run(&args);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            err.matches("[api-bad-config]").count(),
+            1,
+            "run {run}: {err}"
+        );
+    }
 }
 
 #[test]

@@ -168,7 +168,7 @@ dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--
 | Option | Default | Meaning |
 |---|---|---|
 | `-v`, `--verbose` | off | Remove the limit of ten warnings for each warning name. |
-| `-f`, `--force` | off | Overwrite an existing `<target>` and an existing `--record` file. Without it, an existing target is an error. dayzmake reports it before it fetches anything. |
+| `-f`, `--force` | off | Overwrite an existing `<target>` and an existing `--record` file. Without it, an existing target is an error. dayzmake reports it before it fetches anything. See [A file that comes during the run](#a-file-that-comes-during-the-run). |
 | `--server <host>` | `127.0.0.1` | A data server, `host` or `host:port`. You can repeat it. dayzmake spreads the connections over the servers. The servers must serve the same world (several `DayZDiag_x64.exe` on several machines build faster). The world parameters come from the first server. Do not use it together with `--capture`. |
 | `--capture <dzgeo>` | none | Build from this capture instead of a server. dayzmake leaves out the tiles that the capture does not have. Without `--range`, the range is the bounding box of the captured tiles. |
 | `--record <dzgeo>` | none | Also write the fetched tiles to a capture file. It must not be the file that you read with `--capture`. dayzmake refuses the run, because writing the file would destroy the capture. |
@@ -216,6 +216,26 @@ Memory: the tiles that dayzmake fetched but did not yet build or apply wait in q
 limited, but their size is not. A tile record can be large (a frame can be up to 1 GiB), and nothing limits the total
 bytes. A world with huge tiles therefore needs memory in proportion. `--record` keeps each fetched tile until it
 writes the tile.
+
+### A file that comes during the run
+
+A run can take a long time. Without `-f`, dayzmake also does not replace a file that another process makes during the
+run. This applies to the first write of the target (a checkpoint or the final mesh) and to the creation of the
+`--record` file. Later checkpoints replace the file that the run made.
+
+If the target is taken, dayzmake keeps it. It writes the mesh to a new file next to the target, `<name>.kept.nm`, then
+`<name>.kept-2.nm` and so on. The run fails, and the error names the new file:
+
+```text
+error: Target file "mymap.nm" was made during the run and was not replaced. The mesh is in "mymap.kept.nm". Use --force to overwrite.
+```
+
+If a checkpoint finds the target taken, the run stops. The new file then has a partial mesh, and the command that
+continues the run uses that file.
+
+If the `--record` file is taken, the run fails before it builds a tile.
+
+### The exit status
 
 dayzmake writes the target **even when the run was partial**. The exit status is 0 when dayzmake handled every tile.
 The exit status is 1 when a tile failed, when dayzmake could not fetch a tile, or when a checkpoint or `--record`

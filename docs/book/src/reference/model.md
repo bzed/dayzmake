@@ -453,6 +453,12 @@ Size:       W 1.00 (x)  H 1.00 (y)  L 0.00 (z) m
 Collision:  none
 Origin:     author's coordinates (MLOD stores no centre); box from (0.00, 0.00, 0.00) to (1.00, 1.00, 0.00)
 Ground:     none
+To place:   world file or class name (SetPosition, spawner, .dze):
+              y = ground + 0.50 puts the author's zero on the ground
+              y = ground + 0.50 puts the lowest point on the ground
+            model path (CreateStaticObjectUsingP3D, spawner, .dze):
+              y = ground + 0.00 puts the author's zero on the ground
+              y = ground + 0.00 puts the lowest point on the ground
 ```
 
 ### The lines of the answer
@@ -562,8 +568,11 @@ Contact LOD or the property `class = house`. It does not appear for a depth that
 `follows the slope` appears when the `placement` property begins with `slope`, also for a model that cannot sink.
 The value `slopelandcontact` counts only for a model with a Land Contact LOD.
 
-`To place:` gives the height at scale 1. Ways of placing that show the same height share a block. There is no
-`To place:` for an MLOD model, because MLOD stores no centre.
+`To place:` gives the height at scale 1. Ways of placing that show the same height share a block.
+
+For an MLOD model, the heights are those of the model after `binarize.exe`. An MLOD file stores no centre, so
+dayzmake computes the centre that `binarize.exe` gives the model. See
+[MLOD models](../guides/place-objects.md#mlod-models). `Ground:` is `none` for an MLOD model.
 
 ### Unreadable models
 
@@ -587,10 +596,12 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `size`, `collision` | `{x, y, z}`: width, height and length of the model itself. |
 | `whole_size` | `{x, y, z}` of the whole object, the size that `model find` shows; `null` for a file with proxies. |
 | `box`, `collision_box` | `{min: {x, y, z}, max: {x, y, z}}` in model space. |
-| `center` | The bounding centre; `null` for MLOD. |
+| `center` | The bounding centre that the file stores; `null` for MLOD. |
+| `follows_slope` | `true` when the model follows the slope of the ground. The heights in `placement` are then accurate to some centimetres. |
+| `binarized_center` | For MLOD, the centre that `binarize.exe` computes, in the coordinates of the author; else `null`. |
 | `parts_can_be_hidden` | `true` for a model path or file with hide animations. |
 | `all_parts_hidden` | `true` when the start state of the class hides all parts. The sizes are then those of all parts. |
-| `reversed` | `true` when the game turns the class by 180 degrees. `box`, `collision_box`, `center`, `memory_points` and `with_parts.box` are then in the axes of the game. |
+| `reversed` | `true` when the game turns the class by 180 degrees. `box`, `collision_box`, `center`, `binarized_center`, `memory_points` and `with_parts.box` are then in the axes of the game. |
 | `ground` | `offset` (zero of the author minus the lowest point of the whole object), `mesh_offset` (the same for the own mesh, or `null`), `can_sink`, `follows_slope`, `placement_property`. |
 | `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. Only ways with exactly equal heights share an item. The text also merges heights that show the same. |
 | `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |

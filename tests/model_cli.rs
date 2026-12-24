@@ -606,7 +606,7 @@ fn a_mod_model_replaces_the_game_model() {
 }
 
 #[test]
-fn an_mlod_model_has_no_placement_line() {
+fn an_mlod_model_has_a_placement_line() {
     let world = World::new();
     let mlod = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mlod/small.p3d");
     fs::copy(mlod, world.home.join("small.p3d")).expect("copy");
@@ -618,7 +618,49 @@ fn an_mlod_model_has_no_placement_line() {
         "{out}"
     );
     assert!(out.contains("Ground:     none\n"), "{out}");
-    assert!(!out.contains("To place:"), "{out}");
+    // the box goes from y 0 to 1, so binarize.exe puts the centre at y 0.5
+    assert!(
+        out.contains("To place:   world file or class name (SetPosition, spawner, .dze):\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("y = ground + 0.50 puts the author's zero on the ground"),
+        "{out}"
+    );
+    assert!(!out.contains("follows the slope"), "{out}");
+    let entry = &world.json("info", &["small.p3d"])["entries"][0];
+    assert_eq!(entry["center"], serde_json::Value::Null);
+    assert_eq!(
+        entry["binarized_center"],
+        serde_json::json!({"x": 0.5, "y": 0.5, "z": 0.0})
+    );
+}
+
+/// The note about the slope belongs to the heights, so an MLOD model has it too.
+#[test]
+fn an_mlod_model_that_follows_the_slope_says_that_the_heights_are_not_exact() {
+    let world = World::new();
+    let mlod = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mlod/small.p3d");
+    let bytes = fs::read(mlod).expect("read");
+    let mut model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    // the properties of a LOD with an inactive tag do not count
+    model.lods[0].taggs.retain(|tagg| tagg.active != 0);
+    model.lods[0]
+        .set_property("placement", "slope")
+        .expect("property");
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("slope.p3d"), &bytes);
+    let (code, out, err) = world.run(&["model", "info", "slope.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("The model follows the slope, so these heights are accurate"),
+        "{out}"
+    );
+    let (code, out, err) = world.run(&["model", "info", "--json", "slope.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let info: serde_json::Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(info["entries"][0]["follows_slope"], true);
 }
 
 #[test]
@@ -2954,4 +2996,71 @@ fn export_of_a_binarized_model_fails() {
         );
     }
     assert!(!world.0.home.join("a.json").exists());
+}
+
+/// #192: the cache does not keep the warnings of the folder walk. Its key has only the PBOs, so such a warning
+/// would stay after the folder can be read again.
+#[test]
+fn a_folder_warning_is_given_once_and_not_after_the_folder_can_be_read() {
+    let world = World::new();
+    let locked = world.game.join("locked");
+    fs::create_dir_all(&locked).expect("mkdir");
+    let set = |mode| {
+        fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    set(0o000);
+    if fs::read_dir(&locked).is_ok() {
+        set(0o755);
+        return; // root reads it all the same
+    }
+    let game = world.game.to_str().expect("utf-8").to_string();
+    let args = ["model", "find", "--dayz", &game, "chair"];
+    let first = world.run(&args);
+    let second = world.run(&args);
+    set(0o755);
+    let third = world.run(&args);
+
+    for (code, out, err) in [&first, &second] {
+        assert_eq!(*code, 0, "{out}{err}");
+        assert_eq!(err.matches("some files are missing").count(), 1, "{err}");
+        assert!(!err.contains("some models are missing"), "{err}");
+    }
+    assert_eq!(third.0, 0, "{}", third.2);
+    assert!(!third.2.contains("are missing"), "{}", third.2);
+}
+
+/// The PBOs and folders that cannot be read are named one time each. With `-v` all of them are named, also more
+/// than the quota of one sink, on the run that builds the cache and on the run that uses it.
+#[test]
+fn many_unreadable_pbos_and_folders_are_each_named_once() {
+    let world = World::new();
+    for at in 0..12 {
+        write(
+            &world.game.join(format!("Addons/bad{at:02}.pbo")),
+            b"nonsense",
+        );
+    }
+    let locked: Vec<PathBuf> = (0..12)
+        .map(|at| world.game.join(format!("locked{at:02}")))
+        .collect();
+    let set = |mode| {
+        for folder in &locked {
+            fs::create_dir_all(folder).expect("mkdir");
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).expect("mode");
+        }
+    };
+    set(0o000);
+    let readable = fs::read_dir(&locked[0]).is_ok(); // root reads it all the same
+    let game = world.game.to_str().expect("utf-8").to_string();
+    let args = ["model", "find", "-v", "--dayz", &game, "chair"];
+    let runs = [world.run(&args), world.run(&args)];
+    set(0o755);
+    for (code, out, err) in &runs {
+        assert_eq!(*code, 0, "{out}{err}");
+        assert_eq!(err.matches("[api-bad-pbo]").count(), 12, "{err}");
+        if !readable {
+            assert_eq!(err.matches("some files are missing").count(), 12, "{err}");
+            assert!(!err.contains("some models are missing"), "{err}");
+        }
+    }
 }

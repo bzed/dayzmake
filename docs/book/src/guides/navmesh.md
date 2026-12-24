@@ -183,6 +183,9 @@ $ dayzmake navmesh generate --capture world.dzgeo mymap.nm
 error: Target file "mymap.nm" already exists. Use --force to overwrite.
 ```
 
+If another process makes `mymap.nm` during the run, dayzmake also keeps that file. It saves your mesh as
+`mymap.kept.nm`, and the error names this file. Rename the file that you want to use.
+
 These options change the mesh: `--doors closed|open|enabled` (the door state in the mesh; the default is `closed`),
 `--no-links` (no jump, climb or ladder links) and `--sea-level <m>`. Do not use them unless you need them.
 

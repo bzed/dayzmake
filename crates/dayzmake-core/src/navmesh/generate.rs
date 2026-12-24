@@ -45,6 +45,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::error::ErrorExt;
+use crate::fileid::FileId;
 use crate::navmesh::build::{BuildOptions, TileOutcome, build_tile};
 use crate::navmesh::capture::{Capture, CaptureFile, CaptureWriter};
 use crate::navmesh::client::{Client, FetchError, Host, RetryPolicy};
@@ -102,6 +103,10 @@ pub struct GenerateOptions {
     /// yet applied. Queued tile inputs can be large (a frame may be up to 1 GiB) and there is no
     /// aggregate byte budget: the memory of a run grows with the largest tiles in flight.
     pub record: Option<PathBuf>,
+    /// Do not replace a file that this run did not make. The first checkpoint does not replace what is at its
+    /// path, and `record` must not exist. Later checkpoints replace only the file of the run. Off by
+    /// default. The caller writes the final mesh: see [`GenerateReport::checkpoint_file`].
+    pub keep_existing: bool,
     /// The number of builder threads, at most [`MAX_WORKERS`]; `None`: the cores minus one, at least 1.
     pub threads: Option<usize>,
     /// The number of connections (fetcher threads), at most [`MAX_WORKERS`]; `None`: one per host (1 for a capture).
@@ -128,6 +133,7 @@ impl Default for GenerateOptions {
             skip_existing: false,
             checkpoint: None,
             record: None,
+            keep_existing: false,
             threads: None,
             connections: None,
             seed: None,
@@ -183,6 +189,10 @@ pub struct GenerateReport {
     /// holds what was assembled until then and the island filter did not run. Callers should save
     /// `set` and then report this as an error.
     pub stopped: Option<String>,
+    /// The identity of the last checkpoint that the run wrote. The run replaces only this file when
+    /// [`GenerateOptions::keep_existing`] is set. Compare it with [`FileId::of`] the checkpoint path before you
+    /// write the final mesh there: another process can have put its own file at the path.
+    pub checkpoint_file: Option<Arc<FileId>>,
     /// The seed of the island filter: `GenerateOptions::seed`, else the world's seed position. Set also when
     /// the filter did not run (a stopped run, or `island_filter` off).
     pub seed: Option<[f32; 3]>,
@@ -685,6 +695,8 @@ struct Assembler<'a> {
     report: GenerateReport,
     recorder: Option<CaptureWriter<File>>,
     checkpoint: Option<(usize, &'a Path)>,
+    /// [`GenerateOptions::keep_existing`].
+    keep_existing: bool,
     grid: (i32, i32),
     stop: &'a AtomicBool,
     gate: &'a Gate,
@@ -769,8 +781,20 @@ impl Assembler<'_> {
             return;
         }
         let set = self.mesh.to_set(self.grid.0, self.grid.1);
-        if let Err(e) = set.write_atomic(path) {
-            self.halt(format!("checkpoint {}: {e}", path.display()));
+        // the old identity goes before the rename: it holds the file open, which Windows can refuse to replace
+        let own = self
+            .report
+            .checkpoint_file
+            .take()
+            .is_some_and(|file| FileId::of(path).as_ref() == Some(&*file));
+        let written = if self.keep_existing && !own {
+            set.write_new(path)
+        } else {
+            set.write_atomic(path)
+        };
+        match written {
+            Ok(()) => self.report.checkpoint_file = FileId::of(path).map(Arc::new),
+            Err(e) => self.halt(format!("checkpoint {}: {e}", path.display())),
         }
     }
 
@@ -922,8 +946,17 @@ fn run_pipeline(
 }
 
 /// Creates the capture file of `record` and writes its header.
-fn open_recorder(path: &Path, params: &WorldParams) -> io::Result<CaptureWriter<File>> {
-    let file = File::create(path).map_err(|e| error!("cannot create {}: {e}", path.display()))?;
+fn open_recorder(
+    path: &Path,
+    keep_existing: bool,
+    params: &WorldParams,
+) -> io::Result<CaptureWriter<File>> {
+    let file = if keep_existing {
+        File::create_new(path)
+    } else {
+        File::create(path)
+    }
+    .map_err(|e| error!("cannot create {}: {e}", path.display()))?;
     CaptureWriter::new(file, params).prepend_error("cannot write the capture")
 }
 
@@ -1062,7 +1095,7 @@ pub fn generate(
         plan.retain(|&(x, z)| mesh.tile_at(x, z).is_none());
     }
     let recorder = match &options.record {
-        Some(path) => Some(open_recorder(path, &world_params)?),
+        Some(path) => Some(open_recorder(path, options.keep_existing, &world_params)?),
         None => None,
     };
 
@@ -1077,6 +1110,7 @@ pub fn generate(
             .checkpoint
             .as_ref()
             .map(|(n, path)| ((*n).max(1), path.as_path())),
+        keep_existing: options.keep_existing,
         grid,
         stop: &stop,
         gate: &gate,

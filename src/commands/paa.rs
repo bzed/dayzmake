@@ -3,7 +3,7 @@
 use std::io::{Cursor, Error, Write};
 use std::path::Path;
 
-use crate::cli_io::{AtomicTarget, open_failure, open_input};
+use crate::cli_io::{AtomicTarget, existing_target, open_failure, open_input};
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
 use dayzmake_core::paa::{Paa, PaaFormat};
@@ -14,12 +14,7 @@ use dayzmake_core::paa::{Paa, PaaFormat};
 ///
 /// Returns an error if the input cannot be read or converted, or the target exists.
 pub fn cmd_paa2img(input_path: &Path, output_path: &Path, force: bool) -> Result<(), Error> {
-    if !force && output_path.exists() {
-        return Err(error!(
-            "Target file \"{}\" already exists. Use --force to overwrite.",
-            output_path.display()
-        ));
-    }
+    let target = image_target(output_path, force)?;
 
     let mut file = open_input(input_path, "input PAA file")?;
     let paa = Paa::read(&mut file).prepend_error("Failed to read PAA file:")?;
@@ -35,13 +30,25 @@ pub fn cmd_paa2img(input_path: &Path, output_path: &Path, force: bool) -> Result
     img.write_to(&mut encoded, format)
         .map_err(|e| error!("{}", e))
         .prepend_error("Failed to save output image:")?;
-    let mut file =
-        AtomicTarget::create_with(output_path, true, false, "Failed to save output image:")?;
+    let mut file = target()?;
     file.write_all(encoded.get_ref())
         .prepend_error("Failed to save output image:")?;
     file.commit()?;
 
     Ok(())
+}
+
+/// The target of the image of `paa2img`: fails for a file that is there without `force`, before the input is
+/// read; the returned function makes the target.
+fn image_target(
+    path: &Path,
+    force: bool,
+) -> Result<impl FnOnce() -> std::io::Result<AtomicTarget>, Error> {
+    if !force && path.exists() {
+        return Err(existing_target(path));
+    }
+    let path = path.to_path_buf();
+    Ok(move || AtomicTarget::create_with(&path, force, false, "Failed to save output image:"))
 }
 
 /// Converts a standard image file to PAA. With `compress`, mipmaps wider than 128 pixels are LZO
@@ -78,7 +85,7 @@ pub fn cmd_img2paa(
 
     let mut file = AtomicTarget::create_with(
         output_path,
-        true,
+        force,
         false,
         "Failed to create output PAA file:",
     )?;
@@ -87,4 +94,21 @@ pub fn cmd_img2paa(
     file.commit()?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `paa2img` cannot be raced from outside: its input must be a file that can seek.
+    #[test]
+    fn the_image_target_does_not_replace_a_file_that_comes_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.png");
+        let target = image_target(&path, false).unwrap()().unwrap();
+        std::fs::write(&path, b"theirs").unwrap();
+        let text = target.commit().unwrap_err().to_string();
+        assert!(text.contains("already exists. Use --force"), "{text}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+    }
 }

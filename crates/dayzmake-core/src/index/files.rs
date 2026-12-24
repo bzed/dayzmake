@@ -32,7 +32,7 @@ use super::config::PboRef;
 use crate::binarize::GameFiles;
 use crate::error::{ErrorExt, printable};
 use crate::pbo::{PBO, SelectedEntry, TolerantRead, safe_relative_path};
-use crate::warning::{Warning, WarningSink};
+use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Most entries [`FileIndexOptions::default`] lists.
 const DEFAULT_MAX_ENTRIES: usize = 2_000_000;
@@ -745,9 +745,31 @@ pub(crate) fn walk(
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<FileEntry>, Error> {
+    let pbos = walked_pbos(root, skip_mod_folders, names, warnings)?;
+    Ok(walk_pbos(
+        root,
+        source,
+        filter,
+        max_entries,
+        pbos,
+        names,
+        warnings,
+    ))
+}
+
+/// [`walk`] over `pbos`, the result of [`walked_pbos`] for `root`.
+pub(crate) fn walk_pbos(
+    root: &Path,
+    source: &str,
+    filter: &dyn Fn(&str) -> bool,
+    max_entries: usize,
+    pbos: Vec<PathBuf>,
+    names: &WarningNames,
+    warnings: &mut dyn WarningSink,
+) -> Vec<FileEntry> {
     let mut out: Vec<FileEntry> = Vec::new();
     let mut skipped = Skipped::default();
-    for file in walked_pbos(root, skip_mod_folders, names, warnings)? {
+    for file in pbos {
         let shown = printable(&file.display().to_string());
         let reference = PboRef::new(source, relative_name(root, &file));
         let unreadable = |warnings: &mut dyn WarningSink, why: String| {
@@ -830,7 +852,7 @@ pub(crate) fn walk(
             ),
         ));
     }
-    Ok(out)
+    out
 }
 
 /// The number of files the index skipped, and the first unsafe path with its PBO.
@@ -858,9 +880,20 @@ pub(crate) fn walked_pbos(
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<PathBuf>, Error> {
+    walked_pbos_without(root, skip_mod_folders, &[], names, warnings)
+}
+
+/// [`walked_pbos`] without the folders `reported`: the caller cannot read them and has said so.
+pub(crate) fn walked_pbos_without(
+    root: &Path,
+    skip_mod_folders: bool,
+    reported: &[PathBuf],
+    names: &WarningNames,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<PathBuf>, Error> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut stopped = false;
-    for folder in addon_folders(root, skip_mod_folders, names, warnings)? {
+    for folder in addon_folders(root, skip_mod_folders, reported, names, warnings)? {
         for file in pbo_files_of(&folder, names, warnings) {
             if out.len() >= MAX_PBOS {
                 stopped = true;
@@ -895,6 +928,7 @@ pub(crate) fn walked_pbos(
 fn addon_folders(
     root: &Path,
     skip_mod_folders: bool,
+    reported: &[PathBuf],
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<PathBuf>, Error> {
@@ -908,6 +942,9 @@ fn addon_folders(
         MAX_DEPTH
     };
     while let Some((folder, depth)) = stack.pop() {
+        if reported.contains(&folder) {
+            continue;
+        }
         if is_addons(&folder) {
             out.push(folder.clone());
         }
@@ -929,17 +966,28 @@ fn addon_folders(
                 ));
             }
             Err(why) => {
-                warnings.warn(Warning::new(
-                    Some(names.capped),
-                    format!(
-                        "a folder of the walk is not listed; some {}s are missing: {why}",
-                        names.noun
-                    ),
-                ));
+                // an addons folder is named when its PBOs are listed
+                if !is_addons(&folder) {
+                    warnings.warn(Warning::new(
+                        Some(names.capped),
+                        format!(
+                            "the folder \"{}\" is not listed; some {}s are missing: {why}",
+                            printable(&folder.display().to_string()),
+                            names.noun
+                        ),
+                    ));
+                }
                 continue;
             }
         };
-        for entry in listed.filter_map(Result::ok) {
+        // an addons folder is listed again for its PBOs, and that listing gives the warning
+        let mut again = Warnings::new();
+        let entry_warnings: &mut dyn WarningSink = if is_addons(&folder) {
+            &mut again
+        } else {
+            &mut *warnings
+        };
+        for entry in readable(listed, &folder, names, entry_warnings) {
             // a symbolic link to a folder is a link, not a folder, so it is not walked
             if entry.file_type().is_ok_and(|kind| kind.is_dir())
                 && !(skip_mod_folders && is_mod_folder(&entry.file_name()))
@@ -961,13 +1009,50 @@ fn addon_folders(
     Ok(out)
 }
 
+/// The entries of the listing of `folder` that can be read. The first error gives one warning, because the rest of
+/// the listing can be missing after it (a stale network mount, a damaged disk).
+fn readable<T>(
+    listed: impl Iterator<Item = Result<T, Error>>,
+    folder: &Path,
+    names: &WarningNames,
+    warnings: &mut dyn WarningSink,
+) -> Vec<T> {
+    let mut failed: Option<Error> = None;
+    let entries = listed
+        .filter_map(|entry| match entry {
+            Ok(entry) => Some(entry),
+            Err(why) => {
+                failed.get_or_insert(why);
+                None
+            }
+        })
+        .collect();
+    if let Some(why) = failed {
+        let shown = printable(&folder.display().to_string());
+        warnings.warn(
+            Warning::new(
+                Some(names.capped),
+                format!(
+                    "cannot read an entry of the folder \"{shown}\": {why}; some {}s can be missing",
+                    names.noun
+                ),
+            )
+            .in_file(shown),
+        );
+    }
+    entries
+}
+
 /// The regular files of `folder` whose name ends in `.pbo` in any case, sorted, at most [`MAX_PBOS`] of them.
 fn pbo_files_of(
     folder: &Path,
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Vec<PathBuf> {
-    let listed = match fs::read_dir(folder) {
+    // `folder/.` fails for a folder that can be listed but whose entries cannot be read
+    let listed =
+        fs::read_dir(folder).and_then(|listed| fs::metadata(folder.join(".")).map(|_| listed));
+    let listed = match listed {
         Ok(listed) => listed,
         Err(why) => {
             warnings.warn(
@@ -984,8 +1069,8 @@ fn pbo_files_of(
             return Vec::new();
         }
     };
-    let mut out: Vec<PathBuf> = listed
-        .filter_map(Result::ok)
+    let mut out: Vec<PathBuf> = readable(listed, folder, names, warnings)
+        .into_iter()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.path())
         .filter(|path| {
@@ -1101,9 +1186,38 @@ mod tests {
     use std::io::BufReader;
     use std::path::Path;
 
-    use super::{FileEntry, ReadEntriesOptions, read_grouped, relative_name, take_group};
+    use super::{
+        FILE_NAMES, FileEntry, ReadEntriesOptions, read_grouped, readable, relative_name,
+        take_group,
+    };
     use crate::index::config::PboRef;
     use crate::pbo::{PBO, SelectedEntry};
+    use crate::warning::Warnings;
+
+    /// A listing that fails in the middle (a stale network mount) keeps the other entries and says it one time.
+    #[test]
+    fn an_entry_that_cannot_be_read_is_a_warning() {
+        let failed = || Err(std::io::Error::other("stale"));
+        let mut warnings = Warnings::new();
+        let listed = [Ok(1), failed(), Ok(2), failed()].into_iter();
+        let entries = readable(listed, Path::new("/g/addons"), &FILE_NAMES, &mut warnings);
+        assert_eq!(entries, [1, 2]);
+        let [warning] = warnings.warnings() else {
+            panic!("one warning: {:?}", warnings.warnings());
+        };
+        assert_eq!(warning.name, Some("api-files-capped"));
+        assert!(
+            warning.message.contains("\"/g/addons\": stale"),
+            "{warning}"
+        );
+        let none = readable(
+            [Ok(1)].into_iter(),
+            Path::new("/g"),
+            &FILE_NAMES,
+            &mut Warnings::new(),
+        );
+        assert_eq!(none, [1]);
+    }
 
     /// Writes a PBO with `prefix` and `entries` (name, data) into `dir`.
     fn write_pbo(dir: &Path, name: &str, prefix: &str, entries: &[(&str, &[u8])]) {
