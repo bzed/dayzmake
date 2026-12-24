@@ -41,6 +41,7 @@ use std::cell::Cell;
 use std::fmt;
 use std::io::{self, Error, Write};
 use std::marker::PhantomData;
+use std::ops::Range;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, DeserializeSeed, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor};
@@ -51,8 +52,8 @@ use super::{Face, LOD, LodCounts, P3D, Point, TagData, Tagg, Vertex, invalid, sh
 use crate::error::printable;
 use crate::measure::MAX_MODEL_BYTES;
 
-/// The most bytes of the JSON text of a model: 1 GiB.
-pub const MAX_JSON_BYTES: usize = 1 << 30;
+/// The most bytes of the JSON text of a model: 512 MiB.
+pub const MAX_JSON_BYTES: usize = 1 << 29;
 
 const FORMAT: &str = "dayzmake-mlod";
 const FORMAT_VERSION: u32 = 1;
@@ -70,6 +71,7 @@ const NORMAL_BYTES: u64 = 12;
 const FACE_BYTES: u64 = 74;
 /// A tag without its name and data: the active byte, the NUL of the name and the size.
 const TAG_BYTES: u64 = 6;
+
 /// An `f32` with the same bits after a round trip: a JSON number, or the bits as a string if the
 /// value is not finite.
 #[derive(Clone, Copy)]
@@ -425,8 +427,10 @@ fn model_size(model: &P3D) -> Option<u64> {
     })
 }
 
-// The reader. It charges the MLOD size of each part to a budget while it reads, so that a text
-// cannot make it hold much more than the largest model.
+// The reader. It charges the MLOD size of each part to a budget while it reads, and stops when the
+// model is too large. A small part of the model can need much more memory than its MLOD size. With
+// texts of `MAX_JSON_BYTES`, the largest measured peak of the address space is 2.6 GiB, the text
+// included (see the ignored `flood_*` tests).
 
 /// The bytes of MLOD data that the model can still have.
 struct Budget(Cell<u64>);
@@ -656,14 +660,15 @@ fn with_header<E: de::Error>(mut data: Vec<u8>, header: [u8; 4]) -> Result<Vec<u
     Ok(data)
 }
 
-/// The name and the entries of a selection. It charges each entry and counts the charge, which
-/// the end of the LOD gives back.
-struct SelectionSeed<'a>(&'a Budget, &'a mut u64);
+/// The name and the entries of a selection. It puts the entries at the end of the list of the LOD
+/// and charges each one; the end of the LOD gives the charge back.
+struct SelectionSeed<'a>(&'a Budget, &'a mut Vec<(u32, u8)>);
 
-type Selected = (String, Vec<(u32, u8)>, Vec<(u32, u8)>);
+/// The name, and where the entries of the points and of the faces are in the list.
+type Selected = (String, Range<usize>, Range<usize>);
 
 object!(SelectionSeed, Selected, |seed, map| {
-    let SelectionSeed(budget, total) = seed;
+    let SelectionSeed(budget, all) = seed;
     let (mut name, mut points, mut faces) = (None, None, None);
     while let Some(key) = map.next_key::<String>()? {
         let (slot, field) = match key.as_str() {
@@ -682,10 +687,9 @@ object!(SelectionSeed, Selected, |seed, map| {
             }
         };
         once(slot.is_some(), field)?;
-        let mut entries = Vec::new();
-        map.next_value_seed(charged(budget, 1, |entry: (u32, u8)| entries.push(entry)))?;
-        *total = total.saturating_add(u64::try_from(entries.len()).unwrap_or(u64::MAX));
-        *slot = Some(entries);
+        let start = all.len();
+        map.next_value_seed(charged(budget, 1, |entry: (u32, u8)| all.push(entry)))?;
+        *slot = Some(start..all.len());
     }
     Ok((
         need(name, "name")?,
@@ -768,20 +772,21 @@ fn from_hex(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// What the end of the LOD must check or build for a typed tag.
+/// What the end of the LOD must check or build for a tag.
 #[derive(Clone, Copy)]
 enum Check {
+    Nothing,
     Mass,
     UvSet,
     Animation,
     Selection,
 }
 
-/// The entries of a selection that has some.
+/// A selection that has entries: its tag and its ranges in the list of entries.
 struct Members {
     tag: usize,
-    points: Vec<(u32, u8)>,
-    faces: Vec<(u32, u8)>,
+    points: Range<usize>,
+    faces: Range<usize>,
 }
 
 /// The tags of a LOD while it is read. A tag has its data at once; only the data of a selection
@@ -789,11 +794,20 @@ struct Members {
 #[derive(Default)]
 struct Tags {
     taggs: Vec<Tagg>,
-    checks: Vec<(u32, Check)>,
+    /// One for each tag.
+    checks: Vec<Check>,
     members: Vec<Members>,
+    /// The entries of all selections.
+    entries: Vec<(u32, u8)>,
     selections: u64,
-    /// The bytes that are charged for the entries of selections.
-    entries: u64,
+}
+
+/// Adds `item` to a list that can get very long. It grows by a quarter, not by doubling.
+fn push_tight<T>(list: &mut Vec<T>, item: T) {
+    if list.len() == list.capacity() {
+        list.reserve_exact((list.len() / 4).max(4));
+    }
+    list.push(item);
 }
 
 #[derive(Deserialize)]
@@ -842,7 +856,7 @@ impl<'de> Visitor<'de> for TagSeed<'_> {
         let TagSeed { budget, tags } = self;
         let (kind, content) = data.variant::<Kind>()?;
         let index = tags.taggs.len();
-        let mut check = None;
+        let mut check = Check::Nothing;
         // The tag and its name; the data is charged while it is read.
         let named = |name: &str| budget.charge_name::<A::Error>(TAG_BYTES, name.len());
         let tagg = match kind {
@@ -857,7 +871,7 @@ impl<'de> Visitor<'de> for TagSeed<'_> {
             }
             Kind::Mass => {
                 named("#Mass#")?;
-                check = Some(Check::Mass);
+                check = Check::Mass;
                 let mut data = Vec::new();
                 content.newtype_variant_seed(charged(budget, 4, |mass: Num| {
                     data.extend_from_slice(&mass.0.to_le_bytes());
@@ -874,18 +888,18 @@ impl<'de> Visitor<'de> for TagSeed<'_> {
             }
             Kind::UvSet => {
                 named("#UVSet#")?;
-                check = Some(Check::UvSet);
+                check = Check::UvSet;
                 let data = content.newtype_variant_seed(UvSetSeed(budget))?;
                 Tagg::new(1, "#UVSet#", data)
             }
             Kind::Animation => {
                 named("#Animation#")?;
-                check = Some(Check::Animation);
+                check = Check::Animation;
                 let data = content.newtype_variant_seed(AnimationSeed(budget))?;
                 Tagg::new(1, "#Animation#", data)
             }
             Kind::Selection => {
-                check = Some(Check::Selection);
+                check = Check::Selection;
                 let (name, points, faces) =
                     content.newtype_variant_seed(SelectionSeed(budget, &mut tags.entries))?;
                 if name.starts_with('#')
@@ -899,22 +913,21 @@ impl<'de> Visitor<'de> for TagSeed<'_> {
                 named(&name)?;
                 tags.selections = tags.selections.saturating_add(1);
                 if !points.is_empty() || !faces.is_empty() {
-                    tags.members.push(Members {
-                        tag: index,
-                        points,
-                        faces,
-                    });
+                    push_tight(
+                        &mut tags.members,
+                        Members {
+                            tag: index,
+                            points,
+                            faces,
+                        },
+                    );
                 }
                 Tagg::new(1, name, Vec::new())
             }
             Kind::Raw => content.newtype_variant_seed(RawSeed(budget))?,
         };
-        if let Some(check) = check {
-            // The budget keeps the number of tags far below `u32::MAX`.
-            let index = u32::try_from(index).map_err(de::Error::custom)?;
-            tags.checks.push((index, check));
-        }
-        tags.taggs.push(tagg);
+        push_tight(&mut tags.checks, check);
+        push_tight(&mut tags.taggs, tagg);
         Ok(())
     }
 }
@@ -1066,7 +1079,7 @@ fn finish(lod: &mut LOD, mut tags: Tags, budget: &Budget, index: usize) -> Resul
     let fault = |tag: usize, reason: String| format!("LOD {index}: tag {tag}: {reason}");
     // A selection needs one byte for each point and face, also if it has no entry. All of them
     // are charged before the first one is built.
-    budget.refund(tags.entries);
+    budget.refund(u64::try_from(tags.entries.len()).unwrap_or(u64::MAX));
     let size = counts.points.saturating_add(counts.faces);
     let all = u64::try_from(size)
         .ok()
@@ -1074,13 +1087,10 @@ fn finish(lod: &mut LOD, mut tags: Tags, budget: &Budget, index: usize) -> Resul
         .ok_or_else(too_large)?;
     budget.take(all)?;
 
-    for &(tag, check) in &tags.checks {
-        let tag = usize::try_from(tag).map_err(|e| e.to_string())?;
-        let Some(typed_tag) = tags.taggs.get_mut(tag) else {
-            continue;
-        };
+    for (tag, (typed_tag, check)) in tags.taggs.iter_mut().zip(&tags.checks).enumerate() {
         let length = typed_tag.data.len();
         let (what, got, expected) = match check {
+            Check::Nothing => continue,
             Check::Mass => ("mass", length / 4, counts.points),
             Check::UvSet => ("uv_set", length.saturating_sub(4) / 8, counts.corners),
             Check::Animation => ("animation", length.saturating_sub(4) / 12, counts.points),
@@ -1094,7 +1104,7 @@ fn finish(lod: &mut LOD, mut tags: Tags, budget: &Budget, index: usize) -> Resul
             return Err(fault(tag, reason));
         }
     }
-    for members in std::mem::take(&mut tags.members) {
+    for members in &tags.members {
         let Some((points, faces)) = tags
             .taggs
             .get_mut(members.tag)
@@ -1102,8 +1112,9 @@ fn finish(lod: &mut LOD, mut tags: Tags, budget: &Budget, index: usize) -> Resul
         else {
             continue;
         };
-        set_weights("point", &members.points, points)
-            .and_then(|()| set_weights("face", &members.faces, faces))
+        let entries = |range: &Range<usize>| tags.entries.get(range.clone()).unwrap_or_default();
+        set_weights("point", entries(&members.points), points)
+            .and_then(|()| set_weights("face", entries(&members.faces), faces))
             .map_err(|reason| fault(members.tag, reason))?;
     }
     lod.taggs = tags.taggs;

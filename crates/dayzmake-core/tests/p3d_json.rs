@@ -486,54 +486,82 @@ fn a_text_that_is_too_long_is_an_error_before_the_parse() {
     assert_has(&error_of(&text), "the text has more than");
 }
 
-/// A file with one LOD that has the field `field` with many times `item`, to `bytes` of text.
-fn flood(field: &str, item: &str, bytes: usize) -> String {
-    let mut text = String::with_capacity(bytes + 1000);
+/// A file of at most `bytes` of text with many times `item`: in the field `field` of one LOD, or
+/// as LODs. The LOD has `points` in its other list of points.
+fn flood(field: &str, points: &str, item: &str, bytes: usize) -> String {
+    let mut text = String::with_capacity(bytes);
     text.push_str("{\"format\":\"dayzmake-mlod\",\"format_version\":1,\"version\":257,\"lods\":[");
     if field != "lods" {
         text.push_str("{\"resolution\":1,\"version\":[28,256],\"flags\":0,");
         for other in ["points", "normals", "faces", "tags"] {
             if other != field {
-                write!(text, "\"{other}\":[],").expect("a string");
+                let content = if other == "points" { points } else { "" };
+                write!(text, "\"{other}\":[{content}],").expect("a string");
             }
         }
         write!(text, "\"{field}\":[").expect("a string");
     }
-    for _ in 0..bytes / (item.len() + 1) {
-        text.push_str(item);
-        text.push(',');
-    }
+    let end = if field == "lods" { "]}" } else { "]}]}" };
+    // each further item has a comma before it
+    let more = (bytes - text.len() - end.len() - item.len()) / (item.len() + 1);
     text.push_str(item);
-    text.push_str(if field == "lods" { "]}" } else { "]}]}" });
+    for _ in 0..more {
+        text.push(',');
+        text.push_str(item);
+    }
+    text.push_str(end);
+    assert!(text.len() <= bytes);
     text
 }
 
 /// The items that need the most memory for each byte of MLOD data.
-const FLOODS: [(&str, &str, &str); 8] = [
-    ("mass", "tags", "{\"mass\":[0]}"),
-    ("empty_mass", "tags", "{\"mass\":[]}"),
+const FLOODS: [(&str, &str, &str, &str, bool); 10] = [
+    ("mass", "tags", "", "{\"mass\":[0]}", false),
+    ("empty_mass", "tags", "", "{\"mass\":[]}", false),
     (
         "empty_raw",
         "tags",
+        "",
         "{\"raw\":{\"name\":\"\",\"active\":0,\"hex\":\"\"}}",
+        true,
     ),
     (
         "empty_selection",
         "tags",
+        "",
         "{\"selection\":{\"name\":\"\",\"points\":[],\"faces\":[]}}",
+        true,
     ),
-    ("property", "tags", "{\"property\":[\"\",\"\"]}"),
+    ("property", "tags", "", "{\"property\":[\"\",\"\"]}", false),
     (
         "lods",
         "lods",
+        "",
         "{\"resolution\":1,\"version\":[1,1],\"flags\":0,\"points\":[],\"normals\":[],\"faces\":[],\"tags\":[]}",
+        false,
     ),
     (
         "faces",
         "faces",
+        "",
         "{\"corners\":[],\"flags\":0,\"texture\":\"\",\"material\":\"\"}",
+        false,
     ),
-    ("points", "points", "[0,0,0,0]"),
+    ("points", "points", "", "[0,0,0,0]", false),
+    (
+        "one_selection",
+        "tags",
+        "[0,0,0,0]",
+        "{\"selection\":{\"name\":\"\",\"points\":[[0,1]],\"faces\":[]}}",
+        true,
+    ),
+    (
+        "one_raw",
+        "tags",
+        "[0,0,0,0]",
+        "{\"raw\":{\"name\":\"a\",\"active\":0,\"hex\":\"00\"}}",
+        true,
+    ),
 ];
 
 /// The peak of the address space of this process, from Linux.
@@ -546,8 +574,8 @@ fn peak() -> String {
         .join(" ")
 }
 
-/// Run one at a time: `prlimit --as=4294967296 timeout 60 <test binary> --ignored --exact
-/// flood_mass --nocapture`.
+/// Run one at a time, in a release build: `prlimit --as=4294967296 timeout 60 <test binary>
+/// --ignored --exact flood_mass --nocapture`.
 fn run_flood(case: &str) {
     // Without a limit, a fault here can use all memory of the machine.
     let limits = std::fs::read_to_string("/proc/self/limits").expect("the limits of the process");
@@ -557,13 +585,14 @@ fn run_flood(case: &str) {
             .any(|line| line.starts_with("Max address space") && !line.contains("unlimited")),
         "run this test under prlimit --as=4294967296"
     );
-    let (_, field, item) = FLOODS
+    let &(_, field, points, item, accepted) = FLOODS
         .iter()
-        .find(|(name, _, _)| *name == case)
+        .find(|(name, ..)| *name == case)
         .expect("a case");
-    // the largest texts: more items than the budget of the model allows, where the text can
-    let text = flood(field, item, 700 << 20);
-    let message = match from_json(&text) {
+    // The largest text: more items than the budget of the model allows, where the text can.
+    let text = flood(field, points, item, MAX_JSON_BYTES);
+    let result = from_json(&text);
+    let message = match &result {
         Ok(model) => format!("a model with {} LODs", model.lods.len()),
         Err(error) => error.to_string(),
     };
@@ -574,6 +603,8 @@ fn run_flood(case: &str) {
     {
         println!("{case}: text {} bytes, {}, {message}", text.len(), peak());
     }
+    assert_eq!(result.is_ok(), accepted, "{message}");
+    assert!(accepted || message.contains("bytes as MLOD"), "{message}");
 }
 
 macro_rules! flood_tests {
@@ -597,6 +628,8 @@ flood_tests! {
     flood_lods: "lods",
     flood_faces: "faces",
     flood_points: "points",
+    flood_one_selection: "one_selection",
+    flood_one_raw: "one_raw",
 }
 
 /// A LOD with many points and selections without an entry.
