@@ -238,7 +238,7 @@ fn a_workshop_mod_that_cannot_be_read_is_not_called_not_installed() {
 
 // ---- a link loop in `addons` (#193) ----
 
-/// `<root>/<name>/addons` with a PBO, two links that form a loop, and one link to itself.
+/// `<root>/<name>/addons` with a PBO, two links that form a loop, a link to itself and a link through one.
 fn mod_with_loops(root: &Path, name: &str) -> PathBuf {
     let dir = mod_dir(root, name);
     let addons = dir.join("addons");
@@ -246,6 +246,9 @@ fn mod_with_loops(root: &Path, name: &str) -> PathBuf {
         ("self.pbo", "self.pbo"),
         ("one.pbo", "two.pbo"),
         ("two.pbo", "one.pbo"),
+        // a loop in a folder of the target
+        ("cycle", "cycle"),
+        ("far.pbo", "cycle/far.pbo"),
     ] {
         std::os::unix::fs::symlink(target, addons.join(link)).expect("the link is made");
     }

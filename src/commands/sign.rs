@@ -76,18 +76,26 @@ fn key_targets(keyname: &Path, name: &str, force: bool) -> Result<KeyTargets, Er
     })
 }
 
-/// The public key first: if the second rename fails, the old private key is kept. That can leave a new public key
-/// without its private key, and the error says so.
+/// The public key first: if the second rename fails, the old private key is kept. Without `force`, the new public key
+/// is removed then, so that no half of a pair stays. With `force`, the old public key is gone, and the error says so.
 fn commit_keys(
     public_file: AtomicTarget,
     private_file: AtomicTarget,
     public_key_path: &Path,
     force: bool,
 ) -> Result<(), Error> {
+    // a link at the given path stays: the file is where it leads
+    let written = public_file.own_paths().into_iter().nth(1);
     public_file.commit()?;
-    // without `force` there was no public key to replace
+    let Err(refused) = private_file.commit() else {
+        return Ok(());
+    };
+    // without `force` this run made the public key
+    if !force && written.is_some_and(|path| std::fs::remove_file(path).is_ok()) {
+        return Err(refused);
+    }
     let done = if force { "replaced" } else { "written" };
-    private_file.commit().prepend_error(format!(
+    Err(refused).prepend_error(format!(
         "The public key \"{}\" was already {done}:",
         public_key_path.display()
     ))
@@ -207,7 +215,7 @@ mod tests {
     /// `keygen` cannot be raced from outside, so this tests the step that it runs last.
     #[test]
     fn a_private_key_made_during_the_run_is_kept() {
-        for (force, done) in [(false, "written"), (true, "replaced")] {
+        for force in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let public = dir.path().join("k.bikey");
             let private = dir.path().join("k.biprivatekey");
@@ -218,10 +226,13 @@ mod tests {
             let text = commit_keys(public_file, private_file, &public, force)
                 .unwrap_err()
                 .to_string();
-            assert!(text.contains(&format!("was already {done}:")), "{text}");
+            // without `force` no half of the pair stays
+            assert_eq!(text.contains("was already replaced:"), force, "{text}");
             assert_eq!(text.contains("Use --force"), !force, "{text}");
-            assert!(public.is_file() && private.is_dir());
-            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+            assert_eq!(public.is_file(), force);
+            assert!(private.is_dir());
+            let left = std::fs::read_dir(dir.path()).unwrap().count();
+            assert_eq!(left, 1 + usize::from(force));
         }
     }
 }

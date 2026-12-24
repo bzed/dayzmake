@@ -117,7 +117,7 @@ fn sanitize(name: &str) -> String {
 /// # Errors
 ///
 /// Returns an error when `dir` or one of its entries cannot be read.
-pub(super) fn child_ignore_case(dir: &Path, name: &str) -> std::io::Result<Option<PathBuf>> {
+fn child_ignore_case(dir: &Path, name: &str) -> std::io::Result<Option<PathBuf>> {
     let mut found: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -153,13 +153,18 @@ fn metadata_of(path: &Path) -> Result<Option<fs::Metadata>, Error> {
 /// Most links that [`is_link_loop`] follows; the systems stop at 40 (Linux), 32 (macOS) or 63 (Windows).
 const MAX_LINKS: usize = 64;
 
-/// Whether `path` is a link that leads to a link again and again. `ErrorKind::FilesystemLoop` is not stable, and the
-/// number of the error differs between systems.
+/// Whether `path` is a link that leads to a link again and again, also through a folder of its target.
+/// `ErrorKind::FilesystemLoop` is not stable, and the number of the error differs between systems.
 fn is_link_loop(path: &Path) -> bool {
     let mut at = path.to_path_buf();
     for _ in 0..MAX_LINKS {
         let Ok(target) = fs::read_link(&at) else {
-            return false;
+            // `at` is not a link, or a folder on its way cannot be resolved: that folder can be the loop
+            match at.parent() {
+                Some(parent) if fs::metadata(parent).is_err() => at = parent.to_path_buf(),
+                _ => return false,
+            }
+            continue;
         };
         at = at
             .parent()

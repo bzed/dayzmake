@@ -685,6 +685,47 @@ fn generate_later_writes_replace_the_own_checkpoint() {
     assert_eq!(names_in(env.tmp.path()), ["home", "map.nm", "world.dzgeo"]);
 }
 
+/// Puts another file in the place of the checkpoint `.0` as soon as the run made it.
+struct Swapper(PathBuf, PathBuf);
+
+impl ProgressSink for Swapper {
+    fn update(&mut self, _progress: &Progress) {
+        if self.0.exists() && self.1.exists() {
+            fs::rename(&self.1, &self.0).expect("replace");
+        }
+    }
+}
+
+/// With 1, a later checkpoint finds the other file; with 8 of 9 tiles, the last write finds it.
+#[test]
+fn generate_keeps_a_file_that_replaced_its_checkpoint() {
+    for checkpoint in ["1", "8"] {
+        let env = Env::new();
+        let nm = env.path("map.nm");
+        let theirs = env.path("theirs");
+        fs::write(&theirs, b"theirs").expect("write");
+        let args = GenerateArgs {
+            capture: Some(s(&env.capture()).to_owned()),
+            threads: Some("2".to_owned()),
+            checkpoint: Some(checkpoint.to_owned()),
+            ..GenerateArgs::default()
+        };
+        let error = run_generate(
+            &args,
+            &nm,
+            &mut Vec::new(),
+            &mut Warnings::new(),
+            &mut Swapper(nm.clone(), theirs),
+        )
+        .expect_err("the target was taken")
+        .to_string();
+        assert_eq!(fs::read(&nm).expect("read"), b"theirs", "{checkpoint}");
+        let kept = env.path("map.kept.nm");
+        assert!(error.contains(s(&kept)), "{error}");
+        assert!(tiles_of(&kept) >= 1);
+    }
+}
+
 #[test]
 fn generate_force_replaces_a_target_made_during_the_run() {
     let env = Env::new();

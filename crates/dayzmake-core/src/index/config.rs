@@ -26,7 +26,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::cache::{Cacheable, InputStamp};
 use super::files::WarningNames;
-use super::mods::child_ignore_case;
 use super::steam::is_absent;
 use crate::config::{
     Config, ConfigArray, ConfigArrayElement, ConfigClass, ConfigEntry, is_rapified,
@@ -1261,8 +1260,8 @@ pub fn vanilla_config_pbos_with_warnings(
     top.unlimited();
     // these two folders are looked up by name, so that a symbolic link to one of them is followed
     for folder in ["dta", "addons"] {
-        // a game directory that cannot be listed ends in the "no PBOs found" error below
-        if let Some(dir) = child_ignore_case(game, folder).ok().flatten()
+        // the walk of the map folders reports a game directory, or an entry of it, that cannot be read
+        if let Some(dir) = readable_child(game, folder)
             && !top_folder_pbos(&dir, &mut out, &mut top)
         {
             unreadable.push(dir);
@@ -1283,6 +1282,21 @@ pub fn vanilla_config_pbos_with_warnings(
         ));
     }
     Ok(out)
+}
+
+/// The child of `game` with this name in any case; an entry that cannot be read does not hide it.
+fn readable_child(game: &Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(game)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(name)
+        })
+        .map(|entry| entry.path())
+        .min()
 }
 
 /// Passes on the warnings `first`, then those of `second` about files and folders that `first` does not name. The

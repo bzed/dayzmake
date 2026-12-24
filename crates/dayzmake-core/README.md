@@ -125,8 +125,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   with `rename_new`, a rename that does not replace what is at the target.
 - New: `navmesh::detour::NavMeshSet::write_new`, which writes a mesh only to a free path (#194).
 - New: `navmesh::generate::GenerateOptions::keep_existing`. With it, the first checkpoint does not replace a file, and
-  the recording must not exist. `GenerateReport::checkpoint_written` says that the file at the checkpoint path is a
-  file of the run. The option is off by default.
+  the recording must not exist. `GenerateReport::checkpoint_file` is the identity of the last checkpoint of the
+  run. The option is off by default.
 - Bug fix: without `force`, `extract::extract` does not replace a target folder that another process made during
   the run, and `pbo::unpack` does not replace such a file. Each gives an error (#196).
 - Bug fix: `index::mods::resolve_mod` gives an error when the mod folder, its `addons` folder or a PBO entry there

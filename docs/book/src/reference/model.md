@@ -597,6 +597,7 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `whole_size` | `{x, y, z}` of the whole object, the size that `model find` shows; `null` for a file with proxies. |
 | `box`, `collision_box` | `{min: {x, y, z}, max: {x, y, z}}` in model space. |
 | `center` | The bounding centre that the file stores; `null` for MLOD. |
+| `follows_slope` | `true` when the model follows the slope of the ground. The heights in `placement` are then accurate to some centimetres. |
 | `binarized_center` | For MLOD, the centre that `binarize.exe` computes, in the coordinates of the author; else `null`. |
 | `parts_can_be_hidden` | `true` for a model path or file with hide animations. |
 | `all_parts_hidden` | `true` when the start state of the class hides all parts. The sizes are then those of all parts. |

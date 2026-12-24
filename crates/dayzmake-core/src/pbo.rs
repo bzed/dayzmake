@@ -1704,7 +1704,12 @@ fn write_prefix_file(
         ));
         return Ok(None);
     }
-    let mut prefix_file = create_output(&prefix_path, force).map_err(|e| {
+    let replace = if force {
+        Replace::Any
+    } else {
+        Replace::Nothing
+    };
+    let mut prefix_file = create_output(&prefix_path, replace).map_err(|e| {
         if !force && e.kind() == std::io::ErrorKind::AlreadyExists {
             unpack_conflict(base, "$PBOPREFIX$")
         } else {
@@ -1886,17 +1891,35 @@ fn unpack_conflict(base: &Path, name: &str) -> Error {
     )
 }
 
-/// Opens `path` to write it. With `replace`, an existing file is emptied; without, anything at `path` is an error
-/// of the kind `AlreadyExists`, also one that came a moment ago.
-fn create_output(path: &Path, replace: bool) -> std::io::Result<File> {
+/// What [`create_output`] can write over.
+#[derive(Clone, Copy)]
+enum Replace<'a> {
+    /// Any file.
+    Any,
+    /// Only this file, which the run made itself.
+    Own(&'a FileId),
+    /// Nothing.
+    Nothing,
+}
+
+/// Opens `path` to write it and empties a file that `replace` allows. Anything else at `path` is an error of the kind
+/// `AlreadyExists`, also what came a moment ago.
+fn create_output(path: &Path, replace: Replace<'_>) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true);
-    if replace {
-        options.create(true).truncate(true);
-    } else {
-        options.create_new(true);
+    match replace {
+        Replace::Any => options.create(true).truncate(true).open(path),
+        Replace::Nothing => options.create_new(true).open(path),
+        Replace::Own(own) => {
+            // the open file is checked before it is emptied, so a file that came in between is not lost
+            let file = options.open(path)?;
+            if FileId::of_open(&file).as_ref() != Some(own) {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            file.set_len(0)?;
+            Ok(file)
+        }
     }
-    options.open(path)
 }
 
 /// One entry that [`unpack`] writes or leaves out, in the order of the first header with its name.
@@ -1983,7 +2006,7 @@ fn write_entry<I: Read>(
     header: &PBOHeader,
     base: &Path,
     path: &Path,
-    replace: bool,
+    replace: Replace<'_>,
     taken: &mut bool,
 ) -> Result<(), Error> {
     let mut make_file = || {
@@ -1993,7 +2016,7 @@ fn write_entry<I: Read>(
                 create_output(path, replace)
                     .inspect_err(|e| {
                         // a folder is never written over; this run can have made it for an earlier entry
-                        *taken = !replace
+                        *taken = !matches!(replace, Replace::Any)
                             && e.kind() == std::io::ErrorKind::AlreadyExists
                             && !path.is_dir();
                     })
@@ -2186,8 +2209,13 @@ pub fn unpack<I: Read>(
             continue;
         };
         // without `force`, only the file that this run made from the headers can be written over
-        let replace =
-            force || replaces_own_prefix_file(&dest.relative, &dest.path, prefix_file.as_ref());
+        let replace = match prefix_file.as_ref() {
+            _ if force => Replace::Any,
+            Some(own) if replaces_own_prefix_file(&dest.relative, &dest.path, Some(own)) => {
+                Replace::Own(own)
+            }
+            _ => Replace::Nothing,
+        };
         let mut taken = false;
         let (result, consumed) = {
             let mut counter = CountingReader {
@@ -2246,6 +2274,24 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
         super::write_prefix_file(&extensions, dir.path(), true, &mut warnings).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"prefix=p\n");
+    }
+
+    #[test]
+    fn only_the_own_file_is_emptied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        std::fs::write(&path, b"ours").unwrap();
+        let own = FileId::of(&path).unwrap();
+        super::create_output(&path, super::Replace::Own(&own)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+
+        let theirs = dir.path().join("b");
+        std::fs::write(&theirs, b"theirs").unwrap();
+        for replace in [super::Replace::Own(&own), super::Replace::Nothing] {
+            let err = super::create_output(&theirs, replace).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+        }
     }
 
     /// #196: on a case-insensitive file system `$pboprefix$` is the file that the headers gave. A hard link

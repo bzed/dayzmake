@@ -45,6 +45,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::error::ErrorExt;
+use crate::fileid::FileId;
 use crate::navmesh::build::{BuildOptions, TileOutcome, build_tile};
 use crate::navmesh::capture::{Capture, CaptureFile, CaptureWriter};
 use crate::navmesh::client::{Client, FetchError, Host, RetryPolicy};
@@ -103,8 +104,8 @@ pub struct GenerateOptions {
     /// aggregate byte budget: the memory of a run grows with the largest tiles in flight.
     pub record: Option<PathBuf>,
     /// Do not replace a file that this run did not make. The first checkpoint does not replace what is at its
-    /// path, and `record` must not exist. Later checkpoints of the run replace the file of the run. Off by
-    /// default. The caller writes the final mesh: see [`GenerateReport::checkpoint_written`].
+    /// path, and `record` must not exist. Later checkpoints replace only the file of the run. Off by
+    /// default. The caller writes the final mesh: see [`GenerateReport::checkpoint_file`].
     pub keep_existing: bool,
     /// The number of builder threads, at most [`MAX_WORKERS`]; `None`: the cores minus one, at least 1.
     pub threads: Option<usize>,
@@ -188,8 +189,10 @@ pub struct GenerateReport {
     /// holds what was assembled until then and the island filter did not run. Callers should save
     /// `set` and then report this as an error.
     pub stopped: Option<String>,
-    /// Whether the run wrote at least one checkpoint. The file at the checkpoint path is then a file of the run.
-    pub checkpoint_written: bool,
+    /// The identity of the last checkpoint that the run wrote. The run replaces only this file when
+    /// [`GenerateOptions::keep_existing`] is set. Compare it with [`FileId::of`] the checkpoint path before you
+    /// write the final mesh there: another process can have put its own file at the path.
+    pub checkpoint_file: Option<Arc<FileId>>,
     /// The seed of the island filter: `GenerateOptions::seed`, else the world's seed position. Set also when
     /// the filter did not run (a stopped run, or `island_filter` off).
     pub seed: Option<[f32; 3]>,
@@ -778,13 +781,19 @@ impl Assembler<'_> {
             return;
         }
         let set = self.mesh.to_set(self.grid.0, self.grid.1);
-        let written = if self.keep_existing && !self.report.checkpoint_written {
+        // the old identity goes before the rename: it holds the file open, which Windows can refuse to replace
+        let own = self
+            .report
+            .checkpoint_file
+            .take()
+            .is_some_and(|file| FileId::of(path).as_ref() == Some(&*file));
+        let written = if self.keep_existing && !own {
             set.write_new(path)
         } else {
             set.write_atomic(path)
         };
         match written {
-            Ok(()) => self.report.checkpoint_written = true,
+            Ok(()) => self.report.checkpoint_file = FileId::of(path).map(Arc::new),
             Err(e) => self.halt(format!("checkpoint {}: {e}", path.display())),
         }
     }

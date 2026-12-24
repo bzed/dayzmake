@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::cli_io::open_input;
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
+use dayzmake_core::fileid::FileId;
 use dayzmake_core::navmesh::build::DoorPolicy;
 use dayzmake_core::navmesh::capture::{CaptureFile, CaptureFileOptions};
 use dayzmake_core::navmesh::client::{Client, Host, RetryPolicy};
@@ -858,10 +859,15 @@ pub fn run_generate(
 
     let result = generate(source, &options, &mut |p| progress.update(p), warnings);
     progress.finish();
-    let report = result?;
+    let mut report = result?;
 
-    // a checkpoint of this run made the target, so the run can replace it
-    let replace = args.force || report.checkpoint_written;
+    // the run can replace the target if a checkpoint of this run made it; the identity holds the file open, so it
+    // goes before the rename
+    let own = report
+        .checkpoint_file
+        .take()
+        .is_some_and(|file| FileId::of(target).as_ref() == Some(&*file));
+    let replace = args.force || own;
     let (saved, target_taken) = save(&report.set, target, replace)?;
     write_summary(&report, out)?;
     writeln!(out, "wrote {}", saved.display())?;

@@ -365,7 +365,8 @@ pub struct ModelShape {
     pub animations: Vec<(String, String)>,
     /// The properties of all LODs, one value for each lower-case name, sorted by name. The Geometry and other
     /// special LODs from 10¹³ on come first; the first value that is not empty counts. For ODOL the `class`
-    /// and `damage` of the model info fill in what no LOD gives.
+    /// and `damage` of the model info fill in what no LOD gives. An MLOD LOD with an inactive tag gives none,
+    /// because `binarize.exe` loses them.
     pub properties: Vec<(String, String)>,
 }
 
@@ -756,6 +757,7 @@ impl ModelShape {
             model
                 .lods
                 .iter()
+                .filter(|lod| is_intact(lod))
                 .map(|lod| (lod.resolution, lod.properties())),
             [],
         );
@@ -813,10 +815,14 @@ impl ModelShape {
     }
 }
 
+/// Whether the binarized model keeps the kind and the tags of `lod`: `binarize.exe` loses them when the LOD has an
+/// inactive tag.
+fn is_intact(lod: &LOD) -> bool {
+    lod.taggs.iter().all(|tagg| tagg.active != 0)
+}
+
 /// The centre of [`ModelShape::binarized_center`]; `geometry` is the Geometry LOD of `model`.
 fn binarized_center(model: &P3D, geometry: Option<&LOD>) -> Option<[f32; 3]> {
-    // binarize.exe loses the resolution and all tags of a LOD that has an inactive tag
-    let is_intact = |lod: &LOD| lod.taggs.iter().all(|tagg| tagg.active != 0);
     // only the first property with this name counts, whatever its value
     let autocenter = geometry.filter(|lod| is_intact(lod)).and_then(|lod| {
         lod.taggs

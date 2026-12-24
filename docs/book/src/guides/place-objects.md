@@ -215,3 +215,5 @@ count from the centre. For a point `a` of the MLOD model, use `v = a - centre` i
   (0, 0, 0).
 - The property `autocenter` in the Geometry LOD can set the centre to (0, 0, 0). It does so when its value starts
   with no number other than 0, such as `0`, `false` or `yes`. An empty value has no effect.
+- `binarize.exe` loses the kind and the properties of a LOD that has an inactive tag. Then the `autocenter` of this LOD
+  has no effect, and an Edit LOD counts.

@@ -1767,21 +1767,18 @@ fn navmesh_generate(args: &Args, warnings: &mut dyn WarningSink) -> Result<Strin
 /// A partial run's summary with the CLI's `to continue: dayzmake ...` line replaced by the arguments of the
 /// `navmesh_generate` call that continues it.
 fn mcp_continue_line(summary: &str, args: &GenerateArgs, target: &Path) -> String {
-    let mut text = String::new();
-    for line in summary.lines() {
-        if line.starts_with("to continue: ") {
-            // the run can have saved the mesh next to the target
-            let saved = summary
-                .lines()
-                .find_map(|l| l.strip_prefix("wrote "))
-                .map_or(target, Path::new);
-            text.push_str(&navmesh::resume_args(args, saved));
-        } else {
-            text.push_str(line);
-        }
-        text.push('\n');
-    }
-    text
+    // the line is the last one of the summary, and a path in it can have line breaks
+    let Some((head, _)) = summary.split_once("\nto continue: ") else {
+        return summary.to_string();
+    };
+    // the run can have saved the mesh next to the target
+    let saved = head
+        .split_once("\nwrote ")
+        .map(|(_, path)| path)
+        .or_else(|| head.strip_prefix("wrote "))
+        .filter(|path| *path != target.display().to_string())
+        .map_or(target, Path::new);
+    format!("{head}\n{}\n", navmesh::resume_args(args, saved))
 }
 
 /// `pbo_pack` and `pbo_build`: like the CLI commands, including signing with `key`.
@@ -1922,6 +1919,19 @@ mod tests {
         assert!(
             text.contains("target=o.kept.nm, base=o.kept.nm, "),
             "{text}"
+        );
+        // a path can have line breaks
+        let text = mcp_continue_line(
+            "stopped: x\nwrote a\nb.kept.nm\nto continue: dayzmake navmesh generate 'a\nb.kept.nm'\n",
+            &GenerateArgs::default(),
+            Path::new("a\nb.nm"),
+        );
+        assert_eq!(
+            text,
+            format!(
+                "stopped: x\nwrote a\nb.kept.nm\n{}\n",
+                navmesh::resume_args(&GenerateArgs::default(), Path::new("a\nb.kept.nm"))
+            )
         );
     }
 }

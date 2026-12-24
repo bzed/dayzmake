@@ -35,6 +35,7 @@ Behaviour:
 - Only the owner can read the private key (mode `0600`). Do not put it in version control. Do not publish it.
   Publish the `.bikey` with the mod.
 - Without `-f`, an existing file of either name is an error, and dayzmake writes nothing.
+  If another process makes the private key during the run, dayzmake removes its new `.bikey` again.
 - The key size is 1024 bits. DayZ expects this size.
 
 Examples:

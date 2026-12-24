@@ -1024,7 +1024,7 @@ fn keep_existing_stops_at_a_taken_checkpoint_path() {
     let (report, _) = run(Source::Capture(capture_of(&params, &tiles)), &options);
     let stopped = report.stopped.expect("stopped");
     assert!(stopped.contains("checkpoint"), "{stopped}");
-    assert!(!report.checkpoint_written);
+    assert!(report.checkpoint_file.is_none());
     assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
     // the temporary file is gone
     assert_eq!(std::fs::read_dir(dir.path()).expect("list").count(), 1);
@@ -1041,9 +1041,37 @@ fn keep_existing_replaces_its_own_checkpoints() {
     options.checkpoint = Some((1, path.clone()));
     let (report, _) = run(Source::Capture(capture_of(&params, &tiles)), &options);
     assert_eq!(report.stopped, None);
-    assert!(report.checkpoint_written);
+    assert!(report.checkpoint_file.is_some());
     let set = NavMeshSet::read(&mut std::fs::File::open(&path).expect("file")).expect("readable");
     assert_eq!(set.tiles.len(), 3);
+}
+
+/// Another process puts its own file in the place of the first checkpoint.
+#[test]
+fn keep_existing_keeps_a_file_that_replaced_its_checkpoint() {
+    let (params, tiles) = synthetic_world();
+    let dir = tempfile::TempDir::new().expect("tmp");
+    let path = dir.path().join("out.nm");
+    let theirs = dir.path().join("theirs");
+    std::fs::write(&theirs, b"theirs").expect("write");
+    let mut options = opts();
+    options.keep_existing = true;
+    options.checkpoint = Some((1, path.clone()));
+    let report = generate(
+        Source::Capture(capture_of(&params, &tiles)),
+        &options,
+        &mut |_| {
+            if path.exists() && theirs.exists() {
+                std::fs::rename(&theirs, &path).expect("replace");
+            }
+        },
+        &mut Warnings::new(),
+    )
+    .expect("a report");
+    let stopped = report.stopped.expect("stopped");
+    assert!(stopped.contains("checkpoint"), "{stopped}");
+    assert!(report.checkpoint_file.is_none());
+    assert_eq!(std::fs::read(&path).expect("read"), b"theirs");
 }
 
 #[test]
@@ -1056,7 +1084,7 @@ fn a_checkpoint_replaces_a_file_by_default() {
     options.range = Some([0, 0, 0, 0]);
     options.checkpoint = Some((1, path.clone()));
     let (report, _) = run(Source::Capture(capture_of(&params, &tiles)), &options);
-    assert!(report.checkpoint_written);
+    assert!(report.checkpoint_file.is_some());
     assert_ne!(std::fs::read(&path).expect("read"), b"old");
 }
 

@@ -51,8 +51,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - Bug fix: `model` does not keep the warnings about folders that it cannot read in its cache (#192). Each run gives
   them again, and only while the folder cannot be read.
 - `model info` (and the MCP tool `model_info`) shows the heights under `To place:` also for MLOD models (#191). The
-  JSON has the new field `binarized_center`, the centre that `binarize.exe` computes. The next run reads the models
-  again.
+  JSON has the new fields `binarized_center`, the centre that `binarize.exe` computes, and `follows_slope`. The next
+  run reads the models again.
 
 ### 3.4.0
 

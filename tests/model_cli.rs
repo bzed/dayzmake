@@ -643,6 +643,8 @@ fn an_mlod_model_that_follows_the_slope_says_that_the_heights_are_not_exact() {
     let mlod = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mlod/small.p3d");
     let bytes = fs::read(mlod).expect("read");
     let mut model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    // the properties of a LOD with an inactive tag do not count
+    model.lods[0].taggs.retain(|tagg| tagg.active != 0);
     model.lods[0]
         .set_property("placement", "slope")
         .expect("property");
@@ -655,6 +657,10 @@ fn an_mlod_model_that_follows_the_slope_says_that_the_heights_are_not_exact() {
         out.contains("The model follows the slope, so these heights are accurate"),
         "{out}"
     );
+    let (code, out, err) = world.run(&["model", "info", "--json", "slope.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let info: serde_json::Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(info["entries"][0]["follows_slope"], true);
 }
 
 #[test]

@@ -202,7 +202,6 @@ struct Info {
     #[serde(skip)]
     totals: Totals,
     /// [`ModelShape::follows_slope`]; an MLOD model has it without a `ground`.
-    #[serde(skip)]
     follows_slope: bool,
 }
 

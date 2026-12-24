@@ -891,6 +891,21 @@ fn a_model_that_cannot_sink_can_follow_the_slope() {
     assert!(!ignored.follows_slope());
 }
 
+/// `binarize.exe` loses the tags of a LOD that has an inactive tag, so its properties do not count.
+#[test]
+fn an_mlod_lod_with_an_inactive_tag_has_no_properties() {
+    let slope = || property("placement", "slope");
+    let shape = mlod(with_geometry(vec![slope()]));
+    assert!(shape.follows_slope());
+    assert_eq!(shape.placement(), Some("slope"));
+    let shape = mlod(with_geometry(vec![
+        slope(),
+        Tagg::new(0, "foo", vec![1; 3]),
+    ]));
+    assert!(!shape.follows_slope());
+    assert_eq!(shape.placement(), None);
+}
+
 /// The box of the visual LOD of the models below. Its middle is at (5, 3, -6).
 const LOW: [f32; 3] = [4.0, 2.0, -7.0];
 const HIGH: [f32; 3] = [6.0, 4.0, -5.0];
