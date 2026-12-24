@@ -2424,8 +2424,16 @@ fn mcp_model_edit() {
             call(2, "model_edit", &edit),
             call(3, "model_edit", &with("force", json!(true))),
             call(4, "model_edit", &json!({"source":"a.p3d","target":"c.p3d"})),
-            call(5, "model_edit", &with("mass", json!("NaN"))),
-            call(6, "model_edit", &with("memory_points", json!("axis=1,2,3"))),
+            call(5, "model_edit", &{
+                let mut args = with("mass", json!("NaN"));
+                args["target"] = json!("e.p3d");
+                args
+            }),
+            call(6, "model_edit", &{
+                let mut args = with("memory_points", json!("axis=1,2,3"));
+                args["target"] = json!("f.p3d");
+                args
+            }),
             call(
                 7,
                 "model_edit",
@@ -2447,7 +2455,13 @@ fn mcp_model_edit() {
     for reply in &r.replies[4..] {
         assert!(is_error(reply), "{}", r.stdout);
     }
+    assert!(
+        text(&r.replies[4]).contains("mass"),
+        "{}",
+        text(&r.replies[4])
+    );
     assert!(!tmp.path().join("c.p3d").exists());
+    assert!(!tmp.path().join("e.p3d").exists());
     assert!(!tmp.path().join("d.p3d").exists());
 
     // the edits of a visual LOD
