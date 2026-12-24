@@ -1064,6 +1064,19 @@ fn autocenter_in_the_geometry_lod_decides_about_the_binarized_centre() {
     }
 }
 
+/// `binarize.exe` loses the resolution and the tags of a LOD that has an inactive tag, wherever the tag is.
+#[test]
+fn an_inactive_tag_takes_the_kind_of_its_lod_for_the_binarized_centre() {
+    let inactive = || Tagg::new(0, "foo", vec![1; 3]);
+    let zero = || property("autocenter", "0");
+    for taggs in [vec![zero(), inactive()], vec![inactive(), zero()]] {
+        assert_eq!(centre_of(with_geometry(taggs)), Some(MIDDLE));
+    }
+    let mut edit = lod_of(20000.0, &[FAR]);
+    edit.taggs.push(inactive());
+    assert_eq!(centre_of(vec![visual_box(), edit]), Some(WIDE));
+}
+
 #[test]
 fn the_binarized_centre_is_rounded_as_binarize_does() {
     // one step, (smallest + largest) / 2, gives x = 500.19998

@@ -339,9 +339,12 @@ pub struct ModelShape {
     /// - A point that is not finite does not count.
     ///
     /// The property `autocenter` of the Geometry LOD can set the centre to (0, 0, 0). The case of the letters of
-    /// its name is not important, and the first such property of the LOD decides. An inactive tag, an empty
-    /// value and the property in another LOD have no effect. `binarize.exe` reads the value as the C function
+    /// its name is not important, and the first such property of the LOD decides. An empty value and the property
+    /// in another LOD have no effect. `binarize.exe` reads the value as the C function
     /// `atoi` does: a value that gives 0, such as `0`, `0.5`, `false` or `yes`, sets the centre to (0, 0, 0).
+    ///
+    /// `binarize.exe` loses the kind and the tags of a LOD that has an inactive tag. Then the `autocenter` of this
+    /// LOD has no effect, and an Edit LOD counts.
     ///
     /// Animations, also those of a `model.cfg` file, do not change the centre. This was measured with
     /// `binarize.exe` 1.30.164484.
@@ -812,11 +815,12 @@ impl ModelShape {
 
 /// The centre of [`ModelShape::binarized_center`]; `geometry` is the Geometry LOD of `model`.
 fn binarized_center(model: &P3D, geometry: Option<&LOD>) -> Option<[f32; 3]> {
+    // binarize.exe loses the resolution and all tags of a LOD that has an inactive tag
+    let is_intact = |lod: &LOD| lod.taggs.iter().all(|tagg| tagg.active != 0);
     // only the first property with this name counts, whatever its value
-    let autocenter = geometry.and_then(|lod| {
+    let autocenter = geometry.filter(|lod| is_intact(lod)).and_then(|lod| {
         lod.taggs
             .iter()
-            .filter(|tagg| tagg.active != 0)
             .filter_map(Tagg::property)
             .find(|(name, _)| name.eq_ignore_ascii_case("autocenter"))
     });
@@ -826,7 +830,7 @@ fn binarized_center(model: &P3D, geometry: Option<&LOD>) -> Option<[f32; 3]> {
     let bounds = model
         .lods
         .iter()
-        .filter(|lod| !EDIT_RESOLUTIONS.contains(&lod.resolution))
+        .filter(|lod| !(EDIT_RESOLUTIONS.contains(&lod.resolution) && is_intact(lod)))
         .flat_map(|lod| {
             // a LOD without points counts as one point at the zero
             let empty = lod.points.is_empty().then_some([0.0; 3]);
