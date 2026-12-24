@@ -565,7 +565,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "array"
         },
         "double_sided": {
-          "description": "Give each face of the visual LODs a twin. A second call adds twins again.",
+          "description": "Give each face of the visual LODs a twin. A second call on its result adds twins again.",
           "type": "boolean"
         },
         "force": {

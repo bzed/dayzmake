@@ -694,7 +694,7 @@ fn tools() -> Value {
                 (
                     "double_sided",
                     'b',
-                    "Give each face of the visual LODs a twin. A second call adds twins again."
+                    "Give each face of the visual LODs a twin. A second call on its result adds twins again."
                 ),
                 ("triangulate", 'b', "Split the quads of all LODs."),
                 (

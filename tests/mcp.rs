@@ -2462,6 +2462,12 @@ fn mcp_model_edit() {
     );
     assert!(!tmp.path().join("c.p3d").exists());
     assert!(!tmp.path().join("e.p3d").exists());
+    assert!(
+        text(&r.replies[5]).contains("memory_points"),
+        "{}",
+        text(&r.replies[5])
+    );
+    assert!(!tmp.path().join("f.p3d").exists());
     assert!(!tmp.path().join("d.p3d").exists());
 
     // the edits of a visual LOD

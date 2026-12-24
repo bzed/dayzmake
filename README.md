@@ -31,13 +31,14 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - New commands `model export` and `model import` (MCP tools `model_export` and `model_import`): they write an MLOD
   model as JSON and make a model from the JSON again, for scripts in any language. An unchanged JSON file gives the
-  same model. It gives the same bytes if the source has no bytes after its last LOD. The JSON text of a model can have at most 512 MiB.
+  same model. It gives the same bytes if the source has no bytes after its last LOD. The JSON text of a model can
+  have at most 512 MiB.
 - New command `model edit` (MCP tool `model_edit`): it changes an MLOD model. It converts the axes of Blender, adds
   and removes proxies, makes faces double-sided, splits quads, sets the mass and sets memory points. A failed edit
   writes nothing.
 - New command `model diff` (MCP tool `model_diff`): it lists what is different between two MLOD models, such as
-  points, textures, selections, mass and properties. `--tolerance` sets how much two numbers can differ. The status
-  is 1 when the models differ.
+  points, textures, selections, mass and properties. `--tolerance` sets how much the numbers of points,
+  normals, UVs, masses and animation points can differ. The status is 1 when the models differ.
 - Bug fix: `P3D::write` of `dayzmake-core` refuses an MLOD model that has a tag with the name `#EndOfFile#` (#182).
   The name ends the list of tags, so a reader lost the tags after it. The CLI is not affected.
 - Bug fix: `model render` and the `With parts:` size of `model info` turn the fixed proxies of a model the correct

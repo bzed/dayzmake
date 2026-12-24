@@ -333,7 +333,7 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `force` | boolean | no | Overwrite existing target files. |
 | `from_blender` | boolean | no | Convert the axes of Blender to the axes of DayZ. |
 | `remove_proxies` | array of strings | no | Selection names of the proxies to remove from all LODs. |
-| `double_sided` | boolean | no | Give each face of the visual LODs a twin. A second call adds twins again. |
+| `double_sided` | boolean | no | Give each face of the visual LODs a twin. A second call on its result adds twins again. |
 | `triangulate` | boolean | no | Split the quads of all LODs. |
 | `mass` | number or string | no | The mass of the Geometry LOD in kg. |
 | `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. |
@@ -341,8 +341,9 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 
 The edits run in the order of this table. A call needs at least one edit.
 
-A second call applies the edits again. For example, `double_sided` adds more twins. If you do not know the result of a
-call, compare the source and the target with [`model_diff`](#model_diff) before you call the tool again.
+If the target is the source, a second call applies the edits again. For example, `double_sided` adds more twins.
+[`model_diff`](#model_diff) cannot show if the first call was successful, because the source is changed. Write to a new
+target if you must be able to repeat a call.
 
 Result: The text of [`dayzmake model edit`](model.md#dayzmake-model-edit), one line for each edit. A failed call
 writes nothing.
