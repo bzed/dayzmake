@@ -8,6 +8,7 @@
 //! data of the tags of a LOD. [`crate::p3d::Proxy`] is a proxy of a LOD with its frame.
 //! [`crate::p3d::check`] finds the faults of a model that DayZ does not report.
 //! [`crate::p3d::diff`] lists what is different between two models.
+//! With the feature `p3d-json`, `p3d::json` writes a model as JSON and reads it again.
 //!
 //! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces and
 //! proxies (with a [`crate::p3d::ProxyPlacement`]). [`crate::p3d::P3D::transform`] turns, mirrors
@@ -41,6 +42,17 @@ pub use tags::{LodCounts, TagData, Weights};
 
 fn invalid<S: Into<String>>(msg: S) -> Error {
     Error::new(ErrorKind::InvalidData, msg.into())
+}
+
+/// The most characters of a name from a file that a message shows.
+const NAME_CHARS: usize = 200;
+
+/// A name from a file, as a message shows it: printable, and cut if it is long.
+fn shown(name: &str) -> String {
+    match name.char_indices().nth(NAME_CHARS) {
+        Some((end, _)) => format!("{}...", printable(name.get(..end).unwrap_or(name))),
+        None => printable(name),
+    }
 }
 
 /// Counts in the file are not trusted for preallocation.
@@ -458,7 +470,7 @@ impl LOD {
             if tagg.name.contains('\0') {
                 return Err(invalid(format!(
                     "{label}: tagg {i} name \"{}\" contains a NUL byte",
-                    printable(&tagg.name),
+                    shown(&tagg.name),
                 )));
             }
             // the reader stops at this name, so the tags after it would be lost
@@ -471,7 +483,7 @@ impl LOD {
             if tagg.active != 0 && tagg.is_selection() && tagg.data.len() != expected {
                 return Err(invalid(format!(
                     "{label}: tagg {i} \"{}\" is a selection with {} bytes, expected {expected} ({} points + {} faces)",
-                    printable(&tagg.name),
+                    shown(&tagg.name),
                     tagg.data.len(),
                     self.points.len(),
                     self.faces.len(),
@@ -483,7 +495,7 @@ impl LOD {
                 if value.contains('\0') {
                     return Err(invalid(format!(
                         "{label}: face {i} {field} \"{}\" contains a NUL byte",
-                        printable(value),
+                        shown(value),
                     )));
                 }
             }

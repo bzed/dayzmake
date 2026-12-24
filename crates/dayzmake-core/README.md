@@ -40,8 +40,10 @@ DayZ. An edit that fails changes nothing, and a tag that an edit does not change
 `dayzmake model edit` uses these methods.
 
 With the `p3d-json` feature, `p3d::json::to_json` writes an MLOD model as JSON, for scripts in any language.
-`p3d::json::from_json` reads it again. For each model that `P3D::write` accepts, the model that comes back gives the
-same bytes. The limit is 256 MiB of MLOD data. The [API documentation](https://docs.rs/dayzmake-core) of the module
+`p3d::json::from_json` reads it again. For each model that `P3D::write` accepts and that is in the limits, the model
+that comes back gives the same bytes. The limits are 256 MiB of MLOD data and 1 GiB of text
+(`p3d::json::MAX_JSON_BYTES`). Both functions refuse a larger model or text, so `from_json` reads each text that
+`to_json` gives. `from_json` stops as soon as the model is too large. The [API documentation](https://docs.rs/dayzmake-core) of the module
 gives the format.
 
 ## Pictures of models
@@ -118,6 +120,7 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
 
 - New feature `p3d-json` (off by default; it adds the dependencies `serde` and `serde_json`): `p3d::json::to_json`
   and `p3d::json::from_json` convert an MLOD model to JSON and back. `write` gives the same bytes before and after.
+  `p3d::json::MAX_JSON_BYTES` (1 GiB) is the limit of the text.
 - New: `p3d::LOD` edits MLOD models (`set_selection`, `remove_selection`, `set_property`, `remove_property`,
   `set_total_mass`, `remove_mass`, `set_memory_point`, `triangulate`, `make_double_sided`). An edit that fails changes
   nothing. `p3d::P3D`, `p3d::LOD`, `p3d::Face`, `p3d::Vertex` and `p3d::Point` are `Clone` and `PartialEq`.

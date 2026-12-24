@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 
-use dayzmake_core::p3d::json::{from_json, to_json};
+use dayzmake_core::p3d::json::{MAX_JSON_BYTES, from_json, to_json};
 use dayzmake_core::p3d::{Face, LOD, P3D, Point, TagData, Tagg, Vertex, Weights};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{Rng, SeedableRng};
@@ -437,6 +437,166 @@ fn hostile_text_gives_a_short_and_safe_message() {
             .to_string()
             .replace("\"resolution\":1.0", &format!("\"resolution\":{closed}")),
     );
+}
+
+#[test]
+fn a_later_format_version_is_named_also_with_new_fields() {
+    let new_field = |v: &mut Value| {
+        v["format_version"] = json!(2);
+        v["new"] = json!([1]);
+        v["lods"][0]["new"] = json!(1);
+    };
+    assert_has(&refused(new_field), "format_version 2 is not supported");
+    assert_has(
+        &refused(|v| {
+            v["format"] = json!("other");
+            v["new"] = json!(1);
+        }),
+        "the format is not",
+    );
+    assert_has(&refused(|v| v["new"] = json!(1)), "unknown field `new`");
+}
+
+#[test]
+fn a_long_name_is_cut_in_the_messages() {
+    let long = "x".repeat(100_000);
+    let short = |message: String| assert!(message.len() < 600, "{}", message.len());
+    // an index out of range, and a name that is not the name of a selection
+    for name in [long.clone(), format!("#{long}")] {
+        let selection = json!({"name": name, "points": [[9, 1]], "faces": []});
+        short(refused(|v| {
+            v["lods"][0]["tags"][5]["selection"] = selection;
+        }));
+    }
+    // `write` refuses a selection of the wrong size and a NUL
+    let raw = json!({"name": long, "active": 1, "hex": ""});
+    short(refused(|v| {
+        v["lods"][0]["tags"][6]["raw"] = raw;
+    }));
+    let texture = json!(format!("\0{long}"));
+    short(refused(|v| {
+        v["lods"][0]["faces"][0]["texture"] = texture;
+    }));
+}
+
+#[test]
+fn a_text_that_is_too_long_is_an_error_before_the_parse() {
+    // zero bytes: the pages that are not written need no memory
+    let text = String::from_utf8(vec![0; MAX_JSON_BYTES + 1]).expect("text");
+    assert_has(&error_of(&text), "the text has more than");
+}
+
+/// A file with one LOD that has the field `field` with many times `item`, to `bytes` of text.
+fn flood(field: &str, item: &str, bytes: usize) -> String {
+    let mut text = String::with_capacity(bytes + 1000);
+    text.push_str("{\"format\":\"dayzmake-mlod\",\"format_version\":1,\"version\":257,\"lods\":[");
+    if field != "lods" {
+        text.push_str("{\"resolution\":1,\"version\":[28,256],\"flags\":0,");
+        for other in ["points", "normals", "faces", "tags"] {
+            if other != field {
+                write!(text, "\"{other}\":[],").expect("a string");
+            }
+        }
+        write!(text, "\"{field}\":[").expect("a string");
+    }
+    for _ in 0..bytes / (item.len() + 1) {
+        text.push_str(item);
+        text.push(',');
+    }
+    text.push_str(item);
+    text.push_str(if field == "lods" { "]}" } else { "]}]}" });
+    text
+}
+
+/// The items that need the most memory for each byte of MLOD data.
+const FLOODS: [(&str, &str, &str); 8] = [
+    ("mass", "tags", "{\"mass\":[0]}"),
+    ("empty_mass", "tags", "{\"mass\":[]}"),
+    (
+        "empty_raw",
+        "tags",
+        "{\"raw\":{\"name\":\"\",\"active\":0,\"hex\":\"\"}}",
+    ),
+    (
+        "empty_selection",
+        "tags",
+        "{\"selection\":{\"name\":\"\",\"points\":[],\"faces\":[]}}",
+    ),
+    ("property", "tags", "{\"property\":[\"\",\"\"]}"),
+    (
+        "lods",
+        "lods",
+        "{\"resolution\":1,\"version\":[1,1],\"flags\":0,\"points\":[],\"normals\":[],\"faces\":[],\"tags\":[]}",
+    ),
+    (
+        "faces",
+        "faces",
+        "{\"corners\":[],\"flags\":0,\"texture\":\"\",\"material\":\"\"}",
+    ),
+    ("points", "points", "[0,0,0,0]"),
+];
+
+/// The peak of the address space of this process, from Linux.
+fn peak() -> String {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.starts_with("VmPeak") || line.starts_with("VmHWM"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Run one at a time: `prlimit --as=4294967296 timeout 60 <test binary> --ignored --exact
+/// flood_mass --nocapture`.
+fn run_flood(case: &str) {
+    // Without a limit, a fault here can use all memory of the machine.
+    let limits = std::fs::read_to_string("/proc/self/limits").expect("the limits of the process");
+    assert!(
+        limits
+            .lines()
+            .any(|line| line.starts_with("Max address space") && !line.contains("unlimited")),
+        "run this test under prlimit --as=4294967296"
+    );
+    let (_, field, item) = FLOODS
+        .iter()
+        .find(|(name, _, _)| *name == case)
+        .expect("a case");
+    // the largest texts: more items than the budget of the model allows, where the text can
+    let text = flood(field, item, 700 << 20);
+    let message = match from_json(&text) {
+        Ok(model) => format!("a model with {} LODs", model.lods.len()),
+        Err(error) => error.to_string(),
+    };
+    #[expect(
+        clippy::print_stdout,
+        reason = "the measured peak is the output of the test"
+    )]
+    {
+        println!("{case}: text {} bytes, {}, {message}", text.len(), peak());
+    }
+}
+
+macro_rules! flood_tests {
+    ($($test:ident: $case:literal,)*) => {
+        $(
+            #[test]
+            #[ignore = "needs prlimit and 3 GB of memory"]
+            fn $test() {
+                run_flood($case);
+            }
+        )*
+    };
+}
+
+flood_tests! {
+    flood_mass: "mass",
+    flood_empty_mass: "empty_mass",
+    flood_empty_raw: "empty_raw",
+    flood_empty_selection: "empty_selection",
+    flood_property: "property",
+    flood_lods: "lods",
+    flood_faces: "faces",
+    flood_points: "points",
 }
 
 /// A LOD with many points and selections without an entry.
