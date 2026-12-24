@@ -9,9 +9,11 @@
 //! `Component` and a number.
 //!
 //! In a collision LOD, each closed part of a component must be convex: no point of the part is
-//! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. A component must have
-//! one part, and no face can have a very thin triangle. The test for convex parts has a limit of
-//! work for each LOD; a note tells about the parts and components that it did not test.
+//! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. The rounding of the
+//! coordinates adds to this distance for a narrow triangle, more for a part far from the origin.
+//! A component must have one part, and no face can have a very thin triangle. The test for convex
+//! parts has a limit of work for the whole model; a note tells about the parts and components of a
+//! LOD that it did not test.
 //!
 //! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
@@ -186,18 +188,20 @@ impl P3D {
     /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
     /// a LOD. The exceptions are `model-bad-tag` and `model-long-property`, which give one finding
     /// for each tag, and `model-part-not-convex`, which gives one for each component that is not
-    /// convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets only `model-inconsistent`.
+    /// convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets
+    /// only `model-inconsistent`.
     #[must_use]
     pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {
         let mut findings = Vec::new();
         let visuals = memory::Visuals::new(self);
+        let mut work = convex::Work::default();
         for (index, lod) in self.lods.iter().enumerate() {
             let mut report = Report {
                 findings: &mut findings,
                 index,
                 name: lod.name(),
             };
-            check_lod(lod, options, &visuals, &mut report);
+            check_lod(lod, options, &visuals, &mut work, &mut report);
         }
         findings
     }
@@ -207,6 +211,7 @@ fn check_lod(
     lod: &LOD,
     options: &CheckOptions,
     visuals: &memory::Visuals,
+    work: &mut convex::Work,
     report: &mut Report<'_>,
 ) {
     if let Err(error) = lod.validate(report.index) {
@@ -220,7 +225,7 @@ fn check_lod(
     let proxies = parts::proxy_faces(lod);
     names::check(lod, &proxies, options, report);
     collision::check(lod, &proxies, report);
-    convex::check(lod, &proxies, report);
+    convex::check(lod, &proxies, work, report);
     normals::check(lod, &proxies, report);
     memory::check(lod, &proxies, visuals, report);
 }

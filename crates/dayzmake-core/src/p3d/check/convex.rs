@@ -15,7 +15,14 @@ const TOLERANCE: f64 = 0.001;
 /// The share of the diagonal of a part that adds to [`TOLERANCE`].
 const TOLERANCE_SHARE: f64 = 0.001;
 
-/// The largest sum of points times triangles of the parts of a LOD that are tested.
+/// The factor of the rounding of the coordinates in the tolerance of a triangle. A coordinate is
+/// wrong by up to half of `f32::EPSILON` times the reach, a point by 0.87 times that product. Such
+/// errors turn the plane of a triangle of the height `h` and move it by up to 1.8 times the
+/// product times `diagonal / h` at the other end of the part. The factor 4 also covers the error of
+/// the tested point.
+const ROUNDING: f64 = 4.0;
+
+/// The largest sum of points times triangles of the parts of a model that are tested.
 const WORK_LIMIT: u64 = 200_000_000;
 
 /// The components of a LOD can use each face this many times on the average, so that a file with
@@ -31,12 +38,12 @@ const THIN: f64 = 1e-4;
 
 /// The rules `model-part-not-convex`, `model-component-parts` and `model-thin-face`. Only a
 /// collision LOD has them.
-pub(super) fn check(lod: &LOD, proxies: &[bool], report: &mut Report<'_>) {
+pub(super) fn check(lod: &LOD, proxies: &[bool], work: &mut Work, report: &mut Report<'_>) {
     if !lod.kind().is_some_and(LodKind::is_collision) {
         return;
     }
     let mesh = Mesh::without(lod, proxies);
-    components(&mesh, report);
+    components(&mesh, work, report);
     thin_faces(&mesh, report);
 }
 
@@ -54,12 +61,20 @@ fn selected(mesh: &Mesh<'_>, tagg: &Tagg) -> Vec<usize> {
         .collect()
 }
 
+/// The work of the test for convex parts, for all LODs of a model.
+#[derive(Default)]
+pub(super) struct Work {
+    /// Points times triangles of the parts that were tested.
+    used: u64,
+    /// A part was above the work limit, so no other part is tested.
+    reached: bool,
+}
+
+/// What the components of one LOD give.
 #[derive(Default)]
 struct Totals {
-    /// Points times triangles of the parts that were tested.
-    work: u64,
-    /// The parts that are above the work limit.
-    large: usize,
+    /// The parts that were not tested because of the work limit.
+    untested: usize,
     /// The components that are above the limit of faces.
     skipped: usize,
     /// The components with more than one part, and the name of the first one.
@@ -67,7 +82,7 @@ struct Totals {
     first_several: Option<String>,
 }
 
-fn components(mesh: &Mesh<'_>, report: &mut Report<'_>) {
+fn components(mesh: &Mesh<'_>, work: &mut Work, report: &mut Report<'_>) {
     let mut totals = Totals::default();
     let mut faces_left = mesh
         .faces
@@ -97,14 +112,14 @@ fn components(mesh: &Mesh<'_>, report: &mut Report<'_>) {
                 .first_several
                 .get_or_insert_with(|| tagg.name.clone());
         }
-        component(mesh.lod, &tagg.name, &found, &mut totals, report);
+        component(mesh.lod, &tagg.name, &found, work, &mut totals, report);
     }
 
     let mut untested = Vec::new();
-    if totals.large > 0 {
+    if totals.untested > 0 {
         untested.push(format!(
-            "{} too large to test",
-            count(totals.large, "closed part is", "closed parts are")
+            "{} not tested: the work limit is reached",
+            count(totals.untested, "closed part is", "closed parts are")
         ));
     }
     if totals.skipped > 0 {
@@ -130,12 +145,18 @@ fn components(mesh: &Mesh<'_>, report: &mut Report<'_>) {
 }
 
 /// Tests each closed part of a component alone.
-fn component(lod: &LOD, name: &str, parts: &[Part], totals: &mut Totals, report: &mut Report<'_>) {
+fn component(
+    lod: &LOD,
+    name: &str,
+    parts: &[Part],
+    work: &mut Work,
+    totals: &mut Totals,
+    report: &mut Report<'_>,
+) {
     let mut worst: Option<(f64, usize)> = None;
     for part in parts.iter().filter(|part| part.closed) {
-        // Once a part is above the limit, no other part is tested.
-        if totals.large > 0 {
-            totals.large = totals.large.saturating_add(1);
+        if work.reached {
+            totals.untested = totals.untested.saturating_add(1);
             continue;
         }
         let points = points(lod, part);
@@ -145,15 +166,16 @@ fn component(lod: &LOD, name: &str, parts: &[Part], totals: &mut Totals, report:
             .filter_map(|&face| lod.faces.get(face))
             .map(|face| face.vertices.len().saturating_sub(2))
             .sum();
-        let work = u64::try_from(points.len())
+        let used = u64::try_from(points.len())
             .unwrap_or(u64::MAX)
             .saturating_mul(u64::try_from(triangles).unwrap_or(u64::MAX))
-            .saturating_add(totals.work);
-        if work > WORK_LIMIT {
-            totals.large = 1;
+            .saturating_add(work.used);
+        if used > WORK_LIMIT {
+            work.reached = true;
+            totals.untested = totals.untested.saturating_add(1);
             continue;
         }
-        totals.work = work;
+        work.used = used;
         if let Some(found) = bent(lod, part, &points)
             && worst.is_none_or(|(distance, _)| found.0 > distance)
         {
@@ -205,7 +227,10 @@ fn triangles(lod: &LOD, face: &Face) -> impl Iterator<Item = [[f64; 3]; 3]> {
 }
 
 /// The largest distance of a point in front of a triangle of the part, and the face of that
-/// triangle, when the distance is above the tolerance. `points` is from [`points`].
+/// triangle, of the distances above the tolerance of their triangle. `points` is from [`points`].
+///
+/// The tolerance grows for a narrow triangle far from the origin: the rounding of the file turns
+/// its plane, so that its distances say nothing.
 fn bent(lod: &LOD, part: &Part, points: &[[f64; 3]]) -> Option<(f64, usize)> {
     let origin = part
         .faces
@@ -214,13 +239,20 @@ fn bent(lod: &LOD, part: &Part, points: &[[f64; 3]]) -> Option<(f64, usize)> {
         .and_then(|face| face.vertices.first())
         .and_then(|vertex| position(lod, vertex.point_index))?;
     let (mut min, mut max) = ([0.0f64; 3], [0.0f64; 3]);
+    // The largest absolute coordinate, at least 1.
+    let mut reach = 1.0f64;
     for point in points {
         for ((min, max), value) in min.iter_mut().zip(&mut max).zip(point) {
             *min = min.min(*value);
             *max = max.max(*value);
         }
+        for (value, origin) in point.iter().zip(origin) {
+            reach = reach.max((value + origin).abs());
+        }
     }
-    let tolerance = TOLERANCE + TOLERANCE_SHARE * length(sub(max, min));
+    let diagonal = length(sub(max, min));
+    let tolerance = TOLERANCE + TOLERANCE_SHARE * diagonal;
+    let rounding = ROUNDING * f64::from(f32::EPSILON) * reach * diagonal;
     // The faces of a healthy part point in and its volume is negative.
     let out = if part.volume > 0.0 { 1.0 } else { -1.0 };
     let mut worst: Option<(f64, usize)> = None;
@@ -234,6 +266,12 @@ fn bent(lod: &LOD, part: &Part, points: &[[f64; 3]]) -> Option<(f64, usize)> {
             if size / 2.0 < NO_AREA {
                 continue;
             }
+            let longest = [sub(b, a), sub(c, b), sub(a, c)]
+                .map(length)
+                .into_iter()
+                .fold(0.0, f64::max);
+            // The height on the longest edge is twice the area, `size`, divided by that edge.
+            let tolerance = tolerance + rounding * longest / size;
             let a = sub(a, origin);
             let distance = points
                 .iter()

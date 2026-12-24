@@ -135,7 +135,7 @@ message. The codes are the names of the warnings that `build --check-models` rai
 | `model-open-edges` | warning | collision LOD: an edge that an odd number of faces use |
 | `model-degenerate-face` | warning | collision LOD: a face without area |
 | `model-part-inside-out` | error / warning / note | closed parts with a positive volume. Collision LOD: error if all closed parts have it, else warning. Visual LOD: warning if all closed parts have it, else note. Limit: the volume is a sum, so a turned box that touches a healthy one can cancel out. |
-| `model-part-not-convex` | warning | a closed part of a component has a point more than 1 mm + 0.1 % of the diagonal of the part in front of one of its triangles |
+| `model-part-not-convex` | warning | a closed part of a component has a point more than 1 mm + 0.1 % of the diagonal of the part in front of one of its triangles. The tolerance of a triangle grows with the rounding, and the work has a limit for the model (see below) |
 | `model-component-parts` | warning | a component has more than one part |
 | `model-thin-face` | warning | collision LOD: a triangle whose area is not zero, but below 1e-4 times the square of its longest edge. One report on DayZ 1.29 says that ray casts miss a component with such a face; not measured by us. |
 | `model-normals-against-winding` | error | visual LOD: below 10 % of the faces agree with their normals |
@@ -148,6 +148,12 @@ message. The codes are the names of the warnings that `build --check-models` rai
 | `model-memory-faces` | warning | Memory with faces |
 | `model-axis-without-selection` | warning | Memory has `<name>_axis`, but no visual LOD has the selection `<name>`. py3d calls this an error, but `model.cfg` can give an axis any name. |
 | `model-axis-empty-selection` | warning | that selection is in a visual LOD, but has no points |
+
+Convex parts: a file holds f32 coordinates. A narrow triangle, such as one of three corners in a line, can have an area
+only because of the rounding, and then its normal has no meaning. So the tolerance of each triangle also has
+`4 * f32::EPSILON * reach * diagonal / height`: `reach` is the largest absolute coordinate of the part (at least 1),
+`height` the smallest height of the triangle. The work (points times triangles) is at most 200,000,000 for the whole
+model. After the first part above the limit no part is tested, and each LOD with such parts has a note.
 
 Collision LODs are Geometry, View Geometry and Fire Geometry. Proxy triangles never count as faces of a LOD in a check.
 Names compare without regard to case.

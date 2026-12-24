@@ -1443,7 +1443,10 @@ fn a_part_that_is_too_large_gives_a_note_in_a_short_time() {
     let finding = one(lod);
     assert_eq!(finding.code, "model-part-not-convex");
     assert_eq!(finding.severity, Severity::Note);
-    assert_eq!(finding.message, "1 closed part is too large to test");
+    assert_eq!(
+        finding.message,
+        "1 closed part is not tested: the work limit is reached"
+    );
 }
 
 #[test]
@@ -1469,7 +1472,10 @@ fn the_work_limit_is_the_sum_of_the_parts_of_a_lod() {
     );
     let finding = one(lod);
     assert_eq!(finding.severity, Severity::Note);
-    assert_eq!(finding.message, "1 closed part is too large to test");
+    assert_eq!(
+        finding.message,
+        "1 closed part is not tested: the work limit is reached"
+    );
 }
 
 #[test]
@@ -1537,4 +1543,125 @@ fn a_thin_half_of_a_quad_warns() {
     add_face(&mut lod, &[0, 1, 2, 3]);
     select_all(&mut lod, "Component01");
     assert_eq!(found(lod), ["model-open-edges", "model-thin-face"]);
+}
+
+/// A box whose lower edge in x has a point in its middle, point 8. The quad `bottom` of one side
+/// has three of its corners in that line. The box turns by `angles` around x, y and z about its
+/// centre, which is at `offset` on each axis.
+fn turned_box(size: f32, offset: f32, angles: [f32; 3], bottom: [usize; 4]) -> LOD {
+    let half = size / 2.0;
+    let mut lod = solid(GEOMETRY);
+    for corner in 0..9 {
+        let mut at: [f32; 3] = std::array::from_fn(|axis| {
+            if corner < 8 && corner & (1 << axis) != 0 {
+                half
+            } else {
+                -half
+            }
+        });
+        if corner == 8 {
+            at[0] = 0.0;
+        }
+        for (axis, angle) in angles.into_iter().enumerate() {
+            let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+            let (sin, cos) = angle.sin_cos();
+            (at[a], at[b]) = (cos * at[a] - sin * at[b], sin * at[a] + cos * at[b]);
+        }
+        lod.points.push(point(at.map(|value| value + offset)));
+    }
+    for face in [
+        &[2, 6, 4, 0][..],
+        &[5, 7, 3, 1],
+        &bottom,
+        &[1, 4, 5],
+        &[3, 7, 6, 2],
+        &[1, 3, 2],
+        &[2, 0, 8, 1],
+        &[6, 7, 5, 4],
+    ] {
+        add_face(&mut lod, face);
+    }
+    select_all(&mut lod, "Component01");
+    lod
+}
+
+#[test]
+fn the_rounding_of_a_narrow_triangle_does_not_make_a_box_bent() {
+    for (size, offset) in [
+        (1.0, 0.0),
+        (0.3, 1.0),
+        (1.0, 2.0),
+        (5.0, 0.0),
+        (2.0, 5.0),
+        (1.0, 100.0),
+        (1.0, 10_000.0),
+        (0.3, 10_000.0),
+    ] {
+        for step in 0..64_u8 {
+            let turn = f32::from(step);
+            let angles = [0.1 + 0.37 * turn, 0.2 + 0.73 * turn, 0.3 + 1.11 * turn];
+            for bottom in [[1, 8, 0, 4], [8, 0, 4, 1]] {
+                let codes = found(turned_box(size, offset, angles, bottom));
+                assert!(
+                    !codes.contains(&"model-part-not-convex"),
+                    "{size} {offset} {step} {bottom:?}: {codes:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bent_box_with_a_narrow_triangle_is_not_convex() {
+    for offset in [0.0, 2.0, 100.0] {
+        let mut lod = turned_box(1.0, offset, [0.4, 0.9, 1.3], [1, 8, 0, 4]);
+        // Corner 7 goes 0.2 m away from the centre of the box.
+        let (x, y, z) = lod.points[7].coords;
+        let to = |value: f32| value + (value - offset) * 0.23;
+        lod.points[7].coords = (to(x), to(y), to(z));
+        let finding = check(lod)
+            .into_iter()
+            .find(|f| f.code == "model-part-not-convex")
+            .unwrap();
+        // The narrow triangles are in the faces 2 and 6. The bent faces are on corner 7.
+        let face = finding.message.rsplit(' ').next().unwrap();
+        assert!(["1", "4", "7"].contains(&face), "{}", finding.message);
+    }
+}
+
+#[test]
+fn a_turned_part_that_is_bent_has_the_finding_too() {
+    let mut lod = component(add_l_shape);
+    turn(&mut lod, 0);
+    assert_eq!(
+        found(lod),
+        ["model-part-inside-out", "model-part-not-convex"]
+    );
+}
+
+#[test]
+fn the_work_limit_is_the_sum_of_all_lods() {
+    // Each hull is 131 million: only the first one of the model fits.
+    let hull = |resolution| {
+        let mut lod = solid(resolution);
+        add_sphere(&mut lod, [0.0; 3], 90, 90);
+        select_all(&mut lod, "Component01");
+        lod
+    };
+    let mut small = component_box();
+    small.resolution = FIRE_GEOMETRY;
+    let findings =
+        model(vec![hull(GEOMETRY), hull(VIEW_GEOMETRY), small]).check(&CheckOptions::new());
+    let found: Vec<_> = findings
+        .iter()
+        .map(|f| (f.lod, f.severity, f.message.as_str()))
+        .collect();
+    let note = "1 closed part is not tested: the work limit is reached";
+    assert_eq!(
+        found,
+        [
+            (Some(1), Severity::Note, note),
+            (Some(2), Severity::Note, note)
+        ]
+    );
 }
