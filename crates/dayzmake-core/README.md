@@ -92,7 +92,7 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
-### Unreleased
+### 0.7.1
 
 - New: `render::RenderOptions` has the fields `decorations` and `background`, with the builders
   `without_decorations` and `with_background` (#170). The default pictures do not change. The names of the pictures in
