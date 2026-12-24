@@ -738,7 +738,7 @@ expression: "r.result(2)[\"tools\"]"
           "type": "array"
         },
         "source": {
-          "description": "DayZ client or server folder, mod folder (dta/ and addons/ are searched) or one PBO.",
+          "description": "DayZ client or server folder (dta/, addons/ and the addons/ folders of the maps are searched), mod folder (addons/) or one PBO.",
           "type": "string"
         },
         "target": {

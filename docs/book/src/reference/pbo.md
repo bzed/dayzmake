@@ -386,14 +386,20 @@ dayzmake extract [-v] [-f] [--derapify] [--only <pattern>]... [-x <excludepatter
 Behaviour:
 
 - For a folder, dayzmake reads every `*.pbo` directly in its `dta` and `addons` subfolders. The folder names match
-  in any case (DayZ uses `Addons`). dayzmake does not search other folders or deeper levels. A folder without PBOs
-  is an error. dayzmake processes the PBOs in sorted order of their path relative to `<source>`, so the result is
-  deterministic.
+  in any case (DayZ uses `Addons`). A folder without PBOs is an error.
+- A folder that has a `dta` folder is a game folder. For a game folder, dayzmake also reads every `*.pbo` in the
+  `addons` folders of the maps, such as `sakhal/addons`. It looks for `<folder>/addons` only, not for deeper
+  levels. It does not read the folders of mods in the game folder (names that start with `@` or `!`). It cannot
+  identify a mod folder without such a name, so it reads that folder as a map. When it cannot read one of these
+  folders, it skips the folder with the warning `extract-folder-unreadable`. It follows symbolic links, but it reads
+  each `addons` folder only once. A `dta` or top `addons` folder that it cannot read is an error.
+- dayzmake processes the PBOs of `dta` and `addons` first, then the PBOs of the maps. Each group is in sorted order
+  of the path relative to `<source>`, so the result is deterministic.
 - The entries of a PBO go to `<targetfolder>/<prefix>/<entry>`. An empty prefix means the file name of the PBO
   without `.pbo`. dayzmake validates entry names like those of [unpack](#dayzmake-unpack). It skips unsafe names
   with a warning (`unsafe-path`). It also skips a PBO whose prefix is not a safe folder name or is `pbo-map.tsv`.
   dayzmake does not write `$PBOPREFIX$`, because the map holds the prefixes.
-- When two PBOs write the same path (case ignored), the later one in sorted order wins. The warning
+- When two PBOs write the same path (case ignored), the later one in this order wins. The warning
   `duplicate-path` names both PBOs. Two entries of one PBO with the same path give `duplicate-entry`. A PBO can
   have a file where another PBO (or the same one) has a folder. Then dayzmake writes the first entry in that order
   and skips the later entry with the warning `extract-path-clash`. The extract does not fail.

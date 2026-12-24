@@ -5,7 +5,7 @@
 //! entry names, prefixes and PBO files are untrusted: names are validated like [`crate::pbo::unpack`]
 //! does and the offenders are skipped with a warning.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Cursor, Error, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -82,50 +82,139 @@ fn is_dir(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_dir())
 }
 
-/// The PBOs of `source`, in sorted path order: the file itself, or the `*.pbo` files directly in the
-/// `dta` and `addons` folders of a folder (any case).
-fn find_pbos(source: &Path) -> Result<Vec<SourcePbo>, Error> {
+fn list_folder(dir: &Path) -> Result<fs::ReadDir, Error> {
+    fs::read_dir(dir).prepend_error(format!(
+        "Failed to read folder \"{}\":",
+        printable(&dir.display().to_string())
+    ))
+}
+
+/// The folders directly in `dir`, with their names. A symbolic link to a folder is a folder.
+fn subfolders(dir: &Path) -> Result<Vec<(String, PathBuf)>, Error> {
+    let shown = printable(&dir.display().to_string());
+    let mut found = Vec::new();
+    for entry in list_folder(dir)? {
+        let entry = entry.prepend_error(format!("Failed to read folder \"{shown}\":"))?;
+        let path = entry.path();
+        if is_dir(&path) {
+            found.push((entry.file_name().to_string_lossy().into_owned(), path));
+        }
+    }
+    Ok(found)
+}
+
+/// The `*.pbo` files directly in `dir`; `shown` is the path of `dir` relative to the source.
+fn pbos_in(dir: &Path, shown: &str) -> Result<Vec<SourcePbo>, Error> {
+    let mut found = Vec::new();
+    for file in list_folder(dir)? {
+        let file = file.prepend_error("Failed to read folder entry:")?;
+        let path = file.path();
+        let is_pbo = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pbo"));
+        if is_pbo && fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+            found.push(SourcePbo {
+                relative: format!("{shown}/{}", file.file_name().to_string_lossy()),
+                path,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// The PBOs of the addons folders (any case) directly in the folder `map` of a game folder; `shown` is its name.
+///
+/// `seen` holds the resolved paths of the addons folders that are already read. They are not read again.
+fn map_pbos(
+    map: &Path,
+    shown: &str,
+    seen: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<SourcePbo>, Error> {
+    let mut names = Vec::new();
+    for entry in list_folder(map)? {
+        let name = entry
+            .prepend_error("Failed to read folder entry:")?
+            .file_name();
+        if name.eq_ignore_ascii_case("addons") {
+            names.push(name);
+        }
+    }
+    names.sort(); // the first name of a folder with more than one is the one of the PBO map
+    let mut found = Vec::new();
+    for name in names {
+        let path = map.join(&name);
+        let resolved = match path.canonicalize() {
+            Ok(resolved) => resolved,
+            // a link to nothing is not a folder
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(e).prepend_error(format!(
+                    "Failed to read folder \"{}\":",
+                    printable(&path.display().to_string())
+                ));
+            }
+        };
+        if is_dir(&resolved) && seen.insert(resolved) {
+            let shown = format!("{shown}/{}", name.to_string_lossy());
+            found.append(&mut pbos_in(&path, &shown)?);
+        }
+    }
+    Ok(found)
+}
+
+/// The PBOs of `source`, in the order of the extract: the file itself, or the `*.pbo` files directly in the
+/// `dta` and `addons` folders of a folder (any case), sorted by path.
+///
+/// A folder with a `dta` folder is a game folder. The PBOs of its maps (`sakhal/addons`) follow, also sorted by
+/// path. The search looks at `<folder>/addons` only: a server can hold workshop items in deeper folders, and
+/// folders whose names start with `@` or `!` hold mods.
+fn find_pbos(source: &Path, warnings: &mut dyn WarningSink) -> Result<Vec<SourcePbo>, Error> {
     let shown = printable(&source.display().to_string());
     let meta = fs::metadata(source).prepend_error(format!("Failed to read source \"{shown}\":"))?;
-    let mut found = Vec::new();
     if meta.is_file() {
         let name = source
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        found.push(SourcePbo {
+        return Ok(vec![SourcePbo {
             path: source.to_path_buf(),
             relative: name,
-        });
-        return Ok(found);
+        }]);
     }
-    let read = |dir: &Path| {
-        fs::read_dir(dir).prepend_error(format!(
-            "Failed to read folder \"{}\":",
-            printable(&dir.display().to_string())
-        ))
-    };
-    for folder in read(source)? {
-        let folder = folder.prepend_error(format!("Failed to read folder \"{shown}\":"))?;
-        let folder_name = folder.file_name().to_string_lossy().into_owned();
-        let lower = folder_name.to_lowercase();
-        if (lower != "dta" && lower != "addons") || !is_dir(&folder.path()) {
-            continue;
-        }
-        for file in read(&folder.path())? {
-            let file = file.prepend_error("Failed to read folder entry:")?;
-            let path = file.path();
-            let is_pbo = path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("pbo"));
-            if is_pbo && fs::metadata(&path).is_ok_and(|m| m.is_file()) {
-                found.push(SourcePbo {
-                    relative: format!("{folder_name}/{}", file.file_name().to_string_lossy()),
-                    path,
-                });
-            }
-        }
+    let is_addons = |name: &str| name.eq_ignore_ascii_case("addons");
+    let is_dta = |name: &str| name.eq_ignore_ascii_case("dta");
+    let (top, mut others): (Vec<_>, Vec<_>) = subfolders(source)?
+        .into_iter()
+        .partition(|(name, _)| is_dta(name) || is_addons(name));
+    let mut found = Vec::new();
+    for (name, path) in &top {
+        found.append(&mut pbos_in(path, name)?);
     }
     found.sort_by(|a, b| a.relative.cmp(&b.relative));
+    if top.iter().any(|(name, _)| is_dta(name)) {
+        others.retain(|(name, _)| !name.starts_with(['@', '!']));
+        others.sort(); // the order of the warnings
+        // a link can lead to a folder that is already read
+        let mut seen: BTreeSet<PathBuf> = top
+            .iter()
+            .filter_map(|(_, path)| path.canonicalize().ok())
+            .collect();
+        let mut maps = Vec::new();
+        for (name, path) in &others {
+            match map_pbos(path, name, &mut seen) {
+                Ok(mut pbos) => maps.append(&mut pbos),
+                // any folder can lie next to the game data: one that cannot be read must not stop the extract
+                Err(e) => warnings.warn(Warning::new(
+                    Some("extract-folder-unreadable"),
+                    format!(
+                        "Skipping the folder \"{}\"; the PBOs of its addons folder are missing if it has one: {e}",
+                        printable(name)
+                    ),
+                )),
+            }
+        }
+        maps.sort_by(|a, b| a.relative.cmp(&b.relative));
+        found.append(&mut maps);
+    }
     if found.is_empty() {
         return Err(error!(
             "Found no PBOs in the dta or addons folder of \"{shown}\"."
@@ -673,7 +762,10 @@ fn swap(staging: &mut Staging, target: &Path, warnings: &mut dyn WarningSink) ->
 /// Extracts `source` into `target`.
 ///
 /// `source` is a DayZ client or server folder, a mod folder or a single PBO. For a folder, every `*.pbo`
-/// directly in its `dta` and `addons` subfolders (any case) is read, in sorted path order. The entries of
+/// directly in its `dta` and `addons` subfolders (any case) is read, in sorted path order. A folder with a `dta`
+/// folder is a game folder: the PBOs in the `addons` folders of its maps, such as `sakhal/addons`, follow, also in
+/// sorted path order. Folders whose names start with `@` or `!` hold mods and are not read. A folder next to
+/// `dta` and `addons` that cannot be read is skipped with an `extract-folder-unreadable` warning. The entries of
 /// each PBO go to `<target>/<prefix>/<entry>`; an empty prefix means the file stem of the PBO. Names are
 /// validated like [`crate::pbo::unpack`] does and unsafe ones are skipped with a warning. When two PBOs
 /// write the same path (ignoring case), the later one wins and a `duplicate-path` warning names both. When
@@ -703,7 +795,7 @@ pub fn extract(
     options: &ExtractOptions,
     warnings: &mut dyn WarningSink,
 ) -> Result<ExtractSummary, Error> {
-    let sources = find_pbos(source)?;
+    let sources = find_pbos(source, warnings)?;
     // before anything looks at the target: `a/missing/..` must fail the same way where it resolves to `a`
     target_name(target)?;
     check_target(&sources, source, target, options.force)?;

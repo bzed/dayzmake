@@ -743,7 +743,7 @@ fn tools() -> Value {
                 (
                     "source",
                     's',
-                    "DayZ client or server folder, mod folder (dta/ and addons/ are searched) or one PBO."
+                    "DayZ client or server folder (dta/, addons/ and the addons/ folders of the maps are searched), mod folder (addons/) or one PBO."
                 ),
                 ("target", 's', "Folder to write the tree to."),
                 EXTRACT_FORCE_ARG,

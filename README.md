@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- Bug fix: `extract` of a game folder also reads the `addons` folders of the maps, such as `sakhal/addons`. Before,
+  it left them out without a message (#158). The new warning `extract-folder-unreadable` names a folder that it
+  cannot read.
 - Bug fix: `api config`, `model` and the stringtables do not read the workshop items in `steamapps/workshop` of a
   server folder as part of the game (#166). Name these mods with `-m`.
 
@@ -527,7 +530,7 @@ Commands:
     inspect     Inspect a PBO and list contained files, or a model (MLOD/ODOL v53-v56) and
                 show its format, version, LODs, textures, materials and selections.
     unpack      Unpack a PBO into a folder.
-    extract     Unpack every PBO of a DayZ install, a mod folder or a single PBO into one tree by prefix,
+    extract     Unpack every PBO of a DayZ install (with its maps), a mod folder or a single PBO into one tree by prefix,
                 optionally derapified, with a prefix -> PBO map (pbo-map.tsv).
     cat         Read the named file from the target PBO to stdout.
     keygen      Generate a keypair with the specified path (extensions are added).
