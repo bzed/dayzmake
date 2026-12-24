@@ -173,7 +173,8 @@ The `face_start` and `face_end` of a section are offsets in the same units. A se
 whose unit offset lies in `[face_start, face_end)`. *(verified)* In the sample every section starts on a
 face boundary, and the sections of a LOD cover its faces once, from the first to the last.
 
-**Proxies**: `cstr model`, then 12 `f32` (a 3×3 orientation row by row, then the position), then four
+**Proxies**: `cstr model`, then 12 `f32` (the local x, y and z axis of the proxy in the space of the parent,
+which are the columns of the 3×3 orientation, then the position), then four
 `i32`: sequence id, named selection index, bone index, section index. *(verified)* The named selection
 index is 0 or more in the sample, never -1.
 

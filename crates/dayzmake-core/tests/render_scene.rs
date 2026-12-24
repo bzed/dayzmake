@@ -302,9 +302,10 @@ fn a_start_state_hides_parts() {
     assert_eq!(drawn("user/wall", &mut files), 2);
 }
 
-/// A matrix that turns x to z, scales nothing and moves by (10, 20, 30).
+/// A proxy that turns x to z, scales nothing and moves by (10, 20, 30), as the file stores it: the axes x, y
+/// and z, then the position.
 const TURNED: [f32; 12] = [
-    0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 10.0, 20.0, 30.0,
+    0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 10.0, 20.0, 30.0,
 ];
 const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 

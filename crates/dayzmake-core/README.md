@@ -92,6 +92,12 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ## Changes
 
+### Unreleased
+
+- Bug fix: `odol::OdolProxy::transform` is not transposed (#180). Its first three columns are the local axes of the
+  proxy, as its documentation says. The size with the parts and the pictures of turned proxies change.
+- `index::catalogue::SHAPES_FORMAT` is 4, and the names of the pictures in `render::PictureCache` change.
+
 ### 0.7.1
 
 - New: `render::RenderOptions` has the fields `decorations` and `background`, with the builders

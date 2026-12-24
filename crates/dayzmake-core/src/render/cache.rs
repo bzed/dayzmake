@@ -31,6 +31,8 @@ const NAME: usize = 40;
 const MAX_NOTES: usize = 64 * 1024;
 /// A temporary file of this age was left by a process that was stopped; a write takes much less.
 const OLD_TEMP: Duration = Duration::from_hours(1);
+/// Version of what the drawing makes of the same inputs. Bump it when a picture changes; it is part of the name.
+const DRAWING_FORMAT: u32 = 2;
 /// The names of the warnings that the drawing gives. The notes of a picture hold only these.
 const WARNINGS: [&str; 4] = [MISSING_TEXTURE, MISSING_PROXY, TEXTURE_BUDGET, FILE_LIMIT];
 
@@ -122,9 +124,9 @@ impl PictureKey {
 
 /// Pictures in a folder, with a limit of their total size.
 ///
-/// The name of a picture is the SHA-1 of its [`PictureKey`], of [`PictureCache::tool_version`] and of the
-/// version of this library. So a picture whose inputs changed is never found again; the size limit removes it
-/// later.
+/// The name of a picture is the SHA-1 of its [`PictureKey`], of [`PictureCache::tool_version`], of the
+/// version of this library and of the version of its drawing. So a picture whose inputs changed is never found
+/// again; the size limit removes it later.
 ///
 /// The warnings of a drawing are stored with the picture, and each call for a stored picture gives them again.
 /// Thus each call gives the warnings of its picture.
@@ -265,6 +267,7 @@ impl PictureCache {
             hash.update(bytes);
         };
         text(library.as_bytes());
+        text(&DRAWING_FORMAT.to_le_bytes());
         text(self.tool_version.as_bytes());
         text(key.object.as_bytes());
         // no `..`: a new option does not compile until it is in the name

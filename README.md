@@ -27,6 +27,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- Bug fix: `model render` and the `With parts:` size of `model info` turn the fixed proxies of a model the correct
+  way (#180). Before, they used the opposite turn. The next run reads the models and draws the pictures again.
+
 ### 3.3.1
 
 With dayzmake-core 0.7.1.
