@@ -292,10 +292,10 @@ In file warn.cpp:1: warning: Entry "z" has no value; it is stored as an empty st
 
 Raised by: `extract`, and the MCP tool `extract`.
 
-dayzmake cannot read a folder of the game folder or its `addons` folder, for example because you do not have the permission. dayzmake
-looks for the `addons` folders of the maps in these folders. If the folder belongs to a map, the files of the map are
-not part of the tree. Correct the permissions and run the command again. Ignore the warning if the folder does not
-belong to a map.
+dayzmake cannot read a folder of the game folder, its `addons` folder or a PBO in it, for example because you do not
+have the permission. dayzmake looks for the `addons` folders of the maps in these folders. If the folder belongs to a
+map, the files of the map are not part of the tree. Correct the permissions and run the command again. Ignore the
+warning if the folder does not belong to a map.
 
 ```text
 warning: Skipping the folder "private"; the PBOs of its addons folder are missing if it has one: Failed to read folder "/srv/dayz/private":
