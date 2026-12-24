@@ -119,6 +119,8 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
   axes of the Memory LOD.
 - New: `p3d::P3D::check` finds collision components that are not convex (#181) or have more than one part, and very
   thin triangles.
+- New: `pbo::PackOptions::check_models` gives the errors and warnings of `p3d::P3D::check` for the MLOD models of an
+  addon to the warning sink. The PBO does not change.
 
 ### 0.7.1
 

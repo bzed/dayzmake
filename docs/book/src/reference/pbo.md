@@ -15,7 +15,7 @@ Build a PBO from a folder. The command rapifies configs, binarizes models, check
 <div class="synopsis">
 
 ```text
-dayzmake build [-v] [-f] [--proton-binarize] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
+dayzmake build [-v] [-f] [--proton-binarize] [--check-models] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
 ```
 
 </div>
@@ -30,6 +30,7 @@ dayzmake build [-v] [-f] [--proton-binarize] [-w <wname>]... [-i <includefolder>
 | `-v`, `--verbose` | off | Show every warning. |
 | `-f`, `--force` | off | Overwrite `<target>` and an existing signature file. |
 | `--proton-binarize` | off | Linux: binarize `.p3d` and `.rtm` files with DayZ Tools' `binarize.exe` under Proton. Without it, dayzmake copies models as they are. See [Binarizing models on Linux](../guides/binarize-linux.md). On Windows `binarize.exe` is always used. |
+| `--check-models` | off | Warn about the faults of the editable (MLOD) models. See [Model checks of a build](#model-checks-of-a-build). |
 | `-w <wname>`, `--warning <wname>` | none | Mute a [warning](warnings.md) by name. |
 | `-i <includefolder>`, `--include <includefolder>` | none | Folder to search for absolute includes in configs and for textures of other mods when it checks models. dayzmake checks the current directory directly only. |
 | `-x <excludepattern>`, `--exclude <excludepattern>` | none | Glob pattern of files to leave out. You can repeat it. See below. |
@@ -48,7 +49,7 @@ Behaviour:
 - dayzmake checks every editable (MLOD) model for textures and materials that are not in the addon
   (`missing-texture`, `missing-material`). See [Textures and model checks](../guides/textures.md).
 - A file named `$NOBIN$` or `$NOBIN-NOTEST$` in the source folder switches rapification and binarization off for
-  the whole folder. dayzmake packs the files as they are.
+  the whole folder. dayzmake packs the files as they are. `--check-models` still checks the models.
 - dayzmake reads `$PBOPREFIX$` (or `$PREFIX$`) and does not store it as an entry. Its first bare line is the prefix.
   Its `key=value` lines become header extensions.
 - dayzmake skips files that are not regular files (FIFOs, devices, sockets) with `unsupported-file`. It skips names
@@ -111,6 +112,22 @@ In file small.p3d: warning: On non-Windows systems binarize.exe is only used wit
 ```
 
 See also: [pack](#dayzmake-pack), [Header extensions and prefixes](header-extensions.md), [Warnings](warnings.md).
+
+### Model checks of a build
+
+`--check-models` runs [`model check`](model.md#dayzmake-model-check) on every MLOD model that goes into the PBO.
+
+- Each finding of the severity `error` or `warning` is a [warning](warnings.md) of the build. Its name is the name of
+  the rule. `-w <name>` mutes it. The notes are left out. Use `model check -v` to see them.
+- The check never stops the build and does not change the exit status. The PBO is the same with and without it.
+- Binarized models are not checked.
+- With a `$NOBIN$` file, `build` checks the models, but not their textures and materials.
+
+```text
+$ dayzmake build --check-models mod mod.pbo
+In file box.p3d: warning: LOD 1 (Geometry): 4 edges run the same way in both of their faces; the first is at face 0 [model-edge-direction]
+In file box.p3d: warning: On non-Windows systems binarize.exe is only used with --proton-binarize; file will be copied as-is. [non-windows-binarization]
+```
 
 ## dayzmake pack
 

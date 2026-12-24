@@ -13,7 +13,8 @@ damaged PBO of the game).
 The names that start with `model-` are also the codes of `model check`, except `model-unreadable`. `model check` has no
 `-w`, and it does not stop at ten findings of the same name. It ends with status 1 when a model has a finding of the
 severity `error`. `build --check-models` raises the errors and the warnings of the check as warnings, and `-w` mutes
-them there. It does not raise the notes. `model check` prints the notes only with `-v`. It also ends with status 1
+them there. It does not raise the notes. The MCP argument `check_models` of `pbo_build` does the same. A build shows
+such a warning as `In file <model>: warning: LOD 1 (Geometry): <text> [<name>]`. `model check` prints the notes only with `-v`. It also ends with status 1
 when it cannot read a file, and when there is no model to check. The examples of these sections give the format of
 `model check`: the file, the severity, the LOD, the text and the name.
 
@@ -836,6 +837,8 @@ box.p3d: warning: LOD 3 (2e13): no kind of LOD has this number [model-unknown-lo
 Raised by: `build`, `pbo_build`.
 
 A `.p3d` is neither a readable MLOD nor a known binarized model, so dayzmake cannot check its textures and materials.
+With a `$NOBIN$` file, the build checks no textures. Then only `--check-models` raises this warning, with the text
+`Cannot check the model`.
 
 ```text
 In file data/broken.p3d: warning: Cannot check textures and materials: not an MLOD model [model-unreadable]

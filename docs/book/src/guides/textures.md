@@ -126,4 +126,7 @@ error: the check found 1 error
 The status is 1 when a model has an error, so you can use the command in a script. Use `-v` to see the notes. For the
 options, see [`model check`](../reference/model.md#dayzmake-model-check).
 
+To see the errors and warnings of the check each time you build, add `--check-models` to `build`. See
+[Model checks of a build](../reference/pbo.md#model-checks-of-a-build).
+
 For every message, see [Warnings](../reference/warnings.md). For the options of the images, see [Textures](../reference/paa.md).

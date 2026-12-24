@@ -450,6 +450,7 @@ Build a PBO from a folder, rapifying configs and binarizing models.
 | `include` | array of strings | no | Folders to search for includes (the current directory is only checked directly, not searched). |
 | `key` | string | no | Private key (.biprivatekey): sign the PBO after packing. |
 | `proton_binarize` | boolean | no | Linux: binarize models with DayZ Tools' binarize.exe under Proton. |
+| `check_models` | boolean | no | Warn about the faults of the MLOD models. See [Model checks of a build](pbo.md#model-checks-of-a-build). |
 
 Result: `wrote <target>`. The warnings of the build come first in the text.
 

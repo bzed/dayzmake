@@ -655,30 +655,61 @@ fn exists_ignore_case(root: &Path, rel: &str) -> bool {
     dir != root
 }
 
-/// Warns about textures and materials of the MLOD model at `path` that don't exist, before it
-/// is handed to binarize.exe (which silently leaves the model's alpha flags unset instead).
+/// Where [`check_dependencies`] looks for the textures and materials of a model.
+pub(crate) struct References<'a, S> {
+    /// The prefix of the addon.
+    pub prefix: &'a str,
+    /// The files of the addon (lowercase, relative to the addon, separated by `\`).
+    pub addon_files: &'a HashSet<String, S>,
+    /// Folders that hold files of the game or of other mods.
+    pub search_roots: &'a [PathBuf],
+}
+
+/// Checks the MLOD model at `path` of an addon that is being packed. It reads the model once.
 ///
-/// References that start with the addon's `prefix` are looked up in the addon, whose files are
-/// `addon_files` (lowercase, relative to the addon, separated by `\`). Anything else
-/// (vanilla `dz\...`, other mods) can only be checked if it is below one of `search_roots`;
+/// With `rules`, each error and warning of [`P3D::check`] becomes a warning with the code of the
+/// finding. Notes are left out.
+///
+/// With `references`, warns about textures and materials that don't exist, before the model is
+/// handed to binarize.exe (which silently leaves the model's alpha flags unset instead).
+/// References that start with the addon's prefix are looked up in the files of the addon. Anything
+/// else (vanilla `dz\...`, other mods) can only be checked if it is below one of the search roots;
 /// if it isn't, there is no way to know whether the reference is wrong, so it is not reported.
-/// Procedural textures (`#(argb,...)`) are skipped. A model that can't be read only gets a warning.
+/// Procedural textures (`#(argb,...)`) are skipped.
+///
+/// A model that can't be read only gets a warning. Without `references`, the caller does not know
+/// whether the file is binarized, so a binarized model is left out here.
 pub(crate) fn check_dependencies<S: std::hash::BuildHasher>(
     path: &Path,
     display: &str,
-    prefix: &str,
-    addon_files: &HashSet<String, S>,
-    search_roots: &[PathBuf],
+    references: Option<&References<'_, S>>,
+    rules: bool,
     warnings: &mut dyn WarningSink,
 ) {
-    let p3d = match File::open(path).and_then(|f| P3D::read(&mut BufReader::new(f))) {
-        Ok(p) => p,
+    let textures = references.is_some();
+    let read = File::open(path).and_then(|file| {
+        let mut reader = BufReader::new(file);
+        if !textures
+            && matches!(model_magic(&mut reader)?, Some(m) if &m == b"ODOL" || &m == b"BMTR")
+        {
+            return Ok(None);
+        }
+        P3D::read(&mut reader).map(Some)
+    });
+    let p3d = match read {
+        Ok(Some(p)) => p,
+        Ok(None) => return,
         Err(e) => {
+            let what = if textures {
+                "textures and materials"
+            } else {
+                "the model"
+            };
             warnings.warn(
                 Warning::new(
                     Some("model-unreadable"),
                     format!(
-                        "Cannot check textures and materials: {}",
+                        "Cannot check {what}: {}",
                         printable(&e.to_string().replace('\n', " "))
                     ),
                 )
@@ -686,6 +717,22 @@ pub(crate) fn check_dependencies<S: std::hash::BuildHasher>(
             );
             return;
         }
+    };
+
+    if rules {
+        for finding in p3d.check(&check::CheckOptions::new()) {
+            if finding.severity != check::Severity::Note {
+                warnings.warn(Warning::new(Some(finding.code), finding.located()).in_file(display));
+            }
+        }
+    }
+    let Some(References {
+        prefix,
+        addon_files,
+        search_roots,
+    }) = references
+    else {
+        return;
     };
 
     let prefix = prefix.replace('/', "\\").trim_matches('\\').to_lowercase();

@@ -29,7 +29,7 @@ Usage:
     dayzmake preprocess [-v] [-f] [-w <wname>]... [-i <includefolder>]... [<source> [<target>]]
     dayzmake derapify [-v] [-f] [-d <indentation>] [<source> [<target>]]
     dayzmake binarize [-v] [-f] [-w <wname>]... <source> <target>
-    dayzmake build [-v] [-f] [--proton-binarize] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
+    dayzmake build [-v] [-f] [--proton-binarize] [--check-models] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
     dayzmake pack [-v] [-f] [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
     dayzmake inspect [-v] [--json] [<source>]
     dayzmake unpack [-v] [-f] [--use-prefix] [-x <excludepattern>]... [--only <pattern>]... <source> <targetfolder>
@@ -115,6 +115,7 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
+    --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -266,6 +267,7 @@ pub struct Args {
     flag_indent: Option<String>,
     flag_v2: bool,
     flag_proton_binarize: bool,
+    flag_check_models: bool,
     flag_compress: bool,
     flag_type: String,
     flag_version: bool,
@@ -380,6 +382,7 @@ fn run_command(
                 &includefolders,
                 &own,
                 to_stdout,
+                args.flag_check_models,
                 binarizer.as_mut(),
                 warnings,
             );

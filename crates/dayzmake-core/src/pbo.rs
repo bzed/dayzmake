@@ -554,6 +554,10 @@ pub struct PackOptions {
     /// pack m > m/out.pbo` creates the file inside the folder before the walk). A terminal, a pipe, `/dev/null`
     /// or a closed stdout excludes nothing.
     pub exclude_stdout: bool,
+    /// Check each MLOD model (`.p3d`) with [`P3D::check`](crate::p3d::P3D::check). Each error and warning of
+    /// the check becomes a warning with the code of the finding; notes are left out. The PBO does not change.
+    /// This also works without `build` and with a `$NOBIN$` file.
+    pub check_models: bool,
 }
 
 /// The file-name prefix of the temp files written next to the target `name` before they are renamed into place
@@ -1304,18 +1308,25 @@ impl PBO {
                     )
                     .in_file(relative.to_string_lossy()),
                 );
-            } else if binarize
+            }
+            if (binarize || options.check_models)
                 && is_binarizable
+                && !prebinarized
                 && path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("p3d"))
             {
+                // the textures are checked only for a model that is to be binarized
+                let references = binarize.then(|| p3d::References {
+                    prefix: &prefix,
+                    addon_files: &addon_files,
+                    search_roots: &search_roots,
+                });
                 p3d::check_dependencies(
                     &path,
                     &relative.to_string_lossy(),
-                    &prefix,
-                    &addon_files,
-                    &search_roots,
+                    references.as_ref(),
+                    options.check_models,
                     warnings,
                 );
             }

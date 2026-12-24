@@ -120,17 +120,21 @@ impl Finding {
     }
 }
 
+impl Finding {
+    /// The LOD and the message, without the severity and the code.
+    pub(super) fn located(&self) -> String {
+        let message = printable(&self.message);
+        match (self.lod, &self.lod_name) {
+            (Some(lod), Some(name)) => format!("LOD {lod} ({}): {message}", printable(name)),
+            (Some(lod), None) => format!("LOD {lod}: {message}"),
+            (None, _) => message,
+        }
+    }
+}
+
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: ", self.severity)?;
-        if let Some(lod) = self.lod {
-            write!(f, "LOD {lod}")?;
-            if let Some(name) = &self.lod_name {
-                write!(f, " ({})", printable(name))?;
-            }
-            f.write_str(": ")?;
-        }
-        write!(f, "{} [{}]", printable(&self.message), self.code)
+        write!(f, "{}: {} [{}]", self.severity, self.located(), self.code)
     }
 }
 

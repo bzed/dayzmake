@@ -29,7 +29,8 @@ This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-che
 
 ## dayzmake model check
 
-Find the faults of editable (MLOD) models that DayZ does not report. The command needs no DayZ install.
+Find the faults of editable (MLOD) models that DayZ does not report. The command needs no DayZ install. To run the
+check when you build a PBO, use [`build --check-models`](pbo.md#model-checks-of-a-build).
 
 <div class="synopsis">
 

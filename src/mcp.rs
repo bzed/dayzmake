@@ -477,6 +477,11 @@ fn tools() -> Value {
         'b',
         "Linux: binarize models with DayZ Tools' binarize.exe under Proton.",
     ));
+    build_props.push((
+        "check_models",
+        'b',
+        "Warn about the faults of the MLOD models, as model_check finds them.",
+    ));
     json!([
         api_tool(
             "api_class",
@@ -1622,6 +1627,7 @@ fn pack(build: bool, args: &Args, warnings: &mut dyn WarningSink) -> Result<Stri
             &include_folders(args)?,
             &own,
             false, // MCP never writes a PBO to stdout
+            bool_arg(args, "check_models")?,
             binarizer.as_mut(),
             warnings,
         );

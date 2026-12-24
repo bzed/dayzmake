@@ -980,6 +980,31 @@ fn prerapified_warnings(extra: &[&str]) -> usize {
 }
 
 #[test]
+fn mcp_pbo_build_checks_models_only_with_check_models() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir(&src).unwrap();
+    // The fixture has UV sets of the wrong size, which only the model check reports.
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mlod/small.p3d");
+    fs::copy(model, src.join("model.p3d")).unwrap();
+    let build = |id, check: bool| {
+        call(
+            id,
+            "pbo_build",
+            &json!({"source": "src", "target": "out.pbo", "force": true, "check_models": check}),
+        )
+    };
+    let replies = run(&[build(1, false), build(2, true)], tmp.path()).replies;
+    assert!(!text(&replies[0]).contains("[model-bad-tag]"));
+    assert!(!is_error(&replies[1]));
+    assert!(
+        text(&replies[1]).contains("[model-bad-tag]"),
+        "{}",
+        text(&replies[1])
+    );
+}
+
+#[test]
 fn mcp_verbose_keeps_all_warnings() {
     assert_eq!(prerapified_warnings(&["-v"]), 12);
     assert_eq!(prerapified_warnings(&[]), 10);

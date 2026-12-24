@@ -838,6 +838,10 @@ expression: "r.result(2)[\"tools\"]"
     "description": "Build a PBO from a folder, rapifying configs and binarizing models.",
     "inputSchema": {
       "properties": {
+        "check_models": {
+          "description": "Warn about the faults of the MLOD models, as model_check finds them.",
+          "type": "boolean"
+        },
         "exclude": {
           "description": "Glob patterns to leave out.",
           "items": {

@@ -36,6 +36,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   `(inactive)`. A selection or a mass that `inspect` cannot decode shows `(unreadable)`.
 - New command `model check` (MCP tool `model_check`): it finds the faults of MLOD models that DayZ does not report.
   It reads files and folders, and it needs no DayZ install. The status is 1 when a model has an error.
+- New option `build --check-models` (MCP argument `check_models` of `pbo_build`): the errors and the warnings of
+  `model check` become warnings of the build, also with a `$NOBIN$` file. `-w` mutes them. The PBO does not change.
 - `dayzmake-core` can check the structure, the names and the collision geometry of MLOD models (`p3d::P3D::check`).
   The check also reads the normals, the direction of the edges and the Memory LOD.
   It finds collision components that are not convex (#181) or have more than one part, and very thin triangles.
@@ -506,7 +508,7 @@ Usage:
     dayzmake preprocess [-v] [-f] [-w <wname>]... [-i <includefolder>]... [<source> [<target>]]
     dayzmake derapify [-v] [-f] [-d <indentation>] [<source> [<target>]]
     dayzmake binarize [-v] [-f] [-w <wname>]... <source> <target>
-    dayzmake build [-v] [-f] [--proton-binarize] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
+    dayzmake build [-v] [-f] [--proton-binarize] [--check-models] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
     dayzmake pack [-v] [-f] [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
     dayzmake inspect [-v] [--json] [<source>]
     dayzmake unpack [-v] [-f] [--use-prefix] [-x <excludepattern>]... [--only <pattern>]... <source> <targetfolder>
@@ -592,6 +594,7 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
+    --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -807,6 +810,11 @@ textures and materials that are not in the addon (`missing-texture`, `missing-ma
 It checks other references (vanilla `dz\...`, other mods) only if they exist below an `-i` folder or the current
 directory. If they do not exist, `build` does not report them, because it cannot know if they are wrong. `build`
 skips procedural textures (`#(argb,...)`).
+
+With `--check-models`, `build` also runs `model check` on every MLOD model. Each error and warning of the check
+becomes a warning of the build, with the same name, so `-w` mutes it. The notes are left out. The check never stops
+the build, and the PBO is the same with and without the option. With a `$NOBIN$` file, `build` still checks the
+models, but not their textures.
 
 `dayzmake model check <model>...` finds faults of MLOD models that DayZ does not report: in the structure, the names,
 the collision components, the normals and the Memory LOD. A `<model>` is a file, or a folder that it searches for

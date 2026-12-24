@@ -546,3 +546,133 @@ fn build_warns_about_missing_textures_without_proton() {
     assert!(!err.contains("missing-texture"), "{}", err);
     assert!(!err.contains("missing-material"), "{}", err);
 }
+
+/// A model that `model check` gives one error (`model-no-component`), one warning
+/// (`model-absolute-path`) and one note (`model-no-autocenter`). It names no file of the addon.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn faulty_model() -> Vec<u8> {
+    let mut lod = LOD::new(1.0e13);
+    lod.points = (0..3).map(|_| Point::new()).collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    let mut face = Face::new();
+    face.texture = "P:\\x_co.paa".into();
+    face.vertices = (0..3)
+        .map(|index| {
+            let mut vertex = Vertex::new();
+            vertex.point_index = index;
+            vertex
+        })
+        .collect();
+    lod.faces.push(face);
+    let mut p3d = P3D::new(0x101);
+    p3d.lods = vec![lod];
+    let mut data = Vec::new();
+    p3d.write(&mut data).unwrap();
+    data
+}
+
+/// A folder with the addon `src`, which holds the faulty model.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn faulty_addon() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(src.join("$PBOPREFIX$"), "t21\n").unwrap();
+    std::fs::write(src.join("model.p3d"), faulty_model()).unwrap();
+    dir
+}
+
+const NO_COMPONENT: &str = "In file model.p3d: warning: LOD 0 (Geometry): ";
+
+#[test]
+fn build_check_models_warns_and_still_builds() {
+    let dir = faulty_addon();
+    let (code, _, err) = dayzmake(&["build", "--check-models", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(dir.path().join("out.pbo").is_file());
+    // The error and the warning of the check are warnings of the build, the note is not there.
+    for code in ["[model-no-component]", "[model-absolute-path]"] {
+        let line = err.lines().find(|line| line.ends_with(code));
+        assert!(line.is_some_and(|l| l.starts_with(NO_COMPONENT)), "{err}");
+    }
+    assert!(!err.contains("model-no-autocenter"), "{err}");
+}
+
+#[test]
+fn build_without_the_option_does_not_check() {
+    let dir = faulty_addon();
+    let (code, _, err) = dayzmake(&["build", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("model-no-component"), "{err}");
+    assert!(!err.contains("model-absolute-path"), "{err}");
+}
+
+#[test]
+fn the_code_mutes_the_warning() {
+    let dir = faulty_addon();
+    let (code, _, err) = dayzmake(
+        &[
+            "build",
+            "--check-models",
+            "-w",
+            "model-no-component",
+            "src",
+            "out.pbo",
+        ],
+        dir.path(),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("model-no-component"), "{err}");
+    assert!(err.contains("model-absolute-path"), "{err}");
+}
+
+#[test]
+fn the_option_does_not_change_the_pbo() {
+    let dir = faulty_addon();
+    for args in [
+        &["build", "src", "a.pbo"][..],
+        &["build", "--check-models", "src", "b.pbo"],
+    ] {
+        let (code, _, err) = dayzmake(args, dir.path());
+        assert_eq!(code, 0, "{err}");
+    }
+    assert_eq!(
+        std::fs::read(dir.path().join("a.pbo")).unwrap(),
+        std::fs::read(dir.path().join("b.pbo")).unwrap()
+    );
+}
+
+#[test]
+fn check_models_works_with_nobin() {
+    let dir = faulty_addon();
+    let src = dir.path().join("src");
+    std::fs::write(src.join("$NOBIN$"), "").unwrap();
+    // A binarized model cannot be checked and is left out; a file that is no model is named.
+    std::fs::write(src.join("done.p3d"), b"ODOL\x38\0\0\0").unwrap();
+    std::fs::write(src.join("junk.p3d"), b"junk").unwrap();
+    let (code, _, err) = dayzmake(&["build", "--check-models", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("[model-no-component]"), "{err}");
+    assert!(!err.contains("done.p3d"), "{err}");
+    assert!(
+        err.contains("In file junk.p3d: warning: Cannot check the model: "),
+        "{err}"
+    );
+    // without a binarization there is no check of the textures
+    assert!(!err.contains("missing-texture"), "{err}");
+    assert!(!err.contains("textures and materials"), "{err}");
+}
+
+#[test]
+fn check_models_keeps_the_check_of_the_textures() {
+    let dir = faulty_addon();
+    let src = dir.path().join("src");
+    std::fs::copy(fixture(), src.join("small.p3d")).unwrap();
+    std::fs::write(src.join("junk.p3d"), b"junk").unwrap();
+    let (code, _, err) = dayzmake(&["build", "--check-models", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("[missing-texture]"), "{err}");
+    assert!(err.contains("[model-no-component]"), "{err}");
+    // one warning for a file that is not a model, not one for each check
+    assert_eq!(err.matches("[model-unreadable]").count(), 1, "{err}");
+}
