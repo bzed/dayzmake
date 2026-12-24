@@ -71,7 +71,9 @@ fn kinds_follow_the_table() {
 
 #[test]
 fn counts_leave_the_spare_vertex_of_a_triangle_out() {
-    assert_eq!(lod().counts(), LodCounts::new(4, 2, 7));
+    let mut lod = lod();
+    lod.faces[0].spare_vertex = Some(Vertex::new());
+    assert_eq!(lod.counts(), LodCounts::new(4, 2, 7));
 }
 
 #[test]
@@ -173,6 +175,16 @@ fn a_tag_of_the_wrong_size_is_an_error_that_names_it() {
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert!(error.to_string().contains(name), "{name}: {error}");
         assert!(error.to_string().contains("LOD"), "{name}: {error}");
+    }
+}
+
+#[test]
+fn a_tag_of_a_fixed_form_names_the_size_that_it_must_have() {
+    for (name, size) in [("#Property#", "128"), ("#SharpEdges#", "a multiple of 8")] {
+        let tagg = Tagg::new(1, name, vec![0; 12]);
+        let error = lod().decode(&tagg).unwrap_err().to_string();
+        assert!(error.contains(&format!("must have {size}")), "{error}");
+        assert!(!error.contains("points"), "{error}");
     }
 }
 

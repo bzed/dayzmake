@@ -167,13 +167,19 @@ impl TagData {
             _ => Some(TagData::Other(data.to_vec())),
         };
         decoded.ok_or_else(|| {
+            // The size of these two tags does not depend on the counts of the LOD.
+            let expected = match tagg.name.as_str() {
+                "#Property#" => "but it must have 128".to_string(),
+                "#SharpEdges#" => "but it must have a multiple of 8".to_string(),
+                _ => format!(
+                    "which is the wrong size for {} points, {} faces and {} face corners",
+                    counts.points, counts.faces, counts.corners,
+                ),
+            };
             invalid(format!(
-                "tag \"{}\" has {} bytes, which is the wrong size for {} points, {} faces and {} face corners",
+                "tag \"{}\" has {} bytes, {expected}",
                 printable(&tagg.name),
                 data.len(),
-                counts.points,
-                counts.faces,
-                counts.corners,
             ))
         })
     }
@@ -309,6 +315,9 @@ impl LOD {
     }
 
     /// Decodes the data of a tag of this LOD, see [`TagData::decode`].
+    ///
+    /// Each call counts all face corners of the LOD again. To decode many tags, call
+    /// [`LOD::counts`] once and then [`TagData::decode`] for each tag.
     ///
     /// # Errors
     ///
