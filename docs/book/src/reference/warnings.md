@@ -440,8 +440,8 @@ box.p3d: warning: LOD 1 (Geometry): 1 face has no area; the first is face 6 [mod
 
 Raised by: `model check`, `build --check-models`.
 
-Severity: warning. A collision LOD has components, but a face, or a point of a face, is in none of them. The faces
-of a proxy do not count. The faces that `model-part-without-component` reports do not count.
+Severity: warning. A collision LOD has components, but a face, or a point of a face, is in none of them. The triangle
+of a proxy does not count. The faces that `model-part-without-component` reports do not count.
 
 That face or point is not a part of the collision.
 
@@ -517,8 +517,8 @@ box.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-
 
 Raised by: `model check`, `build --check-models`.
 
-Severity: error. A collision LOD has faces and no selection that starts with `component`. The faces of a proxy do not
-count.
+Severity: error. A collision LOD has faces and no selection that starts with `component`. The triangle of a proxy does
+not count.
 
 Without components, the game has no collision for the LOD. Players and bullets go through the object.
 
@@ -547,8 +547,8 @@ box.p3d: warning: LOD 0 (Resolution 1): the LOD has 40000 normals, more than 327
 
 Raised by: `model check`, `build --check-models`.
 
-Severity: warning. A collision LOD has an edge that an odd number of faces use. The faces of a proxy do not count.
-Corners at the same position are the same corner, although they can be separate points.
+Severity: warning. A collision LOD has an edge that an odd number of faces use. The triangle of a proxy does not
+count. Corners at the same position are the same corner, although they can be separate points.
 
 The part has a hole. The game can compute a wrong collision for it.
 

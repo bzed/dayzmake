@@ -186,7 +186,8 @@ pub(crate) fn parts(mesh: &Mesh<'_>) -> Vec<Part> {
 fn solid(lod: &LOD, faces: Vec<usize>) -> Part {
     let balanced = edges(lod, &faces, |vertex| corner(lod, vertex.point_index))
         .iter()
-        .all(|((a, b), uses)| a != b && uses.forward == uses.backward);
+        // An edge from a corner to itself counts forward only, so it is never balanced.
+        .all(|uses| uses.1.forward == uses.1.backward);
     // The volume is relative to the first corner, so that the distance to the origin does not
     // lose precision.
     let origin = faces
@@ -373,5 +374,58 @@ mod tests {
             Tagg::new(0, "proxy:a.4", vec![1, 1, 1, 0, 1, 0, 0]),
         ];
         assert_eq!(proxy_faces(&lod), [false; 3]);
+    }
+
+    /// A box of 1 m by 1 m with this thickness in z, with its lowest corner at `x`, as one part.
+    /// Its faces point out.
+    fn slab(x: f32, thickness: f32) -> LOD {
+        let points: Vec<[f32; 3]> = (0..8u8)
+            .map(|corner| {
+                let at = |bit: u8, size: f32| if corner & bit == 0 { 0.0 } else { size };
+                [x + at(1, 1.0), at(2, 1.0), at(4, thickness)]
+            })
+            .collect();
+        lod(
+            &points,
+            &[
+                &[0, 4, 6, 2],
+                &[1, 3, 7, 5],
+                &[0, 1, 5, 4],
+                &[2, 6, 7, 3],
+                &[0, 2, 3, 1],
+                &[4, 5, 7, 6],
+            ],
+        )
+    }
+
+    fn closed(lod: &LOD) -> bool {
+        let found = parts(&Mesh::without(lod, &[]));
+        assert_eq!(found.len(), 1);
+        found.iter().all(|part| part.closed)
+    }
+
+    // The limit is 16 * 2^-23 * reach: 1.9e-6 near the origin and 1.9e-3 at 1000 m.
+    #[test]
+    fn a_part_must_be_thicker_than_the_rounding_of_its_coordinates() {
+        assert!(!closed(&slab(0.0, 1e-6)));
+        assert!(closed(&slab(0.0, 4e-6)));
+        assert!(!closed(&slab(1000.0, 0.001)));
+        assert!(closed(&slab(1000.0, 0.003)));
+    }
+
+    #[test]
+    fn a_box_with_a_turned_face_is_not_closed() {
+        let mut lod = slab(0.0, 1.0);
+        assert!(closed(&lod));
+        lod.faces[0].vertices.reverse();
+        assert!(!closed(&lod));
+    }
+
+    #[test]
+    fn a_face_that_repeats_a_corner_opens_its_part() {
+        let mut slab = slab(0.0, 1.0);
+        let extra = lod(&[], &[&[0, 1, 1]]);
+        slab.faces.extend(extra.faces);
+        assert!(!closed(&slab));
     }
 }

@@ -29,8 +29,7 @@ default. It adds the config index, the file index, the stringtables, mod discove
 JSON cache. The `render` feature is off by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
-proxies. `p3d::P3D::check` finds faults in the structure, the names and the collision geometry
-of such a model.
+proxies. `p3d::P3D::check` finds faults in the structure, the names and the collision geometry of such a model.
 
 ## Pictures of models
 

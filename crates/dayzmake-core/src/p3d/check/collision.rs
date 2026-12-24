@@ -46,6 +46,10 @@ fn is_component(name: &str) -> bool {
 }
 
 fn components(mesh: &Mesh<'_>, parts: &[Part], report: &mut Report<'_>) {
+    // A LOD without faces has no component rules.
+    if mesh.faces.is_empty() {
+        return;
+    }
     let lod = mesh.lod;
     let named: Vec<_> = lod
         .taggs
@@ -53,16 +57,14 @@ fn components(mesh: &Mesh<'_>, parts: &[Part], report: &mut Report<'_>) {
         .filter(|tagg| tagg.active != 0 && after_component(&tagg.name).is_some())
         .collect();
     let Some(first) = named.first() else {
-        if !mesh.faces.is_empty() {
-            report.add(
-                Severity::Error,
-                "model-no-component",
-                format!(
-                    "{} and no selection \"Component01\", \"Component02\" and so on",
-                    count(mesh.faces.len(), "face", "faces")
-                ),
-            );
-        }
+        report.add(
+            Severity::Error,
+            "model-no-component",
+            format!(
+                "{} and no selection \"Component01\", \"Component02\" and so on",
+                count(mesh.faces.len(), "face", "faces")
+            ),
+        );
         return;
     };
     if !named.iter().any(|tagg| is_component(&tagg.name)) {
@@ -152,6 +154,7 @@ fn open_edges(mesh: &Mesh<'_>, report: &mut Report<'_>) {
     let mut open = 0usize;
     let mut first = None;
     for ((a, b), uses) in &edges {
+        // This counts the uses of an edge, not the faces: a face `[A, B, B]` uses A-B twice.
         // An edge from a corner to itself is not an edge.
         if a == b || uses.forward.saturating_add(uses.backward) % 2 == 0 {
             continue;

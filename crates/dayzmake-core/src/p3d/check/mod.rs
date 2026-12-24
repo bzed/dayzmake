@@ -3,9 +3,9 @@
 //! [`P3D::check`](crate::p3d::P3D::check) gives the faults of a model as [`Finding`]s. A finding has a
 //! [`Severity`], a code and a message, and usually the LOD. [`codes`] lists the codes.
 //!
-//! The rules find faults in the structure, in the names and in the collision geometry. The triangle
-//! of a proxy does not count as a face. A *part* is the faces that share
-//! corner positions, and a *component* is a selection `Component` and a number.
+//! The rules find faults in the structure, in the names and in the collision geometry. The triangle of
+//! a proxy does not count as a face. A *part* is the faces that share corner positions, and a
+//! *component* is a selection `Component` and a number.
 //!
 //! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds

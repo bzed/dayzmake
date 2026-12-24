@@ -838,3 +838,15 @@ fn an_inactive_long_property_has_no_finding() {
     lod.taggs.push(tagg);
     assert_eq!(found(lod), NONE);
 }
+
+#[test]
+fn a_lod_without_faces_has_no_component_finding() {
+    let mut lod = solid(GEOMETRY);
+    select(&mut lod, "Component_01", &[], &[]);
+    assert_eq!(found(lod), NONE);
+
+    let mut lod = solid(GEOMETRY);
+    add_proxy(&mut lod, "proxy:dz\\a.001");
+    select_all(&mut lod, "component_x");
+    assert_eq!(found(lod), NONE);
+}
