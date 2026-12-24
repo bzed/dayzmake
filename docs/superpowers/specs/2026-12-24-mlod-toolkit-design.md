@@ -91,6 +91,21 @@ More results, from the review of the plans on all 296 files:
 - An inside-out visual LOD (all closed parts positive) occurs in 2 files. It is the usual fault of a Blender export, so it is
   a warning.
 
+Convexity (issue #181), on the 17,960 closed parts of components in 132 files. The distance is how far the worst point of a part
+is in front of the plane of one of its triangles:
+
+| Worst distance above | Parts | Files |
+|---|---|---|
+| 0.1 mm | 852 | 55 |
+| 0.5 mm | 469 | 35 |
+| 1 mm | 320 | 27 |
+| 10 mm | 298 | 24 |
+| 1 mm + 0.1 % of the size | 312 | 26 |
+
+Few parts are between 1 mm and 10 mm, so 1 mm + 0.1 % of the diagonal of the part separates rounding from bent parts. The largest
+part has 152 points. 15 of 18,666 components have more than one part. Of 303,229 triangles in collision LODs, 4 (in one file) have
+an area below 1e-4 times the square of their longest edge.
+
 A tag that cannot be decoded is a warning, and must not stop the check.
 
 ## Tag data (plan 1)
@@ -120,6 +135,9 @@ message. The codes are the names of the warnings that `build --check-models` rai
 | `model-open-edges` | warning | collision LOD: an edge that an odd number of faces use |
 | `model-degenerate-face` | warning | collision LOD: a face without area |
 | `model-part-inside-out` | error / warning / note | closed parts with a positive volume. Collision LOD: error if all closed parts have it, else warning. Visual LOD: warning if all closed parts have it, else note. Limit: the volume is a sum, so a turned box that touches a healthy one can cancel out. |
+| `model-part-not-convex` | warning | a closed part of a component has a point more than 1 mm + 0.1 % of the diagonal of the part in front of one of its triangles |
+| `model-component-parts` | warning | a component has more than one part |
+| `model-thin-face` | warning | collision LOD: a triangle whose area is not zero, but below 1e-4 times the square of its longest edge. One report on DayZ 1.29 says that ray casts miss a component with such a face; not measured by us. |
 | `model-normals-against-winding` | error | visual LOD: below 10 % of the faces agree with their normals |
 | `model-normals-mixed` | warning | visual LOD: 10 to 90 % agree |
 | `model-edge-direction` | warning | two faces that share two points run that edge the same way |

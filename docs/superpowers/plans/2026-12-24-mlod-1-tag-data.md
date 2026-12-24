@@ -25,6 +25,8 @@
 - Errors of the library: `std::io::Error` of kind `InvalidData` for bad file data and `InvalidInput` for bad arguments, with
   the LOD and the tag or face in the text. Names from files go through `error::printable` in messages.
 - Build with `CARGO_TARGET_DIR=/var/tmp/dayzmake-target-mlod`, `-j4` and `-- --test-threads=4`. Never more than 4 jobs.
+- Make slow checks finish sooner, without leaving any out: build once (`--no-run -j4`), then run independent test parts at the same
+  time (for example `-p dayzmake-core` and `-p dayzmake`, each with `--test-threads=2`). The total stays at 4.
 - Each task ends with: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -j4 -- -D warnings`,
   `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked -j4` and the tests that the task names, all clean.
 - Docs belong to the task that makes them necessary: `README.md` (*Changes*, section `### Unreleased` at the top; make it
