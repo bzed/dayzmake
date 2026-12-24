@@ -421,11 +421,12 @@ fn a_folder_without_dta_is_a_mod_and_has_no_maps() {
 #[test]
 fn an_unreadable_folder_of_the_game_is_a_warning() {
     use std::os::unix::fs::PermissionsExt;
-    // the folder of the map cannot be listed; it can be listed but not entered; its addons folder cannot be listed
+    // the folder of the map, then its addons folder: it cannot be listed; it can be listed but not entered
     for (locked, mode) in [
         ("sakhal", 0o000),
         ("sakhal", 0o444),
         ("sakhal/addons", 0o000),
+        ("sakhal/addons", 0o444),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("game");
@@ -434,7 +435,7 @@ fn an_unreadable_folder_of_the_game_is_a_warning() {
         let locked = src.join(locked);
         fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
         // root can read every folder, so there is nothing to test
-        let is_root = fs::read_dir(src.join("sakhal/addons")).is_ok();
+        let is_root = fs::File::open(src.join("sakhal/addons/b.pbo")).is_ok();
         let result = std::panic::catch_unwind(|| extracted_pbos(&src));
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         let (pbos, warnings) = result.unwrap();
@@ -442,6 +443,31 @@ fn an_unreadable_folder_of_the_game_is_a_warning() {
             assert_eq!(pbos, ["dta/a.pbo"], "{mode:o}");
             assert_eq!(names(&warnings), ["extract-folder-unreadable"], "{mode:o}");
         }
+    }
+}
+
+/// The PBOs of a map folder that fails are not part of the tree, so a link to them in another map is read.
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_addons_folder_of_an_unreadable_map_is_read() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("game");
+    write_pbo(&src.join("dta/a.pbo"), "a", &[("x.txt", b"x")]);
+    write_pbo(&src.join("one/Addons/b.pbo"), "b", &[("x.txt", b"x")]);
+    write_pbo(&src.join("one/addons/c.pbo"), "c", &[("x.txt", b"x")]);
+    fs::create_dir(src.join("two")).unwrap();
+    symlink("../one/Addons", src.join("two/addons")).unwrap();
+    let locked = src.join("one/addons");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    // root can read every folder, so there is nothing to test
+    let is_root = fs::read_dir(&locked).is_ok();
+    let result = std::panic::catch_unwind(|| extracted_pbos(&src));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    let (pbos, warnings) = result.unwrap();
+    if !is_root {
+        assert_eq!(pbos, ["dta/a.pbo", "two/addons/b.pbo"]);
+        assert_eq!(names(&warnings), ["extract-folder-unreadable"]);
     }
 }
 
@@ -460,6 +486,7 @@ fn a_link_to_an_addons_folder_is_read_once() {
     symlink("addons", install.join("Addons")).unwrap();
     symlink(".", src.join("self")).unwrap();
     symlink("missing", src.join("sakhal/ADDONS")).unwrap();
+    symlink("missing", install.join("addons/gone.pbo")).unwrap();
     let (pbos, warnings) = extracted_pbos(&src);
     assert_eq!(pbos.len(), 3, "{pbos:?}");
     assert!(pbos.iter().any(|p| p == "sakhal/Addons/c.pbo"), "{pbos:?}");

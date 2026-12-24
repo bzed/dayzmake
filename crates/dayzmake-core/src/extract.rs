@@ -112,7 +112,21 @@ fn pbos_in(dir: &Path, shown: &str) -> Result<Vec<SourcePbo>, Error> {
         let is_pbo = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pbo"));
-        if is_pbo && fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+        if !is_pbo {
+            continue;
+        }
+        let is_file = match fs::metadata(&path) {
+            Ok(meta) => meta.is_file(),
+            // a link to nothing is not a file
+            Err(e) if e.kind() == ErrorKind::NotFound => false,
+            Err(e) => {
+                return Err(e).prepend_error(format!(
+                    "Failed to read file \"{}\":",
+                    printable(&path.display().to_string())
+                ));
+            }
+        };
+        if is_file {
             found.push(SourcePbo {
                 relative: format!("{shown}/{}", file.file_name().to_string_lossy()),
                 path,
@@ -200,8 +214,13 @@ fn find_pbos(source: &Path, warnings: &mut dyn WarningSink) -> Result<Vec<Source
             .collect();
         let mut maps = Vec::new();
         for (name, path) in &others {
-            match map_pbos(path, name, &mut seen) {
-                Ok(mut pbos) => maps.append(&mut pbos),
+            // the folders that a failed map has read are not seen: another map can link them
+            let mut tried = seen.clone();
+            match map_pbos(path, name, &mut tried) {
+                Ok(mut pbos) => {
+                    maps.append(&mut pbos);
+                    seen = tried;
+                }
                 // any folder can lie next to the game data: one that cannot be read must not stop the extract
                 Err(e) => warnings.warn(Warning::new(
                     Some("extract-folder-unreadable"),
