@@ -208,6 +208,21 @@ impl Tags {
         Ok(used)
     }
 
+    /// The name of the first active selection other than the tag `own` that has this point.
+    fn selection_of(&self, point: usize, own: usize) -> Option<&str> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|&(index, entry)| {
+                index != own && entry.tagg.active != 0 && entry.tagg.is_selection()
+            })
+            .find(|(_, entry)| {
+                matches!(&entry.data, Data::Typed(TagData::Weights(weights))
+                    if weights.points.get(point).is_some_and(|&byte| byte != 0))
+            })
+            .map(|(_, entry)| entry.tagg.name.as_str())
+    }
+
     /// The index of the first active tag with exactly this name.
     fn position(&self, name: &str) -> Option<usize> {
         self.entries
@@ -266,18 +281,16 @@ impl Tags {
         }
     }
 
-    /// Removes the points that `removed` marks, and renumbers the sharp edges. No sharp edge may
-    /// use a removed point.
-    fn remove_points(&mut self, removed: &[bool]) {
-        fn retain<T>(values: &mut Vec<T>, removed: &[bool]) {
-            let mut flags = removed.iter();
-            values.retain(|_| flags.next() != Some(&true));
-        }
+    /// Removes the three points `removed`, and renumbers the sharp edges. No sharp edge may use
+    /// a removed point.
+    fn remove_points(&mut self, removed: &[usize; 3]) {
         for entry in &mut self.entries {
             match &mut entry.data {
-                Data::Typed(TagData::Mass(masses)) => retain(masses, removed),
-                Data::Typed(TagData::Weights(weights)) => retain(&mut weights.points, removed),
-                Data::Typed(TagData::Animation { points, .. }) => retain(points, removed),
+                Data::Typed(TagData::Mass(masses)) => remove_indices(masses, removed),
+                Data::Typed(TagData::Weights(weights)) => {
+                    remove_indices(&mut weights.points, removed);
+                }
+                Data::Typed(TagData::Animation { points, .. }) => remove_indices(points, removed),
                 Data::Typed(TagData::SharpEdges(edges)) => {
                     for point in edges.iter_mut().flatten() {
                         *point = renumbered(*point, removed);
@@ -334,11 +347,24 @@ impl Tags {
     }
 }
 
-/// The index of the point `point` after the removal of the points that `removed` marks.
-fn renumbered(point: u32, removed: &[bool]) -> u32 {
-    let before = usize::try_from(point).map_or(removed.len(), |point| point.min(removed.len()));
-    let gone = removed.iter().take(before).filter(|&&flag| flag).count();
-    point.saturating_sub(u32::try_from(gone).unwrap_or(u32::MAX))
+/// Removes the values at the three indices `removed`.
+fn remove_indices<T>(values: &mut Vec<T>, removed: &[usize; 3]) {
+    let mut index = 0usize;
+    values.retain(|_| {
+        let keep = !removed.contains(&index);
+        index = index.saturating_add(1);
+        keep
+    });
+}
+
+/// The index of the point `point` after the removal of the three points `removed`. The cost does
+/// not depend on the number of points of the LOD.
+fn renumbered(point: u32, removed: &[usize; 3]) -> u32 {
+    let at = usize::try_from(point).unwrap_or(usize::MAX);
+    (0u32..)
+        .zip(removed)
+        .filter(|&(_, &gone)| gone < at)
+        .fold(point, |point, _| point.saturating_sub(1))
 }
 
 /// The new faces of `picks`, each with the flags, texture and material of its old face.
@@ -750,7 +776,7 @@ impl LOD {
     /// ends in `.p3d`, if `index` is 0, or if the LOD has an active tag with the new name, without
     /// regard to case. It also returns this error if the frame is not a rotation (within 1e-4),
     /// if the size is not a finite number above 0, if the position is not finite, or if the
-    /// triangle has no area as `f32` numbers. Returns an error of kind `InvalidData` if the edit
+    /// rounding to `f32` changes the triangle so much that its anchor or its axes are not clear. Returns an error of kind `InvalidData` if the edit
     /// cannot keep a tag: a tag that depends on the counts and does not decode, or an unknown
     /// `#...#` tag.
     pub fn add_proxy(
@@ -849,12 +875,16 @@ impl LOD {
                     printable(&name)
                 ))
             })?;
-        if let Some(point) = points
+        if let Some(&point) = points
             .iter()
             .find(|&&point| used.get(point) != Some(&false))
         {
+            let owner = tags.selection_of(point, own).map_or_else(
+                || "another face or a sharp edge".to_string(),
+                |name| format!("the selection \"{}\"", printable(name)),
+            );
             return Err(invalid(format!(
-                "{}: another face, selection or sharp edge uses its point {point}",
+                "{}: {owner} uses its point {point}",
                 context()
             )));
         }
@@ -872,8 +902,10 @@ impl LOD {
     ///
     /// Returns an error of kind `InvalidInput` if the LOD has no proxy selection with this name,
     /// or for a placement that [`LOD::add_proxy`] refuses. Returns an error of kind `InvalidData`
-    /// if the selection is not a well-formed proxy (see [`LOD::proxy`]), if another face,
-    /// selection or sharp edge uses one of its points, or if an `#Animation#` does not decode.
+    /// if the selection is not a well-formed proxy (see [`LOD::proxy`]), or if another face,
+    /// selection or sharp edge uses one of its points (`#Selected#`, `#Lock#` and `#Hide#` do not
+    /// count). It also returns this error if an `#Animation#` does not decode, or if a selection
+    /// or `#SharpEdges#` does not decode, because such a tag can use the points.
     pub fn align_proxy(
         &mut self,
         selection: &str,
@@ -944,7 +976,9 @@ impl LOD {
     ///
     /// Returns an error of kind `InvalidInput` if the LOD has no proxy selection with this name.
     /// Returns an error of kind `InvalidData` if the selection is not a well-formed proxy (see
-    /// [`LOD::proxy`]), if another face, selection or sharp edge uses one of its points, or if
+    /// [`LOD::proxy`]), or if another face, selection or sharp edge uses one of its points
+    /// (`#Selected#`, `#Lock#` and `#Hide#` do not count). It also returns this error if a
+    /// selection or `#SharpEdges#` does not decode, because such a tag can use the points, and if
     /// the edit cannot keep a tag: a tag that depends on the counts and does not decode, or an
     /// unknown `#...#` tag.
     pub fn remove_proxy(&mut self, selection: &str) -> Result<(), Error> {
@@ -959,24 +993,17 @@ impl LOD {
                 corners: (0..old.vertices.len()).collect(),
             })
             .collect();
-        let mut removed = vec![false; self.points.len()];
-        for point in points {
-            if let Some(flag) = removed.get_mut(point) {
-                *flag = true;
-            }
-        }
         if let Some(own) = tags.position(selection) {
             tags.entries.remove(own);
         }
         tags.pick_faces(&picks);
-        tags.remove_points(&removed);
+        tags.remove_points(&points);
         tags.write(self)?;
         self.faces = picked_faces(&self.faces, &picks);
         for vertex in self.faces.iter_mut().flat_map(|face| &mut face.vertices) {
-            vertex.point_index = renumbered(vertex.point_index, &removed);
+            vertex.point_index = renumbered(vertex.point_index, &points);
         }
-        let mut flags = removed.iter();
-        self.points.retain(|_| flags.next() != Some(&true));
+        remove_indices(&mut self.points, &points);
         Ok(())
     }
 
@@ -1069,6 +1096,10 @@ impl P3D {
     /// order of the corners of each face, with their UVs, so that the faces and the normals still
     /// point to the same side of a solid. Properties such as `autocenter` and the masses do not
     /// change. The edit reads all LODs before it changes the first one.
+    ///
+    /// A proxy moves with its triangle. The frame that the triangle gives is always a rotation,
+    /// so a reflection does not mirror the attached model. A scale changes the position and
+    /// [`Proxy::size`](super::Proxy::size) of a proxy, but not the size of the attached model.
     ///
     /// # Errors
     ///

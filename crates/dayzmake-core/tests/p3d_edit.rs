@@ -998,6 +998,24 @@ fn add_proxy_refuses_bad_arguments() {
 }
 
 #[test]
+fn a_triangle_that_rounding_makes_ambiguous_is_refused() {
+    // With this size, the f32 step at 10 gives two equal angles.
+    let placement = ProxyPlacement::raw([10.0; 3], IDENTITY).with_size(6.0e-7);
+    let mut l = lod();
+    // The order of the corners decides between two equal angles.
+    l.faces[2].vertices.reverse();
+    let original = l.clone();
+    for error in [
+        l.add_proxy("a", 1, &placement).unwrap_err(),
+        l.align_proxy(PROXY, &placement).unwrap_err(),
+    ] {
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+        assert!(error.to_string().contains("f32"), "{error}");
+    }
+    assert_eq!(l, original);
+}
+
+#[test]
 fn align_moves_the_triangle() {
     let placement = ProxyPlacement::raw([4.0, 5.0, 6.0], FRAMES[2]).with_size(0.25);
     let mut l = lod();
@@ -1023,6 +1041,24 @@ fn align_moves_the_triangle() {
             assert_eq!(l.points[point], lod().points[point]);
             assert_eq!(frame_of(&l)[point], frame_of(&lod())[point]);
         }
+    }
+
+    // The angles, not the order of the corners, tell which point is which.
+    for order in [[6, 7, 5], [7, 6, 5], [5, 7, 6]] {
+        let mut l = lod();
+        for (vertex, point) in l.faces[2].vertices.iter_mut().zip(order) {
+            vertex.point_index = point;
+        }
+        l.align_proxy(
+            PROXY,
+            &ProxyPlacement::raw([4.0, 5.0, 6.0], IDENTITY).with_size(0.25),
+        )
+        .unwrap();
+        healthy(&l);
+        assert_eq!(coords(&l, 5), (4.0, 5.0, 6.0), "{order:?}");
+        assert_eq!(coords(&l, 6), (4.0, 5.25, 6.0), "{order:?}");
+        assert_eq!(coords(&l, 7), (4.0, 5.0, 6.5), "{order:?}");
+        assert_eq!(points_of(&l.faces[2]), order);
     }
 
     // Another face uses the normal, so the edit adds one.
@@ -1134,6 +1170,50 @@ fn a_proxy_edit_refuses_shared_points_and_bad_selections() {
     let error = l.remove_proxy(PROXY).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
     assert_eq!(l, original);
+}
+
+#[test]
+fn a_shared_point_error_names_the_selection() {
+    let mut l = lod();
+    l.set_selection("do\nor", &[6], &[], 1.0).unwrap();
+    let message = l.remove_proxy(PROXY).unwrap_err().to_string();
+    assert!(message.contains("selection \"do\\nor\""), "{message}");
+    assert!(message.contains("point 6"), "{message}");
+    assert!(!message.contains('\n'), "{message}");
+}
+
+/// The old code needed minutes for a LOD of this size.
+#[test]
+fn remove_proxy_takes_linear_time() {
+    let mut l = LOD::new(1.0);
+    l.add_proxy("a", 1, &ProxyPlacement::at([0.0; 3])).unwrap();
+    let count = 630_000u32;
+    l.taggs.clear();
+    for _ in 0..count {
+        l.points.push(Point::new());
+    }
+    for first in (3..count + 3).step_by(3) {
+        let mut face = Face::new();
+        for point in first..first + 3 {
+            let mut vertex = Vertex::new();
+            vertex.point_index = point;
+            face.vertices.push(vertex);
+        }
+        l.faces.push(face);
+    }
+    let edges: Vec<u32> = (3..count + 3).collect();
+    l.taggs.push(Tagg::new(1, "#SharpEdges#", indices(&edges)));
+    let mut data = vec![0; l.points.len() + l.faces.len()];
+    data[..3].fill(1);
+    data[l.points.len()] = 1;
+    l.taggs.push(Tagg::new(1, "proxy:a.001", data));
+    l.remove_proxy("proxy:a.001").unwrap();
+    assert_eq!(l.points.len(), 630_000);
+    assert_eq!(
+        points_of(l.faces.last().unwrap()),
+        [629_997, 629_998, 629_999]
+    );
+    assert_eq!(l.sharp_edges().unwrap().last(), Some(&[629_998, 629_999]));
 }
 
 /// A unit box as a component. Its faces and normals point into it, or out of it.

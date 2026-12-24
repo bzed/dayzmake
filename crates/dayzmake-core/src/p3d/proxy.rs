@@ -228,7 +228,9 @@ fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, 
 ///
 /// The coordinates of a file are `f32`, so far from the origin the step of `f32` limits a small
 /// triangle. With the size 0.001 at 50 m from the origin, the error is up to 0.4 % of the size.
-/// Use [`ProxyPlacement::with_size`] with a larger size if the direction must be more exact.
+/// Use [`ProxyPlacement::with_size`] with a larger size if the direction must be more exact. A
+/// placement is an error if the rounding changes the triangle so much that the reader cannot
+/// tell its anchor and its axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct ProxyPlacement {
@@ -316,13 +318,14 @@ impl ProxyPlacement {
         if !corners.iter().flatten().all(|value| value.is_finite()) {
             return Err("the coordinates of the triangle are not finite");
         }
-        // The reader must find the same anchor and the same axes in the rounded corners.
+        // The reader must find the same anchor and the same axes in the rounded corners, and the
+        // axes must not depend on the order of the corners.
         match frame_of(corners.map(|corner| corner.map(f64::from))) {
-            Some(([0, 1, 2], ..)) => Ok(ProxyTriangle {
+            Some(([0, 1, 2], _, false)) => Ok(ProxyTriangle {
                 corners: corners.map(Into::into),
                 normal: self.frame[0].into(),
             }),
-            _ => Err("the triangle has no area as f32 numbers; use a larger size"),
+            _ => Err("the rounding of f32 changes the shape of the triangle; use a larger size"),
         }
     }
 }
