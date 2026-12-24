@@ -38,6 +38,7 @@ of the module gives the directions of the views and the limits.
 `RenderOptions::without_decorations` gives a picture of the model alone, without the grid, the labels and the ground
 line. `RenderOptions::with_background` sets the colour behind the model; it can be transparent.
 `RenderOptions::with_turn` turns the camera around the vertical axis, for example by 180 degrees to show the back.
+`RenderOptions::with_theme(Theme::Dark)` gives a black page with white labels, for models with white parts.
 
 `render::model_scene` makes the scene from the bytes of an ODOL or MLOD model. It takes the textures, the materials
 and the proxy models from your `render::Assets`. It shows the triangles that `measure::measure` counts, and the
@@ -98,6 +99,8 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 - New in `render`: `RenderOptions::turn` with the builder `with_turn`, and the type `Turn` (#174). It turns the camera
   around the vertical axis, clockwise seen from above. `RenderOptions::check` checks the options without a scene.
   Without a turn, the pictures do not change. The names of the pictures in `render::PictureCache` change.
+- New in `render`: `RenderOptions::theme` with the builder `with_theme`, and the type `Theme` (#177). `Theme::Dark` has a
+  black page and light colours for the grid, the ground line and the labels. The default `Theme::Light` does not change.
 
 ### 0.7.1
 

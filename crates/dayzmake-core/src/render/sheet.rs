@@ -6,14 +6,43 @@ use std::f64::consts::FRAC_1_SQRT_2;
 use image::{Rgba, RgbaImage};
 
 use super::raster::{Camera, Frame, Plot, Vector, dot, drawable, floor_i64, wide};
-use super::{RenderOptions, Scene, Turn, View, glyphs};
+use super::{RenderOptions, Scene, Theme, Turn, View, glyphs};
 
-/// The default background.
-pub(super) const PAGE: [u8; 4] = [236, 238, 242, 255];
-const GRID: [u8; 3] = [202, 206, 214];
-const AXIS: [u8; 3] = [140, 148, 162];
-const TEXT: Rgba<u8> = Rgba([40, 44, 52, 255]);
-const GROUND: Rgba<u8> = Rgba([160, 82, 20, 255]);
+/// The colours of a theme, all opaque.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Colours {
+    /// The default background.
+    pub(super) page: [u8; 4],
+    grid: [u8; 4],
+    /// The grid lines through zero, and the separators of the sheet.
+    axis: [u8; 4],
+    text: [u8; 4],
+    ground: [u8; 4],
+}
+
+const LIGHT: Colours = Colours {
+    page: [236, 238, 242, 255],
+    grid: [202, 206, 214, 255],
+    axis: [140, 148, 162, 255],
+    text: [40, 44, 52, 255],
+    ground: [160, 82, 20, 255],
+};
+/// The grid is dim, so that it does not draw the eye away from the model.
+const DARK: Colours = Colours {
+    page: [0, 0, 0, 255],
+    grid: [58, 62, 70, 255],
+    axis: [150, 156, 168, 255],
+    text: [255, 255, 255, 255],
+    ground: [224, 128, 48, 255],
+};
+
+pub(super) const fn colours(theme: Theme) -> Colours {
+    match theme {
+        Theme::Light => LIGHT,
+        Theme::Dark => DARK,
+    }
+}
+
 /// The part of a plot that the model may fill.
 const FILL: f64 = 0.92;
 /// A model that is smaller than this in every direction is framed like a model of 1 m.
@@ -361,6 +390,7 @@ pub(super) struct Panel {
     step: (f64, usize),
     decorations: bool,
     background: [u8; 4],
+    colours: Colours,
 }
 
 /// The views of a picture and the parts of the picture that they get.
@@ -539,6 +569,7 @@ fn framed_panels(
                 step,
                 decorations: options.decorations,
                 background: options.background,
+                colours: colours(options.theme),
             }
         })
         .collect()
@@ -573,15 +604,15 @@ impl Lines {
         Self { at }
     }
 
-    /// The colour of the line at a pixel.
-    fn colours(&self, pixels: u32) -> Vec<Option<[u8; 3]>> {
+    /// The colour of the line at a pixel: `axis` for the line through zero, `grid` for the others.
+    fn colours(&self, pixels: u32, axis: [u8; 4], grid: [u8; 4]) -> Vec<Option<[u8; 4]>> {
         let mut colours = vec![None; usize::try_from(pixels).unwrap_or(0)];
         for &(pixel, value) in &self.at {
             let slot = usize::try_from(pixel)
                 .ok()
                 .and_then(|pixel| colours.get_mut(pixel));
             if let Some(slot) = slot {
-                *slot = Some(if value == 0.0 { AXIS } else { GRID });
+                *slot = Some(if value == 0.0 { axis } else { grid });
             }
         }
         colours
@@ -616,19 +647,28 @@ impl Panel {
     pub(super) fn background(&self) -> impl Fn(u32, u32) -> [u8; 4] + use<> {
         let plot = self.cell.plot;
         let page = self.background;
-        let opaque = |[r, g, b]: [u8; 3]| [r, g, b, 255];
+        let Colours { axis, grid, .. } = self.colours;
         let (columns, rows) = self.grid().map_or_else(Default::default, |(x, y)| {
-            (x.colours(plot.width), y.colours(plot.height))
+            (
+                x.colours(plot.width, axis, grid),
+                y.colours(plot.height, axis, grid),
+            )
         });
         move |x, y| {
-            let of = |lines: &[Option<[u8; 3]>], at: u32| {
+            let of = |lines: &[Option<[u8; 4]>], at: u32| {
                 usize::try_from(at)
                     .ok()
                     .and_then(|at| lines.get(at).copied().flatten())
             };
             match (of(&columns, x), of(&rows, y)) {
-                (Some(a), Some(b)) => opaque(if a == AXIS { a } else { b }),
-                (Some(line), None) | (None, Some(line)) => opaque(line),
+                (Some(a), Some(b)) => {
+                    if a == axis {
+                        a
+                    } else {
+                        b
+                    }
+                }
+                (Some(line), None) | (None, Some(line)) => line,
                 (None, None) => page,
             }
         }
@@ -657,9 +697,10 @@ impl Panel {
             floor_i64(self.frame.centre.1 - (ground - self.frame.middle[1]) * self.frame.scale)
                 .clamp(0, i64::from(plot.height) - 1);
         let thickness = i64::from(self.cell.text) + 1;
+        let colour = Rgba(self.colours.ground);
         for y in row..row + thickness {
             for x in plot.x..plot.x + plot.width {
-                super::put(picture, i64::from(x), i64::from(plot.y) + y, GROUND);
+                super::put(picture, i64::from(x), i64::from(plot.y) + y, colour);
             }
         }
     }
@@ -698,7 +739,7 @@ impl Panel {
         let bottom = y0 + i64::from(plot.height);
         let height = i64::from(glyphs::HEIGHT * scale);
         let gap = i64::from(2 * scale);
-        let mut labels = Labels::new(picture, outer, scale);
+        let mut labels = Labels::new(picture, outer, scale, self.colours);
 
         let step = format!("{}m", metres(self.step.0, decimals));
         labels.place((x0, i64::from(outer.y) + gap), &step);
@@ -761,7 +802,7 @@ impl Panel {
         let line = i64::from(line_height(scale));
         let gap = i64::from(2 * scale);
         let inset = i64::from(INSET);
-        let mut labels = Labels::new(picture, outer, scale);
+        let mut labels = Labels::new(picture, outer, scale, self.colours);
         let mut top = i64::from(outer.y) + gap;
         for text in &self.cell.header {
             labels.place((i64::from(outer.x) + inset, top), text);
@@ -785,7 +826,7 @@ impl Panel {
         // The marker is drawn as a whole or not at all.
         if marker.iter().all(|&(name, _, at)| labels.fits(at, name)) {
             for (name, end, at) in marker {
-                stroke(labels.picture, origin, end, scale);
+                stroke(labels.picture, origin, end, scale, labels.colour);
                 labels.place(at, name);
             }
         }
@@ -798,16 +839,18 @@ struct Labels<'a> {
     picture: &'a mut RgbaImage,
     cell: Plot,
     scale: u32,
+    colour: Rgba<u8>,
     /// The boxes `[left, top, right, bottom]` of the labels, the last two exclusive.
     placed: Vec<[i64; 4]>,
 }
 
 impl<'a> Labels<'a> {
-    fn new(picture: &'a mut RgbaImage, cell: Plot, scale: u32) -> Self {
+    fn new(picture: &'a mut RgbaImage, cell: Plot, scale: u32, colours: Colours) -> Self {
         Self {
             picture,
             cell,
             scale,
+            colour: Rgba(colours.text),
             placed: Vec::new(),
         }
     }
@@ -841,7 +884,7 @@ impl<'a> Labels<'a> {
     fn place(&mut self, at: (i64, i64), text: &str) {
         if self.fits(at, text) {
             self.placed.push(self.area(at, text));
-            glyphs::draw(self.picture, at, text, self.scale, TEXT);
+            glyphs::draw(self.picture, at, text, self.scale, self.colour);
         }
     }
 }
@@ -852,23 +895,23 @@ fn is_multiple(value: f64, skip: usize) -> bool {
 }
 
 /// A straight line of `width` pixels.
-fn stroke(picture: &mut RgbaImage, from: (i64, i64), to: (i64, i64), width: u32) {
+fn stroke(picture: &mut RgbaImage, from: (i64, i64), to: (i64, i64), width: u32, colour: Rgba<u8>) {
     let steps = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
     for step in 0..=steps {
         let x = from.0 + (to.0 - from.0) * step / steps;
         let y = from.1 + (to.1 - from.1) * step / steps;
         for dy in 0..i64::from(width) {
             for dx in 0..i64::from(width) {
-                super::put(picture, x + dx, y + dy, TEXT);
+                super::put(picture, x + dx, y + dy, colour);
             }
         }
     }
 }
 
 /// The lines between the cells of the sheet.
-pub(super) fn separators(picture: &mut RgbaImage) {
+pub(super) fn separators(picture: &mut RgbaImage, theme: Theme) {
     let (width, height) = picture.dimensions();
-    let colour = Rgba([AXIS[0], AXIS[1], AXIS[2], 255]);
+    let colour = Rgba(colours(theme).axis);
     for x in 0..width {
         super::put(picture, i64::from(x), i64::from(height / 2), colour);
     }

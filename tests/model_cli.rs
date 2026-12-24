@@ -1366,6 +1366,23 @@ fn a_turn_shows_the_other_sides() {
 }
 
 #[test]
+fn a_dark_background_is_black_behind_the_same_object() {
+    let world = World::new().signs();
+    let corner = |png: &[u8]| {
+        let picture = image::load_from_memory(png).expect("PNG").to_rgb8();
+        picture.get_pixel(0, 0).0
+    };
+    let first = world.render("Land_Sign", &[]);
+    assert_eq!(world.render("Land_Sign", &["--background", "light"]), first);
+    assert_eq!(world.pictures(), 1);
+    let dark = world.render("Land_Sign", &["--background", "dark"]);
+    assert_eq!(world.pictures(), 2);
+    assert_eq!(corner(&first), [236, 238, 242]);
+    assert_eq!(corner(&dark), [0, 0, 0]);
+    assert!(hues(&dark)[0] > 1000);
+}
+
+#[test]
 fn two_runs_give_the_same_bytes() {
     let world = World::new().signs();
     let first = world.render("Land_Sign", &[]);
@@ -1464,6 +1481,7 @@ fn render_rejects_a_bad_view_and_size_before_it_reads_anything() {
         ("--turn", "nan", "number of degrees"),
         ("--turn", "inf", "number of degrees"),
         ("--turn", "45", "multiple of 90"),
+        ("--background", "black", "light or dark"),
         ("--size", "63", "64 to 4096"),
         ("--size", "4097", "64 to 4096"),
         ("--size", "big", "64 to 4096"),

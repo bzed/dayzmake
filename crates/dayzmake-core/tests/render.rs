@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use dayzmake_core::image::{self, Rgba, RgbaImage};
 use dayzmake_core::render::{
-    LayerImage, Layered, MAX_TRIANGLES, RenderOptions, Scene, Surface, TextureMap, Triangle, Turn,
-    UvSet, View, render,
+    LayerImage, Layered, MAX_TRIANGLES, RenderOptions, Scene, Surface, TextureMap, Theme, Triangle,
+    Turn, UvSet, View, render,
 };
 use dayzmake_core::rvmat::UvTransform;
 use sha1::{Digest, Sha1};
@@ -1028,6 +1028,55 @@ fn the_background_is_exact_where_nothing_is_drawn() {
             }
         }
         assert_eq!(plain.get_pixel(0, 0).0, BACKDROP);
+    }
+}
+
+#[test]
+fn the_dark_theme_changes_only_the_page_and_the_decorations() {
+    let light = RenderOptions::new(512, 512, None);
+    assert_eq!(light.theme, Theme::Light);
+    assert_eq!(light.with_theme(Theme::Dark).background, [0, 0, 0, 255]);
+    assert_eq!(
+        light.with_theme(Theme::Dark).with_theme(Theme::Light),
+        light
+    );
+    let own = light.with_theme(Theme::Dark).with_background(BACKDROP);
+    assert_eq!((own.theme, own.background), (Theme::Dark, BACKDROP));
+
+    let mut scene = coloured_box();
+    scene.ground = Some(0.0);
+    let pairs = [
+        (PAGE, [0, 0, 0, 255]),
+        (GRID, [58, 62, 70, 255]),
+        (AXIS, [150, 156, 168, 255]),
+        (TEXT, [255, 255, 255, 255]),
+        (GROUND, [224, 128, 48, 255]),
+    ];
+    for view in [
+        None,
+        Some(View::Front),
+        Some(View::Side),
+        Some(View::Top),
+        Some(View::Angled),
+    ] {
+        let options = RenderOptions::new(512, 512, view);
+        let usual = drawn(&scene, options);
+        let dark = drawn(&scene, options.with_theme(Theme::Dark));
+        let mut seen = [0; 5];
+        for (a, b) in usual.pixels().zip(dark.pixels()) {
+            match pairs.iter().position(|(light, _)| *light == a.0) {
+                Some(at) => {
+                    assert_eq!(b.0, pairs[at].1, "{view:?}: {a:?}");
+                    seen[at] += 1;
+                }
+                // the model, or its edge over the page
+                None => assert!(pairs.iter().all(|(light, _)| *light != b.0), "{b:?}"),
+            }
+        }
+        assert!(seen[0] > 1000 && seen[3] > 10, "{view:?}: {seen:?}");
+        if view.is_none() {
+            assert!(seen.iter().all(|&count| count > 10), "{seen:?}");
+        }
     }
 }
 

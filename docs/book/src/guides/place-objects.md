@@ -54,8 +54,9 @@ page](../reference/mcp.md#model_find).
 4. Read the ground line to see which parts go into the ground.
 5. Look at the other sides too: add `--turn 180` (`turn` in `model_render`). The first sheet shows only the sides
    towards -z and -x. A door can be on one of the others.
-6. Note which side of the object points along +z. You need it to choose the yaw.
-7. Run `dayzmake model info <name>` and write the position with its `To place:` height.
+6. If parts of the object are white and hard to see, add `--background dark` (`background` in `model_render`).
+7. Note which side of the object points along +z. You need it to choose the yaw.
+8. Run `dayzmake model info <name>` and write the position with its `To place:` height.
 
 ```text
 $ dayzmake model render Land_Wall_Gate_Wood1 gate.png

@@ -49,6 +49,9 @@
 //! thumbnail: no grid, labels, marker of the axes, ground line or separators, and no room for them.
 //! Each view fills its cell up to the usual margin, and the ground does not take part in the framing.
 //!
+//! [`RenderOptions::with_theme`] with [`Theme::Dark`] gives a black page with white labels. Use it for a model with
+//! white or very light parts, which are hard to see on the light page.
+//!
 //! # Surfaces
 //!
 //! Both sides of a triangle are drawn. A sample with less than half opacity is not drawn; there
@@ -388,6 +391,18 @@ pub enum View {
     Angled,
 }
 
+/// The colours of the page and of the decorations (see [`RenderOptions::decorations`]). The colours of the model
+/// are the same in each theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Theme {
+    /// A light page with dark labels. A white model is hard to see on it.
+    #[default]
+    Light,
+    /// A black page with white labels. A black model is hard to see on it.
+    Dark,
+}
+
 /// The options of [`render()`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -402,8 +417,12 @@ pub struct RenderOptions {
     /// separators of the sheet, and room for them. The default is `true`. Without them, each view uses its whole
     /// cell, and [`Scene::ground`] does not take part in the framing.
     pub decorations: bool,
-    /// The colour behind the model, as RGBA with straight alpha. The default is the page colour (236, 238, 242),
-    /// opaque.
+    /// The colours of the grid, the labels, the marker of the axes, the ground line and the separators. The
+    /// default is [`Theme::Light`]. [`RenderOptions::with_theme`] sets the background of the theme too; this
+    /// field alone does not.
+    pub theme: Theme,
+    /// The colour behind the model, as RGBA with straight alpha. The default is the page colour of
+    /// [`Theme::Light`] (236, 238, 242), opaque.
     pub background: [u8; 4],
     /// The turn of the camera around the vertical axis. The default is 0. Only [`View::Angled`] can have a turn
     /// that is not a multiple of 90 degrees.
@@ -419,7 +438,8 @@ impl RenderOptions {
             height,
             view,
             decorations: true,
-            background: sheet::PAGE,
+            theme: Theme::Light,
+            background: sheet::colours(Theme::Light).page,
             turn: Turn::default(),
         }
     }
@@ -428,6 +448,16 @@ impl RenderOptions {
     #[must_use]
     pub fn without_decorations(mut self) -> Self {
         self.decorations = false;
+        self
+    }
+
+    /// The same options with this theme: its colours for the decorations, and its page colour as the
+    /// [background](RenderOptions::background). For another background, call [`RenderOptions::with_background`]
+    /// after it.
+    #[must_use]
+    pub fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self.background = sheet::colours(theme).page;
         self
     }
 
@@ -605,7 +635,7 @@ fn render_in_bands(
         panel.annotate(&mut picture);
     }
     if options.view.is_none() && options.decorations {
-        sheet::separators(&mut picture);
+        sheet::separators(&mut picture, options.theme);
     }
     Ok(picture)
 }
