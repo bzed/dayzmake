@@ -62,6 +62,10 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   `model find` have them (#183). The next run reads the models and draws the pictures again.
 - Bug fix: `img2paa` writes the colour tags that `ImageToPAA.exe` writes: the average colour, the maximum colour and
   the kind of alpha (#184). Before, the files had no such tags.
+- Bug fix: `build --proton-binarize` and `binarize` on Linux give `binarize.exe` the materials and textures of the
+  installed game (#185). Before, a model with a material of the game lost the data of the material, such as the surface
+  for bullets. The new warning `binarize-missing-file` names a material that is not found.
+- Bug fix: `build --proton-binarize` works with an addon at the root of the drive (a `$PBOPREFIX$` of only `\`).
 - Documentation: the guide *Placing objects* names `g_Game.SurfaceY(x, z)` for the height of the ground (#175). Before,
   it named a function that DayZ does not have.
 
@@ -971,8 +975,10 @@ few minutes on a cold start). dayzmake does not change anything in the Steam ins
 
 `binarize.exe` resolves texture and material paths (`my\mod\data\x_ca.paa`) relative to the project root. It sets the
 alpha flags of a model only if it can read the texture. Thus dayzmake gives the sandbox a `P:` drive with the addon
-linked at its PBO prefix (`P:\my\mod` → the source folder), and runs `binarize.exe` from `P:\`. Paths outside the
-addon (vanilla `dz\...`) stay unresolved. dayzmake reports them as `binarize-missing-texture`. The source folder is linked, not copied. Thus `binarize.exe` can read it and, in principle, write it. Its output goes to the sandbox, and
+linked at its PBO prefix (`P:\my\mod` → the source folder), and runs `binarize.exe` from `P:\`. The materials and
+textures of the game that a model names are on the drive too: dayzmake copies them from the PBO files of the installed
+DayZ. A material that is not in the addon and not in the game gives the warning `binarize-missing-file`. Its data, such
+as the surface for bullets, is then not in the model. The source folder is linked, not copied. Thus `binarize.exe` can read it and, in principle, write it. Its output goes to the sandbox, and
 the source does not change.
 
 `dayzmake binarize <source> <target>` has no PBO from which to take the prefix. It treats the folder of the model as

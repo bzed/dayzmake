@@ -4,7 +4,8 @@
 //! of extensions, so a program can show what an install or a mod holds. [`read_entry`] reads one of them out of
 //! its PBO, [`read_entries`] reads many of them with one header read per PBO, and [`pbo_files`] gives the PBO
 //! files the walk reads. [`FileIndex`] is the index of one source as [`super::cache`] stores it. [`FileLookup`]
-//! gives the file that the game opens for a path, over the game and the mods in their load order.
+//! gives the file that the game opens for a path, over the game and the mods in their load order. [`LookupFiles`]
+//! gives these files to a [`Binarizer`](crate::binarize::Binarizer).
 //!
 //! Only the header block of each PBO is read, never the entry data, so the listing is cheap for an install with
 //! many hundred MB of PBOs. The walk has a depth limit, a limit of folders and a limit of PBOs. It does not follow
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cache::{Cacheable, InputStamp};
 use super::config::PboRef;
+use crate::binarize::GameFiles;
 use crate::error::{ErrorExt, printable};
 use crate::pbo::{PBO, SelectedEntry, TolerantRead, safe_relative_path};
 use crate::warning::{Warning, WarningSink};
@@ -37,6 +39,9 @@ const DEFAULT_MAX_ENTRIES: usize = 2_000_000;
 
 /// Most bytes of entry data [`ReadEntriesOptions::default`] reads for one PBO.
 const DEFAULT_MAX_BYTES_PER_PBO: u64 = 1 << 30;
+
+/// Most bytes of one file that [`LookupFiles`] reads.
+const MAX_FILE_BYTES: u64 = 256 << 20;
 
 /// Deepest folder below the root that the walk reads (an addons folder of a map is two levels down).
 const MAX_DEPTH: usize = 6;
@@ -664,6 +669,46 @@ impl FileLookup {
     /// The held files, sorted by the key of their path.
     pub fn iter(&self) -> impl Iterator<Item = &FileEntry> {
         self.entries.values()
+    }
+}
+
+/// The files of a [`FileLookup`] for [`Binarizer::with_game_files`](crate::binarize::Binarizer::with_game_files): the
+/// file that the engine takes for a path, read from its PBO.
+///
+/// A file of more than 256 MiB is an error.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct LookupFiles {
+    lookup: FileLookup,
+    roots: BTreeMap<String, PathBuf>,
+}
+
+impl LookupFiles {
+    /// The files of `lookup`. `roots` gives the folder of each source of the lookup (the game or a mod), by the name
+    /// of the source.
+    #[must_use]
+    pub fn new(lookup: FileLookup, roots: impl IntoIterator<Item = (String, PathBuf)>) -> Self {
+        LookupFiles {
+            lookup,
+            roots: roots.into_iter().collect(),
+        }
+    }
+}
+
+impl GameFiles for LookupFiles {
+    fn read(
+        &mut self,
+        path: &str,
+        _warnings: &mut dyn WarningSink,
+    ) -> Option<Result<Vec<u8>, Error>> {
+        let entry = self.lookup.get(path)?;
+        let Some(root) = self.roots.get(&entry.pbo.source) else {
+            return Some(Err(error!("the folder of its source is not known")));
+        };
+        let options = ReadEntriesOptions::new(MAX_FILE_BYTES);
+        read_entries(root, std::slice::from_ref(entry), &options)
+            .pop()
+            .map(|(_, data)| data)
     }
 }
 

@@ -6,12 +6,13 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
+use dayzmake_core::binarize::GameFiles;
 use dayzmake_core::index::cache::{CacheOptions, cached};
 use dayzmake_core::index::catalogue::{ShapeIndex, ShapeOptions};
 use dayzmake_core::index::config::PboRef;
 use dayzmake_core::index::files::{
-    FILES_FORMAT, FileEntry, FileIndex, FileIndexOptions, FileLookup, ReadEntriesOptions, files,
-    pbo_files, pbo_files_with, read_entries, read_entry,
+    FILES_FORMAT, FileEntry, FileIndex, FileIndexOptions, FileLookup, LookupFiles,
+    ReadEntriesOptions, files, pbo_files, pbo_files_with, read_entries, read_entry,
 };
 use dayzmake_core::index::models::{ModelIndexOptions, models};
 use dayzmake_core::pbo::PBO;
@@ -1054,4 +1055,51 @@ fn threads_share_a_cached_index() {
         .collect();
     assert_eq!(names, ["files.json"]);
     assert_eq!(index(false), want);
+}
+
+/// #185: the files for `binarize.exe` come from the PBO that the game takes, in any case of the path.
+#[test]
+fn lookup_files_reads_the_file_that_the_game_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (game, a) = (dir.path().join("game"), dir.path().join("@a"));
+    write_pbo(
+        &game.join("addons"),
+        "x.pbo",
+        "dz\\data",
+        &[("a.rvmat", b"game"), ("b.rvmat", b"base")],
+    );
+    write_pbo(
+        &a.join("addons"),
+        "x.pbo",
+        "dz\\data",
+        &[("a.rvmat", b"mod")],
+    );
+    let mut warnings = Warnings::new();
+    let list = |root: &Path, source: &str, warnings: &mut Warnings| {
+        files(root, source, &FileIndexOptions::default(), warnings).unwrap()
+    };
+    let vanilla = list(&game, "vanilla", &mut warnings);
+    let of_mod = list(&a, "@a", &mut warnings);
+
+    let mut alone = LookupFiles::new(
+        FileLookup::new([vanilla.clone()]),
+        [("vanilla".to_string(), game.clone())],
+    );
+    let mut read = |path: &str| alone.read(path, &mut warnings).map(Result::unwrap);
+    assert_eq!(read("DZ/Data/B.rvmat").as_deref(), Some(&b"base"[..]));
+    assert_eq!(read("dz\\data\\a.rvmat").as_deref(), Some(&b"game"[..]));
+    assert_eq!(read("dz\\data\\c.rvmat"), None);
+
+    let mut both = LookupFiles::new(FileLookup::new([vanilla, of_mod]), [("@a".to_string(), a)]);
+    let data = both.read("dz\\data\\a.rvmat", &mut warnings);
+    assert_eq!(data.unwrap().unwrap(), b"mod");
+    // a source without a folder is an error, not a missing file
+    let mut unknown =
+        LookupFiles::new(FileLookup::new([list(&game, "vanilla", &mut warnings)]), []);
+    assert!(
+        unknown
+            .read("dz\\data\\b.rvmat", &mut warnings)
+            .unwrap()
+            .is_err()
+    );
 }

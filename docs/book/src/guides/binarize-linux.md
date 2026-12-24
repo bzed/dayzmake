@@ -62,16 +62,27 @@ $ dayzmake binarize t21/small.p3d -f x.p3d      # DayZ Tools present, no Proton 
 error: No Proton found under "…/steam/steamapps/common". Install one in Steam or set PROTON.
 ```
 
-## Textures: why paths matter
+## Materials and textures: why paths matter
 
-`binarize.exe` finds texture and material paths such as `my\mod\data\x_ca.paa` relative to a project root. It sets
-the alpha flags of a model only if it can read the texture. Therefore dayzmake gives the sandbox a `P:` drive with
-your addon linked at its prefix (`P:\my\mod` points at your source folder). It runs `binarize.exe` from `P:\`.
-Paths outside your addon (vanilla `dz\...`) stay unresolved. dayzmake shows the complaint of `binarize.exe` about
-them as the warning `binarize-missing-texture`. The model is still made.
+`binarize.exe` finds texture and material paths such as `my\mod\data\x_ca.paa` relative to a project root. It
+writes data of each material into the model, such as the surface that a bullet hits. It sets the alpha flags of a
+model only if it can read the texture. If a file is missing, the model is still made, but without this data.
 
-dayzmake links the source folder and does not copy it, so `binarize.exe` could write into it. The output goes to the
-sandbox, and dayzmake does not change your source folder.
+Therefore dayzmake gives the sandbox a `P:` drive and runs `binarize.exe` from `P:\`. The drive has these files:
+
+- Your addon, linked at its prefix (`P:\my\mod` points at your source folder). With an empty prefix, or a prefix of
+  only `\`, the addon is the root of the drive.
+- The materials and textures of the game that your models name, and the textures of these materials. dayzmake copies
+  them from the PBO files of the installed DayZ (the stable version, or the experimental version when there is no
+  other). You do not have to unpack the game. A file of your addon has priority.
+
+Files of other mods are not on the drive. A material that is not in the addon and not in the game gives the warning
+[`binarize-missing-file`](../reference/warnings.md#binarize-missing-file). Without a DayZ install, dayzmake says so
+and does not copy files of the game. The complaints of `binarize.exe` are the warning
+[`binarize-missing-texture`](../reference/warnings.md#binarize-missing-texture).
+
+dayzmake links the source folder and does not copy it, so `binarize.exe` could write into it. The output and the
+files of the game go to the sandbox, and dayzmake does not change your source folder.
 
 ## Models that are already binarized
 

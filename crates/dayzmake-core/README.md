@@ -137,6 +137,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - New: `render::model_scene` and the size with the parts (`index::catalogue`) use the proxies of MLOD models (#183).
 - Bug fix: `paa::Paa::from_dynamic_image` writes the tags `CGVA`, `CXAM` and `GALF` (average colour, maximum colour,
   kind of alpha) as `ImageToPAA.exe` does (#184).
+- New: `binarize::Binarizer::with_game_files` gives `binarize.exe` under Proton the materials and textures of the game
+  that a model names (#185). `binarize::GameFiles` is the source of these files, and `index::files::LookupFiles` reads
+  them from the PBO files of a `FileLookup`. Without a source, a material that is not in the addon gives the warning
+  `binarize-missing-file`.
+- Bug fix: `binarize::Binarizer` works with an addon that has an empty prefix.
 - `index::catalogue::SHAPES_FORMAT` is 5, and the names of the pictures in `render::PictureCache` change.
 - New: `p3d::TagData` decodes and encodes the data of the tags of MLOD models, with `p3d::LodCounts`,
   `p3d::Weights` and `p3d::LOD::decode`.

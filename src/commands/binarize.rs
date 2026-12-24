@@ -51,7 +51,8 @@ pub fn cmd_binarize(
         BinarizeBackend::Native
     } else {
         BinarizeBackend::Proton
-    })?;
+    })?
+    .with_game_files(Box::new(crate::api::game_files::InstalledGame::default()));
     let (input, addon_root) = cli_addon(input);
     let prefix = addon_root
         .canonicalize()

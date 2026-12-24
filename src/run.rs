@@ -925,9 +925,12 @@ pub fn platform_binarizer(
             dayzmake_core::binarize::BinarizeBackend::Native,
         )?))
     } else if proton {
-        Ok(Some(dayzmake_core::binarize::Binarizer::new(
-            dayzmake_core::binarize::BinarizeBackend::Proton,
-        )?))
+        Ok(Some(
+            dayzmake_core::binarize::Binarizer::new(
+                dayzmake_core::binarize::BinarizeBackend::Proton,
+            )?
+            .with_game_files(Box::new(crate::api::game_files::InstalledGame::default())),
+        ))
     } else {
         Ok(None)
     }

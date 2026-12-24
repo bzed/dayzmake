@@ -46,6 +46,8 @@ Behaviour:
 - dayzmake binarizes `.p3d` and `.rtm` files (with `--proton-binarize` on Linux). It copies a model that is already
   binarized (ODOL, BMTR) with `prebinarized-file`. It packs a `.p3do` file as `.p3d`. On Linux without
   `--proton-binarize`, it copies the models, and each one raises `non-windows-binarization`.
+- With `--proton-binarize`, `binarize.exe` also gets the materials and textures of the installed game that the models
+  name (see [Materials and textures](../guides/binarize-linux.md#materials-and-textures-why-paths-matter)).
 - dayzmake checks every editable (MLOD) model for textures and materials that are not in the addon
   (`missing-texture`, `missing-material`). See [Textures and model checks](../guides/textures.md).
 - A file named `$NOBIN$` or `$NOBIN-NOTEST$` in the source folder switches rapification and binarization off for
