@@ -1,0 +1,243 @@
+//! The proxies of MLOD models.
+//!
+//! A proxy is a selection `proxy:<path>.<number>` with one triangle. The corner with the largest
+//! angle is the anchor: it is the position of the proxy. The corner with the middle angle lies in
+//! the local +y direction, the corner with the smallest angle in the local +z direction. The axes
+//! are `y`, `x = y × z` and `z = x × y`.
+//!
+//! The source of this frame rule is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT
+//! licence, Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of this
+//! module holds the licence text.
+
+use std::io::{Error, ErrorKind};
+
+use super::{LOD, LodCounts, TagData, Tagg, invalid};
+use crate::error::printable;
+use crate::measure::{proxy_path, without_number};
+
+/// A proxy of a LOD: the place where the game puts another model.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Proxy {
+    /// The name of the selection.
+    pub selection: String,
+    /// The path of the model, without `proxy:` and without the number.
+    pub model: String,
+    /// The number after the last dot of the name. [`None`] without a number, or with a number
+    /// that does not fit in a `u32`.
+    pub index: Option<u32>,
+    /// The anchor corner of the triangle.
+    pub position: [f32; 3],
+    /// The raw frame: the rows are the x, y and z axis in the coordinates of the MLOD file. See
+    /// [`Proxy::engine_frame`].
+    pub frame: [[f32; 3]; 3],
+    /// The distance from the anchor to the corner in the +y direction.
+    pub size: f32,
+    /// The two smaller angles of the triangle differ by less than 1 degree. Then the y and z axis
+    /// depend on the order of the corners, or on rounding.
+    pub ambiguous: bool,
+}
+
+impl Proxy {
+    /// The frame as the engine uses it, which is also the frame in a binarized model.
+    ///
+    /// The rows are the local x, y and z axis of the proxy in the space of the model. Thus they
+    /// are the columns of the matrix that places the proxy.
+    #[must_use]
+    pub fn engine_frame(&self) -> [[f32; 3]; 3] {
+        engine_from_raw(self.frame.map(|row| row.map(f64::from))).map(narrow)
+    }
+}
+
+/// The engine frame of a raw frame, `M * frame` with `M = [[-1,0,0],[0,0,1],[0,1,0]]`. `M` is its
+/// own inverse, so the function also gives the raw frame of an engine frame.
+pub(crate) fn engine_from_raw(frame: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let [x, y, z] = frame;
+    [x.map(|value| -value), z, y]
+}
+
+/// The frame of a proxy triangle: the order of its corners (anchor, +y, +z), the raw frame, and
+/// whether the two smaller angles differ by less than 1 degree. [`None`] for a triangle without
+/// area.
+pub(crate) fn frame_of(triangle: [[f64; 3]; 3]) -> Option<([usize; 3], [[f64; 3]; 3], bool)> {
+    let [first, second, third] = triangle;
+    let area = length(cross(sub(second, first), sub(third, first)));
+    if !(area.is_finite() && area > 0.0) {
+        return None;
+    }
+    let angle = |at: [f64; 3], p: [f64; 3], q: [f64; 3]| {
+        let (u, v) = (sub(p, at), sub(q, at));
+        length(cross(u, v)).atan2(dot(u, v)).to_degrees()
+    };
+    let mut corners = [
+        (angle(first, second, third), 0, first),
+        (angle(second, third, first), 1, second),
+        (angle(third, first, second), 2, third),
+    ];
+    // The sort is stable: equal angles keep the order of the face.
+    corners.sort_by(|left, right| right.0.total_cmp(&left.0));
+    let [
+        (_, anchor_at, anchor),
+        (middle, y_at, to_y),
+        (smallest, z_at, to_z),
+    ] = corners;
+    let y = unit(sub(to_y, anchor));
+    let x = unit(cross(y, unit(sub(to_z, anchor))));
+    let z = cross(x, y);
+    let frame = [x, y, z];
+    // Rounding can make the two edges of a very thin triangle parallel as unit vectors, although
+    // its area is not zero.
+    frame
+        .iter()
+        .flatten()
+        .all(|value| value.is_finite())
+        .then_some(([anchor_at, y_at, z_at], frame, middle - smallest < 1.0))
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn length(a: [f64; 3]) -> f64 {
+    dot(a, a).sqrt()
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let length = length(a);
+    a.map(|value| value / length)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "f32 is the precision of the file"
+)]
+fn narrow_value(value: f64) -> f32 {
+    value as f32
+}
+
+fn narrow(vector: [f64; 3]) -> [f32; 3] {
+    vector.map(narrow_value)
+}
+
+/// The proxy of the selection `tagg`, or the reason why it is not one.
+fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, String> {
+    let weights = match TagData::decode(tagg, counts) {
+        Ok(TagData::Weights(weights)) => weights,
+        Ok(_) => return Err("the tag is not a selection".to_string()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut faces = weights.face_indices();
+    let (Some(face), None) = (faces.next(), faces.next()) else {
+        return Err("the selection must have one face".to_string());
+    };
+    let corners = lod.faces.get(face).map(|face| face.vertices.as_slice());
+    let Some([a, b, c]) = corners else {
+        return Err("the face must be a triangle".to_string());
+    };
+    let indices = [a, b, c].map(|vertex| vertex.point_index as usize);
+    let mut sorted = indices;
+    sorted.sort_unstable();
+    // Four points are enough to see that the selection has too many. A face that uses a point
+    // twice never agrees, because the selected points are all different.
+    let selected: Vec<usize> = weights.point_indices().take(4).collect();
+    let three_points = || "the selection must have the three points of its face".to_string();
+    if selected != sorted {
+        return Err(three_points());
+    }
+    let mut triangle = [[0.0f32; 3]; 3];
+    for (corner, index) in triangle.iter_mut().zip(indices) {
+        *corner = lod
+            .points
+            .get(index)
+            .ok_or_else(three_points)?
+            .coords
+            .into();
+    }
+    if !triangle.iter().flatten().all(|value| value.is_finite()) {
+        return Err("the coordinates must be finite".to_string());
+    }
+    let no_area = || "the triangle has no area".to_string();
+    let (order, frame, ambiguous) =
+        frame_of(triangle.map(|corner| corner.map(f64::from))).ok_or_else(no_area)?;
+    let [anchor, to_y, _] = order;
+    let (Some(&position), Some(&to_y)) = (triangle.get(anchor), triangle.get(to_y)) else {
+        return Err(no_area());
+    };
+    let size = length(sub(to_y.map(f64::from), position.map(f64::from)));
+    let model = without_number(path);
+    let index = path
+        .strip_prefix(model)
+        .and_then(|rest| rest.strip_prefix('.'))
+        // A number that is too large for `u32` gives no index.
+        .and_then(|number| number.parse().ok());
+    Ok(Proxy {
+        selection: tagg.name.clone(),
+        model: model.to_string(),
+        index,
+        position,
+        frame: frame.map(narrow),
+        size: narrow_value(size),
+        ambiguous,
+    })
+}
+
+impl LOD {
+    /// The proxies of this LOD, in file order.
+    ///
+    /// A selection that is not a well-formed proxy is not in the list, and [`LOD::proxy`] tells
+    /// why. Two selections with the same name are two proxies.
+    #[must_use]
+    pub fn proxies(&self) -> Vec<Proxy> {
+        let counts = self.counts();
+        self.taggs
+            .iter()
+            .filter(|tagg| tagg.active != 0)
+            .filter_map(|tagg| {
+                let path = proxy_path(&tagg.name)?;
+                // The list has the well-formed proxies only.
+                read(self, tagg, path, counts).ok()
+            })
+            .collect()
+    }
+
+    /// The proxy of the first active selection with exactly this name.
+    ///
+    /// A well-formed proxy is a selection `proxy:<path>` with exactly one face. The face is a
+    /// triangle with an area above zero and finite coordinates. The points of the selection are
+    /// the three points of that face.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidInput` if `selection` does not start with `proxy:` or if
+    /// the LOD has no such selection. Returns an error of kind `InvalidData` if the selection is
+    /// not a well-formed proxy. The message names the LOD, the selection and the reason.
+    pub fn proxy(&self, selection: &str) -> Result<Proxy, Error> {
+        let context = || format!("LOD {}: proxy \"{}\"", self.name(), printable(selection));
+        let found = proxy_path(selection).and_then(|path| {
+            self.taggs
+                .iter()
+                .find(|tagg| tagg.active != 0 && tagg.name == selection)
+                .map(|tagg| (path, tagg))
+        });
+        let Some((path, tagg)) = found else {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!("{}: there is no such proxy selection", context()),
+            ));
+        };
+        read(self, tagg, path, self.counts())
+            .map_err(|reason| invalid(format!("{}: {reason}", context())))
+    }
+}

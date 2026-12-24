@@ -5,7 +5,7 @@
 //! (format and version); they are produced by BI's binarize.exe, not by this crate.
 //!
 //! [`crate::p3d::LodKind`] tells what a LOD is for. [`crate::p3d::TagData`] decodes and encodes the
-//! data of the tags of a LOD.
+//! data of the tags of a LOD. [`crate::p3d::Proxy`] is a proxy of a LOD with its frame.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -19,9 +19,11 @@ use crate::io::{ReadExt, WriteExt};
 use crate::warning::{Warning, WarningSink};
 
 mod kind;
+mod proxy;
 mod tags;
 
 pub use kind::LodKind;
+pub use proxy::Proxy;
 pub use tags::{LodCounts, TagData, Weights};
 
 fn invalid<S: Into<String>>(msg: S) -> Error {

@@ -840,6 +840,10 @@ The `navmesh` module of `dayzmake-core` contains Rust ports of
 them for DayZ. The files keep the original copyright line and the zlib notice. They also say that they were ported to
 Rust and altered, and that they are not the original software. The zlib licence is compatible with
 GPL-2.0-or-later.
+
+The frame rule of MLOD proxies in `dayzmake-core` comes from
+[py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c) 2017 Felix Wiegand). The file
+`crates/dayzmake-core/src/p3d/LICENSE-py3d` holds the licence text.
 <!-- ANCHOR_END: thirdparty -->
 
 ## Binarizing models on Linux
