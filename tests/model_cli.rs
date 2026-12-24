@@ -2276,8 +2276,9 @@ fn check_with_warnings_only_ends_with_0() {
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
     assert_eq!(
         out,
-        "box.p3d: warning: LOD 0 (Geometry): property \"class\": the value has 63 bytes; other tools \
-         cut it there [model-long-property]\nchecked 1 model: 0 errors, 1 warning, 0 notes\n"
+        "box.p3d: warning: LOD 0 (Geometry): 1 property has a name or a value that other tools cut; \
+         the first is \"class\": the value has 63 bytes [model-long-property]\nchecked 1 model: \
+         0 errors, 1 warning, 0 notes\n"
     );
 }
 

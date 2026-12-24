@@ -118,7 +118,7 @@ wrong collision. `model check` finds such faults in your editable (MLOD) models.
 ```text
 $ dayzmake model check mod
 mod/barrel.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag (tag 1), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
-mod/data/crate.p3d: warning: LOD 1 (Geometry): property "class": the value has 63 bytes; other tools cut it there [model-long-property]
+mod/data/crate.p3d: warning: LOD 1 (Geometry): 1 property has a name or a value that other tools cut; the first is "class": the value has 63 bytes [model-long-property]
 checked 3 models: 1 error, 1 warning, 1 note (1 binarized model left out)
 error: the check found 1 error
 ```

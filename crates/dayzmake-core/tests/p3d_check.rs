@@ -121,11 +121,17 @@ fn a_uv_set_of_the_wrong_size_warns() {
     let finding = one(lod);
     assert_eq!(finding.code, "model-bad-tag");
     assert_eq!(finding.severity, Severity::Warning);
-    assert!(finding.message.starts_with("tag \"#UVSet#\" has 36 bytes"));
+    assert!(
+        finding.message.starts_with(
+            "1 tag does not decode (the first is tag 0): tag \"#UVSet#\" has 36 bytes"
+        ),
+        "{}",
+        finding.message
+    );
 }
 
 #[test]
-fn each_bad_tag_gives_a_finding() {
+fn the_bad_tags_of_a_lod_give_one_finding() {
     let mut lod = triangle(1.0);
     for name in [
         "#Property#",
@@ -139,7 +145,24 @@ fn each_bad_tag_gives_a_finding() {
     }
     lod.taggs.push(Tagg::new(1, "#Unknown#", vec![0; 3]));
     lod.taggs.push(Tagg::new(0, "#UVSet#", vec![0; 3]));
-    assert_eq!(found(lod), ["model-bad-tag"; 6]);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-bad-tag");
+    assert!(
+        finding
+            .message
+            .starts_with("6 tags do not decode (the first is tag 0): tag \"#Property#\" has"),
+        "{}",
+        finding.message
+    );
+}
+
+#[test]
+fn many_bad_tags_give_one_finding() {
+    let mut lod = triangle(1.0);
+    lod.taggs
+        .extend((0..100_000).map(|_| Tagg::new(1, "#Lock#", Vec::new())));
+    let finding = one(lod);
+    assert!(finding.message.starts_with("100000 tags do not decode"));
 }
 
 #[test]
@@ -197,14 +220,29 @@ fn a_property_value_of_63_and_64_bytes_warns_and_62_does_not() {
 }
 
 #[test]
-fn each_long_property_gives_a_finding_and_bytes_count() {
+fn the_long_properties_of_a_lod_give_one_finding_and_bytes_count() {
     let mut lod = LOD::new(1.0);
     // 32 characters of 2 bytes each.
     lod.taggs.push(property(b"a", "ä".repeat(32).as_bytes()));
     // 21 bytes that are not UTF-8 decode to 63 bytes.
     lod.taggs.push(property(b"b", &[0xff; 21]));
     lod.taggs.push(property(b"c", &[b'x'; 63]));
-    assert_eq!(found(lod), ["model-long-property"; 2]);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-long-property");
+    assert_eq!(
+        finding.message,
+        "2 properties have a name or a value that other tools cut; the first is \"a\": \
+         the value has 64 bytes"
+    );
+}
+
+#[test]
+fn many_long_properties_give_one_finding() {
+    let mut lod = LOD::new(1.0);
+    lod.taggs
+        .extend((0..100_000).map(|_| property(b"class", &[b'x'; 63])));
+    let finding = one(lod);
+    assert!(finding.message.starts_with("100000 properties have a name"));
 }
 
 #[test]

@@ -191,9 +191,8 @@ impl P3D {
     /// The faults of the model, in the order of the LODs in the file.
     ///
     /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
-    /// a LOD. The exceptions are `model-bad-tag` and `model-long-property`, which give one finding
-    /// for each tag, and `model-part-not-convex`, which gives one for each component that is not
-    /// convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets
+    /// a LOD. The exception is `model-part-not-convex`, which gives one for each component that is
+    /// not convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets
     /// only `model-inconsistent`.
     #[must_use]
     pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {

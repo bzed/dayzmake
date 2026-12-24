@@ -148,10 +148,10 @@ message. The codes are the names of the warnings that `build --check-models` rai
 | Code | Severity | Rule |
 |---|---|---|
 | `model-inconsistent` | error | `P3D::write` would refuse the LOD (index out of range, selection of the wrong size). The other checks of this LOD do not run. |
-| `model-bad-tag` | warning | a known tag other than a named selection cannot be decoded |
+| `model-bad-tag` | warning | a known tag other than a named selection cannot be decoded; one finding for a LOD, with the count and the first tag |
 | `model-unknown-lod` | warning | the LOD number is not one of the list above |
 | `model-mass-outside-geometry` | error | an active `#Mass#` in a LOD that is not Geometry |
-| `model-long-property` | warning | the name or value of a property has 63 or 64 bytes (other tools cut there) |
+| `model-long-property` | warning | the name or value of a property has 63 or 64 bytes (other tools cut there); one finding for a LOD, with the count and the first property |
 | `model-normals-budget` | warning | more than 32768 normals (`CheckOptions::normals_budget`) |
 | `model-absolute-path` | warning | a texture or material of a face starts with a drive letter (`P:\`) |
 | `model-no-autocenter` | note | Geometry without the property `autocenter` |

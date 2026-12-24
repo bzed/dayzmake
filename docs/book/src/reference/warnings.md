@@ -456,7 +456,8 @@ box.p3d: warning: LOD 1 (Memory): 1 axis has no selection of its name in a visua
 Raised by: `model check`, `build --check-models`.
 
 Severity: warning. An active tag of a LOD has the wrong size: `#Property#`, `#Mass#`, `#SharpEdges#`, `#UVSet#`,
-`#Animation#`, `#Selected#`, `#Lock#` or `#Hide#`. There is one finding for each such tag.
+`#Animation#`, `#Selected#`, `#Lock#` or `#Hide#`. There is one finding for each LOD, with the number of such tags
+and the first of them.
 
 Tools cannot read the data of the tag. The game can read wrong UVs, masses or properties.
 
@@ -464,7 +465,7 @@ To correct it, open the model in Object Builder or in your exporter and write th
 UV set and make it again.
 
 ```text
-box.p3d: warning: LOD 0 (Resolution 1): tag "#UVSet#" has 36 bytes, which is the wrong size for 3 points, 1 faces and 3 face corners [model-bad-tag]
+box.p3d: warning: LOD 0 (Resolution 1): 1 tag does not decode (the first is tag 0): tag "#UVSet#" has 36 bytes, which is the wrong size for 3 points, 1 faces and 3 face corners [model-bad-tag]
 ```
 
 ## model-box-placing
@@ -582,7 +583,7 @@ box.p3d: error: LOD 0 (Resolution 1): face 0 vertex 1 has point index 9 but ther
 Raised by: `model check`, `build --check-models`.
 
 Severity: warning. The name or the value of a named property has 63 or 64 bytes. The count is in bytes, not in
-characters. There is one finding for each such property.
+characters. There is one finding for each LOD, with the number of such properties and the first of them.
 
 The field of the file has 64 bytes. Other tools keep the last byte for the end of the text and cut the rest, so the
 game can get a different value.
@@ -590,7 +591,7 @@ game can get a different value.
 To correct it, make the name or the value 62 bytes long or shorter.
 
 ```text
-box.p3d: warning: LOD 1 (Geometry): property "class": the value has 63 bytes; other tools cut it there [model-long-property]
+box.p3d: warning: LOD 1 (Geometry): 1 property has a name or a value that other tools cut; the first is "class": the value has 63 bytes [model-long-property]
 ```
 
 ## model-mass-outside-geometry
@@ -824,13 +825,13 @@ Severity: warning. The number of the LOD is none of these: a visual LOD (0 to be
 1200), a shadow volume (10000 to below 20000), Geometry, Memory, Land Contact, Roadway, Paths, Hit-points, View
 Geometry or Fire Geometry.
 
-The game does not know what the LOD is for. It does not use it as you intend. A common cause is a wrong exponent, for
-example `2e13` for `1e13`.
+dayzmake does not know this number, so the game possibly does not use the LOD as you intend. A common cause is a
+wrong exponent, for example `1e12` for `1e13`.
 
 To correct it, set the number of the LOD in Object Builder or in your exporter.
 
 ```text
-box.p3d: warning: LOD 3 (2e13): no kind of LOD has this number [model-unknown-lod]
+box.p3d: warning: LOD 3 (1e12): dayzmake does not know this LOD number [model-unknown-lod]
 ```
 
 ## model-unreadable

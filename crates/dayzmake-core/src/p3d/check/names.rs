@@ -15,7 +15,7 @@ pub(super) fn check(lod: &LOD, proxies: &[bool], options: &CheckOptions, report:
         report.add(
             Severity::Warning,
             "model-unknown-lod",
-            "no kind of LOD has this number",
+            "dayzmake does not know this LOD number",
         );
     }
     if kind != Some(LodKind::Geometry) {
@@ -53,15 +53,25 @@ fn active<'a>(lod: &'a LOD, name: &'a str) -> impl Iterator<Item = &'a Tagg> {
 /// The size of a named selection is a matter of `LOD::validate`, so this reads the other tags.
 fn bad_tags(lod: &LOD, report: &mut Report<'_>) {
     let counts = lod.counts();
-    for tagg in &lod.taggs {
+    let mut faults = lod.taggs.iter().enumerate().filter_map(|(index, tagg)| {
         // An inactive tag decodes to its raw bytes, so there is no need to copy them.
         if tagg.active == 0 || tagg.is_selection() {
-            continue;
+            return None;
         }
-        if let Err(error) = TagData::decode(tagg, counts) {
-            report.add(Severity::Warning, "model-bad-tag", error.to_string());
-        }
-    }
+        TagData::decode(tagg, counts)
+            .err()
+            .map(|error| (index, error))
+    });
+    let Some((index, error)) = faults.next() else {
+        return;
+    };
+    let count = faults.count().saturating_add(1);
+    let tags = if count == 1 { "tag does" } else { "tags do" };
+    report.add(
+        Severity::Warning,
+        "model-bad-tag",
+        format!("{count} {tags} not decode (the first is tag {index}): {error}"),
+    );
 }
 
 fn mass_outside_geometry(lod: &LOD, report: &mut Report<'_>) {
@@ -104,24 +114,31 @@ fn has_property(lod: &LOD, wanted: &str) -> bool {
 }
 
 fn long_properties(lod: &LOD, report: &mut Report<'_>) {
-    for (name, value) in properties(lod) {
-        let long: Vec<String> = [("name", name), ("value", value)]
-            .iter()
-            .filter(|(_, bytes)| bytes.len() >= LONG_PROPERTY)
-            .map(|(what, bytes)| format!("the {what} has {} bytes", bytes.len()))
-            .collect();
-        if !long.is_empty() {
-            report.add(
-                Severity::Warning,
-                "model-long-property",
-                format!(
-                    "property \"{}\": {}; other tools cut it there",
-                    printable(&String::from_utf8_lossy(name)),
-                    long.join(" and ")
-                ),
-            );
-        }
-    }
+    let is_long = |bytes: &[u8]| bytes.len() >= LONG_PROPERTY;
+    let mut long = properties(lod).filter(|(name, value)| is_long(name) || is_long(value));
+    let Some((name, value)) = long.next() else {
+        return;
+    };
+    let count = long.count().saturating_add(1);
+    let properties = if count == 1 {
+        "property has"
+    } else {
+        "properties have"
+    };
+    let lengths: Vec<String> = [("name", name), ("value", value)]
+        .iter()
+        .filter(|(_, bytes)| is_long(bytes))
+        .map(|(what, bytes)| format!("the {what} has {} bytes", bytes.len()))
+        .collect();
+    report.add(
+        Severity::Warning,
+        "model-long-property",
+        format!(
+            "{count} {properties} a name or a value that other tools cut; the first is \"{}\": {}",
+            printable(&String::from_utf8_lossy(name)),
+            lengths.join(" and ")
+        ),
+    );
 }
 
 /// Whether `path` starts with a drive letter, as in `P:\`.
