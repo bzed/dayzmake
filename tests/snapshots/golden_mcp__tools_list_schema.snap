@@ -418,6 +418,10 @@ expression: "r.result(2)[\"tools\"]"
     "description": "A picture of one object of DayZ, so you can see it: give a class name, a model path or a .p3d file, as for model_info. The picture (PNG) shows four views (front along z, side along x, top, angled) with a metre grid and the ground line at the zero of the author; view gives one of them. These show the sides towards -z and -x; turn 180 shows the other two. A class is drawn with its textures and start state, and with the axes of the game. The light is not that of the game. The answer is the picture and the path of its file.",
     "inputSchema": {
       "properties": {
+        "background": {
+          "description": "light or dark; light without it. dark is a black page with white labels: use it when the object is white or has white parts that you cannot see on the light page. Black parts are hard to see on it.",
+          "type": "string"
+        },
         "dayz": {
           "description": "DayZ client/server directory (uses <dir>/dta/scripts.pbo) instead of the Steam install.",
           "type": "string"

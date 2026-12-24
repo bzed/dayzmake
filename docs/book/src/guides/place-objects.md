@@ -52,10 +52,12 @@ page](../reference/mcp.md#model_find).
 2. Run `dayzmake model render <name> look.png`. An agent calls `model_render` and gets the picture in the answer.
 3. Read the views of the sheet. Compare them with your place: its width, its length and its height.
 4. Read the ground line to see which parts go into the ground.
-5. Look at the other sides too: add `--turn 180` (`turn` in `model_render`). The first sheet shows only the sides
-   towards -z and -x. A door can be on one of the others.
-6. Note which side of the object points along +z. You need it to choose the yaw.
-7. Run `dayzmake model info <name>` and write the position with its `To place:` height.
+5. Look at the other sides too: run `dayzmake model render --turn 180 <name> look-back.png` (`turn` in
+   `model_render`). The first sheet shows only the sides towards -z and -x. A door can be on one of the others.
+6. If parts of the object are white and hard to see, run
+   `dayzmake model render --background dark <name> look-dark.png` (`background` in `model_render`).
+7. Note which side of the object points along +z. You need it to choose the yaw.
+8. Run `dayzmake model info <name>` and write the position with its `To place:` height.
 
 ```text
 $ dayzmake model render Land_Wall_Gate_Wood1 gate.png
@@ -69,6 +71,7 @@ How to read the sheet:
   and +z is up.
 - The grid is in metres. The label at the top of a view gives the distance between its lines.
 - The brown line in the front and side views is the height of the ground, when you put the zero of the author on it.
+  On the dark page, the line is orange.
 
 With `--turn`, the directions on the page change. The names of the axes and the numbers stay those of the object. See
 [The turn of the camera](../reference/model.md#the-turn-of-the-camera).

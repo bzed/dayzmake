@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
 use super::scene::{FILE_LIMIT, MISSING_PROXY, MISSING_TEXTURE, TEXTURE_BUDGET};
-use super::{RenderOptions, View, size};
+use super::{RenderOptions, Theme, View, size};
 use crate::index::cache::{InputStamp, cache_warning, write_unsynced};
 use crate::warning::{Warning, WarningKind, WarningSink};
 
@@ -102,7 +102,7 @@ pub struct PictureKey {
     /// The object and all that the caller tells the renderer about it, for example the class, the model
     /// path and the [`SceneOptions`](super::SceneOptions).
     pub object: String,
-    /// The options of the drawing: the size, the view, the decorations, the background colour and the turn.
+    /// The options of the drawing: the size, the view, the decorations, the theme, the background colour and the turn.
     pub options: RenderOptions,
     /// The files the picture can be drawn from, in the order in which the sources load: a later mod wins.
     pub inputs: Vec<InputStamp>,
@@ -273,6 +273,7 @@ impl PictureCache {
             height,
             view,
             decorations,
+            theme,
             background,
             turn,
         } = key.options;
@@ -283,10 +284,15 @@ impl PictureCache {
             Some(View::Top) => 3,
             Some(View::Angled) => 4,
         };
+        let theme = match theme {
+            Theme::Light => 0,
+            Theme::Dark => 1,
+        };
         text(&width.to_le_bytes());
         text(&height.to_le_bytes());
         text(&[view]);
         text(&[u8::from(decorations)]);
+        text(&[theme]);
         text(&background);
         text(&turn.degrees().to_bits().to_le_bytes());
         for input in &key.inputs {

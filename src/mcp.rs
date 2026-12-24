@@ -611,6 +611,11 @@ fn tools() -> Value {
                     "Turn the camera around the vertical axis, in degrees clockwise seen from above: front shows the side towards -z at 0, -x at 90, +z at 180 and +x at 270. The grid keeps the axes of the model. A multiple of 90; the angled view takes any angle."
                 ),
                 (
+                    "background",
+                    's',
+                    "light or dark; light without it. dark is a black page with white labels: use it when the object is white or has white parts that you cannot see on the light page. Black parts are hard to see on it."
+                ),
+                (
                     "size",
                     'i',
                     "Width and height in pixels, 64 to 4096; 1024 without it. Large pictures make large answers."
@@ -1337,6 +1342,7 @@ fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<Tool
         model::PictureArgs {
             view: opt_str(args, "view")?.as_deref(),
             turn: turn.as_deref(),
+            background: opt_str(args, "background")?.as_deref(),
             size: size.as_deref(),
         },
         false,

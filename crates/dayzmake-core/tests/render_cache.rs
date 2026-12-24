@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use dayzmake_core::index::cache::InputStamp;
-use dayzmake_core::render::{Drawing, PictureCache, PictureKey, RenderOptions, Turn, View};
+use dayzmake_core::render::{Drawing, PictureCache, PictureKey, RenderOptions, Theme, Turn, View};
 use dayzmake_core::warning::{Warning, Warnings};
 
 /// Bytes that look like a whole PNG: the magic, `fill` and the end chunk.
@@ -95,6 +95,12 @@ fn other_options_version_or_stamps_draw_again() {
     for options in [
         first.options.without_decorations(),
         first.options.with_background([1, 2, 3, 0]),
+        first.options.with_theme(Theme::Dark),
+        // the page of the light theme, with the labels of the dark one
+        first
+            .options
+            .with_theme(Theme::Dark)
+            .with_background(first.options.background),
         first.options.with_turn(turn(90.0)),
         first.options.with_turn(turn(180.0)),
     ] {

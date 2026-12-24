@@ -21,7 +21,7 @@ use dayzmake_core::measure::{
 };
 use dayzmake_core::render::{
     Assets, Drawing, LookupAssets, MAX_SIDE, MIN_SIDE, PictureKey, RenderOptions, SceneOptions,
-    Turn, View, entry_scene_options, model_scene, render as draw,
+    Theme, Turn, View, entry_scene_options, model_scene, render as draw,
 };
 use dayzmake_core::warning::{Warning, WarningSink};
 
@@ -580,6 +580,8 @@ pub struct PictureArgs<'a> {
     pub view: Option<&'a str>,
     /// The turn of the camera in degrees.
     pub turn: Option<&'a str>,
+    /// The background, `light` or `dark`; light without it.
+    pub background: Option<&'a str>,
     /// The width and height in pixels.
     pub size: Option<&'a str>,
 }
@@ -612,6 +614,16 @@ fn render_options(args: PictureArgs<'_>) -> Result<RenderOptions, Error> {
                 )
             })?,
     };
+    let theme = match args.background {
+        None | Some("light") => Theme::Light,
+        Some("dark") => Theme::Dark,
+        Some(other) => {
+            return Err(error!(
+                "the background must be light or dark, not \"{}\"",
+                printable(other)
+            ));
+        }
+    };
     let pixels = match args.size {
         None => PICTURE_SIDE,
         Some(size) => size
@@ -625,7 +637,9 @@ fn render_options(args: PictureArgs<'_>) -> Result<RenderOptions, Error> {
                 )
             })?,
     };
-    let options = RenderOptions::new(pixels, pixels, view).with_turn(turn);
+    let options = RenderOptions::new(pixels, pixels, view)
+        .with_turn(turn)
+        .with_theme(theme);
     options.check()?;
     Ok(options)
 }
@@ -679,8 +693,8 @@ fn object(loaded: &Loaded, name: &str) -> Result<(Option<String>, SceneOptions),
 ///
 /// # Errors
 ///
-/// Returns an error for a bad view, turn or size, an unknown name, a model that does not read and when the
-/// catalogue cannot be loaded.
+/// Returns an error for a bad view, turn, background or size, an unknown name, a model that does not read and
+/// when the catalogue cannot be loaded.
 pub fn render(
     ctx: &ApiContext,
     name: &str,

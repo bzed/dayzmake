@@ -2039,6 +2039,11 @@ fn model_render_returns_an_image() {
                 "model_render",
                 &json!({"name": "Land_Box", "dayz": dayz, "turn": 22.5}),
             ),
+            call(
+                10,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "background": "dark"}),
+            ),
         ]),
         &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
         tmp.path(),
@@ -2081,6 +2086,8 @@ fn model_render_returns_an_image() {
     image(&replies[5]);
     assert_eq!(image(&replies[6]), image(&replies[7]));
     assert!(text(&replies[8]).contains("multiple of 90"));
+    let dark = image::load_from_memory(&image(&replies[9])).expect("PNG");
+    assert_eq!(dark.to_rgb8().get_pixel(0, 0).0, [0, 0, 0]);
 }
 
 #[test]

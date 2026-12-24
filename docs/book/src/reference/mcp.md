@@ -255,6 +255,7 @@ A picture of one object, so that the agent can look at it.
 | `target` | string | no | Write the picture to this file. Without it, the picture is only in the cache. |
 | `view` | string | no | `front`, `side`, `top` or `angled`. Without it the sheet of four views. |
 | `turn` | number or string | no | Turn the camera around the vertical axis, in degrees, as [`--turn`](model.md#the-turn-of-the-camera). 0 without it. |
+| `background` | string | no | `light` or `dark`, as [`--background`](model.md#the-background). `light` without it. Use `dark` for an object with white parts. |
 | `size` | integer (&ge; 0) | no | Width and height, 64 to 4096 pixels; 1024 without it. Large pictures make large answers. |
 | `force` | boolean | no | Replace an existing target. |
 | `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
