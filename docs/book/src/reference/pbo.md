@@ -192,6 +192,14 @@ Behaviour:
 - For an editable MLOD model, `inspect` shows the format and version. It also shows the LODs with the counts of points,
   faces, normals and UV sets, the textures and materials with the number of faces that use them, the properties and
   the named selections.
+- Each named selection of an MLOD model has its numbers of points and faces: `door (12p/8f)`. An inactive selection
+  shows `(inactive)`.
+- For an MLOD model, `inspect` also shows these sections. It leaves out a section that has no items.
+  - `Mass:` has the total mass of each LOD with a `#Mass#` tag.
+  - `Proxies:` has the model and the anchor position of each proxy. A selection that is not a triangle proxy is not
+    in this section.
+  - `Memory points:` has the points of each selection of the Memory LOD.
+- A selection or a mass that `inspect` cannot decode shows `(unreadable)`. The command still ends with status 0.
 - For a binarized ODOL model of version 53 to 56, `inspect` shows the format and version, the skeleton and the bone
   count, the property class and damage, the mass, the bounding box, the centre and the LODs with vertex and face
   counts. It also shows the textures and materials with the number of LODs that use them (a built-in material without
@@ -255,8 +263,11 @@ Properties:
 - LOD 1: x = y
 
 Selections:
-- LOD 0 (Resolution 1): body, old
-- LOD 1 (Memory): start
+- LOD 0 (Resolution 1): body (0p/0f), old (inactive)
+- LOD 1 (Memory): start (0p/0f)
+
+Mass:
+- LOD 0 (Resolution 1): 10
 ```
 
 A file that is not a PBO:

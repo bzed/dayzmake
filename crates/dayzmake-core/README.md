@@ -28,6 +28,9 @@ models (the `measure` module). The `index` feature is off by
 default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
 JSON cache. The `render` feature is off by default too.
 
+For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
+proxies.
+
 ## Pictures of models
 
 The `render` feature draws a `render::Scene` into an image. Without a view, the picture is a sheet of four: front,

@@ -31,6 +31,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - Bug fix: `model render` and the `With parts:` size of `model info` turn the fixed proxies of a model the correct
   way (#180). Before, they used the opposite turn. The next run reads the models and draws the pictures again.
+- `inspect` and `pbo_inspect` show more of MLOD models: the total mass of each LOD, the proxies with their
+  positions, the memory points, and the numbers of points and faces of each selection. An inactive selection shows
+  `(inactive)`, and data that dayzmake cannot decode shows `(unreadable)`.
 
 ### 3.3.1
 
@@ -777,7 +780,8 @@ a cut never removes them. A failure is a result with `isError: true`.
 ## Inspecting models and checking their textures
 
 `dayzmake inspect <file.p3d>` shows the format and version of a model. For an editable MLOD, it also lists the LODs,
-textures, materials, properties and selections. For a binarized ODOL model of version 53 to 56, it lists the
+textures, materials, properties and selections. Each selection has its numbers of points and faces. It also lists the
+total mass of each LOD, the proxies and the memory points. Data that dayzmake cannot decode shows `(unreadable)`. For a binarized ODOL model of version 53 to 56, it lists the
 skeleton, the bounding box, the centre, the LODs with vertex and face counts, textures, materials, proxies,
 properties, selections and animations. The models of the game are version 56, and many mod models are version 53 to
 55. The `Centre:` line gives the offset to the coordinates of the author (vertex plus centre). A damaged model is an

@@ -69,8 +69,11 @@ Properties:
 - LOD 1: x = y
 
 Selections:
-- LOD 0 (Resolution 1): body, old
-- LOD 1 (Memory): start
+- LOD 0 (Resolution 1): body (0p/0f), old (inactive)
+- LOD 1 (Memory): start (0p/0f)
+
+Mass:
+- LOD 0 (Resolution 1): 10
 ```
 
 `inspect` also lists a binarized ODOL model of version 53 to 56 (LODs, textures, materials, proxies, selections,

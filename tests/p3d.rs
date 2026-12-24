@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use dayzmake_core::p3d::P3D;
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 
 #[cfg(test)]
 #[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
@@ -146,6 +146,191 @@ fn inspect_escapes_control_characters_in_names() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("bo\\u{1b}d"), "{out:?}");
     assert!(out.contains("a_c\\u{1b}.paa"), "{out:?}");
+    assert!(!out.contains('\x1b'), "{out:?}");
+}
+
+/// A LOD with these points. A triangle uses the first three points if `triangle` is true. The
+/// tags are written as they are given.
+fn mlod_lod(resolution: f32, points: &[(f32, f32, f32)], triangle: bool, tags: Vec<Tagg>) -> LOD {
+    let mut lod = LOD::new(resolution);
+    for &coords in points {
+        let mut point = Point::new();
+        point.coords = coords;
+        lod.points.push(point);
+    }
+    if triangle {
+        let mut face = Face::new();
+        for corner in 0..3 {
+            let mut vertex = Vertex::new();
+            vertex.point_index = corner;
+            face.vertices.push(vertex);
+        }
+        lod.faces.push(face);
+        lod.face_normals.push((0.0, 0.0, -1.0));
+    }
+    lod.taggs = tags;
+    lod
+}
+
+fn mass(masses: &[f32]) -> Tagg {
+    Tagg::new(
+        1,
+        "#Mass#",
+        masses.iter().flat_map(|m| m.to_le_bytes()).collect(),
+    )
+}
+
+/// The corners of a proxy at (1, 0, 2): a leg of 1 to +y and a leg of 2 to +z.
+const PROXY: [(f32, f32, f32); 3] = [(1.0, 0.0, 2.0), (1.0, 1.0, 2.0), (1.0, 0.0, 4.0)];
+
+/// Takes the last byte from the data of the first tag `name`. [`P3D::write`] refuses a selection of
+/// the wrong size, so a test must change the file.
+#[expect(clippy::unwrap_used, clippy::indexing_slicing, reason = "test helper")]
+fn shorten(bytes: &mut Vec<u8>, name: &str) {
+    let marker = format!("\x01{name}\0").into_bytes();
+    let at = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap()
+        + marker.len();
+    let size = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    bytes[at..at + 4].copy_from_slice(&(size - 1).to_le_bytes());
+    bytes.remove(at + 4 + size as usize - 1);
+}
+
+/// `inspect` of a model with these LODs, from the line `Selections:` on. The tags in `short` get
+/// one byte less.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn inspect_lods(lods: Vec<LOD>, short: &[&str]) -> String {
+    let mut p3d = P3D::new(0x101);
+    p3d.lods = lods;
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    for name in short {
+        shorten(&mut bytes, name);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("m.p3d"), bytes).unwrap();
+    let (code, out, err) = dayzmake(&["inspect", "m.p3d"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    let at = out.find("Selections:").unwrap();
+    out[at..].to_string()
+}
+
+#[test]
+fn inspect_lists_mass_proxies_and_memory_points() {
+    let visual = mlod_lod(
+        1.0,
+        &PROXY,
+        true,
+        vec![
+            Tagg::new(1, "proxy:\\dz\\weapons\\x.001", vec![1, 1, 1, 1]),
+            Tagg::new(1, "door", vec![1, 0, 128, 1]),
+            Tagg::new(0, "old", Vec::new()),
+        ],
+    );
+    let geometry = mlod_lod(1.0e13, &PROXY[..2], false, vec![mass(&[12.5, 12.5])]);
+    let memory = mlod_lod(
+        1.0e15,
+        &[(0.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+        false,
+        vec![
+            Tagg::new(1, "start", vec![0, 1]),
+            Tagg::new(1, "axis", vec![1, 1]),
+            // Neither of these has points to show.
+            Tagg::new(1, "empty", vec![0, 0]),
+            Tagg::new(0, "off", vec![1, 1]),
+        ],
+    );
+    assert_eq!(
+        inspect_lods(vec![visual, geometry, memory], &[]),
+        "Selections:
+- LOD 0 (Resolution 1): proxy:\\dz\\weapons\\x.001 (3p/1f), door (2p/1f), old (inactive)
+- LOD 2 (Memory): start (1p/0f), axis (2p/0f), empty (0p/0f), off (inactive)
+
+Mass:
+- LOD 1 (Geometry): 25
+
+Proxies:
+- LOD 0: \\dz\\weapons\\x at (1, 0, 2)
+
+Memory points:
+- start: (0, 1, 0)
+- axis: (0, 0, 0), (0, 1, 0)
+"
+    );
+}
+
+#[test]
+fn inspect_survives_a_bad_tag() {
+    let visual = mlod_lod(
+        1.0,
+        &PROXY,
+        true,
+        vec![
+            Tagg::new(1, "short", vec![1, 0, 0, 0]),
+            Tagg::new(1, "proxy:a.001", vec![1, 1, 1, 1]),
+        ],
+    );
+    let geometry = mlod_lod(
+        1.0e13,
+        &PROXY[..1],
+        false,
+        vec![Tagg::new(1, "#Mass#", vec![0; 3])],
+    );
+    // 0.1 is not exact: the sum must not show the digits of an `f64`.
+    let fire = mlod_lod(7.0e15, &PROXY[..1], false, vec![mass(&[0.1])]);
+    let memory = mlod_lod(
+        1.0e15,
+        &[(f32::NAN, f32::INFINITY, 0.0)],
+        false,
+        vec![
+            Tagg::new(1, "broken", vec![1]),
+            Tagg::new(1, "a", vec![1]),
+            Tagg::new(1, "a", vec![1]),
+        ],
+    );
+    assert_eq!(
+        inspect_lods(vec![visual, geometry, fire, memory], &["short", "broken"]),
+        "Selections:
+- LOD 0 (Resolution 1): short (unreadable), proxy:a.001 (3p/1f)
+- LOD 3 (Memory): broken (unreadable), a (1p/0f), a (1p/0f)
+
+Mass:
+- LOD 1 (Geometry): (unreadable)
+- LOD 2 (Fire Geometry): 0.1
+
+Proxies:
+- LOD 0: a at (1, 0, 2)
+
+Memory points:
+- broken: (unreadable)
+- a: (NaN, inf, 0)
+- a: (NaN, inf, 0)
+"
+    );
+}
+
+#[test]
+fn inspect_escapes_names_of_proxies_and_memory_points() {
+    let visual = mlod_lod(
+        1.0,
+        &PROXY,
+        true,
+        vec![Tagg::new(1, "proxy:a\x1bb.001", vec![1, 1, 1, 1])],
+    );
+    let memory = mlod_lod(
+        1.0e15,
+        &PROXY[..1],
+        false,
+        vec![Tagg::new(1, "c\nd", vec![1])],
+    );
+    let out = inspect_lods(vec![visual, memory], &[]);
+    assert!(
+        out.contains("\n- LOD 0: a\\u{1b}b at (1, 0, 2)\n"),
+        "{out:?}"
+    );
+    assert!(out.contains("\n- c\\nd: (1, 0, 2)\n"), "{out:?}");
     assert!(!out.contains('\x1b'), "{out:?}");
 }
 
