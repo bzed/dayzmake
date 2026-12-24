@@ -8,7 +8,9 @@
 //!
 //! Only the header block of each PBO is read, never the entry data, so the listing is cheap for an install with
 //! many hundred MB of PBOs. The walk has a depth limit, a limit of folders and a limit of PBOs. It does not follow
-//! a symbolic link to a folder, so that a link loop cannot keep it running.
+//! a symbolic link to a folder, so that a link loop cannot keep it running. For a game folder,
+//! [`FileIndexOptions::without_mod_folders`] leaves out the mods inside it: the folders whose names start with `@`
+//! or `!`, and the addons folders deeper than `<folder>/addons`.
 //!
 //! All input is untrusted: PBO bytes and the names in a folder. An entry name that is not a safe relative path
 //! (`..`, an absolute path, a drive letter, a device name, a control character) is skipped, the number of entries
