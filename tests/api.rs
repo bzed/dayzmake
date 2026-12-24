@@ -1732,6 +1732,11 @@ mod from_pbo {
 
     use super::fixture;
 
+    /// The index in the JSON of a cache file.
+    fn cached_index(file: &serde_json::Value) -> ApiIndex {
+        serde_json::from_value(file["index"].clone()).expect("an index")
+    }
+
     fn copy_dir(from: &Path, to: &Path) {
         fs::create_dir_all(to).expect("mkdir");
         for e in fs::read_dir(from).expect("read_dir") {
@@ -1963,7 +1968,8 @@ mod from_pbo {
         let (code, _, err) = w.run(&["api", "class", "Base"]);
         assert_eq!(code, 0, "{err}");
         let text = fs::read_to_string(w.cache_file("vanilla-stable.json")).expect("read");
-        let idx: ApiIndex = serde_json::from_str(&text).expect("valid json again");
+        let file: serde_json::Value = serde_json::from_str(&text).expect("valid json again");
+        let idx = cached_index(&file);
         assert!(idx.classes.contains_key("Base"));
         let names: Vec<String> = fs::read_dir(&w.cache)
             .expect("dir")
@@ -1977,16 +1983,19 @@ mod from_pbo {
         let w = World::new();
         assert_eq!(w.run(&["api", "class", "Base"]).0, 0);
         let file = w.cache_file("vanilla-stable.json");
-        let mut idx: ApiIndex =
+        let mut v: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
+        let mut idx = cached_index(&v);
         idx.format = INDEX_FORMAT + 1;
         idx.classes.clear();
-        fs::write(&file, serde_json::to_vec(&idx).expect("ser")).expect("write");
+        v["index"] = serde_json::to_value(&idx).expect("ser");
+        fs::write(&file, serde_json::to_vec(&v).expect("ser")).expect("write");
         let (code, out, err) = w.run(&["api", "class", "Base"]);
         assert_eq!(code, 0, "{err}");
         assert!(out.contains("class Base"));
-        let idx: ApiIndex = serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
-        assert_eq!(idx.format, INDEX_FORMAT);
+        let v: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
+        assert_eq!(cached_index(&v).format, INDEX_FORMAT);
     }
 
     #[test]
@@ -2749,15 +2758,15 @@ mod from_pbo {
         let file = w.cache_file("vanilla-stable.json");
         let mut v: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
-        v["version"] = serde_json::json!("0.0.0-old");
-        v["classes"] = serde_json::json!({});
+        v["index"]["version"] = serde_json::json!("0.0.0-old");
+        v["index"]["classes"] = serde_json::json!({});
         fs::write(&file, serde_json::to_vec(&v).expect("ser")).expect("write");
         let (code, out, err) = w.run(&["api", "class", "Base"]);
         assert_eq!(code, 0, "{err}");
         assert!(out.contains("class Base"));
         let v: serde_json::Value =
             serde_json::from_slice(&fs::read(&file).expect("read")).expect("json");
-        assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(v["index"]["version"], env!("CARGO_PKG_VERSION"));
     }
 
     fn one_class_mod(dir: &Path, class: &str) {

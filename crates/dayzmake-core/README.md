@@ -80,7 +80,7 @@ The `index` feature gives a program the indexes of an install and of the mods a 
   `FileIndexOptions::with_extensions` keeps only the entries of some extensions.
 - `read_entry` reads one entry. `read_entries` reads many entries and opens each PBO once.
 - `FileIndex::build` makes the index of one source. `index::cache::cached` stores it and builds it again when a PBO
-  changes.
+  changes. It also stores the warnings of the build and gives them again with the stored index.
 - `FileLookup` gives the file that the game opens for a path, over the game and the mods in their load order.
 
 The first PBO of a prefix owns that prefix, and the engine does not mount another PBO with the same prefix: the files
@@ -122,6 +122,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 - Bug fix: `index::mods::resolve_mod` gives an error when the mod folder, its `addons` folder or a PBO entry there
   cannot be read (#193). `installed_mods` gives the warning `api-bad-mod` for such a mod.
+- Bug fix: `index::cache::cached` gives the warnings of the build again when it uses a cache file (#192). If your
+  program stores these warnings itself, remove that code, or you get each warning two times. A cache file is now
+  `{"warnings": [...], "index": {...}}`, and an old file is built again one time.
+- New: `CacheOptions::warning_names` and `CacheOptions::with_warning_names` for the warning names of your program.
+  An index whose build gave an unknown name is not stored.
 
 ### 0.7.2
 

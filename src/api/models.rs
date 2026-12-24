@@ -123,7 +123,9 @@ fn source(
     let inputs = pbo_files_with(root, &options, &mut Warnings::new())?;
     let mut listed = Warnings::new();
     let list = files(root, name, &options, &mut listed)?;
+    // no quota here: the sink of the caller has one, and the cache keeps its own number
     let mut built = Warnings::new();
+    built.unlimited();
     let shapes = cache::cached(key, &inputs, refresh, warnings, |w| {
         let index = ShapeIndex::build(root, name, &shape_options, &mut built);
         for warning in built.into_warnings() {

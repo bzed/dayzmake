@@ -217,4 +217,7 @@ always safe to delete the folder. For the location of the cache, see
 [Environment and files](../reference/environment.md). If dayzmake cannot write to the folder, queries still work,
 but slowly, and you get the warning `api-cache`.
 
+A cache file also keeps the warnings of its build. Each query that uses the file gives them again. A file keeps at
+most 100 warnings of each name.
+
 AI assistants can use the same lookups as tools. See [Using dayzmake from an MCP client](mcp.md).

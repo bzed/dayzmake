@@ -84,7 +84,9 @@ there).
 | `*.biprivatekey`, `*.bikey`, `*.bisign` | Keys and signatures. dayzmake writes private keys with mode `0600`. |
 
 dayzmake rebuilds a cache file when the size or the modification time of one of its PBOs changed, or when the
-format of the index changed. It replaces a corrupt file. If dayzmake cannot find or write the cache folder, it gives
+format of the index changed. It replaces a corrupt file. An index file also keeps the warnings of its build, and
+each command that uses the file gives them again. A file keeps at most 100 warnings of each name. After more, one
+more warning of this name says so. `--refresh` builds the index and gives all warnings. If dayzmake cannot find or write the cache folder, it gives
 a warning ([`api-cache`](warnings.md#api-cache)). The query still runs on the index that dayzmake built in memory.
 You can delete cache files at any time. `--refresh` rebuilds them. `api update` rebuilds the script indexes.
 

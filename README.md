@@ -32,6 +32,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - Bug fix: without `-f`, a command does not replace a target that another process made during the run (#189).
 - Bug fix: a mod folder that dayzmake cannot read is an error or the warning `api-bad-mod`, not a mod without PBOs
   (#193).
+- Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them
+  only on the run that built the index. dayzmake builds each old cache file again one time.
 
 ### 3.4.0
 
@@ -778,7 +780,8 @@ dayzmake api update                           # rebuild the cache now
 - **Cache:** one JSON file for each index in `$DAYZMAKE_CACHE`, else `$XDG_CACHE_HOME/dayzmake/api`, else
   `~/.cache/dayzmake/api` (Windows: `%LOCALAPPDATA%\dayzmake\api`). dayzmake rebuilds it automatically when the size
   or modification time of a PBO changes, or when the index format changes. `--refresh` forces a rebuild. dayzmake
-  replaces a corrupt file. If dayzmake cannot find or write the cache (read-only directory, no `HOME`), it gives a
+  replaces a corrupt file. The file also keeps the warnings of the build, and each query that uses the file gives
+  them again (at most 100 of each name in a file). If dayzmake cannot find or write the cache (read-only directory, no `HOME`), it gives a
   warning (`api-cache`). The query still runs on the index that dayzmake just built.
 - PBO contents are untrusted. dayzmake skips entries and prefixes with unsafe paths and gives a warning. It does not
   extract anything to disk.

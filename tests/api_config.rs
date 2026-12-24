@@ -428,6 +428,28 @@ fn config_cpp_is_indexed_and_a_broken_config_is_a_warning() {
     assert!(err.contains("api-bad-config"), "{err}");
 }
 
+/// #192: the second run reads the cache and says the same as the first.
+#[test]
+fn a_cached_config_index_gives_its_warnings_again() {
+    let w = World::new();
+    let dir = w.home.join("@Broken");
+    write(
+        &dir.join("addons/broken.pbo"),
+        &config_pbo("class CfgVehicles {", false),
+    );
+    let mod_path = dir.to_string_lossy().into_owned();
+    let args = ["api", "config", "CfgVehicles/Hatch", "-m", &mod_path];
+    for run in 0..2 {
+        let (code, _, err) = w.run(&args);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            err.matches("[api-bad-config]").count(),
+            1,
+            "run {run}: {err}"
+        );
+    }
+}
+
 #[test]
 fn a_required_addons_cycle_still_loads_everything() {
     let w = World::new();

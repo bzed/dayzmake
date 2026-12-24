@@ -34,5 +34,6 @@ pub mod find;
 pub(crate) mod headers;
 pub mod models;
 pub mod mods;
+pub(crate) mod recorded;
 pub mod steam;
 pub mod stringtable;

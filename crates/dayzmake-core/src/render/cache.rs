@@ -17,7 +17,8 @@ use sha1::{Digest, Sha1};
 use super::scene::{FILE_LIMIT, MISSING_PROXY, MISSING_TEXTURE, TEXTURE_BUDGET};
 use super::{RenderOptions, Theme, View, size};
 use crate::index::cache::{InputStamp, cache_warning, write_unsynced};
-use crate::warning::{Warning, WarningKind, WarningSink};
+use crate::index::recorded::{Keep, Noted, Recorded};
+use crate::warning::{Warning, WarningSink};
 
 /// The default of [`PictureCache::max_bytes`].
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -68,33 +69,6 @@ struct Notes {
     picture: String,
     empty_slots: usize,
     warnings: Vec<Noted>,
-}
-
-/// A [`Warning`] in [`Notes`].
-#[derive(Serialize, Deserialize)]
-struct Noted {
-    note: bool,
-    name: Option<String>,
-    message: String,
-    file: Option<String>,
-    line: Option<u32>,
-}
-
-impl Noted {
-    /// The warning again; [`None`] for a name that the drawing does not give.
-    fn warning(self) -> Option<Warning> {
-        let mut warning = if self.note {
-            Warning::note(self.message)
-        } else {
-            Warning::new(None, self.message)
-        };
-        if let Some(name) = self.name {
-            warning.name = Some(*WARNINGS.iter().find(|have| **have == name)?);
-        }
-        warning.file = self.file;
-        warning.line = self.line;
-        Some(warning)
-    }
 }
 
 /// What a picture is drawn from. Everything that changes the bytes of the picture belongs into the key.
@@ -150,31 +124,24 @@ pub struct PictureCache {
     pub tool_version: String,
 }
 
-/// A sink that keeps the warnings of a drawing.
-struct Recorded<'a> {
-    inner: &'a mut dyn WarningSink,
+/// The warnings of a drawing, up to [`MAX_NOTES`] bytes of their texts.
+#[derive(Default)]
+struct Budget {
     warnings: Vec<Noted>,
     /// The bytes of the texts of `warnings`; past [`MAX_NOTES`] no more are kept.
     bytes: usize,
 }
 
-impl WarningSink for Recorded<'_> {
-    fn warn(&mut self, warning: Warning) {
+impl Keep for Budget {
+    fn keep(&mut self, warning: &Warning) {
         if self.bytes <= MAX_NOTES {
             let file = warning.file.as_ref().map_or(0, String::len);
             self.bytes = self
                 .bytes
                 .saturating_add(warning.message.len())
                 .saturating_add(file);
-            self.warnings.push(Noted {
-                note: warning.kind == WarningKind::Note,
-                name: warning.name.map(str::to_owned),
-                message: warning.message.clone(),
-                file: warning.file.clone(),
-                line: warning.line,
-            });
+            self.warnings.push(Noted::of(warning));
         }
-        self.inner.warn(warning);
     }
 }
 
@@ -216,11 +183,10 @@ impl PictureCache {
         }
         let mut recorded = Recorded {
             inner: warnings,
-            warnings: Vec::new(),
-            bytes: 0,
+            kept: Budget::default(),
         };
         let drawing = draw(&mut recorded)?;
-        let noted = recorded.warnings;
+        let noted = recorded.kept.warnings;
         if !drawing.keep {
             // an older picture of the key is out of date; most calls have none
             let _ = fs::remove_file(self.dir.join(format!("{stem}.json")));
@@ -248,7 +214,7 @@ impl PictureCache {
         let warnings = notes
             .warnings
             .into_iter()
-            .map(Noted::warning)
+            .map(|noted| noted.warning(&WARNINGS))
             .collect::<Option<Vec<_>>>()?;
         Some((Drawing::new(png, notes.empty_slots), warnings))
     }
@@ -320,12 +286,9 @@ impl PictureCache {
             .map_err(|e| error!("{}: {e}", self.dir.display()))?;
         let name = format!("{stem}.png");
         let notes_name = format!("{stem}.json");
-        let replayable = warnings.iter().all(|noted| {
-            noted
-                .name
-                .as_deref()
-                .is_none_or(|name| WARNINGS.contains(&name))
-        });
+        let replayable = warnings
+            .iter()
+            .all(|noted| noted.name().is_none_or(|name| WARNINGS.contains(&name)));
         let notes = Notes {
             picture: hex(&Sha1::digest(&drawing.png)),
             empty_slots: drawing.empty_slots,
