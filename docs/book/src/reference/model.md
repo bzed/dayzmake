@@ -360,7 +360,8 @@ dayzmake keeps each picture in the folder `pictures` of the [cache](environment.
 one of these changes: the object, the view, the size, the version of dayzmake, the list or the order of the mods,
 a PBO of one of them, or the loose file. It does not keep a picture when a file changes while it draws. It keeps
 the warnings of a picture with the picture, and each call gives them again. The pictures have a limit of 256 MiB
-together. Past the limit, dayzmake removes the oldest ones until at most 90 % of the limit are left.
+together. Past the limit, dayzmake removes the oldest ones until at most 90 % of the limit are left. Programs that
+run at the same time can use one cache folder. They share the size of the pictures in the file `pictures/.size`.
 
 If dayzmake cannot create the cache folder, it draws the picture without a cache and gives the warning
 [`api-cache`](warnings.md#api-cache).

@@ -7,7 +7,7 @@
 //!
 //! With the feature `index`, the module also has what a program needs to draw an object of an install:
 //! `LookupAssets` reads the files of the game and the mods, `entry_scene_options` gives the options of an entry
-//! of the catalogue, and `PictureCache` keeps the pictures.
+//! of the catalogue, and `PictureCache` keeps the pictures. Many threads and programs can use one folder of pictures.
 //!
 //! # Coordinates and views
 //!
@@ -190,6 +190,8 @@ mod glyphs;
 mod raster;
 mod scene;
 mod sheet;
+#[cfg(feature = "index")]
+mod size;
 
 #[cfg(feature = "index")]
 pub use cache::{Drawing, PictureCache, PictureKey};

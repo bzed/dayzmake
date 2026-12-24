@@ -37,7 +37,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - dayzmake-core: `render::RenderOptions` can draw the model without decorations and on a background colour, also a
   transparent one (#170). The CLI has no new option.
 - Bug fix: `model render` stores a picture faster (#169). Past the limit of 256 MiB, it removes the oldest pictures
-  until at most 90 % of the limit are left.
+  until at most 90 % of the limit are left. Programs that run at the same time share the size of the picture folder
+  in its new file `.size`.
 
 ### 3.3.0
 

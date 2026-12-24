@@ -9,14 +9,13 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Error;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
 use super::scene::{FILE_LIMIT, MISSING_PROXY, MISSING_TEXTURE, TEXTURE_BUDGET};
-use super::{RenderOptions, View};
+use super::{RenderOptions, View, size};
 use crate::index::cache::{InputStamp, cache_warning, write_unsynced};
 use crate::warning::{Warning, WarningKind, WarningSink};
 
@@ -130,11 +129,13 @@ impl PictureKey {
 /// The warnings of a drawing are stored with the picture, and each call for a stored picture gives them again.
 /// Thus each call gives the warnings of its picture.
 ///
-/// A cache keeps an estimate of the size of its folder, which its clones share. It reads the whole folder only at
-/// its first store, after a change of [`PictureCache::dir`], and when the estimate is over
-/// [`PictureCache::max_bytes`]. A picture that is stored again counts twice until the folder is read. The estimate
-/// does not include the pictures of other processes and of other values of [`PictureCache::new`]. Thus the folder
-/// can be larger than the limit until a cache reads it again. Two caches are equal when their public fields are.
+/// Many threads and programs can use one folder at the same time. The file `.size` in it has the size of the
+/// folder, which they all share. A user of the folder reads the whole folder only when that file is missing or
+/// damaged, when the size is over its [`PictureCache::max_bytes`], and after 24 hours. So the smallest limit
+/// applies when its user stores. A picture that is stored again counts twice until the folder is read. Where the
+/// file cannot be opened or locked, each store reads the folder.
+/// On unix, a new `.size` file gets the read and write bits of the folder. Thus a folder that a group can write
+/// is usable for its members.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PictureCache {
@@ -145,22 +146,7 @@ pub struct PictureCache {
     pub max_bytes: u64,
     /// The version of the program that draws; a picture of another version is not used.
     pub tool_version: String,
-    estimate: Estimate,
 }
-
-/// The folder that was read last and the bytes of its pictures and notes; [`None`] before the first scan and
-/// after a failed one.
-#[derive(Debug, Clone, Default)]
-struct Estimate(Arc<Mutex<Option<(PathBuf, u64)>>>);
-
-/// The estimate is not part of the value of a cache.
-impl PartialEq for Estimate {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for Estimate {}
 
 /// A sink that keeps the warnings of a drawing.
 struct Recorded<'a> {
@@ -198,7 +184,6 @@ impl PictureCache {
             dir,
             max_bytes: MAX_BYTES,
             tool_version: tool_version.into(),
-            estimate: Estimate::default(),
         }
     }
 
@@ -348,38 +333,12 @@ impl PictureCache {
         });
         if written.is_err() {
             // a part can be stored; the next store reads the folder
-            *self.lock_estimate() = None;
+            size::forget(&self.dir);
             return written;
         }
         let added = drawing.png.len() + notes.map_or(0, |notes| notes.len());
-        self.account(&name, u64::try_from(added).unwrap_or(u64::MAX))
-    }
-
-    /// The estimate. After a panic of another thread it is still a number or [`None`].
-    fn lock_estimate(&self) -> std::sync::MutexGuard<'_, Option<(PathBuf, u64)>> {
-        self.estimate
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Adds the `added` bytes of the picture `keep` to the estimate, and trims the folder when there is no
-    /// estimate or it is over the limit. The lock stays during the scan, so parallel threads do not scan together.
-    fn account(&self, keep: &str, added: u64) -> Result<(), Error> {
-        let mut estimate = self.lock_estimate();
-        if let Some((dir, size)) = estimate.as_mut()
-            && *dir == self.dir
-        {
-            let sum = size.saturating_add(added);
-            if sum <= self.max_bytes {
-                *size = sum;
-                return Ok(());
-            }
-        }
-        *estimate = None;
-        let size = self.trim(keep)?;
-        *estimate = Some((self.dir.clone(), size));
-        Ok(())
+        let added = u64::try_from(added).unwrap_or(u64::MAX);
+        size::account(&self.dir, self.max_bytes, added, || self.trim(&name))
     }
 
     /// When the total size is over the limit, removes the oldest pictures until at most 9/10 of the limit are
