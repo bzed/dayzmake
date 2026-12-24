@@ -395,7 +395,8 @@ impl AtomicTarget {
     }
 }
 
-fn existing_target(path: &Path) -> io::Error {
+/// The error for a target that is there, without `--force`.
+pub(crate) fn existing_target(path: &Path) -> io::Error {
     error!(
         "Target file \"{}\" already exists. Use --force to overwrite.",
         path.display()

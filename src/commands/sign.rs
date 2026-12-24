@@ -3,7 +3,7 @@
 use std::io::Error;
 use std::path::{Path, PathBuf};
 
-use crate::cli_io::{AtomicTarget, open_input};
+use crate::cli_io::{AtomicTarget, existing_target, open_input};
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
 use dayzmake_core::pbo::PBO;
@@ -121,14 +121,9 @@ pub fn cmd_sign(
         dayzmake_core::sign::signature_path(&pbo_path, privatekey.name())?
     };
 
-    if !force && sig_path.exists() {
-        return Err(error!(
-            "Target file \"{}\" already exists. Use --force to overwrite.",
-            sig_path.display()
-        ));
-    }
+    let target = signature_target(&sig_path, force)?;
     let sig = privatekey.sign(&pbo, version)?;
-    let mut file = signature_target(&sig_path, force)?;
+    let mut file = target()?;
     sig.write(&mut file)
         .prepend_error("Failed to write signature:")?;
     file.commit()?;
@@ -136,9 +131,17 @@ pub fn cmd_sign(
     Ok(())
 }
 
-/// The target of a signature file.
-fn signature_target(path: &Path, force: bool) -> Result<AtomicTarget, Error> {
-    AtomicTarget::create_with(path, force, false, "Failed to open signature file:")
+/// The target of a signature file: fails for a file that is there without `force`, before the signing; the
+/// returned function makes the target.
+fn signature_target(
+    path: &Path,
+    force: bool,
+) -> Result<impl FnOnce() -> std::io::Result<AtomicTarget>, Error> {
+    if !force && path.exists() {
+        return Err(existing_target(path));
+    }
+    let path = path.to_path_buf();
+    Ok(move || AtomicTarget::create_with(&path, force, false, "Failed to open signature file:"))
 }
 
 /// Verifies a signature for a pbo against a given public key.
@@ -198,7 +201,7 @@ mod tests {
     fn the_signature_target_does_not_replace_a_file_that_comes_later() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.pbo.k.bisign");
-        commit_after_a_file_came(signature_target(&path, false).unwrap(), &path);
+        commit_after_a_file_came(signature_target(&path, false).unwrap()().unwrap(), &path);
     }
 
     /// `keygen` cannot be raced from outside, so this tests the step that it runs last.
