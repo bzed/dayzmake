@@ -703,6 +703,72 @@ fn two_boxes_that_share_an_edge_are_closed() {
     assert_eq!(found(lod), ["model-part-inside-out"]);
 }
 
+/// The codes, without the finding about the face with no area.
+fn without_no_area(lod: LOD) -> Vec<&'static str> {
+    let mut codes = found(lod);
+    codes.retain(|&code| code != "model-degenerate-face");
+    codes
+}
+
+#[test]
+fn a_face_with_a_double_corner_does_not_hide_its_part() {
+    let mut lod = boxed(GEOMETRY);
+    add_face(&mut lod, &[0, 1, 1]);
+    select_all(&mut lod, "Component01");
+    assert_eq!(without_no_area(copy(&lod)), NONE);
+
+    let mut turned = copy(&lod);
+    turn(&mut turned, 0);
+    assert_eq!(without_no_area(turned), ["model-part-inside-out"]);
+
+    // One corner is moved into the box, so the part is not convex.
+    lod.points[7] = point([0.5, 0.5, 0.5]);
+    assert!(found(lod).contains(&"model-part-not-convex"));
+
+    let mut lod = boxed(GEOMETRY);
+    add_face(&mut lod, &[0, 1, 1]);
+    add_box(&mut lod, [3.0; 3], [4.0; 3]);
+    let points: Vec<usize> = (8..16).collect();
+    select(&mut lod, "Component01", &points, &[7, 8, 9, 10, 11, 12]);
+    assert!(found(lod).contains(&"model-part-without-component"));
+}
+
+#[test]
+fn a_side_of_a_quad_with_a_double_corner_and_a_triangle_is_closed() {
+    let mut lod = boxed(GEOMETRY);
+    lod.faces.remove(0);
+    let [a, b, c, d] = SIDES[0];
+    add_face(&mut lod, &[a, b, c, c]);
+    add_face(&mut lod, &[a, c, d]);
+    select_all(&mut lod, "Component01");
+    turn(&mut lod, 0);
+    assert!(found(lod).contains(&"model-part-inside-out"));
+}
+
+#[test]
+fn a_triangle_in_one_line_closes_a_t_junction() {
+    let mut lod = boxed(GEOMETRY);
+    lod.faces.remove(0);
+    let [a, b, c, d] = SIDES[0];
+    let middle = lod.points.len();
+    let at: [[f32; 3]; 2] = [a, b].map(|i| lod.points[i].coords.into());
+    lod.points.push(point(std::array::from_fn(|axis| {
+        f32::midpoint(at[0][axis], at[1][axis])
+    })));
+    for corners in [
+        [middle, b, c],
+        [middle, c, d],
+        [middle, d, a],
+        [a, b, middle],
+    ] {
+        add_face(&mut lod, &corners);
+    }
+    select_all(&mut lod, "Component01");
+    assert_eq!(without_no_area(copy(&lod)), NONE);
+    turn(&mut lod, 0);
+    assert_eq!(without_no_area(lod), ["model-part-inside-out"]);
+}
+
 #[test]
 fn a_box_without_component_has_one_finding() {
     assert_eq!(found(boxed(GEOMETRY)), ["model-no-component"]);

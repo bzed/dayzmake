@@ -111,9 +111,9 @@ pub(crate) fn edges<K: Ord + Copy>(
 pub(crate) struct Part {
     /// The indices of the faces, in the order of the mesh.
     pub faces: Vec<usize>,
-    /// The part is a closed solid: each edge is used equally often in both directions, no edge
-    /// joins a corner to itself, all coordinates are finite, and the thickness is above the
-    /// rounding of the coordinates.
+    /// The part is a closed solid: each edge is used equally often in both directions, all
+    /// coordinates are finite, and the thickness is above the rounding of the coordinates. An
+    /// edge from a corner to itself does not count.
     pub closed: bool,
     /// The signed volume, negative when the faces point in. It has a meaning only for a closed
     /// part.
@@ -186,8 +186,8 @@ pub(crate) fn parts(mesh: &Mesh<'_>) -> Vec<Part> {
 fn solid(lod: &LOD, faces: Vec<usize>) -> Part {
     let balanced = edges(lod, &faces, |vertex| corner(lod, vertex.point_index))
         .iter()
-        // An edge from a corner to itself counts forward only, so it is never balanced.
-        .all(|uses| uses.1.forward == uses.1.backward);
+        // An edge from a corner to itself counts forward only and is not an edge of the mesh.
+        .all(|((a, b), uses)| a == b || uses.forward == uses.backward);
     // The volume is relative to the first corner, so that the distance to the origin does not
     // lose precision.
     let origin = faces
@@ -422,10 +422,10 @@ mod tests {
     }
 
     #[test]
-    fn a_face_that_repeats_a_corner_opens_its_part() {
+    fn a_face_that_repeats_a_corner_does_not_open_its_part() {
         let mut slab = slab(0.0, 1.0);
         let extra = lod(&[], &[&[0, 1, 1]]);
         slab.faces.extend(extra.faces);
-        assert!(!closed(&slab));
+        assert!(closed(&slab));
     }
 }
