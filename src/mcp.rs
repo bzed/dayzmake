@@ -662,7 +662,7 @@ fn tools() -> Value {
                 (
                     "tolerance",
                     'n',
-                    "The largest difference of two numbers that are equal; 0 compares exactly (default 0.00001)."
+                    "The largest difference of points, normals, UVs, masses and animation points that are equal; 0 compares exactly (default 0.00001). The resolution, the frame time and the unused corner always compare exactly."
                 ),
                 JSON_ARG,
                 OFFSET_ARG,
@@ -717,7 +717,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_export",
-            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the model again with the same bytes. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 ("target", 's', "The JSON file to write."),

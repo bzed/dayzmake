@@ -312,7 +312,7 @@ List what is different between two editable (MLOD) models. It needs no DayZ inst
 |---|---|---|---|
 | `a` | string | yes | The first model file on disk. |
 | `b` | string | yes | The second model file on disk. |
-| `tolerance` | number or string | no | The largest difference of two numbers that are equal. `0` compares exactly (default 0.00001). |
+| `tolerance` | number or string | no | The largest difference of two equal points, normals, UVs, masses and animation points. `0` compares exactly (default 0.00001). Other numbers always compare exactly. |
 | `json` | boolean | no | Return JSON instead of text. |
 | `offset` | integer (&ge; 0) | no | Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest. |
 | `length` | integer (&ge; 0) | no | Return at most this many bytes (default and maximum 200000). |
@@ -340,6 +340,9 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`. |
 
 The edits run in the order of this table. A call needs at least one edit.
+
+A second call applies the edits again. For example, `double_sided` adds more twins. If you do not know the result of a
+call, compare the source and the target with [`model_diff`](#model_diff) before you call the tool again.
 
 Result: The text of [`dayzmake model edit`](model.md#dayzmake-model-edit), one line for each edit. A failed call
 writes nothing.

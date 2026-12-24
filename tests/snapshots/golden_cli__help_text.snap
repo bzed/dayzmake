@@ -101,8 +101,8 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
-    --tolerance <m>             model diff: the largest difference of two numbers that are equal;
-                                0 compares exactly; 0.00001 without it.
+    --tolerance <m>             model diff: the largest difference of points, normals, UVs, masses and
+                                animation points that are equal; 0 compares exactly; 0.00001 without it.
     --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
                                 in the order of the usage line.
     --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.

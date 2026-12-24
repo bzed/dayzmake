@@ -128,7 +128,7 @@ dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
 | Option | Default | Meaning |
 |---|---|---|
 | `<a>`, `<b>` | | The two model files. |
-| `--tolerance <m>` | 0.00001 | The largest difference of two numbers that are equal. `0` compares exactly. |
+| `--tolerance <m>` | 0.00001 | The largest difference of two equal points, normals, UVs, masses and animation points. `0` compares exactly. |
 | `--json` | off | Print JSON. |
 | `-v`, `--verbose` | off | No effect on this command. |
 
@@ -166,6 +166,8 @@ error: missing.p3d: No such file or directory (os error 2)
 
 - LODs pair by their resolution number. LODs with the same number pair in file order. When only the order of the
   LODs differs, there is one difference, `lod-order`.
+- The command lists the differences in the order of the LODs of `<a>`. A different version and `lod-order` come
+  first. The LODs that are only in `<b>` come last, in their order.
 - A tag pairs by its name. A property pairs also by the name of the property, and a UV set also by its number.
 - The tolerance applies to each component of points, normals, UVs, masses and the points of animation frames.
   It does not apply to the time of a frame, to the resolution number or to the unused fourth corner of a triangle.
@@ -358,7 +360,8 @@ dayzmake model import [-v] [-f] <source> <target>
 | `-f`, `--force` | off | Overwrite the target. |
 | `-v`, `--verbose` | off | No effect on this command. |
 
-An unchanged JSON file gives the same bytes as the model that `export` read. The command checks the indexes and the
+An unchanged JSON file gives the same model as the one that `export` read. It gives the same bytes if that file has
+no bytes after its last LOD, because `export` does not keep them. The command checks the indexes and the
 sizes that the file format needs, but not the model itself. Run [`model check`](#dayzmake-model-check) on the result.
 The command ignores a byte order mark at the start of the file, which some Windows tools write.
 

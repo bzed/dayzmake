@@ -31,7 +31,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - New commands `model export` and `model import` (MCP tools `model_export` and `model_import`): they write an MLOD
   model as JSON and make a model from the JSON again, for scripts in any language. An unchanged JSON file gives the
-  same bytes as the source model. The JSON text of a model can have at most 512 MiB.
+  same model. It gives the same bytes if the source has no bytes after its last LOD. The JSON text of a model can have at most 512 MiB.
 - New command `model edit` (MCP tool `model_edit`): it changes an MLOD model. It converts the axes of Blender, adds
   and removes proxies, makes faces double-sided, splits quads, sets the mass and sets memory points. A failed edit
   writes nothing.
@@ -618,8 +618,8 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
-    --tolerance <m>             model diff: the largest difference of two numbers that are equal;
-                                0 compares exactly; 0.00001 without it.
+    --tolerance <m>             model diff: the largest difference of points, normals, UVs, masses and
+                                animation points that are equal; 0 compares exactly; 0.00001 without it.
     --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
                                 in the order of the usage line.
     --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
@@ -869,9 +869,11 @@ the collision components, the normals and the Memory LOD. A `<model>` is a file,
 model has an error, when a file cannot be read, and when there is no model to check. `--json` gives all findings.
 The book describes each rule.
 
-`dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference. Two
-numbers are equal when they differ by not more than `--tolerance` (0.00001 without it). The status is 1 when the
-models differ, and also when a file cannot be read.
+`dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference.
+`--tolerance` (0.00001 without it) applies to points, normals, UVs, masses and the points of animation frames. Two
+such numbers are equal when they differ by not more than it. The resolution of a LOD, the time of a frame and the
+unused corner of a triangle must be exactly equal. The status is 1 when the models differ, and also when a file
+cannot be read.
 
 `dayzmake model edit <source> <target>` changes an MLOD model. Its options convert the axes of Blender
 (`--from-blender`), add and remove proxies (`--add-proxy`, `--remove-proxy`), make faces double-sided
@@ -880,8 +882,8 @@ The edits run in the order of the usage line. A failed edit writes nothing.
 
 `dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
 scripts in any language. `dayzmake model import <source> <target>` makes a model from this JSON again. An unchanged
-JSON file gives the same bytes as the source model. The JSON text of a model can have at most 512 MiB. A failed
-import writes nothing.
+JSON file gives the same model. It gives the same bytes if the source has no bytes after its last LOD, because the
+export does not keep them. The JSON text of a model can have at most 512 MiB. A failed import writes nothing.
 
 ## Navigation meshes
 
