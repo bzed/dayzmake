@@ -50,7 +50,7 @@ Usage:
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
-    dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
+    dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -133,6 +133,9 @@ Options:
     --source <name>             model find: only vanilla or one mod.
     --view <view>               model render: one view (front, side, top or angled) in place of the
                                       sheet of all four.
+    --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
+                                      from above. 180 shows the back. Only the angled view takes an
+                                      angle that is not a multiple of 90.
     --size <px>                 model render: the width and height of the picture, 64 to 4096;
                                       1024 without it.
     --ignore-case               api grep: match case-insensitively.
@@ -218,6 +221,7 @@ pub struct Args {
     flag_min_size: Option<String>,
     flag_max_size: Option<String>,
     flag_view: Option<String>,
+    flag_turn: Option<String>,
     flag_size: Option<String>,
     flag_source: Option<String>,
     arg_word: Vec<String>,
@@ -697,8 +701,11 @@ fn run_render(
     let picture = model::render(
         ctx,
         &args.arg_name,
-        args.flag_view.as_deref(),
-        args.flag_size.as_deref(),
+        model::PictureArgs {
+            view: args.flag_view.as_deref(),
+            turn: args.flag_turn.as_deref(),
+            size: args.flag_size.as_deref(),
+        },
         args.flag_verbose,
         warnings,
     )?;

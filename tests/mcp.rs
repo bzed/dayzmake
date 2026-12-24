@@ -2024,6 +2024,21 @@ fn model_render_returns_an_image() {
                 "model_render",
                 &json!({"name": "dz/x/rack", "dayz": dayz}),
             ),
+            call(
+                7,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "view": "front", "turn": -270}),
+            ),
+            call(
+                8,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "view": "side", "turn": "0"}),
+            ),
+            call(
+                9,
+                "model_render",
+                &json!({"name": "Land_Box", "dayz": dayz, "turn": 22.5}),
+            ),
         ]),
         &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
         tmp.path(),
@@ -2064,6 +2079,8 @@ fn model_render_returns_an_image() {
     let rack = text(&replies[5]);
     assert!(rack.contains("render-missing-proxy"), "{rack}");
     image(&replies[5]);
+    assert_eq!(image(&replies[6]), image(&replies[7]));
+    assert!(text(&replies[8]).contains("multiple of 90"));
 }
 
 #[test]

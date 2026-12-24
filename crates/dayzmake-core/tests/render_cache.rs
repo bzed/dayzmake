@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use dayzmake_core::index::cache::InputStamp;
-use dayzmake_core::render::{Drawing, PictureCache, PictureKey, RenderOptions, View};
+use dayzmake_core::render::{Drawing, PictureCache, PictureKey, RenderOptions, Turn, View};
 use dayzmake_core::warning::{Warning, Warnings};
 
 /// Bytes that look like a whole PNG: the magic, `fill` and the end chunk.
@@ -61,6 +61,10 @@ impl Counted {
     }
 }
 
+fn turn(degrees: f64) -> Turn {
+    Turn::from_degrees(degrees).expect("a finite angle")
+}
+
 #[test]
 fn an_unchanged_picture_is_not_drawn_again() {
     let tmp = tempfile::tempdir().expect("tmp");
@@ -91,6 +95,8 @@ fn other_options_version_or_stamps_draw_again() {
     for options in [
         first.options.without_decorations(),
         first.options.with_background([1, 2, 3, 0]),
+        first.options.with_turn(turn(90.0)),
+        first.options.with_turn(turn(180.0)),
     ] {
         let mut other = first.clone();
         other.options = options;
@@ -121,6 +127,23 @@ fn other_options_version_or_stamps_draw_again() {
     paths.sort();
     paths.dedup();
     assert_eq!(usize::from(cache.draws.get()), paths.len());
+}
+
+#[test]
+fn equal_turns_have_one_picture() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path());
+    let path = |degrees| {
+        let mut key = key("a");
+        key.options = key.options.with_turn(turn(degrees));
+        cache.get(&key, false).0
+    };
+    let first = cache.get(&key("a"), false).0;
+    for degrees in [0.0, -0.0, 360.0, -720.0] {
+        assert_eq!(path(degrees), first, "{degrees}");
+    }
+    assert_eq!(path(-90.0), path(270.0));
+    assert_eq!(cache.draws.get(), 2);
 }
 
 #[test]

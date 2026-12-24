@@ -588,7 +588,7 @@ fn tools() -> Value {
         ),
         api_tool(
             "model_render",
-            "A picture of one object of DayZ, so you can see it: give a class name, a model path or a .p3d file, as for model_info. The picture (PNG) shows four views (front along z, side along x, top, angled) with a metre grid and the ground line at the zero of the author; view gives one of them. A class is drawn with its textures and start state, and with the axes of the game. The light is not that of the game. The answer is the picture and the path of its file.",
+            "A picture of one object of DayZ, so you can see it: give a class name, a model path or a .p3d file, as for model_info. The picture (PNG) shows four views (front along z, side along x, top, angled) with a metre grid and the ground line at the zero of the author; view gives one of them. These show the sides towards -z and -x; turn 180 shows the other two. A class is drawn with its textures and start state, and with the axes of the game. The light is not that of the game. The answer is the picture and the path of its file.",
             &[
                 (
                     "name",
@@ -604,6 +604,11 @@ fn tools() -> Value {
                     "view",
                     's',
                     "One view: front, side, top or angled. Without it all four."
+                ),
+                (
+                    "turn",
+                    'n',
+                    "Turn the camera around the vertical axis, in degrees clockwise seen from above: front shows the side towards -z at 0, -x at 90, +z at 180 and +x at 270. The grid keeps the axes of the model. A multiple of 90; the angled view takes any angle."
                 ),
                 (
                     "size",
@@ -1314,11 +1319,12 @@ fn model_tool_call(
 fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {
     let ctx = api_context(args, false)?;
     let name = str_arg(args, "name")?;
-    let size = match args.get("size") {
-        None | Some(Value::Null) => None,
-        Some(Value::Number(size)) => Some(size.to_string()),
-        Some(_) => opt_str(args, "size")?,
+    let number = |name: &str| match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => Ok(Some(number.to_string())),
+        Some(_) => opt_str(args, name),
     };
+    let (turn, size) = (number("turn")?, number("size")?);
     let path = opt_path(args, "target")?;
     // the target is checked first, and a failure leaves the old file whole
     let target = match &path {
@@ -1328,8 +1334,11 @@ fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<Tool
     let picture = model::render(
         &ctx,
         &name,
-        opt_str(args, "view")?.as_deref(),
-        size.as_deref(),
+        model::PictureArgs {
+            view: opt_str(args, "view")?.as_deref(),
+            turn: turn.as_deref(),
+            size: size.as_deref(),
+        },
         false,
         warnings,
     )?;

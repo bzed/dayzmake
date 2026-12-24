@@ -102,7 +102,7 @@ pub struct PictureKey {
     /// The object and all that the caller tells the renderer about it, for example the class, the model
     /// path and the [`SceneOptions`](super::SceneOptions).
     pub object: String,
-    /// The options of the drawing: the size, the view, the decorations and the background colour.
+    /// The options of the drawing: the size, the view, the decorations, the background colour and the turn.
     pub options: RenderOptions,
     /// The files the picture can be drawn from, in the order in which the sources load: a later mod wins.
     pub inputs: Vec<InputStamp>,
@@ -274,6 +274,7 @@ impl PictureCache {
             view,
             decorations,
             background,
+            turn,
         } = key.options;
         let view = match view {
             None => 0,
@@ -287,6 +288,7 @@ impl PictureCache {
         text(&[view]);
         text(&[u8::from(decorations)]);
         text(&background);
+        text(&turn.degrees().to_bits().to_le_bytes());
         for input in &key.inputs {
             text(input.path.as_os_str().as_encoded_bytes());
             text(&input.size.to_le_bytes());
