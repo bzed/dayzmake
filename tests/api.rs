@@ -2741,6 +2741,9 @@ mod from_pbo {
         skipped(&["api", "class", "Base", "-m", "aliases"]);
         let (_, _, err) = w.run(&["api", "class", "Base", "-m", "aliases"]);
         assert_eq!(err.matches("api-bad-mod").count(), 1, "{err}");
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "all,aliases"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(err.matches("api-bad-mod").count(), 1, "{err}");
         for named in ["cf", "1559212036", dir.as_str(), "aliases,cf"] {
             let (code, _, err) = w.run(&["api", "class", "Base", "-m", named]);
             assert_eq!(code, 1, "{named}: {err}");
@@ -2774,6 +2777,15 @@ mod from_pbo {
                 "{args:?}: {err}"
             );
             assert!(!err.contains("not installed"), "{args:?}: {err}");
+            assert_eq!(err.matches("api-bad-mod").count(), 1, "{args:?}: {err}");
+        }
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "all,aliases"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(err.matches("api-bad-mod").count(), 1, "{err}");
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "aliases"]);
+        assert_eq!(code, 0, "{err}");
+        for alias in ["cf", "cot", "dabs", "expansion"] {
+            assert!(err.contains(alias), "{alias}: {err}");
         }
         let (code, _, err) = w.run(&["api", "class", "Base", "-m", "cf"]);
         assert_eq!(code, 1, "{err}");
