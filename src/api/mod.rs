@@ -241,8 +241,9 @@ impl Reported<'_> {
         for (alias, mut dir, mut e) in unread {
             // when the folder that holds the mod cannot be read, it is the reason for all its mods
             if let Some(content) = dir.as_deref().and_then(Path::parent)
-                && let Err(why) =
-                    std::fs::read_dir(content).and_then(|_| std::fs::metadata(content.join(".")))
+                // `content/.` fails when the entries cannot be reached; a folder that only cannot be listed is
+                // not the reason
+                && let Err(why) = std::fs::metadata(content.join("."))
             {
                 let shown = printable(&content.display().to_string());
                 e = error!("cannot read \"{shown}\": {why}");

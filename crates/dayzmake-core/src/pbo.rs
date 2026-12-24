@@ -2249,7 +2249,8 @@ mod tests {
     }
 
     /// #196: on a case-insensitive file system `$pboprefix$` is the file that the headers gave. A hard link
-    /// plays that second name here.
+    /// plays that second name here, so the test needs a system where the two names are two files.
+    #[cfg(target_os = "linux")]
     #[test]
     fn only_the_own_prefix_file_is_replaced_under_another_case() {
         let dir = tempfile::tempdir().unwrap();

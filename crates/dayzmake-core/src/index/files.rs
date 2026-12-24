@@ -32,7 +32,7 @@ use super::config::PboRef;
 use crate::binarize::GameFiles;
 use crate::error::{ErrorExt, printable};
 use crate::pbo::{PBO, SelectedEntry, TolerantRead, safe_relative_path};
-use crate::warning::{Warning, WarningSink};
+use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Most entries [`FileIndexOptions::default`] lists.
 const DEFAULT_MAX_ENTRIES: usize = 2_000_000;
@@ -980,7 +980,14 @@ fn addon_folders(
                 continue;
             }
         };
-        for entry in readable(listed, &folder, names, warnings) {
+        // an addons folder is listed again for its PBOs, and that listing gives the warning
+        let mut again = Warnings::new();
+        let entry_warnings: &mut dyn WarningSink = if is_addons(&folder) {
+            &mut again
+        } else {
+            &mut *warnings
+        };
+        for entry in readable(listed, &folder, names, entry_warnings) {
             // a symbolic link to a folder is a link, not a folder, so it is not walked
             if entry.file_type().is_ok_and(|kind| kind.is_dir())
                 && !(skip_mod_folders && is_mod_folder(&entry.file_name()))

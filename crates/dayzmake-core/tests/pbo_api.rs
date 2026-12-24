@@ -455,6 +455,32 @@ fn unpack_conflict_writes_nothing() {
     assert_eq!(walk(&target), 1, "files or folders were created");
 }
 
+/// #196: on a case-insensitive file system the entry `$pboprefix$` is the file that the headers gave. Elsewhere it is a
+/// second file. Both work without `force`.
+#[test]
+fn unpack_takes_a_prefix_entry_in_another_case() {
+    let mut pbo = PBO::new();
+    pbo.set_header_extension("prefix", "p");
+    for (name, data) in [("$pboprefix$", "prefix=p\n"), ("a.txt", "a")] {
+        pbo.insert_entry(name, data.as_bytes().to_vec()).unwrap();
+    }
+    let bytes = pack_bytes(&pbo);
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("out");
+    unpack(
+        &mut Cursor::new(&bytes),
+        &target,
+        &UnpackOptions::default(),
+        &mut Warnings::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(target.join("$pboprefix$")).unwrap(),
+        "prefix=p\n"
+    );
+    assert_eq!(fs::read_to_string(target.join("a.txt")).unwrap(), "a");
+}
+
 /// Counts the files and folders below `dir`.
 #[expect(clippy::unwrap_used, reason = "test helper")]
 fn walk(dir: &Path) -> usize {

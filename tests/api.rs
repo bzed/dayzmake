@@ -2795,6 +2795,36 @@ mod from_pbo {
         );
     }
 
+    /// The workshop folder cannot be listed, but its mods can be reached: the mod that cannot be read is named.
+    #[cfg(unix)]
+    #[test]
+    fn a_locked_alias_is_named_in_a_workshop_folder_without_a_listing() {
+        use std::os::unix::fs::PermissionsExt;
+        let w = World::new();
+        let ws = w.root.join("steamapps/workshop/content/221100");
+        make_pbo(
+            &fixture("mod/JM/CF"),
+            &[],
+            Some("jm\\cf"),
+            &ws.join("1559212036/addons/jm_cf.pbo"),
+        );
+        let locked = ws.join("1559212036");
+        let Some(_mod_lock) = lock(&locked) else {
+            return;
+        };
+        fs::set_permissions(&ws, fs::Permissions::from_mode(0o311)).expect("mode");
+        let runs = ["aliases", "all,aliases"].map(|m| w.run(&["api", "class", "Base", "-m", m]));
+        fs::set_permissions(&ws, fs::Permissions::from_mode(0o755)).expect("mode");
+        for (code, _, err) in runs {
+            assert_eq!(code, 0, "{err}");
+            assert!(
+                err.lines()
+                    .any(|l| l.contains("skipping mod cf") && l.contains("1559212036")),
+                "{err}"
+            );
+        }
+    }
+
     #[test]
     fn api_src_cat_json() {
         let w = World::new();

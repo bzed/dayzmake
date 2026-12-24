@@ -1257,17 +1257,23 @@ pub fn vanilla_config_pbos_with_warnings(
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     // the top folders that cannot be read: the walk of the map folders does not report them a second time
     let mut unreadable: Vec<PathBuf> = Vec::new();
+    let mut top = Warnings::new();
+    top.unlimited();
     // these two folders are looked up by name, so that a symbolic link to one of them is followed
     for folder in ["dta", "addons"] {
         // a game directory that cannot be listed ends in the "no PBOs found" error below
         if let Some(dir) = child_ignore_case(game, folder).ok().flatten()
-            && !top_folder_pbos(&dir, &mut out, warnings)
+            && !top_folder_pbos(&dir, &mut out, &mut top)
         {
             unreadable.push(dir);
         }
     }
     sort_by_name(&mut out);
-    let mut maps = map_config_pbos(game, &unreadable, warnings)?;
+    let mut walk = Warnings::new();
+    walk.unlimited();
+    let maps = map_config_pbos(game, &unreadable, &mut walk);
+    warn_once_for_each_file(top, walk, warnings);
+    let mut maps = maps?;
     sort_by_name(&mut maps);
     out.append(&mut maps);
     if out.is_empty() {
@@ -1277,6 +1283,25 @@ pub fn vanilla_config_pbos_with_warnings(
         ));
     }
     Ok(out)
+}
+
+/// Passes on the warnings `first`, then those of `second` about files and folders that `first` does not name. The
+/// walk of the map folders also visits the top folders, so it can meet the same fault again.
+fn warn_once_for_each_file(first: Warnings, second: Warnings, warnings: &mut dyn WarningSink) {
+    let first = first.into_warnings();
+    let named: BTreeSet<String> = first.iter().filter_map(|w| w.file.clone()).collect();
+    for warning in first {
+        warnings.warn(warning);
+    }
+    for warning in second.into_warnings() {
+        if !warning
+            .file
+            .as_ref()
+            .is_some_and(|file| named.contains(file))
+        {
+            warnings.warn(warning);
+        }
+    }
 }
 
 /// Adds the `*.pbo` files of `dir` (the `dta` or `addons` folder of the game) to `out`. What cannot be read is
@@ -1467,6 +1492,21 @@ mod tests {
             ["config.bin", "config.cpp"].map(str::to_string).to_vec(),
             Vec::new(),
         )
+    }
+
+    #[test]
+    fn a_file_that_the_top_folders_name_is_not_reported_again() {
+        let sink = |files: &[&str]| {
+            let mut sink = Warnings::new();
+            for file in files {
+                sink.warn(Warning::new(Some("api-config-limit"), "x").in_file(*file));
+            }
+            sink
+        };
+        let mut all = Warnings::new();
+        warn_once_for_each_file(sink(&["g/dta"]), sink(&["g/dta", "g/map/addons"]), &mut all);
+        let files: Vec<_> = all.warnings().iter().map(|w| w.file.as_deref()).collect();
+        assert_eq!(files, [Some("g/dta"), Some("g/map/addons")]);
     }
 
     #[test]

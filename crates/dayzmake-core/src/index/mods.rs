@@ -150,24 +150,35 @@ fn metadata_of(path: &Path) -> Result<Option<fs::Metadata>, Error> {
     }
 }
 
-/// The metadata of an entry of `addons`, `None` when the entry leads to nothing: a dangling link, or a link that
-/// cannot be resolved (a link loop). A link to what the process has no permission for is an error.
+/// Most links that [`is_link_loop`] follows; the systems stop at 40 (Linux), 32 (macOS) or 63 (Windows).
+const MAX_LINKS: usize = 64;
+
+/// Whether `path` is a link that leads to a link again and again. `ErrorKind::FilesystemLoop` is not stable, and the
+/// number of the error differs between systems.
+fn is_link_loop(path: &Path) -> bool {
+    let mut at = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        let Ok(target) = fs::read_link(&at) else {
+            return false;
+        };
+        at = at
+            .parent()
+            .map_or_else(|| target.clone(), |p| p.join(&target));
+    }
+    true
+}
+
+/// The metadata of an entry of `addons`, `None` when the entry leads to nothing: a dangling link or a link loop.
+/// Another link that cannot be read is an error, for example a link to a stale network mount.
 fn entry_metadata(path: &Path) -> Result<Option<fs::Metadata>, Error> {
-    // `ErrorKind::FilesystemLoop` is not stable, and the number of the error differs between systems
-    match fs::metadata(path) {
-        Err(e)
-            if e.kind() != ErrorKind::PermissionDenied
-                && fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) =>
-        {
-            Ok(None)
-        }
-        _ => metadata_of(path),
+    match metadata_of(path) {
+        Err(_) if is_link_loop(path) => Ok(None),
+        found => found,
     }
 }
 
 /// The `addons/*.pbo` entries of a mod directory, sorted, each with whether it is a file. The `addons` folder is
-/// found case-insensitively; a mod without one has no entries. A link that cannot be resolved (a link loop) is
-/// not a file.
+/// found case-insensitively; a mod without one has no entries. A link loop is not a file.
 ///
 /// # Errors
 ///

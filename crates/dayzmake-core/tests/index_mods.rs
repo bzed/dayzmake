@@ -271,6 +271,17 @@ fn a_link_loop_in_addons_leaves_the_other_pbos() {
     );
 }
 
+/// Each error that is not a loop stays an error. A name that is too long stands for a stale network mount here.
+#[test]
+fn a_link_in_addons_that_fails_for_another_reason_is_an_error() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let dir = mod_dir(tmp.path(), "@stale");
+    std::os::unix::fs::symlink("x".repeat(300), dir.join("addons/b.pbo"))
+        .expect("the link is made");
+    let err = resolve(&dir).expect_err("unreadable");
+    assert!(err.contains("b.pbo"), "{err:?}");
+}
+
 #[test]
 fn a_link_in_addons_to_a_file_that_cannot_be_read_is_an_error() {
     let tmp = tempfile::tempdir().expect("a temporary directory");
