@@ -33,6 +33,8 @@ proxies. `p3d::P3D::check` finds faults in the structure, the names, the collisi
 the Memory LOD of such a model. The command `dayzmake model check` uses it.
 `p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
 both models give the same bytes.
+Methods of `p3d::LOD` edit selections, properties, masses, memory points and faces. An edit that fails changes
+nothing, and a tag that an edit does not change keeps its bytes.
 
 ## Pictures of models
 
@@ -103,6 +105,10 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
 ## Changes
 
 ### Unreleased
+
+- New: `p3d::LOD` edits MLOD models (`set_selection`, `remove_selection`, `set_property`, `remove_property`,
+  `set_total_mass`, `remove_mass`, `set_memory_point`, `triangulate`, `make_double_sided`). An edit that fails changes
+  nothing. `p3d::P3D`, `p3d::LOD`, `p3d::Face`, `p3d::Vertex` and `p3d::Point` are `Clone` and `PartialEq`.
 
 - Bug fix: `p3d::P3D::write` refuses a tag with the name `#EndOfFile#`, also an inactive one (#182). The reader stops
   at this name, so the tags after it were lost.

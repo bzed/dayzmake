@@ -1,0 +1,780 @@
+//! The edits of MLOD models.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test helpers; the allow-in-tests settings only cover #[test] functions"
+)]
+
+use std::io::{Cursor, ErrorKind};
+
+use dayzmake_core::p3d::diff::{DiffOptions, diff};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
+
+const GEOMETRY: f32 = 1.0e13;
+
+fn floats(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn indices(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn property(name: &str, value: &str) -> Vec<u8> {
+    let mut data = Vec::new();
+    for field in [name, value] {
+        let mut bytes = field.as_bytes().to_vec();
+        bytes.resize(64, 0);
+        data.extend(bytes);
+    }
+    data
+}
+
+/// The corners of the faces of [`lod`], in file order: a triangle, a quad and a proxy.
+const FACES: [&[u32]; 3] = [&[0, 1, 4], &[0, 1, 2, 3], &[5, 6, 7]];
+
+/// The UV pair of corner `corner` (counted over all faces) of set `set`.
+fn uv(set: u16, corner: u16) -> (f32, f32) {
+    let base = f32::from(set) * 100.0 + f32::from(corner);
+    (base, base + 0.5)
+}
+
+fn uv_set(set: u16, corners: u16) -> Vec<u8> {
+    let mut data = u32::from(set).to_le_bytes().to_vec();
+    for corner in 0..corners {
+        let (u, v) = uv(set, corner);
+        data.extend(floats(&[u, v]));
+    }
+    data
+}
+
+/// Weights of a LOD with 9 points and 3 faces.
+fn weights(points: &[(usize, u8)], faces: &[(usize, u8)]) -> Vec<u8> {
+    let mut data = vec![0; 12];
+    for &(index, byte) in points {
+        data[index] = byte;
+    }
+    for &(index, byte) in faces {
+        data[9 + index] = byte;
+    }
+    data
+}
+
+const COORDS: [(f32, f32, f32); 9] = [
+    (0.0, 0.0, 0.0),
+    (1.0, 0.0, 0.0),
+    (1.0, 1.0, 0.0),
+    (0.0, 1.0, 0.0),
+    (0.5, 0.5, 1.0),
+    (2.0, 0.0, 0.0),
+    (2.0, 0.1, 0.0),
+    (2.0, 0.0, 0.2),
+    // A point that only the selection "free" uses.
+    (3.0, 3.0, 3.0),
+];
+
+/// A visual LOD with a triangle, a quad, a proxy triangle and each kind of tag.
+fn lod() -> LOD {
+    let mut lod = LOD::new(1.0);
+    for coords in COORDS {
+        let mut point = Point::new();
+        point.coords = coords;
+        lod.points.push(point);
+    }
+    lod.face_normals = vec![(0.0, 0.0, 1.0), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0)];
+    let mut corner = 0u16;
+    for (index, points) in FACES.iter().enumerate() {
+        let mut face = Face::new();
+        for &point in *points {
+            let mut vertex = Vertex::new();
+            vertex.point_index = point;
+            vertex.normal_index = [0, 0, 2][index];
+            vertex.uv = uv(9, corner);
+            corner += 1;
+            face.vertices.push(vertex);
+        }
+        if index < 2 {
+            face.texture = "a\\t_co.paa".to_string();
+            face.material = "a\\m.rvmat".to_string();
+        }
+        face.flags = u32::try_from(index).unwrap() + 7;
+        if face.vertices.len() == 3 {
+            face.spare_vertex = Some(Vertex::new());
+        }
+        lod.faces.push(face);
+    }
+    let animation: Vec<f32> = COORDS
+        .iter()
+        .flat_map(|&(x, y, z)| [x + 10.0, y, z])
+        .collect();
+    let mut frame = 0.5f32.to_le_bytes().to_vec();
+    frame.extend(floats(&animation));
+    let tags: Vec<(&str, Vec<u8>)> = vec![
+        ("#SharpEdges#", indices(&[0, 1, 1, 2])),
+        ("#Property#", property("autocenter", "0")),
+        (
+            "#Mass#",
+            floats(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]),
+        ),
+        ("#UVSet#", uv_set(0, 10)),
+        ("#UVSet#", uv_set(1, 10)),
+        ("#Animation#", frame),
+        ("#Selected#", weights(&[(8, 1)], &[])),
+        ("one", weights(&[(0, 1), (1, 128)], &[(0, 200)])),
+        ("two", weights(&[(1, 1), (2, 1), (3, 1)], &[(1, 1)])),
+        (
+            "proxy:dz\\x.001",
+            weights(&[(5, 1), (6, 1), (7, 1)], &[(2, 1)]),
+        ),
+        ("free", weights(&[(8, 1)], &[])),
+    ];
+    lod.taggs = tags
+        .into_iter()
+        .map(|(name, data)| Tagg::new(1, name, data))
+        .collect();
+    lod
+}
+
+fn model(lod: LOD) -> P3D {
+    let mut p3d = P3D::new(0x101);
+    p3d.lods.push(lod);
+    p3d
+}
+
+fn written(p3d: &P3D) -> Vec<u8> {
+    let mut out = Vec::new();
+    p3d.write(&mut out).unwrap();
+    out
+}
+
+/// `write` accepts the model, the model reads back without a difference, and each tag decodes.
+fn healthy(lod: &LOD) {
+    let p3d = model(lod.clone());
+    let read = P3D::read(&mut Cursor::new(written(&p3d))).unwrap();
+    assert_eq!(diff(&p3d, &read, &DiffOptions::new(0.0)), []);
+    for tagg in &lod.taggs {
+        lod.decode(tagg).unwrap();
+    }
+}
+
+fn names(lod: &LOD) -> Vec<&str> {
+    lod.taggs.iter().map(|tagg| tagg.name.as_str()).collect()
+}
+
+fn tag<'a>(lod: &'a LOD, name: &str) -> &'a Tagg {
+    lod.taggs.iter().find(|tagg| tagg.name == name).unwrap()
+}
+
+fn coords(lod: &LOD, point: u32) -> (f32, f32, f32) {
+    lod.points[point as usize].coords
+}
+
+fn frame_of(lod: &LOD) -> Vec<(f32, f32, f32)> {
+    let data = &tag(lod, "#Animation#").data[4..];
+    data.chunks(12)
+        .map(|c| {
+            let f = |i: usize| f32::from_le_bytes(c[i..i + 4].try_into().unwrap());
+            (f(0), f(4), f(8))
+        })
+        .collect()
+}
+
+#[test]
+fn the_helper_lod_is_healthy() {
+    healthy(&lod());
+}
+
+#[test]
+fn set_selection_goes_before_the_first_property_mass_or_uv_set() {
+    let mut l = lod();
+    l.set_selection("new", &[0, 4], &[1], 1.0).unwrap();
+    healthy(&l);
+    let names = names(&l);
+    let at = names.iter().position(|&n| n == "new").unwrap();
+    assert_eq!(names[at + 1], "#Property#");
+    let selection = l.selection("new").unwrap().unwrap();
+    assert_eq!(selection.points, [1, 0, 0, 0, 1, 0, 0, 0, 0]);
+    assert_eq!(selection.faces, [0, 1, 0]);
+}
+
+#[test]
+fn set_selection_goes_to_the_end_without_these_tags() {
+    let mut l = lod();
+    l.taggs
+        .retain(|t| !matches!(t.name.as_str(), "#Property#" | "#Mass#" | "#UVSet#"));
+    l.set_selection("new", &[0], &[], 0.5).unwrap();
+    healthy(&l);
+    assert_eq!(names(&l).last(), Some(&"new"));
+}
+
+#[test]
+fn set_selection_replaces_in_place() {
+    let mut l = lod();
+    let before = names(&l)
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    l.set_selection("one", &[3], &[], 0.5).unwrap();
+    healthy(&l);
+    assert_eq!(names(&l), before);
+    let selection = l.selection("one").unwrap().unwrap();
+    assert_eq!(selection.points, [0, 0, 0, 129, 0, 0, 0, 0, 0]);
+    assert_eq!(selection.faces, [0, 0, 0]);
+}
+
+#[test]
+fn names_of_selections_compare_exactly() {
+    let mut l = lod();
+    l.set_selection("One", &[3], &[], 1.0).unwrap();
+    assert_eq!(l.selection("one").unwrap(), lod().selection("one").unwrap());
+    assert!(!l.remove_selection("ONE"));
+}
+
+#[test]
+fn set_selection_refuses_bad_arguments() {
+    let original = lod();
+    let cases: [(&str, &[u32], &[u32], f32); 9] = [
+        ("", &[0], &[], 1.0),
+        ("#x", &[0], &[], 1.0),
+        ("a#b", &[0], &[], 1.0),
+        ("a\0b", &[0], &[], 1.0),
+        ("a", &[9], &[], 1.0),
+        ("a", &[0], &[3], 1.0),
+        ("a", &[0], &[], 0.0),
+        ("a", &[0], &[], 1.5),
+        ("a", &[0], &[], f32::NAN),
+    ];
+    for (name, points, faces, weight) in cases {
+        let mut l = lod();
+        let error = l.set_selection(name, points, faces, weight).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{name:?}");
+        assert_eq!(l, original, "{name:?} {weight}");
+    }
+}
+
+#[test]
+fn remove_selection_removes_the_active_tags() {
+    let mut l = lod();
+    l.taggs.push(Tagg::new(0, "one", vec![1]));
+    assert!(l.remove_selection("one"));
+    healthy(&l);
+    assert!(l.selection("one").unwrap().is_none());
+    assert_eq!(tag(&l, "one").active, 0);
+    assert!(!l.remove_selection("one"));
+    assert!(!l.remove_selection("#Selected#"));
+    assert!(!l.remove_selection("#Mass#"));
+}
+
+#[test]
+fn set_property_replaces_in_place_without_regard_to_case() {
+    let mut l = lod();
+    let at = names(&l).iter().position(|&n| n == "#Property#").unwrap();
+    l.set_property("AutoCenter", "1").unwrap();
+    healthy(&l);
+    assert_eq!(
+        l.properties(),
+        [("AutoCenter".to_string(), "1".to_string())]
+    );
+    assert_eq!(names(&l)[at], "#Property#");
+}
+
+#[test]
+fn a_new_property_goes_after_the_last_property_or_selection() {
+    let mut l = lod();
+    l.set_property("class", "house").unwrap();
+    healthy(&l);
+    let at = names(&l).iter().position(|&n| n == "#Property#").unwrap();
+    assert_eq!(names(&l)[at + 1], "#Property#");
+    assert_eq!(l.properties()[1].0, "class");
+
+    let mut l = lod();
+    l.taggs.retain(|t| t.name != "#Property#");
+    l.set_property("class", "house").unwrap();
+    healthy(&l);
+    let names_now = names(&l);
+    let at = names_now.iter().position(|&n| n == "#Property#").unwrap();
+    assert_eq!(names_now[at - 1], "free");
+
+    let mut l = LOD::new(GEOMETRY);
+    l.set_property("class", "house").unwrap();
+    healthy(&l);
+    assert_eq!(names(&l), ["#Property#"]);
+}
+
+#[test]
+fn set_property_refuses_long_and_nul_text() {
+    let original = lod();
+    let long = "x".repeat(64);
+    for (name, value) in [("a", long.as_str()), (long.as_str(), "a"), ("a\0", "b")] {
+        let mut l = lod();
+        let error = l.set_property(name, value).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(l, original);
+    }
+}
+
+#[test]
+fn remove_property_ignores_case() {
+    let mut l = lod();
+    assert!(l.remove_property("AUTOCENTER"));
+    healthy(&l);
+    assert_eq!(l.properties(), []);
+    assert!(!l.remove_property("autocenter"));
+}
+
+#[test]
+fn set_total_mass_gives_each_point_the_same_mass() {
+    let mut l = lod();
+    l.set_total_mass(18.0).unwrap();
+    healthy(&l);
+    assert_eq!(l.masses().unwrap().unwrap(), [2.0; 9]);
+
+    let mut l = lod();
+    l.taggs.retain(|t| t.name != "#Mass#");
+    l.set_total_mass(0.0).unwrap();
+    healthy(&l);
+    let names_now = names(&l);
+    let at = names_now.iter().position(|&n| n == "#Mass#").unwrap();
+    assert_eq!(names_now[at + 1], "#UVSet#");
+
+    let mut l = lod();
+    l.taggs.clear();
+    l.set_total_mass(9.0).unwrap();
+    healthy(&l);
+    assert_eq!(names(&l), ["#Mass#"]);
+}
+
+#[test]
+fn set_total_mass_refuses_bad_arguments() {
+    let original = lod();
+    for mass in [-1.0, f32::NAN, f32::INFINITY] {
+        let mut l = lod();
+        let error = l.set_total_mass(mass).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(l, original);
+    }
+    let mut empty = LOD::new(GEOMETRY);
+    let error = empty.set_total_mass(1.0).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(empty.taggs, []);
+}
+
+#[test]
+fn remove_mass_removes_the_tag() {
+    let mut l = lod();
+    assert!(l.remove_mass());
+    healthy(&l);
+    assert!(l.masses().unwrap().is_none());
+    assert!(!l.remove_mass());
+}
+
+#[test]
+fn set_memory_point_adds_a_point() {
+    let mut l = lod();
+    let index = l.set_memory_point("axis", [4.0, 5.0, 6.0]).unwrap();
+    healthy(&l);
+    assert_eq!(index, 9);
+    assert_eq!(l.points.len(), 10);
+    assert_eq!(coords(&l, 9), (4.0, 5.0, 6.0));
+    assert_eq!(l.points[9].flags, 0);
+    assert!(l.masses().unwrap().unwrap()[9].abs() < f32::EPSILON);
+    assert_eq!(frame_of(&l)[9], (4.0, 5.0, 6.0));
+    let new = l.selection("axis").unwrap().unwrap();
+    assert_eq!(new.points, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(new.faces, [0, 0, 0]);
+    assert_eq!(l.selected().unwrap().unwrap().points[9], 0);
+    assert_eq!(l.selection("one").unwrap().unwrap().points[9], 0);
+    let names_now = names(&l);
+    let at = names_now.iter().position(|&n| n == "axis").unwrap();
+    assert_eq!(names_now[at + 1], "#Property#");
+}
+
+#[test]
+fn set_memory_point_moves_a_free_point_of_the_selection() {
+    let mut l = lod();
+    let index = l.set_memory_point("free", [4.0, 5.0, 6.0]).unwrap();
+    healthy(&l);
+    assert_eq!(index, 8);
+    assert_eq!(l.points.len(), 9);
+    assert_eq!(coords(&l, 8), (4.0, 5.0, 6.0));
+    assert_eq!(frame_of(&l)[8], (4.0, 5.0, 6.0));
+    assert_eq!(frame_of(&l)[0], (10.0, 0.0, 0.0));
+    let selection = l.selection("free").unwrap().unwrap();
+    assert_eq!(selection.points, [0, 0, 0, 0, 0, 0, 0, 0, 1]);
+}
+
+#[test]
+fn set_memory_point_drops_the_other_points_of_the_selection() {
+    let mut l = lod();
+    l.set_selection("free", &[8, 0, 1], &[0], 0.5).unwrap();
+    let index = l.set_memory_point("free", [1.0, 2.0, 3.0]).unwrap();
+    healthy(&l);
+    assert_eq!(index, 8);
+    let selection = l.selection("free").unwrap().unwrap();
+    assert_eq!(selection.points, [0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(selection.faces, [0, 0, 0]);
+}
+
+#[test]
+fn a_shared_point_does_not_move() {
+    // A face uses point 0, a sharp edge uses point 2, and another selection uses point 8.
+    let mut sharp = lod();
+    sharp.faces.clear();
+    sharp
+        .taggs
+        .retain(|t| matches!(t.name.as_str(), "#SharpEdges#"));
+    let mut other = lod();
+    other
+        .taggs
+        .push(Tagg::new(1, "three", weights(&[(8, 1)], &[])));
+    let cases = [
+        ("face", lod(), 0),
+        ("edge", sharp, 2),
+        ("selection", other, 8),
+    ];
+    for (what, mut l, point) in cases {
+        l.set_selection("target", &[point], &[], 1.0).unwrap();
+        let index = l.set_memory_point("target", [7.0, 7.0, 7.0]).unwrap();
+        healthy(&l);
+        assert_eq!(index, 9, "{what}");
+        assert_eq!(coords(&l, point), COORDS[point as usize], "{what}");
+        let selection = l.selection("target").unwrap().unwrap();
+        assert_eq!(selection.points[9], 1, "{what}");
+        assert_eq!(selection.points[point as usize], 0, "{what}");
+    }
+}
+
+#[test]
+fn selected_lock_and_hide_do_not_keep_a_point() {
+    let mut l = lod();
+    l.taggs
+        .push(Tagg::new(1, "#Lock#", weights(&[(8, 1)], &[])));
+    l.taggs
+        .push(Tagg::new(1, "#Hide#", weights(&[(8, 1)], &[])));
+    assert_eq!(l.set_memory_point("free", [0.0, 0.0, 0.0]).unwrap(), 8);
+}
+
+#[test]
+fn set_memory_point_refuses_bad_arguments() {
+    let original = lod();
+    for (name, position) in [
+        ("", [0.0; 3]),
+        ("#x", [0.0; 3]),
+        ("a\0", [0.0; 3]),
+        ("free", [f32::NAN, 0.0, 0.0]),
+        ("new", [0.0, f32::INFINITY, 0.0]),
+    ] {
+        let mut l = lod();
+        let error = l.set_memory_point(name, position).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert_eq!(l, original);
+    }
+}
+
+#[test]
+fn set_memory_point_in_an_empty_lod() {
+    let mut l = LOD::new(1.0e15);
+    assert_eq!(l.set_memory_point("a", [1.0, 0.0, 0.0]).unwrap(), 0);
+    assert_eq!(l.set_memory_point("b", [2.0, 0.0, 0.0]).unwrap(), 1);
+    assert_eq!(l.set_memory_point("a", [3.0, 0.0, 0.0]).unwrap(), 0);
+    healthy(&l);
+}
+
+/// Each corner of each face as (point, UV of the vertex, UV of each set), sorted.
+fn corner_uvs(lod: &LOD) -> Vec<(u32, Vec<(f32, f32)>)> {
+    let sets = lod.uv_sets().unwrap();
+    let mut corner = 0;
+    let mut out = Vec::new();
+    for face in &lod.faces {
+        for vertex in &face.vertices {
+            let mut uvs = vec![vertex.uv];
+            uvs.extend(sets.iter().map(|(_, pairs)| pairs[corner]));
+            out.push((vertex.point_index, uvs));
+            corner += 1;
+        }
+    }
+    out
+}
+
+/// The UVs that the corners of face `face` of the original have, by point index.
+fn original_uvs(face: usize, point: u32) -> Vec<(f32, f32)> {
+    let before: usize = FACES[..face].iter().map(|f| f.len()).sum();
+    let at = FACES[face].iter().position(|&p| p == point).unwrap();
+    let corner = u16::try_from(before + at).unwrap();
+    vec![uv(9, corner), uv(0, corner), uv(1, corner)]
+}
+
+#[test]
+fn every_corner_keeps_its_uv() {
+    let mut l = lod();
+    assert_eq!(l.triangulate().unwrap(), 1);
+    healthy(&l);
+    // The faces are: triangle, the two halves of the quad, proxy.
+    let origin = [0, 1, 1, 2];
+    let mut uvs = corner_uvs(&l).into_iter();
+    for (face, &from) in l.faces.iter().zip(&origin) {
+        for _ in &face.vertices {
+            let (point, got) = uvs.next().unwrap();
+            assert_eq!(got, original_uvs(from, point), "face of {from}");
+        }
+    }
+
+    let mut l = lod();
+    assert_eq!(l.make_double_sided().unwrap(), 2);
+    healthy(&l);
+    // The faces are: triangle, quad, proxy, twin of the triangle, twin of the quad.
+    let origin = [0, 1, 2, 0, 1];
+    let mut uvs = corner_uvs(&l).into_iter();
+    for (face, &from) in l.faces.iter().zip(&origin) {
+        for _ in &face.vertices {
+            let (point, got) = uvs.next().unwrap();
+            assert_eq!(got, original_uvs(from, point), "face of {from}");
+        }
+    }
+}
+
+fn points_of(face: &Face) -> Vec<u32> {
+    face.vertices.iter().map(|v| v.point_index).collect()
+}
+
+#[test]
+fn triangulate_splits_each_quad_in_its_place() {
+    let mut l = lod();
+    assert_eq!(l.triangulate().unwrap(), 1);
+    healthy(&l);
+    let faces: Vec<Vec<u32>> = l.faces.iter().map(points_of).collect();
+    assert_eq!(
+        faces,
+        [vec![0, 1, 4], vec![0, 1, 2], vec![0, 2, 3], vec![5, 6, 7]]
+    );
+    for half in &l.faces[1..3] {
+        assert_eq!(half.flags, 8);
+        assert_eq!(half.texture, "a\\t_co.paa");
+        assert_eq!(half.material, "a\\m.rvmat");
+        assert!(half.spare_vertex.is_none());
+    }
+    assert_eq!(l.selection("one").unwrap().unwrap().faces, [200, 0, 0, 0]);
+    assert_eq!(l.selection("two").unwrap().unwrap().faces, [0, 1, 1, 0]);
+    assert_eq!(l.proxies().len(), 1);
+    assert_eq!(l.triangulate().unwrap(), 0);
+}
+
+#[test]
+fn triangulate_without_a_quad_reads_no_tag() {
+    let mut l = lod();
+    l.faces.remove(1);
+    l.taggs = vec![Tagg::new(1, "#New#", vec![1])];
+    assert_eq!(l.triangulate().unwrap(), 0);
+}
+
+#[test]
+fn make_double_sided_adds_a_twin_for_each_face() {
+    let mut l = lod();
+    l.face_normals = vec![(0.0, -0.0, 1.0), (-0.0, 0.0, -1.0), (1.0, 0.0, 0.0)];
+    assert_eq!(l.make_double_sided().unwrap(), 2);
+    healthy(&l);
+    assert_eq!(l.faces.len(), 5);
+    assert_eq!(points_of(&l.faces[3]), [4, 1, 0]);
+    assert_eq!(points_of(&l.faces[4]), [3, 2, 1, 0]);
+    // The negated normal is in the list, with 0.0 for -0.0.
+    assert_eq!(l.face_normals.len(), 3);
+    assert!(l.faces[3].vertices.iter().all(|v| v.normal_index == 1));
+    for (twin, original) in [(3, 0), (4, 1)] {
+        let (twin, original) = (&l.faces[twin], &l.faces[original]);
+        assert_eq!(twin.flags, original.flags);
+        assert_eq!(twin.texture, original.texture);
+        assert_eq!(twin.material, original.material);
+    }
+    assert_eq!(
+        l.selection("one").unwrap().unwrap().faces,
+        [200, 0, 0, 200, 0]
+    );
+    assert_eq!(l.selection("two").unwrap().unwrap().faces, [0, 1, 0, 0, 1]);
+}
+
+#[test]
+fn make_double_sided_adds_a_missing_normal_once() {
+    let mut l = lod();
+    l.face_normals = vec![(0.0, 0.0, 1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)];
+    l.make_double_sided().unwrap();
+    healthy(&l);
+    assert_eq!(l.face_normals.len(), 4);
+    assert!(l.faces[3].vertices.iter().all(|v| v.normal_index == 3));
+    assert!(l.faces[4].vertices.iter().all(|v| v.normal_index == 3));
+}
+
+#[test]
+fn a_proxy_gets_no_twin() {
+    let mut l = lod();
+    l.make_double_sided().unwrap();
+    assert_eq!(l.proxies().len(), 1);
+    assert_eq!(
+        l.selection("proxy:dz\\x.001").unwrap().unwrap().faces,
+        [0, 0, 1, 0, 0]
+    );
+}
+
+#[test]
+fn make_double_sided_refuses_a_lod_that_is_not_visual() {
+    let mut l = lod();
+    l.resolution = GEOMETRY;
+    let original = l.clone();
+    let error = l.make_double_sided().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(l, original);
+}
+
+#[test]
+fn make_double_sided_refuses_a_normal_index_out_of_range() {
+    let mut l = lod();
+    l.faces[1].vertices[0].normal_index = 3;
+    let original = l.clone();
+    let error = l.make_double_sided().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(l, original);
+}
+
+#[test]
+fn a_failed_edit_changes_nothing() {
+    let mut l = lod();
+    // A UV set of the wrong size: an edit that changes the counts cannot keep it.
+    l.taggs.push(Tagg::new(1, "#UVSet#", uv_set(2, 3)));
+    let original = l.clone();
+    for error in [
+        l.triangulate().map(drop),
+        l.make_double_sided().map(drop),
+        l.set_memory_point("new", [0.0; 3]).map(drop),
+    ] {
+        let error = error.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(error.to_string().contains("#UVSet#"), "{error}");
+        assert!(error.to_string().contains("Resolution 1"), "{error}");
+    }
+    assert_eq!(l, original);
+    // A move changes only positions.
+    assert_eq!(l.set_memory_point("free", [0.0; 3]).unwrap(), 8);
+}
+
+#[test]
+fn a_bad_tag_stops_only_edits_that_need_it() {
+    let bad = |name: &str| {
+        let mut l = lod();
+        l.taggs.retain(|t| t.name != name);
+        l.taggs.push(Tagg::new(1, name, vec![0; 5]));
+        l
+    };
+    let mut l = bad("#Animation#");
+    let original = l.clone();
+    let error = l.set_memory_point("free", [0.0; 3]).unwrap_err();
+    assert!(error.to_string().contains("#Animation#"), "{error}");
+    assert_eq!(l, original);
+    l.set_total_mass(1.0).unwrap();
+    l.set_selection("new", &[0], &[], 1.0).unwrap();
+
+    for name in ["#Mass#", "#SharpEdges#", "#Selected#", "two"] {
+        let mut l = bad(name);
+        let original = l.clone();
+        let error = l.triangulate().unwrap_err();
+        assert!(error.to_string().contains(name), "{error}");
+        assert_eq!(l, original);
+    }
+    // A bad selection or bad sharp edges may use the point, so it does not move.
+    for name in ["#SharpEdges#", "two"] {
+        let mut l = bad(name);
+        let original = l.clone();
+        let error = l.set_memory_point("free", [0.0; 3]).unwrap_err();
+        assert!(error.to_string().contains(name), "{error}");
+        assert_eq!(l, original);
+    }
+}
+
+#[test]
+fn an_unknown_tag_stops_only_edits_that_change_counts() {
+    let mut l = lod();
+    l.taggs.push(Tagg::new(1, "#New#", vec![1, 2, 3]));
+    let original = l.clone();
+    for error in [
+        l.triangulate().map(drop),
+        l.make_double_sided().map(drop),
+        l.set_memory_point("new", [0.0; 3]).map(drop),
+    ] {
+        let error = error.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert!(error.to_string().contains("#New#"), "{error}");
+    }
+    assert_eq!(l, original);
+    l.set_memory_point("free", [0.0; 3]).unwrap();
+    l.set_selection("new", &[0], &[], 1.0).unwrap();
+    l.set_property("class", "house").unwrap();
+    l.set_total_mass(1.0).unwrap();
+    assert!(l.remove_selection("new"));
+    assert!(l.remove_property("class"));
+    assert!(l.remove_mass());
+    healthy(&l);
+    assert_eq!(tag(&l, "#New#").data, [1, 2, 3]);
+}
+
+#[test]
+fn an_edit_keeps_the_bytes_of_other_tags() {
+    let mut long = property("long", "");
+    long.truncate(64);
+    long.extend([b'v'; 64]);
+    let mut garbage = property("g", "1");
+    garbage[100] = 9;
+    let kept = [
+        Tagg::new(1, "#Property#", long),
+        Tagg::new(1, "#Property#", garbage),
+        Tagg::new(0, "one", vec![7, 7]),
+        Tagg::new(0, "#Animation#", vec![1]),
+    ];
+    let mut l = lod();
+    l.taggs.extend(kept.clone());
+    let others = |l: &LOD| {
+        l.taggs
+            .iter()
+            .filter(|t| kept.contains(t))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    l.triangulate().unwrap();
+    l.make_double_sided().unwrap();
+    l.set_memory_point("new", [0.0; 3]).unwrap();
+    l.set_memory_point("free", [1.0; 3]).unwrap();
+    l.set_total_mass(1.0).unwrap();
+    l.set_property("class", "house").unwrap();
+    l.set_selection("one", &[0], &[], 1.0).unwrap();
+    assert!(l.remove_selection("one"));
+    assert_eq!(others(&l), kept);
+    // A tag that the edit does not change keeps its bytes also if it decodes.
+    let mut l = lod();
+    l.triangulate().unwrap();
+    for name in ["#SharpEdges#", "#Property#"] {
+        assert_eq!(tag(&l, name), tag(&lod(), name));
+    }
+}
+
+#[test]
+fn duplicate_names_become_one() {
+    let mut l = lod();
+    l.taggs.push(Tagg::new(1, "one", weights(&[(4, 1)], &[])));
+    l.taggs
+        .push(Tagg::new(1, "#Property#", property("AUTOCENTER", "1")));
+    l.taggs.push(Tagg::new(1, "#Mass#", floats(&[1.0; 9])));
+    let at = names(&l).iter().position(|&n| n == "one").unwrap();
+    l.set_selection("one", &[2], &[], 1.0).unwrap();
+    l.set_property("autocenter", "0").unwrap();
+    l.set_total_mass(9.0).unwrap();
+    healthy(&l);
+    let count = |name| names(&l).iter().filter(|&&n| n == name).count();
+    assert_eq!(
+        (count("one"), count("#Property#"), count("#Mass#")),
+        (1, 1, 1)
+    );
+    assert_eq!(names(&l)[at], "one");
+
+    let mut l = lod();
+    l.taggs.push(Tagg::new(1, "free", weights(&[(0, 1)], &[])));
+    l.set_memory_point("free", [0.0; 3]).unwrap();
+    healthy(&l);
+    assert_eq!(names(&l).iter().filter(|&&n| n == "free").count(), 1);
+}

@@ -32,7 +32,7 @@ mod convex;
 mod memory;
 mod names;
 mod normals;
-mod parts;
+pub(super) mod parts;
 
 /// The codes of all findings, sorted.
 const CODES: &[&str] = &[

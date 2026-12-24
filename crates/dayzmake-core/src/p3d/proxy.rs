@@ -133,7 +133,7 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
     clippy::cast_possible_truncation,
     reason = "f32 is the precision of the file"
 )]
-fn narrow_value(value: f64) -> f32 {
+pub(super) fn narrow_value(value: f64) -> f32 {
     value as f32
 }
 

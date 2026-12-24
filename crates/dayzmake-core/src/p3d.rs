@@ -8,6 +8,9 @@
 //! data of the tags of a LOD. [`crate::p3d::Proxy`] is a proxy of a LOD with its frame.
 //! [`crate::p3d::check`] finds the faults of a model that DayZ does not report.
 //! [`crate::p3d::diff`] lists what is different between two models.
+//!
+//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points and faces.
+//! An edit that fails changes nothing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -22,6 +25,7 @@ use crate::warning::{Warning, WarningSink};
 
 pub mod check;
 pub mod diff;
+mod edit;
 mod kind;
 mod proxy;
 mod tags;
@@ -40,7 +44,7 @@ fn capacity(n: u32) -> usize {
 }
 
 /// A vertex position with its flags.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Point {
     /// Position in model space.
@@ -50,7 +54,7 @@ pub struct Point {
 }
 
 /// A face vertex: indices into the point and normal arrays plus a UV pair.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Vertex {
     /// Index into the LOD's points.
@@ -62,7 +66,7 @@ pub struct Vertex {
 }
 
 /// A face with its vertices, texture and material.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Face {
     /// The face's vertices (3 for a triangle, 4 for a quad).
@@ -91,7 +95,7 @@ pub struct Tagg {
 }
 
 /// One level of detail of the model.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct LOD {
     /// LOD format version, major part.
@@ -117,7 +121,7 @@ pub struct LOD {
 /// ```compile_fail,E0639
 /// let _ = dayzmake_core::p3d::P3D { version: 0, lods: Vec::new() };
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct P3D {
     /// MLOD format version.
