@@ -574,7 +574,8 @@ pub(super) struct Band {
     /// The first and the end row of samples of the band, in the plot.
     first: i64,
     end: i64,
-    colour: Vec<[u8; 3]>,
+    /// RGBA with straight alpha.
+    colour: Vec<[u8; 4]>,
     depth: Vec<f32>,
 }
 
@@ -585,14 +586,14 @@ impl Band {
         plot: Plot,
         top: u32,
         rows: u32,
-        background: impl Fn(u32, u32) -> [u8; 3],
+        background: impl Fn(u32, u32) -> [u8; 4],
     ) -> Self {
         let width = plot.width * SAMPLES;
         let pixels = (0..rows * SAMPLES).flat_map(|y| {
             let row = top + y / SAMPLES;
             (0..width).map(move |x| (x / SAMPLES, row))
         });
-        let colour: Vec<[u8; 3]> = pixels.map(|(x, y)| background(x, y)).collect();
+        let colour: Vec<[u8; 4]> = pixels.map(|(x, y)| background(x, y)).collect();
         Self {
             width: i64::from(width),
             first: i64::from(top * SAMPLES),
@@ -691,13 +692,14 @@ impl Band {
                         light_of(unit(normal).unwrap_or(*face), light)
                     }
                 };
-                *colour = texel.map(|c| channel(tone(c * lit)));
+                let drawn = texel.map(|c| channel(tone(c * lit)));
+                *colour = [drawn[0], drawn[1], drawn[2], 255];
                 *depth = near;
             }
         }
     }
 
-    /// Writes the mean of the samples of each pixel into the picture.
+    /// Writes the mean of the samples of each pixel into the picture, see [`mean`].
     pub(super) fn resolve(&self, plot: Plot, picture: &mut RgbaImage) {
         let Ok(width) = usize::try_from(self.width) else {
             return;
@@ -715,17 +717,33 @@ impl Band {
                 .iter()
                 .zip(lower.as_chunks::<2>().0);
             for (x, (a, b)) in (plot.x..).zip(samples) {
-                let mut sum = [2_u16; 3];
-                for sample in a.iter().chain(b) {
-                    for (total, &value) in sum.iter_mut().zip(sample) {
-                        *total += u16::from(value);
-                    }
-                }
-                let [r, g, b] = sum.map(|total| u8::try_from(total / 4).unwrap_or(u8::MAX));
+                let [first, second] = *a;
+                let [third, fourth] = *b;
                 if let Some(pixel) = picture.get_pixel_mut_checked(x, y) {
-                    *pixel = Rgba([r, g, b, 255]);
+                    *pixel = Rgba(mean([first, second, third, fourth]));
                 }
             }
         }
     }
+}
+
+/// The pixel of four samples: the colours have the weights of their alpha values, so that a clear sample gives no
+/// rim. Without any alpha the samples are all background, and the pixel is the first one.
+fn mean(samples: [[u8; 4]; 4]) -> [u8; 4] {
+    let alpha: u32 = samples.iter().map(|sample| u32::from(sample[3])).sum();
+    if alpha == 0 {
+        return samples[0];
+    }
+    let small = |value: u32| u8::try_from(value).unwrap_or(u8::MAX);
+    let [r, g, b] = [0, 1, 2].map(|axis| {
+        let sum: u32 = samples
+            .iter()
+            .map(|sample| {
+                let [r, g, b, a] = sample.map(u32::from);
+                [r, g, b].get(axis).copied().unwrap_or(0) * a
+            })
+            .sum();
+        small((sum + alpha / 2) / alpha)
+    });
+    [r, g, b, small((alpha + 2) / 4)]
 }

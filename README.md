@@ -34,6 +34,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   cannot read.
 - Bug fix: `api config`, `model` and the stringtables do not read the workshop items in `steamapps/workshop` of a
   server folder as part of the game (#166). Name these mods with `-m`.
+- dayzmake-core: `render::RenderOptions` can draw the model without decorations and on a background colour, also a
+  transparent one (#170). The CLI has no new option.
 
 ### 3.3.0
 

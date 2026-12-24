@@ -35,6 +35,9 @@ side, top and an angled view. The first three have one scale and a grid in metre
 the ground. The same scene gives the same bytes on every machine. The [API documentation](https://docs.rs/dayzmake-core)
 of the module gives the directions of the views and the limits.
 
+`RenderOptions::without_decorations` gives a picture of the model alone, without the grid, the labels and the ground
+line. `RenderOptions::with_background` sets the colour behind the model; it can be transparent.
+
 `render::model_scene` makes the scene from the bytes of an ODOL or MLOD model. It takes the textures, the materials
 and the proxy models from your `render::Assets`. It shows the triangles that `measure::measure` counts, and the
 fixed proxies.
@@ -91,6 +94,9 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 
 ### Unreleased
 
+- New: `render::RenderOptions` has the fields `decorations` and `background`, with the builders
+  `without_decorations` and `with_background` (#170). The default pictures do not change. The names of the pictures in
+  `render::PictureCache` change.
 - Bug fix: `extract::extract` of a game folder (a folder with a `dta` folder) also reads the `addons` folders of the
   maps, after `dta` and `addons` (#158). It raises `extract-folder-unreadable` for a folder that it cannot read.
 - Bug fix: the option `skip_mod_folders` of `index::files::FileIndexOptions` and `index::catalogue::ShapeOptions` also

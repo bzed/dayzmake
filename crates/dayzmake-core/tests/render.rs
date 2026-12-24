@@ -8,6 +8,7 @@
     reason = "helpers fail the test; assert_eq! would print whole pictures"
 )]
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use dayzmake_core::render::{
     View, render,
 };
 use dayzmake_core::rvmat::UvTransform;
+use sha1::{Digest, Sha1};
 
 const RED: [u8; 4] = [230, 20, 20, 255];
 const GREEN: [u8; 4] = [20, 200, 20, 255];
@@ -941,6 +943,184 @@ fn golden_view_of_a_textured_gate() {
         "gate-angled.png",
         &draw(&textured_gate(), 384, Some(View::Angled)),
     );
+}
+
+/// The default options give the same bytes as before the options of plain pictures: these values come from the
+/// code without them.
+#[test]
+fn the_default_pictures_keep_their_bytes() {
+    let found = [None, Some(View::Front), Some(View::Angled)].map(|view| {
+        let picture = draw(&textured_gate(), 512, view);
+        let mut hex = String::new();
+        for byte in Sha1::digest(picture.as_raw()) {
+            write!(hex, "{byte:02x}").expect("a string");
+        }
+        hex
+    });
+    assert_eq!(
+        found,
+        [
+            "f66e9058f72110ea53ae7ce71562ca8bcfafa834",
+            "01bde6f95f55669efb92d3725fddaa036f192b69",
+            "c62133983196bab76e6742a211e0918a57aec84e",
+        ]
+    );
+}
+
+const PAGE: [u8; 4] = [236, 238, 242, 255];
+const BACKDROP: [u8; 4] = [10, 90, 60, 77];
+const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+fn drawn(scene: &Scene, options: RenderOptions) -> RgbaImage {
+    render(scene, &options).expect("the scene draws")
+}
+
+fn square(view: Option<View>) -> RenderOptions {
+    RenderOptions::new(128, 128, view)
+}
+
+#[test]
+fn plain_pictures_are_not_the_default() {
+    let options = RenderOptions::new(128, 128, None);
+    assert!(options.decorations && RenderOptions::default().decorations);
+    assert_eq!(options.background, PAGE);
+    assert_eq!(RenderOptions::default().background, PAGE);
+    let plain = options.without_decorations().with_background(BACKDROP);
+    assert!(!plain.decorations);
+    assert_eq!(plain.background, BACKDROP);
+}
+
+#[test]
+fn the_background_is_exact_where_nothing_is_drawn() {
+    let mut scene = Scene::new(
+        wall([0.0, 1.0], [0.0, 1.0], 0.0, 0).to_vec(),
+        colours(&[RED]),
+    );
+    scene.ground = Some(0.0);
+    for view in [None, Some(View::Front)] {
+        let options = RenderOptions::new(512, 512, view);
+        let usual = drawn(&scene, options);
+        let other = drawn(&scene, options.with_background(BACKDROP));
+        let mut untouched = 0;
+        for (a, b) in usual.pixels().zip(other.pixels()) {
+            assert_eq!(a.0 == PAGE, b.0 == BACKDROP, "{view:?}: {a:?} {b:?}");
+            untouched += u32::from(a.0 == PAGE);
+            // the grid, the ground line and the labels stay opaque
+            if [GRID, AXIS, TEXT].contains(&a.0) {
+                assert_eq!(a, b);
+            }
+        }
+        assert!(untouched > 1000);
+
+        let plain = drawn(
+            &scene,
+            options.without_decorations().with_background(BACKDROP),
+        );
+        let [x0, y0, x1, y1] = bbox(&plain, 0).expect("drawn");
+        for (x, y, pixel) in plain.enumerate_pixels() {
+            // the sheet has the wall in several cells
+            if view.is_some() && !(x0..=x1).contains(&x) && !(y0..=y1).contains(&y) {
+                assert_eq!(pixel.0, BACKDROP, "{view:?} at {x},{y}");
+            }
+        }
+        assert_eq!(plain.get_pixel(0, 0).0, BACKDROP);
+    }
+}
+
+#[test]
+fn a_transparent_background_gives_soft_edges_without_a_rim() {
+    let triangle = Triangle::new(
+        [[0.0, 0.0, 0.0], [1.3, 0.2, 0.0], [0.4, 1.0, 0.0]],
+        [[0.0, 0.0, -1.0]; 3],
+        [[0.0; 2]; 3],
+        0,
+    );
+    let scene = Scene::new(vec![triangle], colours(&[RED]));
+    // a background with a colour of its own: it must not show in the edge pixels
+    let options = square(Some(View::Front))
+        .without_decorations()
+        .with_background([0, 255, 0, 0]);
+    let picture = drawn(&scene, options);
+    let full = *picture.get_pixel(64, 70);
+    assert_eq!(full.0[3], 255);
+    let mut between = 0;
+    for pixel in picture.pixels() {
+        match pixel.0[3] {
+            0 => assert_eq!(pixel.0, [0, 255, 0, 0]),
+            alpha => {
+                between += u32::from(alpha < 255);
+                assert_eq!(pixel.0[..3], full.0[..3], "{pixel:?}");
+            }
+        }
+    }
+    assert!(between > 20);
+}
+
+#[test]
+fn the_edge_alpha_and_colour_are_weighted_by_alpha() {
+    let scene = Scene::new(
+        wall([0.0, 1.0], [0.0, 1.0], 0.0, 0).to_vec(),
+        colours(&[WHITE]),
+    );
+    // The wall fills 92 %: the edges are at 4.48 and 107.52 of 112 pixels, between two samples.
+    let options = RenderOptions::new(112, 112, Some(View::Front)).without_decorations();
+    let white = drawn(&scene, options.with_background(CLEAR))
+        .get_pixel(50, 50)
+        .0;
+    let backdrop = [0, 0, 0, 128];
+    let picture = drawn(&scene, options.with_background(backdrop));
+    let mut edges = 0;
+    for pixel in picture.pixels().filter(|p| p.0 != backdrop && p.0 != white) {
+        let samples = |n: u32| {
+            let sum = n * 255 + (4 - n) * 128;
+            let colour = (n * 255 * u32::from(white[0]) + sum / 2) / sum;
+            [colour, (sum + 2) / 4]
+        };
+        let found = [u32::from(pixel.0[0]), u32::from(pixel.0[3])];
+        assert!((1..4).any(|n| samples(n) == found), "{pixel:?}");
+        edges += 1;
+    }
+    assert!(edges > 0);
+}
+
+#[test]
+fn an_undecorated_angled_picture_fills_the_plot() {
+    let scene = Scene::new(
+        cuboid([-1.0, 0.0, -2.0], [1.0, 1.0, 2.0], 0),
+        colours(&[RED]),
+    );
+    let size = |options| {
+        let [x0, y0, x1, y1] = bbox(&drawn(&scene, options), 0).expect("drawn");
+        (x1 - x0 + 1).max(y1 - y0 + 1)
+    };
+    let decorated = size(square(Some(View::Angled)));
+    let plain = size(square(Some(View::Angled)).without_decorations());
+    // FILL * 128 is 117.76 pixels.
+    assert!((117..=119).contains(&plain), "{plain}");
+    assert!(plain > decorated, "{plain} {decorated}");
+}
+
+#[test]
+fn an_undecorated_picture_does_not_frame_the_ground() {
+    let mut scene = coloured_box();
+    let options = square(Some(View::Front)).without_decorations();
+    scene.ground = None;
+    let without = drawn(&scene, options);
+    scene.ground = Some(-50.0);
+    assert!(drawn(&scene, options) == without);
+}
+
+#[test]
+fn an_undecorated_sheet_has_no_separators() {
+    let empty = Scene::new(Vec::new(), Vec::new());
+    for scene in [empty, coloured_box()] {
+        let options = square(None).without_decorations().with_background(BACKDROP);
+        let picture = drawn(&scene, options);
+        for at in 0..128 {
+            assert_eq!(picture.get_pixel(64, at).0, BACKDROP, "column, {at}");
+            assert_eq!(picture.get_pixel(at, 64).0, BACKDROP, "row, {at}");
+        }
+    }
 }
 
 const LAYERS: [[u8; 4]; 4] = [RED, GREEN, BLUE, [220, 200, 20, 255]];

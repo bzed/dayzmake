@@ -8,7 +8,8 @@ use image::{Rgba, RgbaImage};
 use super::raster::{Camera, Frame, Plot, Vector, dot, drawable, floor_i64, wide};
 use super::{RenderOptions, Scene, View, glyphs};
 
-const PAGE: [u8; 3] = [236, 238, 242];
+/// The default background.
+pub(super) const PAGE: [u8; 4] = [236, 238, 242, 255];
 const GRID: [u8; 3] = [202, 206, 214];
 const AXIS: [u8; 3] = [140, 148, 162];
 const TEXT: Rgba<u8> = Rgba([40, 44, 52, 255]);
@@ -194,6 +195,17 @@ struct Cell {
 }
 
 impl Cell {
+    /// A cell without decorations: the plot is the whole cell.
+    fn plain(view: View, outer: Plot) -> Self {
+        Self {
+            view,
+            outer,
+            plot: outer,
+            text: 0,
+            header: Vec::new(),
+        }
+    }
+
     /// `needed` are the margins for the numbers of the grid, 0 while they are not known.
     fn new(view: View, outer: Plot, needed: Margins, sizes: Vector) -> Self {
         let text = glyph_scale(outer);
@@ -257,6 +269,8 @@ pub(super) struct Panel {
     pub(super) frame: Frame,
     ground: Option<f64>,
     step: (f64, usize),
+    decorations: bool,
+    background: [u8; 4],
 }
 
 /// The views of a picture and the parts of the picture that they get.
@@ -347,9 +361,19 @@ fn framed_panels(
     let cells = cells(options)
         .into_iter()
         .zip(margins)
-        .map(|((view, outer), &needed)| Cell::new(view, outer, needed, sizes));
+        .map(|((view, outer), &needed)| {
+            if options.decorations {
+                Cell::new(view, outer, needed, sizes)
+            } else {
+                Cell::plain(view, outer)
+            }
+        });
 
-    let ground = scene.ground.filter(|g| g.is_finite()).map(f64::from);
+    // Without decorations there is no ground line, and the ground does not count for the framing.
+    let ground = scene
+        .ground
+        .filter(|g| options.decorations && g.is_finite())
+        .map(f64::from);
     // The largest side of the model (with the ground) gives the grid step.
     let mut largest = 0.0_f64;
     let mut framed: Vec<Framed> = Vec::new();
@@ -422,6 +446,8 @@ fn framed_panels(
                 cell,
                 ground,
                 step,
+                decorations: options.decorations,
+                background: options.background,
             }
         })
         .collect()
@@ -478,7 +504,7 @@ impl Panel {
 
     /// The grid lines across the width and across the height.
     fn grid(&self) -> Option<(Lines, Lines)> {
-        if self.cell.view == View::Angled {
+        if !self.decorations || self.cell.view == View::Angled {
             return None;
         }
         let Frame {
@@ -496,8 +522,10 @@ impl Panel {
     }
 
     /// The colour behind the model for each pixel of the plot.
-    pub(super) fn background(&self) -> impl Fn(u32, u32) -> [u8; 3] + use<> {
+    pub(super) fn background(&self) -> impl Fn(u32, u32) -> [u8; 4] + use<> {
         let plot = self.cell.plot;
+        let page = self.background;
+        let opaque = |[r, g, b]: [u8; 3]| [r, g, b, 255];
         let (columns, rows) = self.grid().map_or_else(Default::default, |(x, y)| {
             (x.colours(plot.width), y.colours(plot.height))
         });
@@ -508,15 +536,9 @@ impl Panel {
                     .and_then(|at| lines.get(at).copied().flatten())
             };
             match (of(&columns, x), of(&rows, y)) {
-                (Some(a), Some(b)) => {
-                    if a == AXIS {
-                        a
-                    } else {
-                        b
-                    }
-                }
-                (Some(line), None) | (None, Some(line)) => line,
-                (None, None) => PAGE,
+                (Some(a), Some(b)) => opaque(if a == AXIS { a } else { b }),
+                (Some(line), None) | (None, Some(line)) => opaque(line),
+                (None, None) => page,
             }
         }
     }
@@ -524,6 +546,7 @@ impl Panel {
     /// Draws what lies over the model: the ground line and the labels.
     pub(super) fn annotate(&self, picture: &mut RgbaImage) {
         self.ground_line(picture);
+        // A cell without decorations has no text, too.
         if self.cell.text == 0 {
             return;
         }
@@ -769,8 +792,8 @@ pub(super) fn separators(picture: &mut RgbaImage) {
 }
 
 /// The page behind everything.
-pub(super) fn page(width: u32, height: u32) -> RgbaImage {
-    RgbaImage::from_pixel(width, height, Rgba([PAGE[0], PAGE[1], PAGE[2], 255]))
+pub(super) fn page(options: &RenderOptions) -> RgbaImage {
+    RgbaImage::from_pixel(options.width, options.height, Rgba(options.background))
 }
 
 #[cfg(test)]
