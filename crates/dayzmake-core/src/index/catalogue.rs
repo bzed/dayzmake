@@ -408,7 +408,7 @@ fn cannot_read(root: &Path, pbo: &str, why: &str) -> Error {
     error!("cannot read the PBO \"{}\": {why}", printable(&path))
 }
 
-/// Fails when the system cannot open a PBO of `root` or cannot read its header. the walk only warns for such a
+/// Fails when the system cannot open a PBO of `root` or cannot read its header. The walk only warns for such a
 /// PBO, and the index would then lack its models.
 fn probe(root: &Path, skip_mod_folders: bool) -> Result<(), Error> {
     // the walk that follows gives the warnings of the folders

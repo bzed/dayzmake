@@ -176,8 +176,9 @@ warning: the file index stops at 2 files of 3; the rest is not listed [api-files
 
 ## api-models-capped
 
-Raised by: programs that use the `index` feature of `dayzmake-core`. The `model` commands set no limit, but
-they give this warning when the walk reaches a limit of folders or PBOs.
+Raised by: programs that use the `index` feature of `dayzmake-core`. The `model` commands do not give this warning.
+They set no limit for the number of models, and they report the folders that they cannot read with
+`api-files-capped`.
 
 dayzmake does not list every model. The index stops in these cases: the number of models reaches `max_entries` of
 the options (2 000 000 with the default options), the walk reaches 100 000 folders or 100 000 PBOs, or dayzmake
