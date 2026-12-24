@@ -102,7 +102,7 @@ pub struct PictureKey {
     /// The object and all that the caller tells the renderer about it, for example the class, the model
     /// path and the [`SceneOptions`](super::SceneOptions).
     pub object: String,
-    /// The size and the view.
+    /// The options of the drawing: the size, the view, the decorations and the background colour.
     pub options: RenderOptions,
     /// The files the picture can be drawn from, in the order in which the sources load: a later mod wins.
     pub inputs: Vec<InputStamp>,
@@ -267,16 +267,26 @@ impl PictureCache {
         text(library.as_bytes());
         text(self.tool_version.as_bytes());
         text(key.object.as_bytes());
-        let view = match key.options.view {
+        // no `..`: a new option does not compile until it is in the name
+        let RenderOptions {
+            width,
+            height,
+            view,
+            decorations,
+            background,
+        } = key.options;
+        let view = match view {
             None => 0,
             Some(View::Front) => 1,
             Some(View::Side) => 2,
             Some(View::Top) => 3,
             Some(View::Angled) => 4,
         };
-        text(&key.options.width.to_le_bytes());
-        text(&key.options.height.to_le_bytes());
+        text(&width.to_le_bytes());
+        text(&height.to_le_bytes());
         text(&[view]);
+        text(&[u8::from(decorations)]);
+        text(&background);
         for input in &key.inputs {
             text(input.path.as_os_str().as_encoded_bytes());
             text(&input.size.to_le_bytes());

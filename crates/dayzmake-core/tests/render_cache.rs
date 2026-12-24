@@ -88,6 +88,14 @@ fn other_options_version_or_stamps_draw_again() {
     let mut view = first.clone();
     view.options.view = Some(View::Top);
     paths.push(cache.get(&view, false).0);
+    for options in [
+        first.options.without_decorations(),
+        first.options.with_background([1, 2, 3, 0]),
+    ] {
+        let mut other = first.clone();
+        other.options = options;
+        paths.push(cache.get(&other, false).0);
+    }
     for stamp in [
         InputStamp::new(PathBuf::from("/b.pbo"), 1, 2),
         InputStamp::new(PathBuf::from("/a.pbo"), 3, 2),

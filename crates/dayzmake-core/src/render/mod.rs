@@ -28,10 +28,18 @@
 //! A label is complete and inside its view, or it is left out. A view that is too small has no
 //! labels.
 //!
+//! [`RenderOptions::without_decorations`] gives a picture of the model alone, for example for a
+//! thumbnail: no grid, labels, marker of the axes, ground line or separators, and no room for them.
+//! Each view fills its cell up to the usual margin, and the ground does not take part in the framing.
+//!
 //! # Surfaces
 //!
 //! Both sides of a triangle are drawn. A sample with less than half opacity is not drawn; there
-//! is no other blending. Textures are bilinear and repeat; v points down. A [`Surface::Layered`]
+//! is no other blending. A sample that is drawn is opaque. A pixel is the mean of its 2 x 2 samples,
+//! where the colours have the weights of their alpha values. Thus on a background that is not opaque
+//! ([`RenderOptions::with_background`]), an edge pixel has a part of the alpha and the colour of the
+//! object, without a rim of the colour of the background. A pixel without any alpha has the background
+//! as given. Textures are bilinear and repeat; v points down. A [`Surface::Layered`]
 //! mixes up to four colour layers with a mask; its alpha values are not used, and each of its textures
 //! uses the mipmap that fits the size of its texels in the picture. Of two triangles at
 //! the same depth, the first one in the scene shows. The normals of a triangle are turned to
@@ -43,7 +51,7 @@
 //! The light comes from one fixed direction: a sample has 0.45 of its colour without it and all of it facing
 //! the light. Then one fixed tone curve lifts each colour channel of the sample: `v' = (v + sqrt(v)) / 2`,
 //! with `v` from 0 to 1. The curve keeps black and white, and lifts dark colours, so that rocks are not
-//! nearly black. The page, the grid, the ground line and the labels are not changed. The curve applies to each
+//! nearly black. The background, the grid, the ground line and the labels are not changed. The curve applies to each
 //! sample before the samples of a pixel are averaged.
 //!
 //! # Limits
@@ -77,6 +85,28 @@
 //! scene.ground = Some(0.0);
 //! let picture = render(&scene, &RenderOptions::new(256, 256, Some(View::Front)))?;
 //! assert_eq!(picture.dimensions(), (256, 256));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Example of a thumbnail
+//!
+//! ```
+//! use dayzmake_core::render::{RenderOptions, Scene, Surface, Triangle, View, render};
+//!
+//! # fn main() -> std::io::Result<()> {
+//! let triangle = Triangle::new(
+//!     [[0.0, 0.0, 0.0], [0.0, 2.0, 0.0], [1.0, 0.0, 0.0]],
+//!     [[0.0, 0.0, -1.0]; 3],
+//!     [[0.0; 2]; 3],
+//!     0,
+//! );
+//! let scene = Scene::new(vec![triangle], vec![Surface::Colour([200, 40, 40, 255])]);
+//! let options = RenderOptions::new(128, 128, Some(View::Angled))
+//!     .without_decorations()
+//!     .with_background([0, 0, 0, 0]);
+//! let thumbnail = render(&scene, &options)?;
+//! assert_eq!(thumbnail.get_pixel(0, 0).0, [0, 0, 0, 0]);
 //! # Ok(())
 //! # }
 //! ```
@@ -349,6 +379,13 @@ pub struct RenderOptions {
     pub height: u32,
     /// The view. `None` draws the sheet of four views.
     pub view: Option<View>,
+    /// Whether the picture has the grid, the labels, the marker of the axes, the ground line and the
+    /// separators of the sheet, and room for them. The default is `true`. Without them, each view uses its whole
+    /// cell, and [`Scene::ground`] does not take part in the framing.
+    pub decorations: bool,
+    /// The colour behind the model, as RGBA with straight alpha. The default is the page colour (236, 238, 242),
+    /// opaque.
+    pub background: [u8; 4],
 }
 
 impl RenderOptions {
@@ -359,7 +396,23 @@ impl RenderOptions {
             width,
             height,
             view,
+            decorations: true,
+            background: sheet::PAGE,
         }
+    }
+
+    /// The same options for a picture of the model alone: see [`RenderOptions::decorations`].
+    #[must_use]
+    pub fn without_decorations(mut self) -> Self {
+        self.decorations = false;
+        self
+    }
+
+    /// The same options with this colour behind the model: see [`RenderOptions::background`].
+    #[must_use]
+    pub fn with_background(mut self, background: [u8; 4]) -> Self {
+        self.background = background;
+        self
     }
 }
 
@@ -478,7 +531,7 @@ fn render_in_bands(
         .iter()
         .map(|surface| raster::Paint::new(surface, &mut mipmaps))
         .collect();
-    let mut picture = sheet::page(options.width, options.height);
+    let mut picture = sheet::page(options);
     for panel in &panels {
         let plot = panel.plot();
         let background = panel.background();
@@ -504,7 +557,7 @@ fn render_in_bands(
         }
         panel.annotate(&mut picture);
     }
-    if options.view.is_none() {
+    if options.view.is_none() && options.decorations {
         sheet::separators(&mut picture);
     }
     Ok(picture)
@@ -570,12 +623,20 @@ mod tests {
     #[test]
     fn bands_do_not_change_a_pixel() {
         let scene = scene(2.0);
-        for view in [None, Some(View::Angled), Some(View::Top)] {
+        let options = [None, Some(View::Angled), Some(View::Top)].map(|view| {
             let options = RenderOptions::new(301, 257, view);
+            [
+                options,
+                options
+                    .without_decorations()
+                    .with_background([20, 40, 60, 128]),
+            ]
+        });
+        for options in options.into_iter().flatten() {
             let whole = render_in_bands(&scene, &options, u32::MAX).expect("draws");
             for rows in [1, 7, 128] {
                 let banded = render_in_bands(&scene, &options, rows).expect("draws");
-                assert!(banded == whole, "{rows} rows");
+                assert!(banded == whole, "{options:?}: {rows} rows");
             }
         }
     }
