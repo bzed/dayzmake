@@ -45,6 +45,8 @@ of the module gives the directions of the views and the limits.
 
 `RenderOptions::without_decorations` gives a picture of the model alone, without the grid, the labels and the ground
 line. `RenderOptions::with_background` sets the colour behind the model; it can be transparent.
+`RenderOptions::with_turn` turns the camera around the vertical axis, for example by 180 degrees to show the back.
+`RenderOptions::with_theme(Theme::Dark)` gives a black page with white labels, for models with white parts.
 
 `render::model_scene` makes the scene from the bytes of an ODOL or MLOD model. It takes the textures, the materials
 and the proxy models from your `render::Assets`. It shows the triangles that `measure::measure` counts, and the
@@ -109,10 +111,8 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
 - New: `p3d::LOD` edits MLOD models (`set_selection`, `remove_selection`, `set_property`, `remove_property`,
   `set_total_mass`, `remove_mass`, `set_memory_point`, `triangulate`, `make_double_sided`). An edit that fails changes
   nothing. `p3d::P3D`, `p3d::LOD`, `p3d::Face`, `p3d::Vertex` and `p3d::Point` are `Clone` and `PartialEq`.
-
 - Bug fix: `p3d::P3D::write` refuses a tag with the name `#EndOfFile#`, also an inactive one (#182). The reader stops
   at this name, so the tags after it were lost.
-
 - Bug fix: `odol::OdolProxy::transform` is not transposed (#180). Its first three columns are the local axes of the
   proxy, as its documentation says. The size with the parts and the pictures of turned proxies change.
 - `index::catalogue::SHAPES_FORMAT` is 4, and the names of the pictures in `render::PictureCache` change.
@@ -134,6 +134,11 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
   addon to the warning sink. The PBO does not change.
 - New: `p3d::diff` compares two MLOD models. `p3d::diff::diff` gives a `p3d::diff::Difference` for each thing that
   is different.
+- New in `render`: `RenderOptions::turn` with the builder `with_turn`, and the type `Turn` (#174). It turns the camera
+  around the vertical axis, clockwise seen from above. `RenderOptions::check` checks the options without a scene.
+  Without a turn, the pictures do not change. The names of the pictures in `render::PictureCache` change.
+- New in `render`: `RenderOptions::theme` with the builder `with_theme`, and the type `Theme` (#177). `Theme::Dark` has a
+  black page and light colours for the grid, the ground line and the labels. The default `Theme::Light` does not change.
 
 ### 0.7.1
 

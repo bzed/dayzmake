@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use dayzmake_core::image::{self, Rgba, RgbaImage};
 use dayzmake_core::render::{
-    LayerImage, Layered, MAX_TRIANGLES, RenderOptions, Scene, Surface, TextureMap, Triangle, UvSet,
-    View, render,
+    LayerImage, Layered, MAX_TRIANGLES, RenderOptions, Scene, Surface, TextureMap, Theme, Triangle,
+    Turn, UvSet, View, render,
 };
 use dayzmake_core::rvmat::UvTransform;
 use sha1::{Digest, Sha1};
@@ -792,9 +792,13 @@ fn labels_stay_in_their_cell() {
         (777, 431),
     ];
     for scene in [&boxed, &high, &large] {
-        for (width, height) in sizes {
+        for ((width, height), degrees) in sizes
+            .into_iter()
+            .flat_map(|size| [(size, 0.0), (size, 180.0)])
+        {
             for view in views {
-                let options = RenderOptions::new(width, height, view);
+                let turn = Turn::from_degrees(degrees).expect("finite");
+                let options = RenderOptions::new(width, height, view).with_turn(turn);
                 let picture = render(scene, &options).expect("draws");
                 let (columns, rows) = if view.is_none() {
                     (vec![0, width / 2, width], vec![0, height / 2, height])
@@ -1024,6 +1028,61 @@ fn the_background_is_exact_where_nothing_is_drawn() {
             }
         }
         assert_eq!(plain.get_pixel(0, 0).0, BACKDROP);
+    }
+}
+
+#[test]
+fn the_dark_theme_changes_only_the_page_and_the_decorations() {
+    let light = RenderOptions::new(512, 512, None);
+    assert_eq!(light.theme, Theme::Light);
+    assert_eq!(light.with_theme(Theme::Dark).background, [0, 0, 0, 255]);
+    assert_eq!(
+        light.with_theme(Theme::Dark).with_theme(Theme::Light),
+        light
+    );
+    let own = light.with_theme(Theme::Dark).with_background(BACKDROP);
+    assert_eq!((own.theme, own.background), (Theme::Dark, BACKDROP));
+
+    let mut scene = coloured_box();
+    scene.ground = Some(0.0);
+    let pairs = [
+        (PAGE, [0, 0, 0, 255]),
+        (GRID, [58, 62, 70, 255]),
+        (AXIS, [150, 156, 168, 255]),
+        (TEXT, [255, 255, 255, 255]),
+        (GROUND, [224, 128, 48, 255]),
+    ];
+    for view in [
+        None,
+        Some(View::Front),
+        Some(View::Side),
+        Some(View::Top),
+        Some(View::Angled),
+    ] {
+        let options = RenderOptions::new(512, 512, view);
+        let usual = drawn(&scene, options);
+        let dark = drawn(&scene, options.with_theme(Theme::Dark));
+        let mut seen = [0; 5];
+        for (a, b) in usual.pixels().zip(dark.pixels()) {
+            match pairs.iter().position(|(light, _)| *light == a.0) {
+                Some(at) => {
+                    assert_eq!(b.0, pairs[at].1, "{view:?}: {a:?}");
+                    seen[at] += 1;
+                }
+                // the model, or its edge over the page
+                None => assert!(pairs.iter().all(|(light, _)| *light != b.0), "{b:?}"),
+            }
+        }
+        assert!(seen[0] > 1000 && seen[3] > 10, "{view:?}: {seen:?}");
+        // without decorations and on one background, nothing is left that a theme may change
+        let plain = |theme| {
+            let options = options.without_decorations().with_theme(theme);
+            drawn(&scene, options.with_background(BACKDROP))
+        };
+        assert!(plain(Theme::Light) == plain(Theme::Dark), "{view:?}");
+        if view.is_none() {
+            assert!(seen.iter().all(|&count| count > 10), "{seen:?}");
+        }
     }
 }
 
@@ -1418,4 +1477,117 @@ fn the_work_limit_counts_the_maps_of_a_layered_surface() {
     let options = RenderOptions::new(4096, 4096, Some(View::Front));
     let error = render(&scene, &options).expect_err("too much work");
     assert!(error.to_string().contains("reads of their maps"), "{error}");
+}
+
+fn turned(view: Option<View>, degrees: f64) -> RenderOptions {
+    let turn = Turn::from_degrees(degrees).expect("a finite angle");
+    RenderOptions::new(512, 512, view).with_turn(turn)
+}
+
+/// A box with one colour for each of the faces towards -z, +z, -x and +x, open at the top.
+fn four_faces() -> Scene {
+    let faces = cuboid([-1.0, 0.0, -2.0], [1.4, 1.5, 2.0], 0);
+    let mut scene = Scene::new(faces[..8].to_vec(), colours(&[RED, GREEN, BLUE, WHITE]));
+    for (at, triangle) in scene.triangles.iter_mut().enumerate() {
+        triangle.surface = at / 2;
+    }
+    scene
+}
+
+#[test]
+fn a_turn_is_modulo_360_and_finite() {
+    let degrees = |value| Turn::from_degrees(value).expect("finite").degrees();
+    for (value, wanted) in [
+        (0.0, 0.0),
+        (-0.0, 0.0),
+        (360.0, 0.0),
+        (-1e-300, 0.0),
+        (-90.0, 270.0),
+        (450.0, 90.0),
+        (30.5, 30.5),
+    ] {
+        assert_eq!(
+            f64::to_bits(degrees(value)),
+            f64::to_bits(wanted),
+            "{value}"
+        );
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(Turn::from_degrees(value).is_err());
+    }
+}
+
+#[test]
+fn front_shows_the_four_sides_clockwise() {
+    // at 0 the face towards -z, at 90 the one towards -x, at 180 +z, at 270 +x
+    for (degrees, face) in [
+        (0.0, Some(0)),
+        (90.0, Some(2)),
+        (180.0, Some(1)),
+        (270.0, None),
+    ] {
+        let picture = drawn(&four_faces(), turned(Some(View::Front), degrees));
+        assert_eq!(hue(*picture.get_pixel(280, 250)), face, "{degrees}");
+        // Side looks 90 degrees further.
+        let side = drawn(&four_faces(), turned(Some(View::Side), degrees - 90.0));
+        assert!(side == picture, "{degrees}");
+    }
+}
+
+#[test]
+fn a_turned_top_view_has_the_direction_of_front_up() {
+    let places = |degrees| {
+        let picture = drawn(&compass(), turned(Some(View::Top), degrees));
+        [0, 1, 2].map(|c| centre(bbox(&picture, c).expect("each cube is visible")))
+    };
+    let [x, y, z] = places(90.0);
+    assert!(x.1 + 40 < y.1 && z.0 + 40 < y.0, "{x:?} {y:?} {z:?}");
+    let [x, y, z] = places(180.0);
+    assert!(x.0 + 40 < y.0 && y.1 + 40 < z.1, "{x:?} {y:?} {z:?}");
+}
+
+#[test]
+fn the_angled_view_takes_any_turn() {
+    let places = |degrees| {
+        let picture = drawn(&compass(), turned(Some(View::Angled), degrees));
+        [0, 1, 2].map(|c| centre(bbox(&picture, c).expect("each cube is visible")))
+    };
+    // the opposite corner: +x goes left and near, +z goes right and near
+    let [x, y, z] = places(180.0);
+    assert!(x.0 + 30 < y.0 && y.0 + 30 < z.0, "{x:?} {y:?} {z:?}");
+    // At 45 degrees it looks along +x: +z is left, +x is in the middle and higher.
+    let [x, y, z] = places(45.0);
+    assert!(x.0.abs_diff(y.0) < 3 && z.0 + 30 < x.0 && x.1 + 30 < z.1);
+}
+
+#[test]
+fn only_the_angled_view_takes_a_turn_between_the_quarters() {
+    for view in [None, Some(View::Front), Some(View::Side), Some(View::Top)] {
+        let options = turned(view, 45.0);
+        let error = render(&four_faces(), &options).expect_err("no axis along the page");
+        assert!(error.to_string().contains("multiple of 90"), "{error}");
+        assert!(options.check().is_err());
+        assert!(turned(view, 270.0).check().is_ok());
+    }
+    assert!(turned(Some(View::Angled), 45.0).check().is_ok());
+}
+
+/// The bytes are the same on every machine, also for an angle that needs a sine.
+#[test]
+fn turned_pictures_keep_their_bytes() {
+    let found = [(None, 180.0), (Some(View::Angled), 33.3)].map(|(view, degrees)| {
+        let picture = drawn(&coloured_box(), turned(view, degrees));
+        let mut hex = String::new();
+        for byte in Sha1::digest(picture.as_raw()) {
+            write!(hex, "{byte:02x}").expect("a string");
+        }
+        hex
+    });
+    assert_eq!(
+        found,
+        [
+            "820a3356f482c84035a573bb828fda91cde9fe13",
+            "6c0dfea9ed5fa4fdd79fac36bcef73fe2292144a",
+        ]
+    );
 }

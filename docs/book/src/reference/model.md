@@ -440,7 +440,7 @@ Draw a picture of one object into a PNG file.
 <div class="synopsis">
 
 ```text
-dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
+dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
 ```
 
 </div>
@@ -454,6 +454,8 @@ dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--r
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
 | `--refresh` | off | Read all models and configs again, and draw the picture again. |
 | `--view <view>` | all four | One view: `front`, `side`, `top` or `angled`. |
+| `--turn <degrees>` | 0 | Turn the camera around the vertical axis. See [The turn of the camera](#the-turn-of-the-camera). |
+| `--background <colour>` | `light` | `light` or `dark`. See [The background](#the-background). |
 | `--size <px>` | 1024 | The width and height of the picture, 64 to 4096 pixels. |
 
 `<name>` is as for [`model info`](#dayzmake-model-info): a class name, a model path or a `.p3d` file on disk.
@@ -487,16 +489,52 @@ Without `--view`, the picture is a sheet of four views:
 - `front`, `side` and `top` have one scale, so you can compare their lengths.
 - They have a grid in metres. The label at the top of a view, such as `0.2m`, is the distance between two lines.
   The numbers at the lines are metres from the zero of the author.
-- `front` and `side` show a brown ground line at the zero of the author. All that is below the line is below the
-  ground when you put the zero of the author on the ground.
+- `front` and `side` show a brown ground line (orange on the dark page) at the zero of the author. All that is
+  below the line is below the ground when you put the zero of the author on the ground.
 - `angled` has its own scale. It shows the sizes of the drawn model in metres, and a marker of the axes.
 - A view that is too small has no labels.
 
-The light is a fixed light, not the light of the game. Animations are not played.
+The light is a fixed light that turns with the camera, not the light of the game. Animations are not played.
 
 One fixed tone curve lifts the colours of the model, because the game shows dark materials lighter. Each colour
 channel `v` (0 to 1) of a lit sample becomes `(v + sqrt(v)) / 2`. Black and white stay. The page, the grid, the
 ground line and the labels do not change.
+
+### The turn of the camera
+
+Without `--turn`, no view shows the faces towards +z and +x. `--turn` turns the camera around the vertical axis. The
+angle is in degrees, clockwise seen from above, as the heading of an object in the game. All views turn together.
+
+| `--turn` | `front` looks along | Face that `front` shows | Right on the page |
+|---|---|---|---|
+| 0 | +z | the face towards -z | +x |
+| 90 | +x | the face towards -x | -z |
+| 180 | -z | the face towards +z | -x |
+| 270 | -x | the face towards +x | +z |
+
+With 180, `front` shows the back, `side` the other side and `angled` the opposite corner. `side` always looks 90
+degrees further than `front`. On the page of `top`, the direction of `front` is up.
+
+- The object does not turn. The numbers of the grid, the names of the axes and the sizes stay those of the object, so a
+  coordinate that you read is correct for each turn. The name of an axis is at the end where its values grow.
+- `front`, `side`, `top` and the sheet need a multiple of 90. `angled` takes any angle, for example 22.5.
+- dayzmake takes the angle modulo 360, so -90 is 270.
+
+To see the back of the gate, run:
+
+```text
+$ dayzmake model render --turn 180 Land_Wall_Gate_Wood1 gate-back.png
+```
+
+### The background
+
+The page is light, so white and very light parts of an object are hard to see. With `--background dark`, the page is
+black, the labels are white, and the grid and the ground line have colours that fit. The colours of the object do not
+change. Black parts, such as tyres, are easier to see on the light page.
+
+```text
+$ dayzmake model render --background dark OffroadHatchback car.png
+```
 
 ### What the picture shows
 
@@ -513,7 +551,7 @@ The picture shows the parts that [`model info`](#dayzmake-model-info) measures f
 - A loose `.p3d` file takes its textures and proxy models from the game and the mods. Thus it needs an install.
 
 dayzmake does not apply the macro maps of `Multi` materials. So some parts of a vehicle, such as bumpers and hubs,
-look white.
+look white. To see their shape, use [`--background dark`](#the-background).
 
 A texture that is not found gives the warning [`render-missing-texture`](warnings.md#render-missing-texture), and
 the part is grey. A missing layer or mask of a `Multi` material is left out. A proxy model that is not drawn gives [`render-missing-proxy`](warnings.md#render-missing-proxy).
@@ -538,8 +576,8 @@ textures. A large building from above at 4096 pixels reads about 3.7 * 10^9 text
 ### The picture cache
 
 dayzmake keeps each picture in the folder `pictures` of the [cache](environment.md). It draws a picture again when
-one of these changes: the object, the view, the size, the version of dayzmake, the list or the order of the mods,
-a PBO of one of them, or the loose file. It does not keep a picture when a file changes while it draws. It keeps
+one of these changes: the object, the view, the turn, the background, the size, the version of
+dayzmake, the list or the order of the mods, a PBO of one of them, or the loose file. It does not keep a picture when a file changes while it draws. It keeps
 the warnings of a picture with the picture, and each call gives them again. The pictures have a limit of 256 MiB
 together. Past the limit, dayzmake removes the oldest ones until at most 90 % of the limit are left. Programs that
 run at the same time can use one cache folder. They share the size of the pictures in the file `pictures/.size`.

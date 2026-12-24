@@ -19,7 +19,7 @@ use std::process::Command;
 use dayzmake::api::ApiContext;
 use dayzmake::api::models::load_catalogue;
 use dayzmake::api::steam::Branch;
-use dayzmake::commands::model::render;
+use dayzmake::commands::model::{PictureArgs, render};
 use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::warning::{Warning, WarningSink};
@@ -1353,6 +1353,38 @@ fn render_writes_a_png() {
 }
 
 #[test]
+fn a_turn_shows_the_other_sides() {
+    let world = World::new().signs();
+    let front = |turn| world.render("Land_Sign", &["--view", "front", "--turn", turn]);
+    let first = world.render("Land_Sign", &["--view", "front"]);
+    for zero in ["0", "360", "-0"] {
+        assert_eq!(front(zero), first, "{zero}");
+    }
+    let side = world.render("Land_Sign", &["--view", "side"]);
+    assert_eq!(front("90"), side);
+    assert_eq!(front("-270"), side);
+    assert_ne!(front("180"), first);
+    world.render("Land_Sign", &["--view", "angled", "--turn", "22.5"]);
+}
+
+#[test]
+fn a_dark_background_is_black_behind_the_same_object() {
+    let world = World::new().signs();
+    let corner = |png: &[u8]| {
+        let picture = image::load_from_memory(png).expect("PNG").to_rgb8();
+        picture.get_pixel(0, 0).0
+    };
+    let first = world.render("Land_Sign", &[]);
+    assert_eq!(world.render("Land_Sign", &["--background", "light"]), first);
+    assert_eq!(world.pictures(), 1);
+    let dark = world.render("Land_Sign", &["--background", "dark"]);
+    assert_eq!(world.pictures(), 2);
+    assert_eq!(corner(&first), [236, 238, 242]);
+    assert_eq!(corner(&dark), [0, 0, 0]);
+    assert!(hues(&dark)[0] > 1000);
+}
+
+#[test]
 fn two_runs_give_the_same_bytes() {
     let world = World::new().signs();
     let first = world.render("Land_Sign", &[]);
@@ -1447,6 +1479,11 @@ fn render_rejects_a_bad_view_and_size_before_it_reads_anything() {
     let game = world.game.to_str().expect("utf-8");
     for (option, value, reason) in [
         ("--view", "back", "front, side, top or angled"),
+        ("--turn", "left", "number of degrees"),
+        ("--turn", "nan", "number of degrees"),
+        ("--turn", "inf", "number of degrees"),
+        ("--turn", "45", "multiple of 90"),
+        ("--background", "black", "light or dark"),
         ("--size", "63", "64 to 4096"),
         ("--size", "4097", "64 to 4096"),
         ("--size", "big", "64 to 4096"),
@@ -1773,8 +1810,14 @@ fn a_picture_of_a_pbo_that_changes_during_the_drawing_is_not_stored() {
                 }
             }
         });
-        let picture =
-            render(&ctx, "dz/g/rack.p3d", None, None, false, &mut sink).expect("a picture");
+        let picture = render(
+            &ctx,
+            "dz/g/rack.p3d",
+            PictureArgs::default(),
+            false,
+            &mut sink,
+        )
+        .expect("a picture");
         assert!(seen, "the drawing gives a warning");
         picture.cached
     };

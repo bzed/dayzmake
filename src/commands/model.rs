@@ -21,7 +21,7 @@ use dayzmake_core::measure::{
 };
 use dayzmake_core::render::{
     Assets, Drawing, LookupAssets, MAX_SIDE, MIN_SIDE, PictureKey, RenderOptions, SceneOptions,
-    View, entry_scene_options, model_scene, render as draw,
+    Theme, Turn, View, entry_scene_options, model_scene, render as draw,
 };
 use dayzmake_core::warning::{Warning, WarningSink};
 
@@ -573,9 +573,22 @@ impl Picture {
     }
 }
 
-/// The size and the view as the user gives them.
-fn render_options(view: Option<&str>, size: Option<&str>) -> Result<RenderOptions, Error> {
-    let view = match view {
+/// The options of a picture as the user gives them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PictureArgs<'a> {
+    /// The view; all four without it.
+    pub view: Option<&'a str>,
+    /// The turn of the camera in degrees.
+    pub turn: Option<&'a str>,
+    /// The background, `light` or `dark`; light without it.
+    pub background: Option<&'a str>,
+    /// The width and height in pixels.
+    pub size: Option<&'a str>,
+}
+
+/// The checked options of a picture.
+fn render_options(args: PictureArgs<'_>) -> Result<RenderOptions, Error> {
+    let view = match args.view {
         None => None,
         Some("front") => Some(View::Front),
         Some("side") => Some(View::Side),
@@ -588,7 +601,30 @@ fn render_options(view: Option<&str>, size: Option<&str>) -> Result<RenderOption
             ));
         }
     };
-    let pixels = match size {
+    let turn = match args.turn {
+        None => Turn::default(),
+        Some(turn) => turn
+            .parse()
+            .ok()
+            .and_then(|degrees| Turn::from_degrees(degrees).ok())
+            .ok_or_else(|| {
+                error!(
+                    "the turn must be a number of degrees, not \"{}\"",
+                    printable(turn)
+                )
+            })?,
+    };
+    let theme = match args.background {
+        None | Some("light") => Theme::Light,
+        Some("dark") => Theme::Dark,
+        Some(other) => {
+            return Err(error!(
+                "the background must be light or dark, not \"{}\"",
+                printable(other)
+            ));
+        }
+    };
+    let pixels = match args.size {
         None => PICTURE_SIDE,
         Some(size) => size
             .parse()
@@ -601,7 +637,11 @@ fn render_options(view: Option<&str>, size: Option<&str>) -> Result<RenderOption
                 )
             })?,
     };
-    Ok(RenderOptions::new(pixels, pixels, view))
+    let options = RenderOptions::new(pixels, pixels, view)
+        .with_turn(turn)
+        .with_theme(theme);
+    options.check()?;
+    Ok(options)
 }
 
 /// The one object that `name` names: the path of its model and what the renderer is told about it.
@@ -653,17 +693,16 @@ fn object(loaded: &Loaded, name: &str) -> Result<(Option<String>, SceneOptions),
 ///
 /// # Errors
 ///
-/// Returns an error for a bad view or size, an unknown name, a model that does not read and when the
-/// catalogue cannot be loaded.
+/// Returns an error for a bad view, turn, background or size, an unknown name, a model that does not read and
+/// when the catalogue cannot be loaded.
 pub fn render(
     ctx: &ApiContext,
     name: &str,
-    view: Option<&str>,
-    size: Option<&str>,
+    args: PictureArgs<'_>,
     verbose: bool,
     warnings: &mut dyn WarningSink,
 ) -> Result<Picture, Error> {
-    let options = render_options(view, size)?;
+    let options = render_options(args)?;
     let loose = is_loose(name).then(|| Path::new(name));
     let mut header = Vec::new();
     let loaded = load_catalogue(ctx, LANGUAGE, verbose, &mut header, warnings)?;

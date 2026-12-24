@@ -32,10 +32,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - New command `model diff` (MCP tool `model_diff`): it lists what is different between two MLOD models, such as
   points, textures, selections, mass and properties. `--tolerance` sets how much two numbers can differ. The status
   is 1 when the models differ.
-
 - Bug fix: `P3D::write` of `dayzmake-core` refuses an MLOD model that has a tag with the name `#EndOfFile#` (#182).
   The name ends the list of tags, so a reader lost the tags after it. The CLI is not affected.
-
 - Bug fix: `model render` and the `With parts:` size of `model info` turn the fixed proxies of a model the correct
   way (#180). Before, they used the opposite turn. The next run reads the models and draws the pictures again.
 - `inspect` and `pbo_inspect` show more of MLOD models: the total mass of each LOD, the proxies with their
@@ -48,6 +46,13 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - `dayzmake-core` can check the structure, the names and the collision geometry of MLOD models (`p3d::P3D::check`).
   The check also reads the normals, the direction of the edges and the Memory LOD.
   It finds collision components that are not convex (#181) or have more than one part, and very thin triangles.
+- `model render --turn <degrees>` (argument `turn` of the MCP tool `model_render`) turns the camera around the
+  vertical axis (#174). With 180, the picture shows the back and the other side of the object. The grid keeps the axes
+  of the model.
+- `model render --background dark` (argument `background` of the MCP tool `model_render`) draws a black page with white
+  labels, for objects with white parts (#177). The default stays light.
+- Documentation: the guide *Placing objects* names `g_Game.SurfaceY(x, z)` for the height of the ground (#175). Before,
+  it named a function that DayZ does not have.
 
 ### 3.3.1
 
@@ -540,7 +545,7 @@ Usage:
     dayzmake model check [-v] [--json] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
-    dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
+    dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -628,6 +633,11 @@ Options:
     --source <name>             model find: only vanilla or one mod.
     --view <view>               model render: one view (front, side, top or angled) in place of the
                                       sheet of all four.
+    --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
+                                      from above. 180 shows the back. Only the angled view takes an
+                                      angle that is not a multiple of 90.
+    --background <colour>       model render: light or dark. dark gives a black page with white labels,
+                                      for an object with white parts; light without it.
     --size <px>                 model render: the width and height of the picture, 64 to 4096;
                                       1024 without it.
     --ignore-case               api grep: match case-insensitively.
@@ -757,8 +767,9 @@ class names by 180 degrees, for example of the vehicles. `model info` then gives
 and says so.
 
 The picture shows the parts that `model info` measures, with the textures of the class. It has a metre grid and the
-ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels. The picture of a class
-has the axes of the game, so a turned class is drawn turned, and the command says so. Attachment slots and seats are
+ground line at the zero of the author. `--view` gives one view, `--size` its size in pixels. `--turn 180` shows the
+back and the other side. `--background dark` gives a black page, on which white parts are easier to see. The picture
+of a class has the axes of the game, so a turned class is drawn turned, and the command says so. Attachment slots and seats are
 empty; the command says how many attachment slots. Macro maps are not applied, so some vehicle parts look white.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
@@ -788,7 +799,7 @@ Tools:
   `offset` and `length`.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
-  takes `name`, `target`, `view`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
+  takes `name`, `target`, `view`, `turn`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
   `config_rapify`, `config_derapify`, `config_preprocess`, `paa_to_image`, `image_to_paa`, `binarize`: the file
   commands with the arguments of their CLI counterparts. No tool overwrites a file unless you set `force`.
