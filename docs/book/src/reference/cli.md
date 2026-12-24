@@ -14,6 +14,7 @@ section for each command.
 | Object sizes, pictures and placement | `model info`, `model render`, `model find` | [Models: model](model.md) |
 | Faults of editable models | `model check` | [Models: model](model.md#dayzmake-model-check) |
 | Differences of editable models | `model diff` | [Models: model](model.md#dayzmake-model-diff) |
+| Edits of editable models | `model edit` | [Models: model](model.md#dayzmake-model-edit) |
 | Navigation meshes | `navmesh probe`, `navmesh generate`, `navmesh info` | [Navigation meshes](navmesh.md) |
 | MCP server | `mcp` | [MCP server](mcp.md) |
 

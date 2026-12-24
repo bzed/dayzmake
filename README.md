@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New command `model edit` (MCP tool `model_edit`): it changes an MLOD model. It converts the axes of Blender, adds
+  and removes proxies, makes faces double-sided, splits quads, sets the mass and sets memory points. A failed edit
+  writes nothing.
 - New command `model diff` (MCP tool `model_diff`): it lists what is different between two MLOD models, such as
   points, textures, selections, mass and properties. `--tolerance` sets how much two numbers can differ. The status
   is 1 when the models differ.
@@ -544,6 +547,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -582,7 +586,8 @@ Commands:
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
                 of the mods. check finds the faults of MLOD models (files or folders) and diff
-                lists what is different between two of them; both need no DayZ install.
+                lists what is different between two of them. edit changes one of them: its proxies, faces,
+                mass and memory points. check, diff and edit need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -609,6 +614,15 @@ Options:
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
     --tolerance <m>             model diff: the largest difference of two numbers that are equal;
                                 0 compares exactly; 0.00001 without it.
+    --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
+                                in the order of the usage line.
+    --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
+    --double-sided              model edit: give each face of the visual LODs a twin.
+    --triangulate               model edit: split the quads of all LODs into triangles.
+    --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
+                                others.
+    --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
+    --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
@@ -798,6 +812,8 @@ Tools:
 - `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
   `offset` and `length`.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
+- `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
+  `double_sided`, `triangulate`, `mass`, `memory_points` and `add_proxies`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `turn`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
@@ -847,6 +863,11 @@ The book describes each rule.
 `dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference. Two
 numbers are equal when they differ by not more than `--tolerance` (0.00001 without it). The status is 1 when the
 models differ, and also when a file cannot be read.
+
+`dayzmake model edit <source> <target>` changes an MLOD model. Its options convert the axes of Blender
+(`--from-blender`), add and remove proxies (`--add-proxy`, `--remove-proxy`), make faces double-sided
+(`--double-sided`), split quads (`--triangulate`), and set the mass (`--mass`) and memory points (`--memory-point`).
+The edits run in the order of the usage line. A failed edit writes nothing.
 
 ## Navigation meshes
 

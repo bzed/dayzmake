@@ -7,7 +7,8 @@ use crate::api::steam::Branch;
 use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
 use crate::commands::{
-    binarize, config, extract, model, model_check, model_diff, navmesh, p3d, paa, pbo, sign,
+    binarize, config, extract, model, model_check, model_diff, model_edit, navmesh, p3d, paa, pbo,
+    sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
@@ -53,6 +54,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -91,7 +93,8 @@ Commands:
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
                 of the mods. check finds the faults of MLOD models (files or folders) and diff
-                lists what is different between two of them; both need no DayZ install.
+                lists what is different between two of them. edit changes one of them: its proxies, faces,
+                mass and memory points. check, diff and edit need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -118,6 +121,15 @@ Options:
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
     --tolerance <m>             model diff: the largest difference of two numbers that are equal;
                                 0 compares exactly; 0.00001 without it.
+    --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
+                                in the order of the usage line.
+    --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
+    --double-sided              model edit: give each face of the visual LODs a twin.
+    --triangulate               model edit: split the quads of all LODs into triangles.
+    --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
+                                others.
+    --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
+    --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
@@ -207,6 +219,14 @@ pub struct Args {
     cmd_render: bool,
     cmd_check: bool,
     cmd_diff: bool,
+    cmd_edit: bool,
+    flag_from_blender: bool,
+    flag_remove_proxy: Vec<String>,
+    flag_double_sided: bool,
+    flag_triangulate: bool,
+    flag_mass: Option<String>,
+    flag_memory_point: Vec<String>,
+    flag_add_proxy: Vec<String>,
     cmd_probe: bool,
     cmd_generate: bool,
     cmd_info: bool,
@@ -693,18 +713,44 @@ fn run_diff(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
     report.failed.map_or(Ok(()), |why| Err(error!("{why}")))
 }
 
+/// `dayzmake model edit`: one line for each edit.
+fn run_edit(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
+    let edits = model_edit::Edits {
+        from_blender: args.flag_from_blender,
+        remove_proxies: args.flag_remove_proxy.clone(),
+        double_sided: args.flag_double_sided,
+        triangulate: args.flag_triangulate,
+        mass: args.flag_mass.clone(),
+        memory_points: args.flag_memory_point.clone(),
+        add_proxies: args.flag_add_proxy.clone(),
+    };
+    let lines = model_edit::cmd_edit(
+        &required_source(args)?,
+        &required_target(args)?,
+        args.flag_force,
+        &edits,
+    )?;
+    for line in lines {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
 /// `dayzmake model ...`.
 fn run_model(
     args: &Args,
     out: &mut dyn Write,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
-    // a check and a diff need no DayZ install
+    // a check, a diff and an edit need no DayZ install
     if args.cmd_check {
         return run_check(args, out);
     }
     if args.cmd_diff {
         return run_diff(args, out);
+    }
+    if args.cmd_edit {
+        return run_edit(args, out);
     }
     let ctx = api_context(args);
     if args.cmd_render {

@@ -22,7 +22,7 @@ use crate::api::{self, ApiContext};
 use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
 use crate::commands::{
-    binarize, config, extract, model, model_check, model_diff, p3d, paa, pbo, sign,
+    binarize, config, extract, model, model_check, model_diff, model_edit, p3d, paa, pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
@@ -668,6 +668,51 @@ fn tools() -> Value {
                 LENGTH_ARG,
             ],
             &["a", "b"],
+        ),
+        tool(
+            "model_edit",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            &[
+                ("source", 's', "The model file on disk."),
+                (
+                    "target",
+                    's',
+                    "The file to write. It can be the source, with force."
+                ),
+                FORCE_ARG,
+                (
+                    "from_blender",
+                    'b',
+                    "Convert the axes of Blender to the axes of DayZ."
+                ),
+                (
+                    "remove_proxies",
+                    'a',
+                    "Selection names of the proxies to remove from all LODs, for example proxy:\\dz\\x\\a.001."
+                ),
+                (
+                    "double_sided",
+                    'b',
+                    "Give each face of the visual LODs a twin. A second call adds twins again."
+                ),
+                ("triangulate", 'b', "Split the quads of all LODs."),
+                (
+                    "mass",
+                    'n',
+                    "The mass of the Geometry LOD in kg. The other LODs lose their masses."
+                ),
+                (
+                    "memory_points",
+                    'a',
+                    "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary."
+                ),
+                (
+                    "add_proxies",
+                    'a',
+                    "Proxies for all visual LODs, each as model=x,y,z. The model has no .p3d ending."
+                ),
+            ],
+            &["source", "target"],
         ),
         api_tool(
             "model_find",
@@ -1341,12 +1386,15 @@ fn model_tool_call(
     args: &Args,
     warnings: &mut dyn WarningSink,
 ) -> Result<String, Error> {
-    // a check and a diff need no DayZ install
+    // a check, a diff and an edit need no DayZ install
     if name == "model_check" {
         return model_check_call(args);
     }
     if name == "model_diff" {
         return model_diff_call(args);
+    }
+    if name == "model_edit" {
+        return model_edit_call(args);
     }
     let ctx = api_context(args, false)?;
     let output = model::Output {
@@ -1398,6 +1446,22 @@ fn model_diff_call(args: &Args) -> Result<String, Error> {
     let value = num_or_str_arg(args, "tolerance")?;
     let tolerance = model_diff::parse_tolerance(value.as_deref(), "tolerance")?;
     Ok(model_diff::cmd_diff(&a, &b, tolerance, bool_arg(args, "json")?)?.text)
+}
+
+fn model_edit_call(args: &Args) -> Result<String, Error> {
+    let source = path_arg(args, "source")?;
+    let target = path_arg(args, "target")?;
+    let edits = model_edit::Edits {
+        from_blender: bool_arg(args, "from_blender")?,
+        remove_proxies: strs_arg(args, "remove_proxies")?,
+        double_sided: bool_arg(args, "double_sided")?,
+        triangulate: bool_arg(args, "triangulate")?,
+        mass: num_or_str_arg(args, "mass")?,
+        memory_points: strs_arg(args, "memory_points")?,
+        add_proxies: strs_arg(args, "add_proxies")?,
+    };
+    let lines = model_edit::cmd_edit(&source, &target, bool_arg(args, "force")?, &edits)?;
+    Ok(lines.join("\n"))
 }
 
 fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {

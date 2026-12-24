@@ -554,6 +554,71 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_diff"
   },
   {
+    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "add_proxies": {
+          "description": "Proxies for all visual LODs, each as model=x,y,z. The model has no .p3d ending.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "double_sided": {
+          "description": "Give each face of the visual LODs a twin. A second call adds twins again.",
+          "type": "boolean"
+        },
+        "force": {
+          "description": "Overwrite existing target files.",
+          "type": "boolean"
+        },
+        "from_blender": {
+          "description": "Convert the axes of Blender to the axes of DayZ.",
+          "type": "boolean"
+        },
+        "mass": {
+          "description": "The mass of the Geometry LOD in kg. The other LODs lose their masses.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "memory_points": {
+          "description": "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remove_proxies": {
+          "description": "Selection names of the proxies to remove from all LODs, for example proxy:\\dz\\x\\a.001.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "description": "The model file on disk.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The file to write. It can be the source, with force.",
+          "type": "string"
+        },
+        "triangulate": {
+          "description": "Split the quads of all LODs.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "model_edit"
+  },
+  {
     "description": "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length of the whole object (the mesh with its fixed parts), how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
     "inputSchema": {
       "properties": {

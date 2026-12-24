@@ -1,0 +1,95 @@
+# Editing models
+
+This guide shows how to correct an editable (MLOD) model with `dayzmake model edit`, without a 3D editor. The
+command needs no DayZ install. [`model edit`](../reference/model.md#dayzmake-model-edit) is the reference. The
+examples use a small crate that was made with the axes of Blender.
+
+The command always writes a `<target>` file. Keep your source file until you have checked the result.
+
+## A model from Blender
+
+In Blender, z is up. In DayZ, y is up. A model that has the axes of Blender lies on its side in the game, and it is
+inside out.
+
+1. Run `dayzmake model check` on the exported file.
+
+   ```text
+   $ dayzmake model check crate_blender.p3d
+   crate_blender.p3d: warning: LOD 0 (Resolution 1): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+   crate_blender.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+   checked 1 model: 1 error, 1 warning, 0 notes
+   error: the check found 1 error
+   ```
+
+2. Convert the axes. In the same call, set the mass and a memory point.
+
+   ```text
+   $ dayzmake model edit --from-blender --mass 20 --memory-point ce_center=0,0.5,0 crate_blender.p3d crate.p3d
+   from-blender: converted 2 LODs
+   mass: 20 kg on 8 points of LOD 1 (Geometry)
+   memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
+   ```
+
+3. Check the result.
+
+   ```text
+   $ dayzmake model check crate.p3d
+   checked 1 model: 0 errors, 0 warnings, 1 note
+   ```
+
+The edits run in a fixed order, and `--from-blender` is the first one. Thus you give all positions of the same call
+with the axes of DayZ: x, y (up) and z.
+
+`--from-blender` is a reflection. A proxy that the source already has moves with its triangle, but the attached
+model is not mirrored. Run `dayzmake inspect` and look at the positions of the proxies. Then look at their
+directions in your editor or in the game. Do not convert a model two times. The second conversion undoes the first.
+
+## Add and remove a proxy
+
+A proxy attaches another model. `--add-proxy` takes the path of that model without `.p3d`, then `=` and the
+position. The command adds the proxy to all visual LODs, with the axes of the model.
+
+```text
+$ dayzmake model edit --add-proxy '\mymod\proxies\lamp=0,1,0' crate.p3d crate_lamp.p3d
+add-proxy: "proxy:\mymod\proxies\lamp.001" at (0, 1, 0) in 1 visual LOD
+```
+
+`--remove-proxy` takes the name of the selection. `dayzmake inspect` shows it in the list of selections.
+
+```text
+$ dayzmake inspect crate_lamp.p3d
+…
+Selections:
+- LOD 0 (Resolution 1): proxy:\mymod\proxies\lamp.001 (3p/1f)
+- LOD 1 (Geometry): Component01 (8p/6f)
+- LOD 2 (Memory): ce_center (1p/0f)
+…
+$ dayzmake model edit -f --remove-proxy 'proxy:\mymod\proxies\lamp.001' crate_lamp.p3d crate_lamp.p3d
+remove-proxy: "proxy:\mymod\proxies\lamp.001" removed from LOD 0 (Resolution 1)
+```
+
+The second call writes to its own source, so it needs `-f`.
+
+## Faces that you see from both sides
+
+The game draws a face from one side only. For a thin part, for example a flag or a fence of one layer, make the
+faces double-sided. `--triangulate` splits each quad into two triangles.
+
+```text
+$ dayzmake model edit --double-sided --triangulate crate.p3d crate_2.p3d
+double-sided: 6 faces added in 1 visual LOD
+triangulate: 18 quads split in 2 LODs
+```
+
+Run `--double-sided` one time only. A second run adds twins again.
+
+## When an edit fails
+
+A failed edit writes nothing, and all other edits of the call are lost too.
+
+```text
+$ dayzmake model edit --remove-proxy proxy:x.001 crate.p3d x.p3d
+error: no LOD has the proxy "proxy:x.001"
+```
+
+To see what an edit changed, compare the two files with [`model diff`](../reference/model.md#dayzmake-model-diff).

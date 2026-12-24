@@ -13,6 +13,8 @@ pub mod model;
 pub mod model_check;
 /// `model diff`: what is different between two MLOD models.
 pub mod model_diff;
+/// `model edit`: changes an MLOD model.
+pub mod model_edit;
 /// `dayzmake navmesh`.
 pub mod navmesh;
 /// `dayzmake inspect` for models.

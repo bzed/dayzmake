@@ -776,7 +776,8 @@ impl LOD {
     /// ends in `.p3d`, if `index` is 0, or if the LOD has an active tag with the new name, without
     /// regard to case. It also returns this error if the frame is not a rotation (within 1e-4),
     /// if the size is not a finite number above 0, if the position is not finite, or if the
-    /// rounding to `f32` changes the triangle so much that its anchor or its axes are not clear. Returns an error of kind `InvalidData` if the edit
+    /// rounding to `f32` changes the triangle so much that its anchor or its axes are not clear.
+    /// Returns an error of kind `InvalidData` if the edit
     /// cannot keep a tag: a tag that depends on the counts and does not decode, or an unknown
     /// `#...#` tag.
     pub fn add_proxy(

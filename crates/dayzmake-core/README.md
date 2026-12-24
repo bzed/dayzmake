@@ -35,7 +35,8 @@ the Memory LOD of such a model. The command `dayzmake model check` uses it.
 both models give the same bytes.
 Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces and proxies. `p3d::P3D::transform`
 turns, mirrors and scales a model, and `p3d::P3D::convert_from_blender` converts the axes of Blender to the axes of
-DayZ. An edit that fails changes nothing, and a tag that an edit does not change keeps its bytes.
+DayZ. An edit that fails changes nothing, and a tag that an edit does not change keeps its bytes. The command
+`dayzmake model edit` uses these methods.
 
 ## Pictures of models
 

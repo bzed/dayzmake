@@ -164,10 +164,11 @@ fn mcp_initialize_and_list_tools() {
         "model_render",
         "model_check",
         "model_diff",
+        "model_edit",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 34);
+    assert_eq!(names.len(), 35);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -2396,4 +2397,52 @@ fn mcp_model_check_reads_a_long_result_in_parts() {
     assert!(second.contains("\nthe check found "), "{second}");
     let short = text(&r.replies[2]);
     assert!(short.contains("showing bytes 0-100 of "), "{short}");
+}
+
+#[test]
+fn mcp_model_edit() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let edit = json!({
+        "source": "a.p3d",
+        "target": "b.p3d",
+        "mass": 6,
+        "memory_points": ["axis=1,2,3"],
+    });
+    let with = |key: &str, value: Value| {
+        let mut args = edit.clone();
+        args[key] = value;
+        args
+    };
+    let r = run(
+        &[
+            call(1, "model_edit", &edit),
+            call(2, "model_edit", &edit),
+            call(3, "model_edit", &with("force", json!(true))),
+            call(4, "model_edit", &json!({"source":"a.p3d","target":"c.p3d"})),
+            call(5, "model_edit", &with("mass", json!("NaN"))),
+            call(6, "model_edit", &with("memory_points", json!("axis=1,2,3"))),
+            call(
+                7,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","from_blender":true,
+                    "double_sided":true,"triangulate":true,"add_proxies":["x=0,0,0"],
+                    "remove_proxies":["proxy:none.001"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let done = "mass: 6 kg on 3 points of LOD 0 (Geometry)\n\
+                memory point: \"axis\" is point 0 of LOD 1 (Memory) at (1, 2, 3)";
+    assert_eq!(text(&r.replies[0]), done);
+    assert!(!is_error(&r.replies[0]));
+    assert!(is_error(&r.replies[1]), "the target exists: {}", r.stdout);
+    assert_eq!(text(&r.replies[2]), done);
+    assert!(is_error(&r.replies[3]));
+    assert!(text(&r.replies[3]).contains("no edit is given"));
+    for reply in &r.replies[4..] {
+        assert!(is_error(reply), "{}", r.stdout);
+    }
+    assert!(!tmp.path().join("c.p3d").exists());
+    assert!(!tmp.path().join("d.p3d").exists());
 }

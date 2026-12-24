@@ -4,14 +4,15 @@
 It also draws a picture of the object. `info`, `render` and `find` read the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
 shows how to use the answers. [`check`](#dayzmake-model-check) finds the faults of your own editable models.
 [`diff`](#dayzmake-model-diff) lists what is different between two of them.
+[`edit`](#dayzmake-model-edit) changes one of them. The guide [Editing models](../guides/edit-models.md) shows how.
 
 All lengths are in metres. The axes are x (width), y (height, up) and z (length). The zero of the author is the
 point that the maker of the model used as zero.
 
 ## What the commands read
 
-This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check) and
-[`diff`](#dayzmake-model-diff) read only the files that you name.
+This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check),
+[`diff`](#dayzmake-model-diff) and [`edit`](#dayzmake-model-edit) read only the files that you name.
 
 - The commands read every `.p3d` entry of the game and of each mod, also in the `addons` folders of the maps,
   such as `sakhal/addons`. They read the merged config and the stringtables. In-game names and descriptions are
@@ -205,6 +206,79 @@ error: the models differ
 | `equal` | `true` when there are no differences. |
 | `tolerance` | The tolerance of the comparison. |
 | `differences` | A list of `{what, lod_a, lod_b, lod_name, message}`. `what` is the kind. `lod_a` and `lod_b` are the indexes of the LOD in the files, from 0, or `null`. |
+
+## dayzmake model edit
+
+Change an editable (MLOD) model and write the result. The command needs no DayZ install. The guide
+[Editing models](../guides/edit-models.md) shows the common tasks.
+
+<div class="synopsis">
+
+```text
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<source>`, `<target>` | | The model to read and the file to write. They can be the same file, with `-f`. |
+| `-f`, `--force` | off | Overwrite the target. |
+| `--from-blender` | off | Convert the axes of Blender to the axes of DayZ, in all LODs. |
+| `--remove-proxy <name>` | | Remove the proxy with this selection name from all LODs that have it. |
+| `--double-sided` | off | Give each face of the visual LODs a twin that looks to the other side. |
+| `--triangulate` | off | Split the quads of all LODs into triangles. |
+| `--mass <kg>` | | The mass of the Geometry LOD. |
+| `--memory-point <name=x,y,z>` | | Set a memory point. |
+| `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
+`--memory-point` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
+them. You must give at least one edit.
+
+The output has one line for each edit:
+
+```text
+$ dayzmake model edit --from-blender --mass 20 --memory-point ce_center=0,0.5,0 crate_blender.p3d crate.p3d
+from-blender: converted 2 LODs
+mass: 20 kg on 8 points of LOD 1 (Geometry)
+memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
+```
+
+The exit status is 1 when an edit fails, when the source is not a readable MLOD model, and when the target exists
+without `-f`. The command then writes nothing, also when an earlier edit of the call worked.
+
+```text
+$ dayzmake model edit --mass 20 crate.p3d crate_blender.p3d
+error: Target file "crate_blender.p3d" already exists. Use --force to overwrite.
+```
+
+### The values
+
+`--memory-point` and `--add-proxy` split their value at the last `=`, so the name can have a `=`. The three numbers
+are the position in the model, in metres: x, y (up) and z. A number must be finite and must fit in 32 bits.
+
+### The edits
+
+- `--from-blender` swaps y and z of each point, and maps and negates the normals. The order of the corners stays.
+  This is a reflection. A proxy moves with its triangle, but the attached model is not mirrored.
+- `--remove-proxy` takes the name of the selection, for example `proxy:\mymod\proxies\lamp.001`, as
+  [`inspect`](pbo.md#dayzmake-inspect) shows it. It removes the face and the three points of the proxy. It is an
+  error when no LOD has the proxy, or when something else uses these points.
+- `--double-sided` adds a twin for each face of each visual LOD. A proxy triangle gets no twin. If you run it two
+  times on one model, the second run adds twins again, also for the first twins.
+- `--triangulate` splits each quad of each LOD. UVs, textures and selections stay with their corners and faces.
+- `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
+  all other LODs. It is an error without a Geometry LOD.
+- `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
+  point. If the model has no Memory LOD, the command makes one at the end.
+- `--add-proxy` adds a triangle to each visual LOD, with the axes of the model. `<model>` is the path of the model
+  without `.p3d`. The proxy gets the first number from 1 that is free in all visual LODs. It is an error without a
+  visual LOD.
+
+An edit that changes the number of points or faces fails for a LOD with an unknown `#...#` tag, because the
+command cannot keep the tag.
 
 ## dayzmake model info
 

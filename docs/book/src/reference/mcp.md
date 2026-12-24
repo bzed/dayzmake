@@ -321,6 +321,28 @@ and the text has no `the models differ` line. A file that cannot be read, a bina
 non-finite `tolerance` makes the call fail. For a cut result, call again with `offset`. Each call compares the models
 again.
 
+### model_edit
+
+Change an editable (MLOD) model and write the result. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `source` | string | yes | The model file on disk. |
+| `target` | string | yes | The file to write. It can be the source, with `force`. |
+| `force` | boolean | no | Overwrite existing target files. |
+| `from_blender` | boolean | no | Convert the axes of Blender to the axes of DayZ. |
+| `remove_proxies` | array of strings | no | Selection names of the proxies to remove from all LODs. |
+| `double_sided` | boolean | no | Give each face of the visual LODs a twin. A second call adds twins again. |
+| `triangulate` | boolean | no | Split the quads of all LODs. |
+| `mass` | number or string | no | The mass of the Geometry LOD in kg. |
+| `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. |
+| `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`. |
+
+The edits run in the order of this table. A call needs at least one edit.
+
+Result: The text of [`dayzmake model edit`](model.md#dayzmake-model-edit), one line for each edit. A failed call
+writes nothing.
+
 ### model_find
 
 Search all objects by words and size. Use it when you do not know the object.

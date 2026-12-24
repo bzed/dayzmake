@@ -2407,3 +2407,336 @@ fn diff_rejects_a_negative_tolerance() {
         );
     }
 }
+
+/// A healthy model for edits: a visual LOD with one quad, a visual LOD with one triangle and a
+/// Geometry LOD with 4 points. It has no Memory LOD.
+fn editable() -> Vec<u8> {
+    let lod = |resolution: f32, faces: &[&[u32]], points: u32| {
+        let mut lod = LOD::new(resolution);
+        for i in 0..points {
+            let mut point = Point::new();
+            point.coords.0 = if i % 2 == 0 { 0.0 } else { 1.0 };
+            point.coords.1 = if i < 2 { 0.0 } else { 2.0 };
+            point.coords.2 = 0.5;
+            lod.points.push(point);
+        }
+        lod.face_normals.push((0.0, 0.0, -1.0));
+        for corners in faces {
+            let mut face = Face::new();
+            face.vertices = corners
+                .iter()
+                .map(|&index| {
+                    let mut vertex = Vertex::new();
+                    vertex.point_index = index;
+                    vertex
+                })
+                .collect();
+            lod.faces.push(face);
+        }
+        lod
+    };
+    let mut model = P3D::new(0x101);
+    model.lods.push(lod(1.0, &[&[0, 1, 3, 2]], 4));
+    model.lods.push(lod(2.0, &[&[0, 1, 2]], 4));
+    model.lods.push(lod(1.0e13, &[], 4));
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+fn read_model(path: &Path) -> P3D {
+    P3D::read(&mut std::io::Cursor::new(fs::read(path).expect("read"))).expect("read MLOD")
+}
+
+/// A world with the model `a.p3d`; `edit` runs `model edit <args> a.p3d b.p3d`.
+struct Edit(World);
+
+impl Edit {
+    fn new() -> Edit {
+        let world = World::new();
+        write(&world.home.join("a.p3d"), &editable());
+        Edit(world)
+    }
+
+    /// The edit must succeed; its output and the new model.
+    fn edit(&self, args: &[&str]) -> (String, P3D) {
+        let mut all = vec!["model", "edit", "-f"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["a.p3d", "b.p3d"]);
+        let (code, out, err) = self.0.run(&all);
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        (out, read_model(&self.0.home.join("b.p3d")))
+    }
+
+    /// The edit must fail and write nothing; the error.
+    fn fail(&self, args: &[&str]) -> String {
+        let mut all = vec!["model", "edit"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["a.p3d", "b.p3d"]);
+        // a target of an earlier edit; there may be none
+        let _ = fs::remove_file(self.0.home.join("b.p3d"));
+        let (code, out, err) = self.0.run(&all);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(!self.0.home.join("b.p3d").exists(), "{err}");
+        err
+    }
+}
+
+#[test]
+fn edit_from_blender_swaps_y_and_z() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--from-blender"]);
+    assert_eq!(out, "from-blender: converted 3 LODs\n");
+    let point = model.lods[0].points[3].coords;
+    assert_eq!(<[f32; 3]>::from(point), [1.0, 0.5, 2.0]);
+    assert!(!world.0.cache.exists(), "an edit builds no index");
+}
+
+#[test]
+fn edit_adds_and_removes_proxies() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--add-proxy", "\\dz\\x\\a=b.p3=1,2,3"]);
+    assert_eq!(
+        out,
+        "add-proxy: \"proxy:\\dz\\x\\a=b.p3.001\" at (1, 2, 3) in 2 visual LODs\n"
+    );
+    for lod in &model.lods[..2] {
+        let proxy = lod.proxy("proxy:\\dz\\x\\a=b.p3.001").expect("proxy");
+        assert_eq!(proxy.position, [1.0, 2.0, 3.0]);
+        assert_eq!(
+            proxy.engine_frame(),
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        );
+    }
+    assert_eq!(model.lods[2].proxies().len(), 0);
+
+    // the number is free in all visual LODs, and the same in each
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    let mut changed = read_model(&world.0.home.join("a.p3d"));
+    changed.lods[0]
+        .remove_proxy("proxy:\\dz\\x\\a=b.p3.001")
+        .expect("remove");
+    let mut bytes = Vec::new();
+    changed.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let (_, model) = world.edit(&["--add-proxy", "\\dz\\x\\a=b.p3=0,0,0"]);
+    assert!(model.lods[0].proxy("proxy:\\dz\\x\\a=b.p3.002").is_ok());
+    assert!(model.lods[1].proxy("proxy:\\dz\\x\\a=b.p3.002").is_ok());
+
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    let (out, model) = world.edit(&["--remove-proxy", "proxy:\\dz\\x\\a=b.p3.001"]);
+    assert_eq!(
+        out,
+        "remove-proxy: \"proxy:\\dz\\x\\a=b.p3.001\" removed from LOD 1 (Resolution 2)\n"
+    );
+    assert_eq!(model.lods[0].proxies().len(), 1);
+    assert_eq!(model.lods[1].proxies().len(), 1);
+
+    let err = world.fail(&["--remove-proxy", "proxy:none.001"]);
+    assert!(
+        err.contains("no LOD has the proxy \"proxy:none.001\""),
+        "{err}"
+    );
+}
+
+#[test]
+fn edit_add_proxy_needs_a_visual_lod() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods.drain(..2);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let err = world.fail(&["--add-proxy", "x=0,0,0"]);
+    assert!(err.contains("the model has no visual LOD"), "{err}");
+}
+
+#[test]
+fn edit_makes_the_visual_lods_double_sided() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--double-sided"]);
+    assert_eq!(out, "double-sided: 2 faces added in 2 visual LODs\n");
+    assert_eq!(model.lods[0].faces.len(), 2);
+    assert_eq!(model.lods[1].faces.len(), 2);
+    assert_eq!(model.lods[2].faces.len(), 0);
+}
+
+#[test]
+fn edit_triangulates_all_lods() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--triangulate"]);
+    assert_eq!(out, "triangulate: 1 quad split in 1 LOD\n");
+    assert_eq!(model.lods[0].faces.len(), 2);
+}
+
+#[test]
+fn edit_sets_the_mass_of_the_geometry_lod_only() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods[0].set_total_mass(3.0).expect("mass");
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let (out, model) = world.edit(&["--mass", "25"]);
+    assert_eq!(
+        out,
+        "mass: 25 kg on 4 points of LOD 2 (Geometry), removed from 1 other LOD\n"
+    );
+    assert_eq!(model.lods[0].total_mass().expect("mass"), None);
+    assert_eq!(model.lods[2].total_mass().expect("mass"), Some(25.0));
+
+    for bad in ["NaN", "inf", "1e39", "-1", "x"] {
+        let err = world.fail(&["--mass", bad]);
+        assert!(err.contains("mass"), "{bad}: {err}");
+    }
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods.pop();
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let err = world.fail(&["--mass", "1"]);
+    assert!(err.contains("the model has no Geometry LOD"), "{err}");
+}
+
+#[test]
+fn edit_puts_memory_points_in_a_new_memory_lod() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&[
+        "--memory-point",
+        "axis=0,-1.5,0",
+        "--memory-point=a=b=1,2,3",
+    ]);
+    assert_eq!(
+        out,
+        "memory point: \"axis\" is point 0 of LOD 3 (Memory) at (0, -1.5, 0)\n\
+         memory point: \"a=b\" is point 1 of LOD 3 (Memory) at (1, 2, 3)\n"
+    );
+    let points = model.memory_points().expect("memory points");
+    assert_eq!(points.len(), 2);
+
+    for bad in [
+        "axis",
+        "axis=1,2",
+        "axis=1,2,3,4",
+        "axis=NaN,0,0",
+        "axis=0,1e39,0",
+    ] {
+        let err = world.fail(&["--memory-point", bad]);
+        assert!(err.contains("--memory-point"), "{bad}: {err}");
+    }
+    let err = world.fail(&["--add-proxy", "x=0,inf,0"]);
+    assert!(err.contains("--add-proxy"), "{err}");
+}
+
+#[test]
+fn edits_run_in_the_documented_order() {
+    let world = Edit::new();
+    let (_, _) = world.edit(&["--add-proxy", "x=9,9,9"]);
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    // the options are given in the reverse of the order in which they run
+    let (out, model) = world.edit(&[
+        "--add-proxy",
+        "x=1,2,3",
+        "--memory-point",
+        "m=1,2,3",
+        "--mass",
+        "8",
+        "--triangulate",
+        "--double-sided",
+        "--remove-proxy",
+        "proxy:x.001",
+        "--from-blender",
+    ]);
+    let edits: Vec<&str> = out
+        .lines()
+        .map(|line| line.split(':').next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            "from-blender",
+            "remove-proxy",
+            "double-sided",
+            "triangulate",
+            "mass",
+            "memory point",
+            "add-proxy"
+        ]
+    );
+    // the positions on the command line are not converted
+    assert_eq!(
+        model.lods[0].proxy("proxy:x.001").expect("proxy").position,
+        [1.0, 2.0, 3.0]
+    );
+    let memory = model.memory_points().expect("memory points");
+    assert_eq!(memory[0].1, [[1.0, 2.0, 3.0]]);
+    // the quad and its twin are two triangles each, the proxy has one face
+    assert_eq!(model.lods[0].faces.len(), 5);
+}
+
+#[test]
+fn edit_in_place_needs_force() {
+    let world = Edit::new();
+    let before = fs::read(world.0.home.join("a.p3d")).expect("read");
+    let (code, out, err) = world
+        .0
+        .run(&["model", "edit", "--triangulate", "a.p3d", "a.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(fs::read(world.0.home.join("a.p3d")).expect("read"), before);
+    let (code, out, err) = world
+        .0
+        .run(&["model", "edit", "-f", "--triangulate", "a.p3d", "a.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(
+        read_model(&world.0.home.join("a.p3d")).lods[0].faces.len(),
+        2
+    );
+}
+
+#[test]
+fn a_failed_edit_leaves_the_target() {
+    let world = Edit::new();
+    write(&world.0.home.join("b.p3d"), b"old");
+    let before = fs::read(world.0.home.join("a.p3d")).expect("read");
+    for target in ["a.p3d", "b.p3d"] {
+        // the first edit works, the second one fails
+        let (code, _, err) = world.0.run(&[
+            "model",
+            "edit",
+            "-f",
+            "--triangulate",
+            "--remove-proxy",
+            "proxy:none.001",
+            "a.p3d",
+            target,
+        ]);
+        assert_eq!(code, 1, "{err}");
+    }
+    assert_eq!(fs::read(world.0.home.join("a.p3d")).expect("read"), before);
+    assert_eq!(fs::read(world.0.home.join("b.p3d")).expect("read"), b"old");
+    let left = fs::read_dir(&world.0.home)
+        .expect("home")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .filter(|name| name != "a.p3d" && name != "b.p3d")
+        .collect::<Vec<_>>();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn edit_without_an_edit_fails() {
+    let world = Edit::new();
+    let err = world.fail(&[]);
+    assert!(err.contains("no edit is given"), "{err}");
+}
+
+#[test]
+fn edit_rejects_a_binarized_model() {
+    let world = Edit::new();
+    write(&world.0.home.join("a.p3d"), &cube(1.0));
+    let err = world.fail(&["--triangulate"]);
+    assert!(
+        err.contains("a.p3d: this is a binarized ODOL model"),
+        "{err}"
+    );
+}
