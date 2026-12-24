@@ -4,10 +4,11 @@
 //! on it from the read to the write, also during a scan, so that users do not scan together. The system releases
 //! the lock of a process that is stopped.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Error, Read, Seek, Write};
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The name of the file. It is not the name of a picture, of notes or of a temporary file.
 const NAME: &str = ".size";
@@ -15,6 +16,13 @@ const NAME: &str = ".size";
 const MAX_READ: u64 = 64;
 /// An older total is not used. It does not know the files that users of an older version stored.
 const MAX_AGE: Duration = Duration::from_hours(24);
+/// The longest wait for the lock. A user holds it for a scan at most, but a program can stop while it holds it.
+const MAX_WAIT: Duration = Duration::from_secs(2);
+/// The time between two tries to get the lock.
+const RETRY: Duration = Duration::from_millis(1);
+/// The Windows flag `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, not the file that it names.
+#[cfg(windows)]
+const OPEN_LINK: u32 = 0x0020_0000;
 
 /// Adds the `added` bytes of a stored picture to the size of the folder `dir`. Calls `scan`, which trims the folder
 /// and returns the bytes that are left, when the size is not known, is over `max_bytes` with `added`, or is older
@@ -58,11 +66,17 @@ pub(super) fn forget(dir: &Path) {
     }
 }
 
-/// The file of `dir`, locked. The lock ends when the file is closed.
+/// The file of `dir`, locked. The lock ends when the file is closed. An error after [`MAX_WAIT`].
 fn locked(dir: &Path) -> io::Result<File> {
     let file = open(dir)?;
-    file.lock()?;
-    Ok(file)
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if start.elapsed() < MAX_WAIT => thread::sleep(RETRY),
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 /// Opens the file of `dir`, and creates it when it is missing. A link or another kind of file is an error: in a
@@ -75,6 +89,11 @@ fn open(dir: &Path) -> io::Result<File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(OPEN_LINK);
     }
     match options.clone().create_new(true).open(&path) {
         Ok(file) => {
@@ -116,9 +135,10 @@ fn same_file(open: &fs::Metadata, path: &fs::Metadata) -> bool {
     (open.dev(), open.ino()) == (path.dev(), path.ino())
 }
 
+/// On Windows, [`OPEN_LINK`] opens a link itself, which is not a file.
 #[cfg(not(unix))]
-fn same_file(_: &fs::Metadata, path: &fs::Metadata) -> bool {
-    path.is_file()
+fn same_file(open: &fs::Metadata, path: &fs::Metadata) -> bool {
+    open.is_file() && path.is_file()
 }
 
 /// The total and the time of the last scan; [`None`] for a file that does not have both.

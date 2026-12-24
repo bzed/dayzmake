@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::Error;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -133,7 +133,7 @@ impl PictureKey {
 /// folder, which they all share. A user of the folder reads the whole folder only when that file is missing or
 /// damaged, when the size is over its [`PictureCache::max_bytes`], and after 24 hours. So the smallest limit
 /// applies when its user stores. A picture that is stored again counts twice until the folder is read. Where the
-/// file cannot be opened or locked, each store reads the folder.
+/// file cannot be opened, or another program holds its lock for more than two seconds, a store reads the folder.
 /// On unix, a new `.size` file gets the read and write bits of the folder. Thus a folder that a group can write
 /// is usable for its members.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,7 +337,7 @@ impl PictureCache {
     fn trim(&self, keep: &str) -> Result<u64, Error> {
         let fail = |e: Error| error!("{}: {e}", self.dir.display());
         let mut total = 0_u64;
-        let mut pictures: Vec<(SystemTime, String, u64)> = Vec::new();
+        let mut pictures: Vec<(SystemTime, String, u64, u64)> = Vec::new();
         for entry in fs::read_dir(&self.dir).map_err(fail)? {
             let entry = entry.map_err(fail)?;
             let Ok(name) = entry.file_name().into_string() else {
@@ -356,16 +356,16 @@ impl PictureCache {
             } else if let Some(stem) = stem_of(&name, ".json")
                 && !self.dir.join(format!("{stem}.png")).exists()
             {
-                let _ = fs::remove_file(entry.path()); // as above
+                if !removed(&entry.path()) {
+                    total = total.saturating_add(meta.len());
+                }
             } else if let Some(stem) = stem_of(&name, ".png") {
-                let notes = fs::metadata(self.dir.join(format!("{stem}.json")));
-                let size = meta
-                    .len()
-                    .saturating_add(notes.map_or(0, |notes| notes.len()));
-                total = total.saturating_add(size);
+                let notes = fs::metadata(self.dir.join(format!("{stem}.json")))
+                    .map_or(0, |notes| notes.len());
+                total = total.saturating_add(meta.len()).saturating_add(notes);
                 if name != keep {
                     let time = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    pictures.push((time, name, size));
+                    pictures.push((time, name, meta.len(), notes));
                 }
             }
         }
@@ -376,17 +376,25 @@ impl PictureCache {
         } else {
             self.max_bytes
         };
-        for (_, name, size) in pictures {
+        for (_, name, picture, notes) in pictures {
             if total <= target {
                 break;
             }
-            // a picture that cannot be removed only takes room
-            let _ = fs::remove_file(self.dir.join(name.replace(".png", ".json")));
-            let _ = fs::remove_file(self.dir.join(&name));
-            total = total.saturating_sub(size);
+            // a file that cannot be removed takes room, so its size stays in the total
+            if removed(&self.dir.join(name.replace(".png", ".json"))) {
+                total = total.saturating_sub(notes);
+            }
+            if removed(&self.dir.join(&name)) {
+                total = total.saturating_sub(picture);
+            }
         }
         Ok(total)
     }
+}
+
+/// Removes a file; whether it is gone. Another process can remove it first.
+fn removed(path: &Path) -> bool {
+    fs::remove_file(path).map_or_else(|e| e.kind() == ErrorKind::NotFound, |()| true)
 }
 
 /// `bytes` as hex digits.

@@ -617,6 +617,49 @@ fn without_a_usable_size_file_each_store_scans() {
     assert!(total(&cache.dir) > 0);
 }
 
+/// Another program can stop while it holds the lock. The picture is stored nevertheless, and the limit applies.
+#[test]
+fn a_size_file_that_stays_locked_does_not_stop_a_store() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    let holder = fs::File::open(cache.dir.join(".size")).expect("open");
+    holder.lock().expect("the lock");
+    let planted = plant(&cache);
+    let (done, stored) = std::sync::mpsc::channel();
+    let user = cache.clone();
+    std::thread::spawn(move || {
+        put(&user, "second");
+        done.send(()).expect("the test waits");
+    });
+    stored
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the store ends while the file is locked");
+    assert!(!planted.exists(), "the store scans the folder");
+    drop(holder);
+}
+
+/// A folder in the place of a file cannot be removed like a file. It stays, so its size stays in the total.
+#[test]
+fn files_that_cannot_be_removed_stay_in_the_size() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut cache = Counted::new(tmp.path()).cache;
+    put(&cache, "a");
+    let one = total(&cache.dir);
+    let picture = cache.dir.join(format!("{}.png", "0".repeat(40)));
+    let notes = cache.dir.join(format!("{}.json", "0".repeat(40)));
+    let orphan = cache.dir.join(format!("{}.json", "1".repeat(40)));
+    for folder in [&picture, &notes, &orphan] {
+        fs::create_dir(folder).expect("a folder");
+        fs::write(folder.join("file"), b"x").expect("write");
+    }
+    fs::remove_file(cache.dir.join(".size")).expect("remove");
+    cache.max_bytes = one;
+    put(&cache, "b");
+    assert!(picture.exists() && notes.exists() && orphan.exists());
+    assert_eq!(size_file(&cache.dir), total(&cache.dir));
+}
+
 /// A link in the place of the size file, which another user of a shared folder can make, is not written through.
 #[cfg(unix)]
 #[test]
