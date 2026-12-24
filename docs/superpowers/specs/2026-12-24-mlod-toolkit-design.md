@@ -1,0 +1,154 @@
+# Design: MLOD toolkit (tag data, check, diff, edit, JSON)
+
+Reference: [willy92wins/py3d-dayz](https://github.com/willy92wins/py3d-dayz) 1.10.1 (commit `48a37f8`, MIT). It has five things
+for editable (MLOD) models that dayzmake does not have. This design adds them. Where the reference has a known fault
+(its `KNOWN-ISSUES.md`), dayzmake does not copy the fault.
+
+Plans (in this order; each one gives working software):
+
+1. `../plans/2026-12-24-mlod-1-tag-data.md`: typed tag data, proxies, more output of `inspect`
+2. `../plans/2026-12-24-mlod-2-check.md`: `model check`, MCP `model_check`, `build --check-models`
+3. `../plans/2026-12-24-mlod-3-diff.md`: `model diff`, MCP `model_diff`
+4. `../plans/2026-12-24-mlod-4-edit-json.md`: editing in core, `model edit`, `model export`, `model import`
+
+## Rules for all parts
+
+- All logic is in `dayzmake-core`, below `p3d` (Náves links it with `default-features = false`). The CLI and MCP server
+  only parse arguments and print.
+- `LOD::taggs` stays the one source of truth. Nothing caches decoded tags.
+- Changes to the public API are additive.
+- `P3D::read` followed by `P3D::write` stays byte-identical, as today.
+- A port of an algorithm from py3d keeps the MIT notice: `crates/dayzmake-core/src/p3d/LICENSE-py3d` holds the text of
+  its `LICENSE` ("Copyright (c) 2017 Felix Wiegand"), the module doc names the source, and the README section
+  *Third-party code* lists it. `include` in the crate's `Cargo.toml` already packs `src/**/*`.
+
+## Facts about the format
+
+Per LOD, with P points, F faces and C face corners (the sum of `face.vertices.len()`; the unused fourth vertex of a
+triangle does not count):
+
+| Tag | Data |
+|---|---|
+| `#Property#` | 128 bytes: name and value, 64 bytes each, padded with NUL |
+| `#Mass#` | P × `f32` |
+| `#SharpEdges#` | n × two `u32` point indices |
+| `#UVSet#` | `u32` id, then C × (`f32`, `f32`), in the order of the faces and their corners |
+| `#Animation#` | `f32` time, then P × 3 `f32` |
+| `#Selected#`, `#Lock#`, `#Hide#`, and every name without `#` at the start | P + F weight bytes |
+
+A weight byte: 0 is "not in the selection", 1 is weight 1.0, `b` from 2 to 255 is `1 - (b - 1) / 255`.
+
+LOD numbers: 0 to below 1000 is a visual LOD; 1000, 1100 and 1200 are the gunner, pilot and cargo views; 1e4 to below
+2e4 is a shadow volume; 1e13 Geometry; 1e15 Memory; 2e15 Land Contact; 3e15 Roadway; 4e15 Paths; 5e15 Hit-points; 6e15
+View Geometry; 7e15 Fire Geometry.
+
+**Winding.** In an MLOD, `cross(v1 - v0, v2 - v0)` points *into* a solid, and so do the stored normals.
+
+**Proxy.** A selection `proxy:<path>.<index>` with one triangle. The corner with the largest angle is the anchor. The
+corner with the middle angle lies in local +y, the one with the smallest angle in local +z. `x = y × z`, then
+`z = x × y`. The rows (x, y, z) are the raw frame. The engine frame is `M · raw` with
+`M = [[-1,0,0],[0,0,1],[0,1,0]]` (`M` is its own inverse). Plan 1 confirms this against the output of `binarize.exe`.
+
+## Measurements on real models
+
+Read on 2026-12-24 with py3d on the MLOD files of the maintainer's own machine: 435 files, 296 different ones, 217 to
+218 of them below 1.5 MB and read in full. None of these files goes into the repository.
+
+| Rule of py3d | Fires on | Decision here |
+|---|---|---|
+| `autocenter` missing | 176 of 217 | note, not a warning |
+| `pos center` missing | 149 | note |
+| winding unverifiable | 141 (LODs without faces) | dropped |
+| winding mixed / low confidence / inverted (from the centre of the LOD, assumes a convex LOD) | 47 / 14 / 0 | replaced, see below |
+| normals disagree with winding, 10 to 90 % | 22 | warning |
+| neighbour faces disagree | 12 | warning |
+| not watertight | 8 | warning, proxy triangles do not count |
+| all other rules | 2 or less | as in py3d |
+
+Signed volume of the closed parts of a LOD (a part is the faces that share corner positions):
+
+| LOD | negative (faces point in) | positive |
+|---|---|---|
+| Geometry | 548 | 14 |
+| View Geometry | 516 | 4 |
+| Fire Geometry | 647 | 13 |
+| visual | 623 | 3 |
+
+So the sign of the volume of each closed part tells if the part is inside out. It needs no convex LOD and no reference
+LOD. It replaces the three rules that guess from the centre. A visual part with a positive volume can be a room that
+the player sees from inside, so it is only a note.
+
+One real file has a `#UVSet#` of the wrong size. A tag that cannot be decoded is a warning, and must not stop the check.
+
+## Tag data (plan 1)
+
+`TagData` is the one decoder and encoder for tags. Check, diff, edit and JSON all use it. `inspect` shows for MLOD
+models also the mass, the proxies, the memory points and the point and face counts of the selections.
+
+## Check (plan 2)
+
+`P3D::check(&CheckOptions) -> Vec<Finding>`. A finding has a severity (`Error`, `Warning`, `Note`), a code, the LOD and a
+message. The codes are the names of the warnings that `build --check-models` raises, so there is one vocabulary.
+
+| Code | Severity | Rule |
+|---|---|---|
+| `model-inconsistent` | error | `P3D::write` would refuse the LOD (index out of range, selection of the wrong size). The other checks of this LOD do not run. |
+| `model-bad-tag` | warning | a known tag other than a named selection cannot be decoded |
+| `model-unknown-lod` | warning | the LOD number is not one of the list above |
+| `model-mass-outside-geometry` | error | an active `#Mass#` in a LOD that is not Geometry |
+| `model-long-property` | warning | the name or value of a property has 63 or 64 bytes (other tools cut there) |
+| `model-normals-budget` | warning | more than 32768 normals (`CheckOptions::normals_budget`) |
+| `model-absolute-path` | warning | a texture or material of a face starts with a drive letter (`P:\`) |
+| `model-no-autocenter` | note | Geometry without the property `autocenter` |
+| `model-no-component` | error | a collision LOD with faces and no selection that starts with `component` |
+| `model-component-name` | warning | there are such selections, but none is `Component` and a number |
+| `model-part-without-component` | error | a closed part with no face and no point in a component |
+| `model-face-without-component` | warning | other faces, or points of faces, in no component |
+| `model-open-edges` | warning | collision LOD: an edge that an odd number of faces use |
+| `model-degenerate-face` | warning | collision LOD: a face without area |
+| `model-part-inside-out` | error / warning / note | closed parts with a positive volume. Collision LOD: error if all closed parts have it, else warning. Visual LOD: note. |
+| `model-normals-against-winding` | error | below 10 % of the faces agree with their normals |
+| `model-normals-mixed` | warning | 10 to 90 % agree |
+| `model-edge-direction` | warning | two neighbour faces run their edge the same way |
+| `model-no-pos-center` | note | Memory without `pos center` |
+| `model-box-placing` | warning | only one of `box_placing_min` and `box_placing_max` |
+| `model-axis-points` | error | `flag_mast_axis` does not have two points |
+| `model-axis-short` | warning | its points are less than 0.1 m apart in y |
+| `model-memory-faces` | warning | Memory with faces |
+| `model-axis-without-selection` | warning | Memory has `<name>_axis`, but no visual LOD has the selection `<name>`. py3d calls this an error, but `model.cfg` can give an axis any name. |
+| `model-axis-empty-selection` | warning | that selection is in a visual LOD, but has no points |
+
+Collision LODs are Geometry, View Geometry and Fire Geometry. Proxy triangles never count as faces of a LOD in a check.
+Names compare without regard to case.
+
+Not ported: `ERR_SELECTION_STALE`, `ERR_WEIGHT_RANGE` and `ERR_UNREADABLE_ROUNDTRIP`. They are about Python objects, and
+the types and `P3D::write` of dayzmake exclude these states.
+
+CLI: `dayzmake model check [--json] <model>...`. Each `<model>` is a file or a folder, which is searched for `.p3d` files.
+The status is 1 when a model has an error, when a file cannot be read, and when nothing was checked (the reference
+prints "ALL PASSED" then). In a folder, binarized models are counted and left out; as a named file they are an error.
+
+`build --check-models` is off by default. It raises errors and warnings (not notes) as warnings. A warning never stops
+the build.
+
+## Diff (plan 3)
+
+Two models have no difference at tolerance 0 **if and only if** `P3D::write` gives the same bytes for both. The diff of
+the reference says "equal" for models with different coordinates; this property excludes that. A tolerance applies to
+coordinates, normals, UVs and masses.
+
+## Edit (plan 4)
+
+Methods on `LOD` and `P3D`. An edit that fails leaves the model as it was. An edit keeps every tag correct: weights,
+masses, UV sets, sharp edges and animation frames follow the points, faces and corners. If a LOD has a tag that depends
+on the counts and that dayzmake cannot decode, an edit that changes the counts is an error.
+
+Differences from the reference: `make_double_sided` leaves proxy triangles alone; `set_memory_point` does not move a
+point that something else uses; weights near zero clamp to byte 255.
+
+Blender to DayZ: `(x, y, z)` becomes `(x, z, y)`, the order of the corners stays, and the normals are mapped and negated.
+
+## JSON (plan 4)
+
+`dayzmake model export` writes a model as JSON and `import` builds a model from it. The round trip gives the same bytes
+for every model that `P3D::write` accepts (the JSON of the reference loses data). It is for scripts in any language.
