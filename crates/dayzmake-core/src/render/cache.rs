@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Error;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use sha1::{Digest, Sha1};
 
 use super::scene::{FILE_LIMIT, MISSING_PROXY, MISSING_TEXTURE, TEXTURE_BUDGET};
 use super::{RenderOptions, View};
-use crate::index::cache::{InputStamp, cache_warning, write_atomic};
+use crate::index::cache::{InputStamp, cache_warning, write_unsynced};
 use crate::warning::{Warning, WarningKind, WarningSink};
 
 /// The default of [`PictureCache::max_bytes`].
@@ -128,17 +129,38 @@ impl PictureKey {
 ///
 /// The warnings of a drawing are stored with the picture, and each call for a stored picture gives them again.
 /// Thus each call gives the warnings of its picture.
+///
+/// A cache keeps an estimate of the size of its folder, which its clones share. It reads the whole folder only at
+/// its first store, after a change of [`PictureCache::dir`], and when the estimate is over
+/// [`PictureCache::max_bytes`]. A picture that is stored again counts twice until the folder is read. The estimate
+/// does not include the pictures of other processes and of other values of [`PictureCache::new`]. Thus the folder
+/// can be larger than the limit until a cache reads it again. Two caches are equal when their public fields are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PictureCache {
     /// The folder of the pictures. It is created when it is missing, with mode 0700 on unix.
     pub dir: PathBuf,
-    /// Past this total size of the pictures and their notes, the oldest ones are removed. The default is
-    /// 256 MiB.
+    /// Past this total size of the pictures and their notes, the oldest ones are removed, until at most 9/10 of
+    /// it are left. The default is 256 MiB.
     pub max_bytes: u64,
     /// The version of the program that draws; a picture of another version is not used.
     pub tool_version: String,
+    estimate: Estimate,
 }
+
+/// The folder that was read last and the bytes of its pictures and notes; [`None`] before the first scan and
+/// after a failed one.
+#[derive(Debug, Clone, Default)]
+struct Estimate(Arc<Mutex<Option<(PathBuf, u64)>>>);
+
+/// The estimate is not part of the value of a cache.
+impl PartialEq for Estimate {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Estimate {}
 
 /// A sink that keeps the warnings of a drawing.
 struct Recorded<'a> {
@@ -176,6 +198,7 @@ impl PictureCache {
             dir,
             max_bytes: MAX_BYTES,
             tool_version: tool_version.into(),
+            estimate: Estimate::default(),
         }
     }
 
@@ -303,19 +326,56 @@ impl PictureCache {
             warnings,
         };
         let notes = serde_json::to_vec(&notes).map_err(|e| error!("{e}"))?;
-        write_atomic(&self.dir, &name, &drawing.png)?;
-        if replayable && notes.len() <= MAX_NOTES {
-            write_atomic(&self.dir, &notes_name, &notes)?;
-        } else {
-            // most pictures have no old notes
-            let _ = fs::remove_file(self.dir.join(&notes_name));
+        let notes = (replayable && notes.len() <= MAX_NOTES).then_some(notes);
+        let written = write_unsynced(&self.dir, &name, &drawing.png).and_then(|()| {
+            if let Some(notes) = &notes {
+                write_unsynced(&self.dir, &notes_name, notes)
+            } else {
+                // most pictures have no old notes
+                let _ = fs::remove_file(self.dir.join(&notes_name));
+                Ok(())
+            }
+        });
+        if written.is_err() {
+            // a part can be stored; the next store reads the folder
+            *self.lock_estimate() = None;
+            return written;
         }
-        self.trim(&name)
+        let added = drawing.png.len() + notes.map_or(0, |notes| notes.len());
+        self.account(&name, u64::try_from(added).unwrap_or(u64::MAX))
     }
 
-    /// Removes the oldest pictures until the total size is within the limit; `keep` stays. Also removes notes
-    /// without a picture and old temporary files.
-    fn trim(&self, keep: &str) -> Result<(), Error> {
+    /// The estimate. After a panic of another thread it is still a number or [`None`].
+    fn lock_estimate(&self) -> std::sync::MutexGuard<'_, Option<(PathBuf, u64)>> {
+        self.estimate
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds the `added` bytes of the picture `keep` to the estimate, and trims the folder when there is no
+    /// estimate or it is over the limit. The lock stays during the scan, so parallel threads do not scan together.
+    fn account(&self, keep: &str, added: u64) -> Result<(), Error> {
+        let mut estimate = self.lock_estimate();
+        if let Some((dir, size)) = estimate.as_mut()
+            && *dir == self.dir
+        {
+            let sum = size.saturating_add(added);
+            if sum <= self.max_bytes {
+                *size = sum;
+                return Ok(());
+            }
+        }
+        *estimate = None;
+        let size = self.trim(keep)?;
+        *estimate = Some((self.dir.clone(), size));
+        Ok(())
+    }
+
+    /// When the total size is over the limit, removes the oldest pictures until at most 9/10 of the limit are
+    /// left; `keep` stays. Also removes notes without a picture and old temporary files. Returns the size that is
+    /// left.
+    fn trim(&self, keep: &str) -> Result<u64, Error> {
         let fail = |e: Error| error!("{}: {e}", self.dir.display());
         let mut total = 0_u64;
         let mut pictures: Vec<(SystemTime, String, u64)> = Vec::new();
@@ -351,8 +411,14 @@ impl PictureCache {
             }
         }
         pictures.sort();
+        // 9/10 of the limit, so that the next stores do not have to scan
+        let target = if total > self.max_bytes {
+            self.max_bytes - self.max_bytes.div_ceil(10)
+        } else {
+            self.max_bytes
+        };
         for (_, name, size) in pictures {
-            if total <= self.max_bytes {
+            if total <= target {
                 break;
             }
             // a picture that cannot be removed only takes room
@@ -360,7 +426,7 @@ impl PictureCache {
             let _ = fs::remove_file(self.dir.join(&name));
             total = total.saturating_sub(size);
         }
-        Ok(())
+        Ok(total)
     }
 }
 

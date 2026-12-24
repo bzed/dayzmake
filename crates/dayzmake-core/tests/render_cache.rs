@@ -316,9 +316,93 @@ fn old_files_that_a_killed_process_left_are_removed() {
         file("other.tmp".to_string(), true),
         file("other.json".to_string(), true),
     ];
-    cache.get(&key("b"), false);
+    // a new cache scans the folder at its first store
+    Counted::new(tmp.path()).get(&key("b"), false);
     assert_eq!(gone.map(|path| path.exists()), [false; 3]);
     assert_eq!(stay.map(|path| path.exists()), [true; 5]);
+}
+
+/// Stores a picture of 1,000 bytes and some more for `object`.
+fn put(cache: &PictureCache, object: &str) {
+    cache
+        .get_or_draw(&key(object), false, &mut Warnings::new(), |_| {
+            Ok(drawing(0, 1_000))
+        })
+        .expect("a picture");
+}
+
+/// Plants notes without a picture in the folder of `cache`. A scan of the folder removes them.
+fn plant(cache: &PictureCache) -> PathBuf {
+    fs::create_dir_all(&cache.dir).expect("dir");
+    let path = cache
+        .dir
+        .join("0123456789012345678901234567890123456789.json");
+    fs::write(&path, b"planted").expect("write");
+    path
+}
+
+/// The total size of the files in `dir`.
+fn total(dir: &Path) -> u64 {
+    fs::read_dir(dir)
+        .expect("dir")
+        .map(|entry| entry.and_then(|e| e.metadata()).expect("a file").len())
+        .sum()
+}
+
+#[test]
+fn a_folder_below_the_limit_is_scanned_once() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    let planted = plant(&cache);
+    put(&cache, "first");
+    assert!(!planted.exists(), "the first store scans");
+    let planted = plant(&cache);
+    for i in 0..300 {
+        put(&cache, &i.to_string());
+    }
+    assert!(planted.exists(), "no store below the limit scans");
+}
+
+#[test]
+fn a_full_folder_is_not_scanned_at_each_store() {
+    const STORES: usize = 500;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut cache = Counted::new(tmp.path()).cache;
+    put(&cache, "first");
+    // all pictures have the same size; room for 100 of them
+    let one = total(&cache.dir);
+    cache.max_bytes = 100 * one;
+    let mut scans = 0;
+    for i in 0..STORES {
+        let planted = plant(&cache);
+        // the planted notes are not there for the check of the size
+        put(&cache, &i.to_string());
+        if planted.exists() {
+            fs::remove_file(planted).expect("remove");
+        } else {
+            scans += 1;
+        }
+        assert!(total(&cache.dir) <= cache.max_bytes, "store {i}");
+    }
+    // A scan leaves at most 90 pictures, so the next one is at least 11 stores later.
+    assert!(scans > 0, "the folder was full");
+    assert!(scans <= STORES / 11 + 1, "{scans} scans");
+}
+
+#[test]
+fn another_folder_is_scanned_and_a_clone_shares_the_size() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let cache = Counted::new(tmp.path()).cache;
+    put(&cache, "a");
+    let mut other = cache.clone();
+    assert_eq!(other, cache);
+    let planted = plant(&other);
+    put(&other, "b");
+    assert!(planted.exists(), "a clone does not scan again");
+    other.dir = tmp.path().join("other");
+    let planted = plant(&other);
+    put(&other, "c");
+    assert!(!planted.exists(), "the new folder is scanned");
 }
 
 #[test]
