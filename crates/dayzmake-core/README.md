@@ -94,8 +94,9 @@ by Mikko Mononen (zlib licence), altered for DayZ. The ported source files keep 
 zlib notice. They also say that they were ported to Rust, that they were altered and that they are not the original
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
-The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (`p3d::check`) come from [py3d-dayz](https://github.com/willy92wins/py3d-dayz)
-(MIT licence, Copyright (c) 2017 Felix Wiegand). The file `src/p3d/LICENSE-py3d` holds the licence text.
+The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (`p3d::check`) come from
+[py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c) 2017 Felix Wiegand). The file
+`src/p3d/LICENSE-py3d` holds the licence text.
 
 ## Changes
 

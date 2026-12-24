@@ -792,3 +792,49 @@ fn many_faces_are_checked_in_a_short_time() {
     select_all(&mut lod, "Component01");
     assert_eq!(found(lod), NONE);
 }
+
+#[test]
+fn a_drive_letter_path_of_a_proxy_triangle_does_not_count() {
+    let mut lod = LOD::new(1.0);
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    add_proxy(&mut lod, "proxy:dz\\a.001");
+    lod.faces[0].texture = "P:\\x".into();
+    lod.faces[0].material = "P:\\x".into();
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn the_mass_finding_names_the_count_and_the_first_tag() {
+    let mut lod = triangle(1.0);
+    lod.taggs.push(mass(&[1.0; 3]));
+    assert_eq!(
+        one(lod).message,
+        "1 #Mass# tag (tag 0), but only the Geometry LOD can have a mass"
+    );
+    let mut lod = triangle(1.0);
+    lod.taggs.push(property(b"a", b"b"));
+    lod.taggs.push(mass(&[1.0; 3]));
+    lod.taggs.push(mass(&[1.0; 3]));
+    assert_eq!(
+        one(lod).message,
+        "2 #Mass# tags (the first is tag 1), but only the Geometry LOD can have a mass"
+    );
+}
+
+#[test]
+fn an_inactive_autocenter_does_not_count() {
+    let mut lod = LOD::new(GEOMETRY);
+    let mut tagg = property(b"autocenter", b"0");
+    tagg.active = 0;
+    lod.taggs.push(tagg);
+    assert_eq!(found(lod), ["model-no-autocenter"]);
+}
+
+#[test]
+fn an_inactive_long_property_has_no_finding() {
+    let mut lod = LOD::new(1.0);
+    let mut tagg = property(b"a", &[b'x'; 63]);
+    tagg.active = 0;
+    lod.taggs.push(tagg);
+    assert_eq!(found(lod), NONE);
+}

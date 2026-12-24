@@ -377,6 +377,7 @@ In file small.p3d: warning: Model references texture "t21\data\gone_co.paa", whi
 Raised by: `model check`, `build --check-models`.
 
 Severity: warning. A texture or a material of a face starts with a drive letter, for example `P:\`.
+The triangle of a proxy does not count.
 
 The game looks for the path inside the PBOs, so it does not find the file. The face has no texture or material.
 
@@ -493,7 +494,7 @@ of mass.
 To correct it, remove the mass from all points of that LOD. Set the mass in the Geometry LOD only.
 
 ```text
-box.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag(s), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
+box.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag (tag 0), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
 ```
 
 ## model-no-autocenter

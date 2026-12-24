@@ -8,7 +8,7 @@ use crate::p3d::{LOD, LodKind, TagData, Tagg};
 const LONG_PROPERTY: usize = 63;
 
 /// The rules from `model-bad-tag` to `model-no-autocenter`, in the order of the codes of the design.
-pub(super) fn check(lod: &LOD, options: &CheckOptions, report: &mut Report<'_>) {
+pub(super) fn check(lod: &LOD, proxies: &[bool], options: &CheckOptions, report: &mut Report<'_>) {
     bad_tags(lod, report);
     let kind = lod.kind();
     if kind.is_none() {
@@ -33,7 +33,7 @@ pub(super) fn check(lod: &LOD, options: &CheckOptions, report: &mut Report<'_>) 
             ),
         );
     }
-    absolute_paths(lod, report);
+    absolute_paths(lod, proxies, report);
     if kind == Some(LodKind::Geometry) && !has_property(lod, "autocenter") {
         report.add(
             Severity::Note,
@@ -65,14 +65,25 @@ fn bad_tags(lod: &LOD, report: &mut Report<'_>) {
 }
 
 fn mass_outside_geometry(lod: &LOD, report: &mut Report<'_>) {
-    let count = active(lod, "#Mass#").count();
-    if count > 0 {
-        report.add(
-            Severity::Error,
-            "model-mass-outside-geometry",
-            format!("{count} #Mass# tag(s), but only the Geometry LOD can have a mass"),
-        );
-    }
+    let mut tags = lod
+        .taggs
+        .iter()
+        .enumerate()
+        .filter(|(_, tagg)| tagg.active != 0 && tagg.name == "#Mass#");
+    let Some((first, _)) = tags.next() else {
+        return;
+    };
+    let count = tags.count().saturating_add(1);
+    let tags = if count == 1 {
+        format!("1 #Mass# tag (tag {first})")
+    } else {
+        format!("{count} #Mass# tags (the first is tag {first})")
+    };
+    report.add(
+        Severity::Error,
+        "model-mass-outside-geometry",
+        format!("{tags}, but only the Geometry LOD can have a mass"),
+    );
 }
 
 /// The bytes of a property field up to the first NUL.
@@ -118,8 +129,13 @@ fn has_drive_letter(path: &str) -> bool {
     matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic())
 }
 
-fn absolute_paths(lod: &LOD, report: &mut Report<'_>) {
-    let mut found = lod.faces.iter().enumerate().filter_map(|(index, face)| {
+/// The triangle of a proxy does not count: it is not drawn.
+fn absolute_paths(lod: &LOD, proxies: &[bool], report: &mut Report<'_>) {
+    let faces = lod.faces.iter().enumerate();
+    let mut found = faces.filter_map(|(index, face)| {
+        if proxies.get(index) == Some(&true) {
+            return None;
+        }
         [&face.texture, &face.material]
             .into_iter()
             .find(|path| has_drive_letter(path))
