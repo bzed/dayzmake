@@ -1689,20 +1689,20 @@ fn sanitize_header(text: &str) -> String {
 }
 
 /// Writes `$PBOPREFIX$` into `base` with control characters removed from keys and values, unless
-/// it is a symlink.
+/// it is a symlink. Returns the identity of the file that it wrote.
 fn write_prefix_file(
     extensions: &LinkedHashMap<String, String>,
     base: &Path,
     force: bool,
     warnings: &mut dyn WarningSink,
-) -> Result<(), Error> {
+) -> Result<Option<FileId>, Error> {
     let prefix_path = base.join("$PBOPREFIX$");
     if crosses_symlink(base, Path::new("$PBOPREFIX$")) {
         warnings.warn(Warning::new(
             Some("unsafe-path"),
             "Not writing $PBOPREFIX$: it is a symlink.",
         ));
-        return Ok(());
+        return Ok(None);
     }
     let mut prefix_file = create_output(&prefix_path, force).map_err(|e| {
         if !force && e.kind() == std::io::ErrorKind::AlreadyExists {
@@ -1724,7 +1724,7 @@ fn write_prefix_file(
             .write_all(format!("{clean_key}={clean_value}\n").as_bytes())
             .prepend_error("Failed to write prefix file:")?;
     }
-    Ok(())
+    Ok(FileId::of_open(&prefix_file))
 }
 
 /// The relative path an unpacked entry is written to, and whether leading separators were
@@ -2089,6 +2089,16 @@ fn unpack_target(
     })
 }
 
+/// Whether the entry `relative` can be written over what is at `dest` without `force`: only over `own`, the
+/// `$PBOPREFIX$` that this run made from the headers. The name of the entry is that name in any case, because a
+/// case-insensitive file system has one file for all of them; the identity of the file tells whether it does.
+fn replaces_own_prefix_file(relative: &Path, dest: &Path, own: Option<&FileId>) -> bool {
+    relative
+        .to_str()
+        .is_some_and(|name| name.eq_ignore_ascii_case("$PBOPREFIX$"))
+        && own.is_some_and(|own| FileId::of(dest).as_ref() == Some(own))
+}
+
 /// Unpacks a PBO into the target folder.
 ///
 /// Entry names and the prefix come from the (untrusted) PBO: entries whose name does not map to a
@@ -2142,9 +2152,11 @@ pub fn unpack<I: Read>(
 
     create_dir_all(&base).prepend_error("Failed to create output folder:")?;
 
-    if !header_extensions.is_empty() {
-        write_prefix_file(&header_extensions, &base, force, warnings)?;
-    }
+    let prefix_file = if header_extensions.is_empty() {
+        None
+    } else {
+        write_prefix_file(&header_extensions, &base, force, warnings)?
+    };
 
     let mut written: HashSet<String> = HashSet::new();
     for (i, header) in headers.iter().enumerate() {
@@ -2175,7 +2187,7 @@ pub fn unpack<I: Read>(
         };
         // without `force`, only the file that this run made from the headers can be written over
         let replace =
-            force || (!header_extensions.is_empty() && dest.relative == Path::new("$PBOPREFIX$"));
+            force || replaces_own_prefix_file(&dest.relative, &dest.path, prefix_file.as_ref());
         let mut taken = false;
         let (result, consumed) = {
             let mut counter = CountingReader {
@@ -2234,6 +2246,33 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
         super::write_prefix_file(&extensions, dir.path(), true, &mut warnings).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"prefix=p\n");
+    }
+
+    /// #196: on a case-insensitive file system `$pboprefix$` is the file that the headers gave. A hard link
+    /// plays that second name here.
+    #[test]
+    fn only_the_own_prefix_file_is_replaced_under_another_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let exact = dir.path().join("$PBOPREFIX$");
+        std::fs::write(&exact, b"ours").unwrap();
+        let own = FileId::of(&exact);
+        let replaces = |name: &str, own: Option<&FileId>| {
+            replaces_own_prefix_file(Path::new(name), &dir.path().join(name), own)
+        };
+        std::fs::hard_link(&exact, dir.path().join("$pboprefix$")).unwrap();
+        std::fs::hard_link(&exact, dir.path().join("data.txt")).unwrap();
+        std::fs::write(dir.path().join("$PboPrefix$"), b"theirs").unwrap();
+        assert!(replaces("$PBOPREFIX$", own.as_ref()));
+        assert!(replaces("$pboprefix$", own.as_ref()));
+        // another file, a file that is not there, another name, no file of this run
+        assert!(!replaces("$PboPrefix$", own.as_ref()));
+        assert!(!replaces("$Pboprefix$", own.as_ref()));
+        assert!(!replaces("data.txt", own.as_ref()));
+        assert!(!replaces("$pboprefix$", None));
+        // another process put its own file at the path
+        std::fs::remove_file(&exact).unwrap();
+        std::fs::write(&exact, b"theirs").unwrap();
+        assert!(!replaces("$PBOPREFIX$", own.as_ref()));
     }
 
     /// #62: the full list of Windows device names, in any case, with and without an extension.
