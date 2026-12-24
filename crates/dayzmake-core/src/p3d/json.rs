@@ -429,8 +429,8 @@ fn model_size(model: &P3D) -> Option<u64> {
 
 // The reader. It charges the MLOD size of each part to a budget while it reads, and stops when the
 // model is too large. A small part of the model can need much more memory than its MLOD size. With
-// texts of `MAX_JSON_BYTES`, the largest measured peak of the address space is 2.6 GiB, the text
-// included (see the ignored `flood_*` tests).
+// texts of `MAX_JSON_BYTES`, the largest measured peak of the address space is below 3 GiB, the
+// text included (see the ignored `flood_*` tests).
 
 /// The bytes of MLOD data that the model can still have.
 struct Budget(Cell<u64>);
@@ -688,7 +688,9 @@ object!(SelectionSeed, Selected, |seed, map| {
         };
         once(slot.is_some(), field)?;
         let start = all.len();
-        map.next_value_seed(charged(budget, 1, |entry: (u32, u8)| all.push(entry)))?;
+        map.next_value_seed(charged(budget, 1, |entry: (u32, u8)| {
+            push_tight(all, entry);
+        }))?;
         *slot = Some(start..all.len());
     }
     Ok((
