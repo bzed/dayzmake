@@ -33,7 +33,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   way (#180). Before, they used the opposite turn. The next run reads the models and draws the pictures again.
 - `inspect` and `pbo_inspect` show more of MLOD models: the total mass of each LOD, the proxies with their
   positions, the memory points, and the numbers of points and faces of each selection. An inactive selection shows
-  `(inactive)`, and data that dayzmake cannot decode shows `(unreadable)`.
+  `(inactive)`. A selection or a mass that `inspect` cannot decode shows `(unreadable)`.
 
 ### 3.3.1
 
@@ -543,7 +543,8 @@ Commands:
     build       Build a PBO from a folder.
     pack        Pack a folder into a PBO without any binarization or rapification.
     inspect     Inspect a PBO and list contained files, or a model (MLOD/ODOL v53-v56) and
-                show its format, version, LODs, textures, materials and selections.
+                show its format, version, LODs, textures, materials, selections, mass,
+                proxies and (MLOD only) memory points.
     unpack      Unpack a PBO into a folder.
     extract     Unpack every PBO of a DayZ install (with its maps), a mod folder or a single PBO into one tree by prefix,
                 optionally derapified, with a prefix -> PBO map (pbo-map.tsv).
@@ -781,12 +782,13 @@ a cut never removes them. A failure is a result with `isError: true`.
 
 `dayzmake inspect <file.p3d>` shows the format and version of a model. For an editable MLOD, it also lists the LODs,
 textures, materials, properties and selections. Each selection has its numbers of points and faces. It also lists the
-total mass of each LOD, the proxies and the memory points. Data that dayzmake cannot decode shows `(unreadable)`. For a binarized ODOL model of version 53 to 56, it lists the
-skeleton, the bounding box, the centre, the LODs with vertex and face counts, textures, materials, proxies,
-properties, selections and animations. The models of the game are version 56, and many mod models are version 53 to
-55. The `Centre:` line gives the offset to the coordinates of the author (vertex plus centre). A damaged model is an
-error. For other ODOL versions and for BMTR, `inspect` shows only the format and version. For ODOL, a note says that
-dayzmake decodes only versions 53 to 56. If the input has no model header, `inspect` treats it as a PBO.
+total mass of each LOD, the proxies and the memory points. A selection or a mass that `inspect` cannot decode shows
+`(unreadable)`. For a binarized ODOL model of version 53 to 56, it lists the skeleton, the bounding box, the centre, the
+LODs with vertex and face counts, textures, materials, proxies, properties, selections and animations. The models of the
+game are version 56, and many mod models are version 53 to 55. The `Centre:` line gives the offset to the coordinates of
+the author (vertex plus centre). A damaged model is an error. For other ODOL versions and for BMTR, `inspect` shows only
+the format and version. For ODOL, a note says that dayzmake decodes only versions 53 to 56. If the input has no model
+header, `inspect` treats it as a PBO.
 
 `build` checks every MLOD model before it binarizes the model (also without `--proton-binarize`). It warns about
 textures and materials that are not in the addon (`missing-texture`, `missing-material`; mute them with `-w`).

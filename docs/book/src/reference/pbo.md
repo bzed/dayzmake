@@ -195,7 +195,7 @@ Behaviour:
 - Each named selection of an MLOD model has its numbers of points and faces: `door (12p/8f)`. An inactive selection
   shows `(inactive)`.
 - For an MLOD model, `inspect` also shows these sections. It leaves out a section that has no items.
-  - `Mass:` has the total mass of each LOD with a `#Mass#` tag.
+  - `Mass:` has the total mass of each LOD with an active `#Mass#` tag.
   - `Proxies:` has the model and the anchor position of each proxy. A selection that is not a triangle proxy is not
     in this section.
   - `Memory points:` has the points of each selection of the Memory LOD.
@@ -268,6 +268,23 @@ Selections:
 
 Mass:
 - LOD 0 (Resolution 1): 10
+```
+
+The end of the output for a model with a proxy and memory points:
+
+```text
+$ dayzmake inspect door.p3d
+...
+Selections:
+- LOD 0 (Resolution 1): proxy:\dz\weapons\x.001 (3p/1f)
+- LOD 1 (Memory): start (1p/0f), axis (2p/0f)
+
+Proxies:
+- LOD 0: \dz\weapons\x at (1, 0, 2)
+
+Memory points:
+- start: (0, 1, 0)
+- axis: (0, 0, 0), (0, 1, 0)
 ```
 
 A file that is not a PBO:

@@ -687,7 +687,7 @@ fn tools() -> Value {
         ),
         tool(
             "pbo_inspect",
-            "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections).",
+            "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections, mass, proxies; MLOD also memory points).",
             &[
                 ("path", 's', "PBO or P3D file."),
                 (

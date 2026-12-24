@@ -610,7 +610,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "api_mods"
   },
   {
-    "description": "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections).",
+    "description": "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections, mass, proxies; MLOD also memory points).",
     "inputSchema": {
       "properties": {
         "json": {

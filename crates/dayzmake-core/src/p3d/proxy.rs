@@ -1,9 +1,11 @@
 //! The proxies of MLOD models.
 //!
 //! A proxy is a selection `proxy:<path>.<number>` with one triangle. The corner with the largest
-//! angle is the anchor: it is the position of the proxy. The corner with the middle angle lies in
-//! the local +y direction, the corner with the smallest angle in the local +z direction. The axes
-//! are `y`, `x = y × z` and `z = x × y`.
+//! angle is the anchor: it is the position of the proxy. In the raw frame ([`Proxy::frame`]), the
+//! corner with the middle angle lies in the +y direction from the anchor. The corner with the
+//! smallest angle lies in the y-z plane, on the +z side. It lies exactly in the +z direction only
+//! if the anchor has a right angle. With the directions `a` and `b` from the anchor to these two
+//! corners, the unit axes are `y` along `a`, `x` along `y × b` and `z = x × y`.
 //!
 //! The source of this frame rule is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT
 //! licence, Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of this
@@ -18,8 +20,9 @@ use crate::measure::{proxy_path, without_number};
 /// A proxy of a LOD: the place where the game puts another model.
 ///
 /// In the file, a proxy is a triangle. The corner with the largest angle is the anchor: it is
-/// [`Proxy::position`]. The corner with the middle angle lies in the local +y direction of the
-/// proxy. The corner with the smallest angle lies in the local +z direction.
+/// [`Proxy::position`]. In the raw frame ([`Proxy::frame`]), the corner with the middle angle
+/// lies in the +y direction from the anchor. The corner with the smallest angle lies in the y-z
+/// plane, on the +z side. It lies exactly in the +z direction only if the anchor has a right angle.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Proxy {
@@ -35,7 +38,7 @@ pub struct Proxy {
     /// The raw frame: the rows are the x, y and z axis in the coordinates of the MLOD file. See
     /// [`Proxy::engine_frame`].
     pub frame: [[f32; 3]; 3],
-    /// The distance from the anchor to the corner in the +y direction.
+    /// The distance from the anchor to the corner in the +y direction of [`Proxy::frame`].
     pub size: f32,
     /// The two smaller angles of the triangle differ by less than 1 degree. Then the y and z axis
     /// depend on the order of the corners, or on rounding.
