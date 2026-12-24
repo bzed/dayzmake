@@ -345,6 +345,26 @@ fn only_in_one_model() {
 }
 
 #[test]
+fn the_differences_are_in_the_order_of_the_lods_of_a() {
+    let found = compare(|p| {
+        p.lods[0].flags = 1;
+        p.lods[2].flags = 1;
+        p.lods.remove(1);
+        p.lods.push(lod(2.0));
+    });
+    let found: Vec<_> = found.iter().map(|d| (d.what, d.lod_a, d.lod_b)).collect();
+    assert_eq!(
+        found,
+        [
+            ("lod-header", Some(0), Some(0)),
+            ("lod-only-in-a", Some(1), None),
+            ("lod-header", Some(2), Some(1)),
+            ("lod-only-in-b", None, Some(2)),
+        ]
+    );
+}
+
+#[test]
 fn lods_in_another_order_are_one_difference() {
     one("lod-order", |p| p.lods.swap(0, 1));
 }
@@ -410,7 +430,7 @@ fn the_tolerance_is_not_for_time_resolution_and_spare_corner() {
     let whats: Vec<&str> = found.iter().map(|d| d.what).collect();
     assert_eq!(
         whats,
-        ["lod-only-in-a", "lod-only-in-b", "spare-corner", "tag"]
+        ["spare-corner", "tag", "lod-only-in-a", "lod-only-in-b"]
     );
 }
 

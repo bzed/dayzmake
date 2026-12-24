@@ -154,8 +154,13 @@ fn write_mlod_sections<O: Write>(p3d: &P3D, output: &mut O) -> Result<(), Error>
             Ok(Some(total)) => {
                 // The file has `f32` masses; more digits would only show noise.
                 #[expect(clippy::cast_possible_truncation, reason = "shown as f32")]
-                let total = total as f32;
-                Some(total.to_string())
+                let shown = total as f32;
+                // A sum of large masses can be too large for `f32`.
+                Some(if shown.is_finite() || !total.is_finite() {
+                    shown.to_string()
+                } else {
+                    total.to_string()
+                })
             }
             Err(_) => Some("(unreadable)".to_string()),
         };

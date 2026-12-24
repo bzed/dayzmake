@@ -349,6 +349,21 @@ fn numbers_that_are_not_valid_are_errors() {
 }
 
 #[test]
+fn the_bits_of_a_number_can_have_json_escapes() {
+    let text = example().to_string().replace(
+        "\"resolution\":1.0",
+        "\"resolution\":\"\\u0030x7fc0000\\u0030\"",
+    );
+    assert!(text.contains(r"\u0030x7fc"), "{text}");
+    let model = from_json(&text).expect("escaped");
+    assert_eq!(model.lods[0].resolution.to_bits(), 0x7fc0_0000);
+
+    let long = format!("0x7fc00000{}", "0".repeat(1 << 20));
+    let message = refused(|v| v["lods"][0]["points"][0][0] = json!(long));
+    assert_has(&message, "number");
+}
+
+#[test]
 fn a_number_too_large_for_f32_is_an_error() {
     let text = example()
         .to_string()

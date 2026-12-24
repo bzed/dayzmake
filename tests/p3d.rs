@@ -262,6 +262,13 @@ Memory points:
 }
 
 #[test]
+fn inspect_shows_a_total_mass_that_is_too_large_for_f32() {
+    let geometry = mlod_lod(1.0e13, &PROXY[..2], false, vec![mass(&[3.0e38, 3.0e38])]);
+    let out = inspect_lods(vec![geometry], &[]);
+    assert!(out.contains("- LOD 0 (Geometry): 6000000"), "{out}");
+}
+
+#[test]
 fn inspect_survives_a_bad_tag() {
     let visual = mlod_lod(
         1.0,

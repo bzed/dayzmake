@@ -98,7 +98,10 @@ impl fmt::Display for Difference {
     }
 }
 
-/// The differences between model `a` and model `b`, in the order of the LODs of `a`.
+/// The differences between model `a` and model `b`.
+///
+/// `version` and `lod-order` come first. Then the differences of the LODs follow in the order of
+/// the LODs of `a`, and the LODs that are only in `b` come last, in their order.
 ///
 /// The list is empty if the models are equal, see the [module](self). The time grows with the size
 /// of the models, times the logarithm of the number of tags and LODs.
@@ -113,25 +116,6 @@ pub fn diff(a: &P3D, b: &P3D, options: &DiffOptions) -> Vec<Difference> {
         a.lods.iter().map(|lod| lod.resolution.to_bits()),
         b.lods.iter().map(|lod| lod.resolution.to_bits()),
     );
-    for (what, side, only) in [
-        ("lod-only-in-a", a, &lods.only_a),
-        ("lod-only-in-b", b, &lods.only_b),
-    ] {
-        for &index in only {
-            let Some(lod) = side.lods.get(index) else {
-                continue;
-            };
-            let message = format!("{} points, {} faces", lod.points.len(), lod.faces.len());
-            let mut difference = Difference::new(what, message);
-            *(if what == "lod-only-in-a" {
-                &mut difference.lod_a
-            } else {
-                &mut difference.lod_b
-            }) = Some(index);
-            difference.lod_name = Some(lod.name());
-            out.push(difference);
-        }
-    }
     if let Some((in_a, in_b)) = lods.out_of_order() {
         let message = format!(
             "the LODs come in another order; the first is LOD {in_a} of a, which is LOD {in_b} of b"
@@ -142,18 +126,40 @@ pub fn diff(a: &P3D, b: &P3D, options: &DiffOptions) -> Vec<Difference> {
         difference.lod_name = a.lods.get(in_a).map(LOD::name);
         out.push(difference);
     }
-    for &(in_a, in_b) in &lods.pairs {
-        if let (Some(lod_a), Some(lod_b)) = (a.lods.get(in_a), b.lods.get(in_b)) {
+    let mut pairs = lods.pairs.iter().peekable();
+    for (index, lod) in a.lods.iter().enumerate() {
+        let Some(&(in_a, in_b)) = pairs.next_if(|pair| pair.0 == index) else {
+            let mut difference = only_in_one("lod-only-in-a", lod);
+            difference.lod_a = Some(index);
+            out.push(difference);
+            continue;
+        };
+        if let Some(lod_b) = b.lods.get(in_b) {
             let mut report = Report {
                 out: &mut out,
                 indices: (in_a, in_b),
-                lod: lod_a,
+                lod,
                 mass_reported: false,
             };
-            compare_lods(lod_a, lod_b, options.tolerance, &mut report);
+            compare_lods(lod, lod_b, options.tolerance, &mut report);
+        }
+    }
+    for &index in &lods.only_b {
+        if let Some(lod) = b.lods.get(index) {
+            let mut difference = only_in_one("lod-only-in-b", lod);
+            difference.lod_b = Some(index);
+            out.push(difference);
         }
     }
     out
+}
+
+/// The difference of a LOD that has no partner, without its index.
+fn only_in_one(what: &'static str, lod: &LOD) -> Difference {
+    let message = format!("{} points, {} faces", lod.points.len(), lod.faces.len());
+    let mut difference = Difference::new(what, message);
+    difference.lod_name = Some(lod.name());
+    difference
 }
 
 /// Which items of two lists belong together: equal keys, in the order of the lists.

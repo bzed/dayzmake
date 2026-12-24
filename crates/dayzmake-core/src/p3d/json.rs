@@ -61,6 +61,9 @@ const FORMAT_VERSION: u32 = 1;
 /// The most characters of a message of the JSON parser that an error shows.
 const MESSAGE_CHARS: usize = 200;
 
+/// The longest JSON text of a quoted number: its 10 characters as `\u` escapes, and the quotes.
+const MAX_QUOTED_NUMBER: usize = 62;
+
 /// The bytes of the MLOD header.
 const FILE_BYTES: u64 = 12;
 /// The bytes of a LOD without content: its header, "TAGG", the end tag and the resolution.
@@ -91,15 +94,19 @@ impl<'de> Deserialize<'de> for Num {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         // The text of the value: `str::parse` rounds it to the nearest `f32` in one step.
         let text = <&RawValue>::deserialize(deserializer)?.get();
-        let value = match text.strip_prefix('"') {
-            Some(quoted) => quoted
-                .strip_suffix('"')
-                .and_then(|hex| hex.strip_prefix("0x"))
+        let value = if text.starts_with('"') {
+            // A long string is never a number, so it is not copied to decode its escapes.
+            Some(text)
+                .filter(|text| text.len() <= MAX_QUOTED_NUMBER)
+                .and_then(|text| serde_json::from_str::<String>(text).ok())
+                .as_deref()
+                .and_then(|string| string.strip_prefix("0x"))
                 .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
                 .and_then(|hex| u32::from_str_radix(hex, 16).ok())
                 .map(f32::from_bits)
-                .filter(|value| !value.is_finite()),
-            None => text.parse::<f32>().ok().filter(|value| value.is_finite()),
+                .filter(|value| !value.is_finite())
+        } else {
+            text.parse::<f32>().ok().filter(|value| value.is_finite())
         };
         value.map(Num).ok_or_else(|| {
             de::Error::custom(
