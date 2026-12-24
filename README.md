@@ -58,6 +58,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   of the model.
 - `model render --background dark` (argument `background` of the MCP tool `model_render`) draws a black page with white
   labels, for objects with white parts (#177). The default stays light.
+- `model render` draws the fixed proxies of MLOD models, and the `With parts:` size of `model info` and the sizes of
+  `model find` have them (#183). The next run reads the models and draws the pictures again.
 - Documentation: the guide *Placing objects* names `g_Game.SurfaceY(x, z)` for the height of the ground (#175). Before,
   it named a function that DayZ does not have.
 
@@ -968,8 +970,7 @@ few minutes on a cold start). dayzmake does not change anything in the Steam ins
 `binarize.exe` resolves texture and material paths (`my\mod\data\x_ca.paa`) relative to the project root. It sets the
 alpha flags of a model only if it can read the texture. Thus dayzmake gives the sandbox a `P:` drive with the addon
 linked at its PBO prefix (`P:\my\mod` → the source folder), and runs `binarize.exe` from `P:\`. Paths outside the
-addon (vanilla `dz\...`) stay unresolved. dayzmake reports them as `binarize-missing-texture`. The source folder is
-linked, not copied. Thus `binarize.exe` can read it and, in principle, write it. Its output goes to the sandbox, and
+addon (vanilla `dz\...`) stay unresolved. dayzmake reports them as `binarize-missing-texture`. The source folder is linked, not copied. Thus `binarize.exe` can read it and, in principle, write it. Its output goes to the sandbox, and
 the source does not change.
 
 `dayzmake binarize <source> <target>` has no PBO from which to take the prefix. It treats the folder of the model as

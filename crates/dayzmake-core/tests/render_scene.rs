@@ -620,13 +620,56 @@ fn an_mlod_is_drawn() {
     );
     assert_eq!(drawn.triangles[0].normals[0], [0.0, 0.0, -1.0]);
     assert_eq!(drawn.triangles[0].uvs[0], [0.25, 0.5]);
-    // dayzmake does not draw the proxy of an MLOD model
+    // the triangle of the proxy has no area, so it gives no place
     assert_eq!(names(&warnings), ["render-missing-proxy"]);
     assert!(!files.reads.iter().any(|path| path == CHILD));
     let mut options = SceneOptions::default();
     options.textures = textures(&[("camo", "dz\\stage_co.paa")]);
     let (painted, _) = scene_with(&mlod(), &mut files, &options);
     assert_eq!(colours(&painted), [BLUE, GREEN, GREEN]);
+}
+
+/// The MLOD and the ODOL that `binarize.exe` made from it (`tests/fixtures/bi/README.md`) give one picture: their
+/// three turned proxies are at the same places (#183).
+#[test]
+fn the_proxies_of_an_mlod_are_drawn_where_the_binarized_model_has_them() {
+    let drawn = |bytes: &[u8]| {
+        let mut files = Files::default();
+        for name in ["a", "b", "c"] {
+            files = files.with(&format!("t22\\{name}.p3d"), child([0.0; 3]));
+        }
+        let (scene, warnings) = scene(bytes, &mut files);
+        assert!(
+            !names(&warnings).contains(&"render-missing-proxy"),
+            "{warnings:?}"
+        );
+        let mut corners: Vec<[i32; 3]> = scene
+            .triangles
+            .iter()
+            .flat_map(|triangle| triangle.positions)
+            // in steps of 1 cm, with an odd offset so that rounding does not split equal values
+            .map(|position| position.map(centimetres))
+            .collect();
+        corners.sort_unstable();
+        // binarize.exe can cut a quad along the other diagonal, so a corner is in more or fewer triangles
+        corners.dedup();
+        corners
+    };
+    let mlod = drawn(include_bytes!(
+        "../../../tests/fixtures/bi/binarize/proxy/t22/model.p3d"
+    ));
+    let odol = drawn(include_bytes!(
+        "../../../tests/fixtures/bi/binarize/proxy/model.expected.p3d"
+    ));
+    assert_eq!(mlod, odol);
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the models are some metres large"
+)]
+fn centimetres(metres: f32) -> i32 {
+    (metres * 100.0 + 0.137).round() as i32
 }
 
 #[test]

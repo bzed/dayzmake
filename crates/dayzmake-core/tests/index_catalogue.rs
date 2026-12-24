@@ -29,7 +29,7 @@ use dayzmake_core::index::config_query::ClassView;
 use dayzmake_core::index::files::{FileIndexOptions, FileLookup, files, pbo_files};
 use dayzmake_core::index::stringtable;
 use dayzmake_core::measure::{Bounds, Ground, ModelShape, measure_whole, reversed_point};
-use dayzmake_core::p3d::{P3D, Tagg};
+use dayzmake_core::p3d::{P3D, ProxyPlacement, Tagg};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::warning::Warnings;
 use odol_builder::{HideAnimation, Knobs, Mesh, build_lods_with};
@@ -861,9 +861,38 @@ fn with_parts_names_the_proxies_that_it_leaves_out() {
     assert_eq!(found.left_out, ["dz\\proxy\\p.p3d"]);
 }
 
-/// dayzmake gives no transform for the proxies of an MLOD model.
+/// The whole object of an MLOD model has its fixed proxies (#183).
 #[test]
-fn with_parts_names_the_proxies_of_an_mlod_model() {
+fn with_parts_measures_the_proxies_of_an_mlod_model() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/mlod/small.p3d"
+    );
+    let mut model = P3D::read(&mut Cursor::new(fs::read(path).unwrap())).unwrap();
+    // the UV set of the fixture has a wrong size, which an edit refuses
+    model.lods[0].taggs.retain(|tagg| tagg.name != "#UVSet#");
+    model.lods[0]
+        .add_proxy(
+            "\\dz\\proxy\\thing",
+            1,
+            &ProxyPlacement::at([10.0, 0.0, 0.0]),
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    model.write(&mut bytes).unwrap();
+    let tmp = proxy_game(PROXY_CONFIG, &bytes.into_inner());
+    let catalogue = catalogue(&[tmp.path()]);
+    let entry = class(&catalogue, "CfgVehicles/A");
+    assert!(parts(entry).is_complete(), "{:?}", parts(entry).left_out);
+    let whole = whole_box(entry).unwrap();
+    let mesh = entry.measurement.as_ref().unwrap().visual.unwrap();
+    assert!(whole.max[0] > 9.0, "{whole:?}");
+    assert!(mesh.max[0] < 2.0, "{mesh:?}");
+}
+
+/// A `proxy:` selection that is not a triangle has no place.
+#[test]
+fn with_parts_names_the_damaged_proxies_of_an_mlod_model() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/fixtures/mlod/small.p3d"

@@ -596,7 +596,7 @@ fn an_mlod_has_no_centre() {
 }
 
 #[test]
-fn an_mlod_proxy_has_no_transform_and_its_points_do_not_count() {
+fn a_damaged_mlod_proxy_has_no_transform_and_its_points_do_not_count() {
     // 4 points and the faces (0, 1, 2), (0, 1, 3, 2) and (0, 1, 2); the proxy lists the quad
     let proxy = |weights: [u8; 7]| {
         let mut model = P3D::read(&mut Cursor::new(small_mlod())).unwrap();
@@ -617,6 +617,53 @@ fn an_mlod_proxy_has_no_transform_and_its_points_do_not_count() {
     assert_eq!(shape.proxies.len(), 1);
     assert_eq!(shape.proxies[0].model, "\\dz\\proxy\\thing");
     assert_eq!(shape.proxies[0].transform, None);
+}
+
+/// The MLOD and the ODOL that `binarize.exe` made from it place the three proxies alike (#183). The ODOL has its
+/// coordinates relative to the centre.
+#[test]
+fn an_mlod_proxy_has_the_transform_of_the_binarized_model() {
+    let mlod = shape(include_bytes!(
+        "../../../tests/fixtures/bi/binarize/proxy/t22/model.p3d"
+    ));
+    let odol = shape(include_bytes!(
+        "../../../tests/fixtures/bi/binarize/proxy/model.expected.p3d"
+    ));
+    let centre = odol.center.unwrap();
+    assert_eq!(mlod.proxies.len(), 3);
+    for proxy in &mlod.proxies {
+        let other = odol
+            .proxies
+            .iter()
+            .find(|other| other.model == proxy.model)
+            .unwrap();
+        let (got, want) = (proxy.transform.unwrap(), other.transform.unwrap());
+        for row in 0..3 {
+            for column in 0..4 {
+                let moved = if column == 3 { centre[row] } else { 0.0 };
+                let difference = got[row][column] - want[row][column] - moved;
+                assert!(
+                    difference.abs() < 1e-3,
+                    "{} row {row} column {column}: {got:?} for {want:?}",
+                    proxy.model
+                );
+            }
+        }
+    }
+}
+
+/// A selection that is off marks no proxy, so it has no place.
+#[test]
+fn an_inactive_mlod_proxy_has_no_transform() {
+    let bytes = include_bytes!("../../../tests/fixtures/bi/binarize/proxy/t22/model.p3d");
+    let mut model = P3D::read(&mut Cursor::new(bytes)).unwrap();
+    for tagg in &mut model.lods[0].taggs {
+        if tagg.name.starts_with("proxy:") {
+            tagg.active = 0;
+        }
+    }
+    let shape = ModelShape::of_mlod(&model);
+    assert!(shape.proxies.iter().all(|proxy| proxy.transform.is_none()));
 }
 
 #[test]

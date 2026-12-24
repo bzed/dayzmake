@@ -134,7 +134,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - Bug fix: `odol::OdolProxy::transform` is not transposed (#180). Its first three columns are the local axes of the
   proxy, as its documentation says. The size with the parts and the pictures of turned proxies change. If your code
   transposed this transform to correct it, remove that step.
-- `index::catalogue::SHAPES_FORMAT` is 4, and the names of the pictures in `render::PictureCache` change.
+- New: `render::model_scene` and the size with the parts (`index::catalogue`) use the proxies of MLOD models (#183).
+- `index::catalogue::SHAPES_FORMAT` is 5, and the names of the pictures in `render::PictureCache` change.
 - New: `p3d::TagData` decodes and encodes the data of the tags of MLOD models, with `p3d::LodCounts`,
   `p3d::Weights` and `p3d::LOD::decode`.
 - New: `p3d::LodKind` and `p3d::LOD::kind` tell what a LOD is for.

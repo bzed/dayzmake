@@ -32,7 +32,7 @@ const MAX_NOTES: usize = 64 * 1024;
 /// A temporary file of this age was left by a process that was stopped; a write takes much less.
 const OLD_TEMP: Duration = Duration::from_hours(1);
 /// Version of what the drawing makes of the same inputs. Bump it when a picture changes; it is part of the name.
-const DRAWING_FORMAT: u32 = 2;
+const DRAWING_FORMAT: u32 = 3;
 /// The names of the warnings that the drawing gives. The notes of a picture hold only these.
 const WARNINGS: [&str; 4] = [MISSING_TEXTURE, MISSING_PROXY, TEXTURE_BUDGET, FILE_LIMIT];
 

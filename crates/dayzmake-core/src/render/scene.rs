@@ -12,7 +12,7 @@ use crate::error::printable;
 use crate::measure::{
     Affine, IDENTITY, MAX_PROXIES, MAX_PROXY_DEPTH, MAX_SELECTION_WORK, Selected, ShapeProxy,
     apply, compose, hidden_of, is_hidden, mlod_proxy_markers, mlod_selection_faces, model_key,
-    path_key, proxy_path, reversed_point, shape_hide, visual_lod, without_number,
+    path_key, reversed_point, shape_hide, visual_lod, without_number,
 };
 use crate::odol::{MeshLods, Odol, OdolLod, OdolMaterial, OdolMesh, ReadOptions};
 use crate::p3d::{LOD, P3D};
@@ -146,14 +146,16 @@ impl Default for SceneOptions {
 /// smaller mipmaps of the layers itself.
 ///
 /// The proxies are placed to a depth of 4, and the walk looks at not more than 1000 proxies. A proxy that
-/// contains itself ends there. dayzmake does not draw the proxies of an MLOD model.
+/// contains itself ends there. A proxy of an MLOD model has its place from its triangle (see
+/// [`Proxy`](crate::p3d::Proxy)).
 ///
 /// # Warnings
 ///
 /// - `render-missing-texture`: a texture or material is not found or does not read. The part is grey. One
 ///   warning for each file. A path of more than 1024 bytes is not looked for; one warning tells about the
 ///   first such path.
-/// - `render-missing-proxy`: a proxy model is not drawn. One warning for each model.
+/// - `render-missing-proxy`: a proxy model is not drawn. One warning for each model. Also, one warning for an
+///   MLOD model that has a `proxy:` selection which is off or is not a well-formed proxy.
 /// - `render-file-limit`: the scene needs more files than [`SceneOptions::max_files`]. Once; the other
 ///   proxy models are not drawn and the other textures are grey.
 /// - `render-texture-budget`: the textures are over the budget. The other textures are grey.
@@ -291,7 +293,7 @@ struct Part {
 struct PartProxy {
     /// [`model_key`] of the proxy model.
     model: String,
-    /// The placing matrix; [`None`] for MLOD.
+    /// The placing matrix; [`None`] for a damaged proxy of an MLOD model.
     transform: Option<Affine>,
     /// A hide animation or the caller hides it.
     hidden: bool,
@@ -345,7 +347,7 @@ struct Builder<'a> {
     long_path: bool,
     proxies_left: usize,
     cut: bool,
-    /// The models that are named for proxies without a transform.
+    /// The MLOD models that are named for damaged proxies.
     without_transform: BTreeSet<String>,
     /// The files that the scene asked for, at most [`SceneOptions::max_files`].
     asked: BTreeSet<String>,
@@ -438,7 +440,7 @@ impl Builder<'_> {
         }
         if no_transform && self.without_transform.insert(part.name.clone()) {
             let message = format!(
-                "The proxies of \"{}\" are not drawn: dayzmake does not draw the proxies of an MLOD model.",
+                "A proxy of \"{}\" is not drawn: its selection is off or is not a well-formed proxy triangle.",
                 part.name
             );
             self.warn(MISSING_PROXY, message);
@@ -615,14 +617,12 @@ impl Builder<'_> {
         let mut part = Part {
             triangles: Vec::new(),
             proxies: lod
-                .selections()
+                .proxy_transforms()
                 .into_iter()
-                .filter(|selection| class.is_none_or(|class| !names(&class.hidden, selection)))
-                .filter_map(proxy_path)
-                .map(|path| PartProxy {
+                .map(|(selection, path, transform)| PartProxy {
                     model: model_key(without_number(path)),
-                    transform: None,
-                    hidden: false,
+                    transform,
+                    hidden: class.is_some_and(|class| names(&class.hidden, selection)),
                 })
                 .collect(),
             center: [0.0; 3],

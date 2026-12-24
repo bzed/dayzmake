@@ -529,7 +529,8 @@ For a very detailed part it uses the box of the part instead, so the size can be
 own mesh, `Ground:` has the line `a part reaches lower than the mesh`. A `.p3d` file on disk is measured alone:
 dayzmake does not read its parts.
 
-An MLOD model has no centre. As a proxy, dayzmake places its own coordinates, which are those of the author.
+An MLOD model has no centre. As a proxy, dayzmake places its own coordinates, which are those of the author. The
+proxies of an MLOD model count too: the triangle of a proxy gives its place, as in the binarized model.
 
 When dayzmake cannot measure a fixed proxy, or a limit cuts the walk, the size is not complete. `With parts:`
 says so, and `-v` names the models.
@@ -713,8 +714,9 @@ The picture shows the parts that [`model info`](#dayzmake-model-info) measures f
 - A model path or a file is drawn whole, with its own textures.
 - The picture of a [turned class](#turned-classes) has the axes of the game: dayzmake turns it by 180 degrees. The
   picture of a model path or a file has the axes of the model.
-- Fixed proxies are drawn with their own model. Attachment slots are empty on a new object, so they are not drawn,
-  and the command says how many. The seats of a vehicle are also empty; the command does not count them.
+- Fixed proxies are drawn with their own model, also those of an MLOD model. Attachment slots are empty on a
+  new object, so they are not drawn, and the command says how many. The seats of a vehicle are also empty; the command
+  does not count them.
 - A loose `.p3d` file takes its textures and proxy models from the game and the mods. Thus it needs an install.
 
 dayzmake does not apply the macro maps of `Multi` materials. So some parts of a vehicle, such as bumpers and hubs,

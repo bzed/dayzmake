@@ -290,7 +290,8 @@ pub fn controller_key(name: &str, source: &str) -> Option<String> {
 pub struct ShapeProxy {
     /// Path of the proxy model. For MLOD it is the selection name without `proxy:` and without the number.
     pub model: String,
-    /// The 3×4 matrix that places the proxy, as [`crate::odol::OdolProxy::transform`]; [`None`] for MLOD.
+    /// The 3×4 matrix that places the proxy, as [`crate::odol::OdolProxy::transform`]. [`None`] for a proxy of an
+    /// MLOD model whose selection is off or is not a well-formed proxy (see [`LOD::proxy`]).
     pub transform: Option<[[f32; 4]; 3]>,
     /// Indices into [`ModelShape::hides`] of the hides that own the selection of the proxy or one of its
     /// triangles; empty for MLOD.
@@ -698,9 +699,10 @@ impl ModelShape {
         Ok(shape)
     }
 
-    /// The shape of an MLOD model. MLOD stores no centre and no animations, and dayzmake makes no proxy matrix
-    /// here, so the shape has none. A box holds the points of the faces that no `proxy:` selection has. A
-    /// `proxy:` selection counts only if its data has one byte for each point and each face.
+    /// The shape of an MLOD model. MLOD stores no centre and no animations, so the shape has none. The matrix of a
+    /// proxy comes from its triangle (see [`Proxy`](crate::p3d::Proxy)). A box holds the points of the faces that
+    /// no `proxy:` selection has. A `proxy:` selection counts only if its data has one byte for each point and
+    /// each face.
     #[must_use]
     pub fn of_mlod(model: &P3D) -> Self {
         let needed = Needed::of(model.lods.iter().map(|lod| lod.resolution));
@@ -717,12 +719,11 @@ impl ModelShape {
         if let Some(lod) = lod(needed.visual) {
             shape.visual = mlod_parts(lod, Some(&mut hull_budget()));
             shape.proxies = lod
-                .selections()
+                .proxy_transforms()
                 .into_iter()
-                .filter_map(proxy_path)
-                .map(|path| ShapeProxy {
+                .map(|(_, path, transform)| ShapeProxy {
                     model: without_number(path).to_owned(),
-                    transform: None,
+                    transform,
                     hides: Vec::new(),
                 })
                 .collect();
