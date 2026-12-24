@@ -2237,3 +2237,130 @@ fn check_with_warnings_only_ends_with_0() {
          cut it there [model-long-property]\nchecked 1 model: 0 errors, 1 warning, 0 notes\n"
     );
 }
+
+/// The box of [`mlod_box`] with the point 7 moved along y by `by` metres.
+fn moved_box(by: f32) -> Vec<u8> {
+    let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read MLOD");
+    model.lods[0].points[7].coords.1 += by;
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A world with the box `a.p3d` and `b.p3d`, which differs by a move of `by` metres.
+fn two_boxes(by: f32) -> World {
+    let world = World::new();
+    write(&world.home.join("a.p3d"), &mlod_box(true, true));
+    write(&world.home.join("b.p3d"), &moved_box(by));
+    world
+}
+
+#[test]
+fn diff_of_equal_models_ends_with_0() {
+    let world = two_boxes(0.0);
+    let (code, out, err) = world.run(&["model", "diff", "a.p3d", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(out, "no differences (tolerance 0.00001)\n");
+    assert!(!world.cache.exists(), "a diff builds no index");
+}
+
+#[test]
+fn diff_lists_a_moved_point_and_ends_with_1() {
+    let world = two_boxes(0.25);
+    let (code, out, err) = world.run(&["model", "diff", "a.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "LOD 0 (Geometry): points: 1 of 8 differ, at most 0.25 m, first 7: (1, 1, 1) != \
+         (1, 1.25, 1)\n1 difference\n"
+    );
+    assert!(err.contains("the models differ"), "{err}");
+}
+
+#[test]
+fn diff_has_a_tolerance_and_0_is_exact() {
+    // one bit of 1.0
+    let world = two_boxes(f32::EPSILON);
+    let (code, out, _) = world.run(&["model", "diff", "a.p3d", "b.p3d"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "no differences (tolerance 0.00001)\n")
+    );
+    let (code, out, _) = world.run(&["model", "diff", "--tolerance", "0", "a.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.ends_with("\n1 difference\n"), "{out}");
+    let (code, out, _) = world.run(&["model", "diff", "--tolerance=0.5", "a.p3d", "b.p3d"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "no differences (tolerance 0.5)\n")
+    );
+}
+
+#[test]
+fn diff_counts_several_differences() {
+    let world = two_boxes(0.25);
+    write(&world.home.join("c.p3d"), &mlod_box(false, true));
+    let (code, out, _) = world.run(&["model", "diff", "c.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out.lines().count(), 3, "{out}");
+    assert!(out.ends_with("\n2 differences\n"), "{out}");
+}
+
+#[test]
+fn diff_rejects_a_binarized_model() {
+    let world = two_boxes(0.0);
+    write(&world.home.join("o.p3d"), &gate());
+    for models in [["o.p3d", "a.p3d"], ["a.p3d", "o.p3d"]] {
+        let (code, out, err) = world.run(&["model", "diff", models[0], models[1]]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(
+            err.contains("o.p3d: this is a binarized ODOL model; only MLOD models can be read"),
+            "{err}"
+        );
+        assert!(!err.contains("the models differ"), "{err}");
+    }
+}
+
+#[test]
+fn diff_names_the_file_that_it_cannot_read() {
+    let world = two_boxes(0.0);
+    write(&world.home.join("bad.p3d"), b"MLOD");
+    for bad in ["none.p3d", "bad.p3d", "."] {
+        let (code, out, err) = world.run(&["model", "diff", "a.p3d", bad]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains(&format!("{bad}: ")), "{err}");
+        assert!(!err.contains("the models differ"), "{err}");
+    }
+}
+
+#[test]
+fn diff_json() {
+    let world = two_boxes(0.25);
+    let (code, out, err) = world.run(&["model", "diff", "--json", "a.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "{\"schema\":1,\"equal\":false,\"tolerance\":0.00001,\"differences\":[{\"what\":\"points\",\
+         \"lod_a\":0,\"lod_b\":0,\"lod_name\":\"Geometry\",\"message\":\"1 of 8 differ, at most \
+         0.25 m, first 7: (1, 1, 1) != (1, 1.25, 1)\"}]}\n"
+    );
+    let (code, out, err) = world.run(&["model", "diff", "--json", "a.p3d", "a.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let answer: Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(answer["equal"], true);
+    assert_eq!(answer["differences"], serde_json::json!([]));
+}
+
+#[test]
+fn diff_rejects_a_negative_tolerance() {
+    let world = two_boxes(0.0);
+    for tolerance in ["-1", "-0.00001", "NaN", "inf", "1e39", "x", ""] {
+        let option = format!("--tolerance={tolerance}");
+        let (code, out, err) = world.run(&["model", "diff", &option, "a.p3d", "b.p3d"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{tolerance}: {err}");
+        assert!(
+            err.contains("--tolerance must be a number of 0 or more"),
+            "{tolerance}: {err}"
+        );
+    }
+}

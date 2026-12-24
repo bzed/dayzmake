@@ -124,8 +124,20 @@ fn search(folder: &Path) -> Vec<Target> {
     found
 }
 
-/// Reads and checks one file.
-fn check_file(path: &Path) -> Result<Outcome, Error> {
+/// A model file that can be read.
+pub(super) enum ModelFile {
+    Mlod(P3D),
+    /// The file has the magic of a binarized model.
+    Binarized(&'static str),
+}
+
+/// Why a binarized model with this magic cannot be read.
+pub(super) fn binarized(magic: &str) -> String {
+    format!("this is a binarized {magic} model; only MLOD models can be read")
+}
+
+/// Reads an MLOD model, or finds that the file is binarized.
+pub(super) fn read_model(path: &Path) -> Result<ModelFile, Error> {
     // a device or a pipe can have no end
     if !fs::metadata(path)?.is_file() {
         return Err(error!("not a regular file"));
@@ -133,11 +145,18 @@ fn check_file(path: &Path) -> Result<Outcome, Error> {
     let data = read_model_file(path)?;
     for magic in ["ODOL", "BMTR"] {
         if data.starts_with(magic.as_bytes()) {
-            return Ok(Outcome::Binarized(magic));
+            return Ok(ModelFile::Binarized(magic));
         }
     }
-    let model = P3D::read(&mut Cursor::new(data))?;
-    Ok(Outcome::Checked(model.check(&CheckOptions::new())))
+    P3D::read(&mut Cursor::new(data)).map(ModelFile::Mlod)
+}
+
+/// Reads and checks one file.
+fn check_file(path: &Path) -> Result<Outcome, Error> {
+    Ok(match read_model(path)? {
+        ModelFile::Mlod(model) => Outcome::Checked(model.check(&CheckOptions::new())),
+        ModelFile::Binarized(magic) => Outcome::Binarized(magic),
+    })
 }
 
 /// "1 error" or "2 errors".
@@ -177,9 +196,7 @@ pub fn cmd_check(models: &[PathBuf], json: bool, notes: bool) -> Result<CheckRep
         let outcome = match target.error {
             Some(error) => Err(error.to_string()),
             None => match check_file(&target.path) {
-                Ok(Outcome::Binarized(magic)) if target.named => Err(format!(
-                    "this is a binarized {magic} model; only MLOD models can be read"
-                )),
+                Ok(Outcome::Binarized(magic)) if target.named => Err(binarized(magic)),
                 Ok(outcome) => Ok(outcome),
                 Err(error) => Err(error.to_string()),
             },

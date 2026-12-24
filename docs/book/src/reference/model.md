@@ -3,13 +3,15 @@
 `dayzmake model` tells you the size of an object, how it stands on the ground and at which height you place it.
 It also draws a picture of the object. `info`, `render` and `find` read the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
 shows how to use the answers. [`check`](#dayzmake-model-check) finds the faults of your own editable models.
+[`diff`](#dayzmake-model-diff) lists what is different between two of them.
 
 All lengths are in metres. The axes are x (width), y (height, up) and z (length). The zero of the author is the
 point that the maker of the model used as zero.
 
 ## What the commands read
 
-This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check) reads only the files that you name.
+This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check) and
+[`diff`](#dayzmake-model-diff) read only the files that you name.
 
 - The commands read every `.p3d` entry of the game and of each mod, also in the `addons` folders of the maps,
   such as `sakhal/addons`. They read the merged config and the stringtables. In-game names and descriptions are
@@ -105,6 +107,100 @@ $ dayzmake model check --json mod/lamp.p3d
 | `findings` | A list of `{severity, code, lod, lod_name, message}`. `lod` is the index of the LOD in the file, from 0. |
 | `skipped_binarized` | The number of binarized models in folders that were left out. |
 | `errors`, `warnings`, `notes` | The numbers of the summary. `errors` also counts the files with an error. |
+
+## dayzmake model diff
+
+List what is different between two editable (MLOD) models. The command needs no DayZ install. Use it, for example,
+to see what an export from your editor changed.
+
+<div class="synopsis">
+
+```text
+dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<a>`, `<b>` | | The two model files. |
+| `--tolerance <m>` | 0.00001 | The largest difference of two numbers that are equal. `0` compares exactly. |
+| `--json` | off | Print JSON. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+Each difference is one line: the LOD, the kind of the difference and the details. The last line is the number of
+differences. The value of `<a>` is at the left of `!=`.
+
+```text
+$ dayzmake model diff barrel.p3d barrel_new.p3d
+LOD 0 (Resolution 1): points: 1 of 8 differ, at most 0.25 m, first 6: (0, 1, 1) != (0, 1.25, 1)
+LOD 0 (Resolution 1): textures: 6 of 6 differ, first face 0: "mod\data\barrel_co.paa" != "mod\data\barrel_red_co.paa"
+LOD 0 (Resolution 1): selection: "lid": points: 0 added, 1 removed, 0 with another weight; faces: 0 added, 0 removed, 0 with another weight
+LOD 1 (Geometry): mass: 8 of 8 differ, at most 0.5 kg, first 0: 2.5 != 3
+LOD 1 (Geometry): property: property "class": value "house" != "tent"
+5 differences
+error: the models differ
+```
+
+Models without a difference give one line:
+
+```text
+$ dayzmake model diff barrel.p3d barrel.p3d
+no differences (tolerance 0.00001)
+```
+
+The exit status is 0 when there are no differences. It is 1 when there are differences, with the message
+`the models differ`. It is also 1 when a file cannot be read or is binarized, with a message that names the file:
+
+```text
+$ dayzmake model diff barrel.p3d missing.p3d
+error: missing.p3d: No such file or directory (os error 2)
+```
+
+### How the command compares
+
+- LODs pair by their resolution number. LODs with the same number pair in file order. When only the order of the
+  LODs differs, there is one difference, `lod-order`.
+- A tag pairs by its name. A property pairs also by the name of the property, and a UV set also by its number.
+- The tolerance applies to each component of points, normals, UVs, masses and the points of animation frames.
+  It does not apply to the time of a frame or to the resolution number.
+- With `--tolerance 0`, there are no differences exactly when dayzmake would write the same bytes for both models.
+- When two LODs have a different number of points, normals or faces, the command does not compare the elements of
+  that list, and it does not compare the tags whose size depends on that number.
+- `at most` is the largest distance between two values.
+
+A LOD has at most one difference of each kind. `property`, `selection`, `uv-set` and `tag` are an exception: there
+is one for each tag.
+
+| Kind | What is different |
+|---|---|
+| `version` | The version of the file. |
+| `lod-only-in-a`, `lod-only-in-b` | A LOD that is only in one model. |
+| `lod-order`, `tag-order` | The order of the LODs, or of the tags of a LOD. |
+| `lod-header` | The versions or the flags of a LOD. |
+| `point-count`, `normal-count`, `face-count` | A number of elements. |
+| `points`, `point-flags`, `normals` | The values of points and normals. |
+| `corners`, `uvs`, `spare-corner`, `face-flags` | The corners, the UVs, the unused fourth corner of a triangle and the flags of faces. |
+| `textures`, `materials` | The paths of faces. |
+| `property`, `mass`, `uv-set` | Named properties, masses and UV sets. |
+| `selection` | A selection, also `#Selected#`, `#Lock#` and `#Hide#`. |
+| `tag` | Another tag, a tag that is not active or cannot be decoded, or the `active` byte. |
+
+### JSON of diff
+
+`--json` prints one line. The exit status is the same as without it.
+
+```text
+$ dayzmake model diff --json barrel.p3d barrel_heavy.p3d
+{"schema":1,"equal":false,"tolerance":0.00001,"differences":[{"what":"mass","lod_a":1,"lod_b":1,"lod_name":"Geometry","message":"8 of 8 differ, at most 0.5 kg, first 0: 2.5 != 3"}]}
+error: the models differ
+```
+
+| Field | Meaning |
+|---|---|
+| `equal` | `true` when there are no differences. |
+| `tolerance` | The tolerance of the comparison. |
+| `differences` | A list of `{what, lod_a, lod_b, lod_name, message}`. `what` is the kind. `lod_a` and `lod_b` are the indexes of the LOD in the files, from 0, or `null`. |
 
 ## dayzmake model info
 

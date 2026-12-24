@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Vertex};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 use dayzmake_core::pbo::{PBO, PackOptions};
 use dayzmake_core::warning::Warnings;
 use serde_json::{Value, json};
@@ -163,10 +163,11 @@ fn mcp_initialize_and_list_tools() {
         "model_find",
         "model_render",
         "model_check",
+        "model_diff",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 33);
+    assert_eq!(names.len(), 34);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -2177,6 +2178,107 @@ fn model_without_component() -> Vec<u8> {
     let mut bytes = Vec::new();
     model.write(&mut bytes).expect("write MLOD");
     bytes
+}
+
+#[test]
+fn mcp_model_diff() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let a = model_without_component();
+    let mut model = P3D::read(&mut std::io::Cursor::new(a.clone())).expect("read MLOD");
+    model.lods[0].points[2].coords.1 = 0.25;
+    let mut b = Vec::new();
+    model.write(&mut b).expect("write MLOD");
+    fs::write(tmp.path().join("a.p3d"), a).expect("write");
+    fs::write(tmp.path().join("b.p3d"), b).expect("write");
+    let pair = json!({"a":"a.p3d","b":"b.p3d"});
+    let with = |key: &str, value: Value| {
+        let mut args = pair.clone();
+        args[key] = value;
+        args
+    };
+    let r = run(
+        &[
+            call(1, "model_diff", &pair),
+            call(2, "model_diff", &with("json", json!(true))),
+            call(3, "model_diff", &with("tolerance", json!(1))),
+            call(4, "model_diff", &with("tolerance", json!("0"))),
+            call(5, "model_diff", &with("tolerance", json!(-1))),
+            call(6, "model_diff", &with("tolerance", json!("NaN"))),
+            call(7, "model_diff", &with("tolerance", json!(true))),
+            call(8, "model_diff", &json!({"a":"a.p3d"})),
+            call(9, "model_diff", &json!({"a":"a.p3d","b":"none.p3d"})),
+        ],
+        tmp.path(),
+    );
+    let moved = "LOD 0 (Geometry): points: 1 of 3 differ, at most 0.25 m, first 2: (0, 0, 0) != \
+                 (0, 0.25, 0)\n1 difference";
+    assert_eq!(text(&r.replies[0]), moved);
+    // differences are a normal result
+    assert!(!is_error(&r.replies[0]));
+    let answer: Value = serde_json::from_str(text(&r.replies[1])).expect("JSON");
+    assert_eq!(answer["schema"], 1);
+    assert_eq!(answer["equal"], false);
+    assert_eq!(answer["differences"][0]["what"], "points");
+    assert!(!is_error(&r.replies[1]));
+    assert_eq!(text(&r.replies[2]), "no differences (tolerance 1)");
+    assert_eq!(text(&r.replies[3]), moved);
+    for reply in &r.replies[4..6] {
+        assert!(is_error(reply), "{}", r.stdout);
+        assert!(
+            text(reply).starts_with("tolerance must be a number of 0 or more"),
+            "{}",
+            text(reply)
+        );
+    }
+    for reply in &r.replies[6..] {
+        assert!(is_error(reply), "{}", r.stdout);
+    }
+    assert!(
+        text(&r.replies[8]).starts_with("none.p3d: "),
+        "{}",
+        r.stdout
+    );
+}
+
+#[test]
+fn mcp_model_diff_reads_a_long_result_in_parts() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let write = |name: &str, tags: u32| {
+        let mut lod = LOD::new(1.0);
+        lod.taggs = (0..tags)
+            .map(|i| Tagg::new(1, format!("selection{i:05}"), Vec::new()))
+            .collect();
+        let mut model = P3D::new(0x101);
+        model.lods.push(lod);
+        let mut bytes = Vec::new();
+        model.write(&mut bytes).expect("write MLOD");
+        fs::write(tmp.path().join(name), bytes).expect("write");
+    };
+    write("a.p3d", 5000);
+    write("b.p3d", 0);
+    let args = |key: &str, value: u32| {
+        let mut args = json!({"a":"a.p3d","b":"b.p3d"});
+        args[key] = json!(value);
+        args
+    };
+    let r = run(
+        &[
+            call(1, "model_diff", &json!({"a":"a.p3d","b":"b.p3d"})),
+            call(2, "model_diff", &args("offset", 200_000)),
+            call(3, "model_diff", &args("length", 100)),
+        ],
+        tmp.path(),
+    );
+    let first = text(&r.replies[0]);
+    assert!(
+        first.contains("call again with offset=200000]"),
+        "not cut: {}",
+        first.len()
+    );
+    let second = text(&r.replies[1]);
+    assert!(second.contains("\n5000 differences\n"), "{second}");
+    let short = text(&r.replies[2]);
+    assert!(short.contains("showing bytes 0-100 of "), "{short}");
 }
 
 #[test]

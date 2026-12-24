@@ -51,7 +51,8 @@ fails returns the same shape with `isError: true` and the error message as the t
   A cut never removes them. Each call has its own limit of ten warnings for each name.
 - The output has a limit of 200000 bytes. A cut result ends with
   `[truncated: showing bytes A-B of N; call again with offset=B]`. The `offset` and `length` arguments exist on
-  `pbo_cat`, `api_source` and `model_check`. The other tools have no such arguments. Their output is usually short.
+  `pbo_cat`, `api_source`, `model_check` and `model_diff`. The other tools have no such arguments. Their output is
+  usually short.
 - The server catches a panic in a tool and reports it as `internal error: the tool "<name>" panicked`.
 
 Protocol errors are JSON-RPC errors:
@@ -299,6 +300,24 @@ fail. When the command line would end with status 1, the last line of the text g
 
 The summary and the reason are at the end of the output. For a cut result, call again with `offset` to read them. Each
 call checks the models again.
+
+### model_diff
+
+List what is different between two editable (MLOD) models. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `a` | string | yes | The first model file on disk. |
+| `b` | string | yes | The second model file on disk. |
+| `tolerance` | number or string | no | The largest difference of two numbers that are equal. `0` compares exactly (default 0.00001). |
+| `json` | boolean | no | Return JSON instead of text. |
+| `offset` | integer (&ge; 0) | no | Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest. |
+| `length` | integer (&ge; 0) | no | Return at most this many bytes (default and maximum 200000). |
+
+Result: The text of [`dayzmake model diff`](model.md#dayzmake-model-diff). Differences do not make the call fail,
+and the text has no `the models differ` line. A file that cannot be read, a binarized model, or a negative or
+non-finite `tolerance` makes the call fail. For a cut result, call again with `offset`. Each call compares the models
+again.
 
 ### model_find
 

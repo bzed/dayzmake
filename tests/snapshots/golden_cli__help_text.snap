@@ -32,6 +32,7 @@ Usage:
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] <model>...
+    dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -69,8 +70,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
-                of the mods. check finds the faults of MLOD models (files or folders); it needs no
-                DayZ install.
+                of the mods. check finds the faults of MLOD models (files or folders) and diff
+                lists what is different between two of them; both need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -95,6 +96,8 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
+    --tolerance <m>             model diff: the largest difference of two numbers that are equal;
+                                0 compares exactly; 0.00001 without it.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).

@@ -21,7 +21,9 @@ use crate::api::steam::Branch;
 use crate::api::{self, ApiContext};
 use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
-use crate::commands::{binarize, config, extract, model, model_check, p3d, paa, pbo, sign};
+use crate::commands::{
+    binarize, config, extract, model, model_check, model_diff, p3d, paa, pbo, sign,
+};
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::extract::ExtractOptions;
@@ -294,9 +296,13 @@ fn with_warnings(text: &str, warnings: &[String]) -> String {
 }
 
 /// The byte window (`offset`, `length`) the call asks for. Only the tools with long results (`api_source`
-/// with `cat`, `pbo_cat` and `model_check`) take `offset` and `length`; the others start at 0.
+/// with `cat`, `pbo_cat`, `model_check` and `model_diff`) take `offset` and `length`; the others start
+/// at 0.
 fn window_args(name: &str, args: &Args) -> Result<(usize, usize), Error> {
-    if !matches!(name, "api_source" | "pbo_cat" | "model_check") {
+    if !matches!(
+        name,
+        "api_source" | "pbo_cat" | "model_check" | "model_diff"
+    ) {
         return Ok((0, MAX_OUTPUT));
     }
     let number = |key: &str, default: usize| -> Result<usize, Error> {
@@ -635,6 +641,23 @@ fn tools() -> Value {
                 LENGTH_ARG,
             ],
             &["paths"],
+        ),
+        tool(
+            "model_diff",
+            "List what is different between two MLOD models (editable .p3d files): LODs, points, faces, textures, properties, selections, mass and so on, with one line for each difference and then their number. Model a is at the left of != in a line. Binarized (ODOL) models cannot be compared. Needs no DayZ install.",
+            &[
+                ("a", 's', "The first model file on disk."),
+                ("b", 's', "The second model file on disk."),
+                (
+                    "tolerance",
+                    'n',
+                    "The largest difference of two numbers that are equal; 0 compares exactly (default 0.00001)."
+                ),
+                JSON_ARG,
+                OFFSET_ARG,
+                LENGTH_ARG,
+            ],
+            &["a", "b"],
         ),
         api_tool(
             "model_find",
@@ -1308,9 +1331,12 @@ fn model_tool_call(
     args: &Args,
     warnings: &mut dyn WarningSink,
 ) -> Result<String, Error> {
-    // a check needs no DayZ install
+    // a check and a diff need no DayZ install
     if name == "model_check" {
         return model_check_call(args);
+    }
+    if name == "model_diff" {
+        return model_diff_call(args);
     }
     let ctx = api_context(args, false)?;
     let output = model::Output {
@@ -1353,6 +1379,15 @@ fn model_check_call(args: &Args) -> Result<String, Error> {
         text.push_str(&why);
     }
     Ok(text)
+}
+
+/// `model_diff`: the differences are the answer of the tool, so they are not a tool error.
+fn model_diff_call(args: &Args) -> Result<String, Error> {
+    let a = path_arg(args, "a")?;
+    let b = path_arg(args, "b")?;
+    let value = num_or_str_arg(args, "tolerance")?;
+    let tolerance = model_diff::parse_tolerance(value.as_deref(), "tolerance")?;
+    Ok(model_diff::cmd_diff(&a, &b, tolerance, bool_arg(args, "json")?)?.text)
 }
 
 fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {

@@ -11,6 +11,8 @@ pub mod extract;
 pub mod model;
 /// `model check`: the faults of MLOD models.
 pub mod model_check;
+/// `model diff`: what is different between two MLOD models.
+pub mod model_diff;
 /// `dayzmake navmesh`.
 pub mod navmesh;
 /// `dayzmake inspect` for models.

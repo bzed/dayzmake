@@ -29,6 +29,10 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New command `model diff` (MCP tool `model_diff`): it lists what is different between two MLOD models, such as
+  points, textures, selections, mass and properties. `--tolerance` sets how much two numbers can differ. The status
+  is 1 when the models differ.
+
 - Bug fix: dayzmake does not write an MLOD model that has a tag with the name `#EndOfFile#` (#182). The name ends the
   list of tags, so a reader lost the tags after it.
 
@@ -534,6 +538,7 @@ Usage:
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] <model>...
+    dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -571,8 +576,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
-                of the mods. check finds the faults of MLOD models (files or folders); it needs no
-                DayZ install.
+                of the mods. check finds the faults of MLOD models (files or folders) and diff
+                lists what is different between two of them; both need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -597,6 +602,8 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
+    --tolerance <m>             model diff: the largest difference of two numbers that are equal;
+                                0 compares exactly; 0.00001 without it.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
@@ -779,6 +786,7 @@ Tools:
   `refresh`, `json` and `max`.
 - `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
   `offset` and `length`.
+- `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
@@ -791,9 +799,9 @@ The tools take file paths as given (relative to the working directory of the ser
 of the user who runs the server. They can read and create any file that this user can, and with `force` they can
 overwrite it. Register the server only with a client that you trust to do this.
 
-The output is limited to 200 000 bytes. To get the rest, `api_source` (with `cat`), `pbo_cat` and `model_check` take
-`offset` and `length` (bytes). `api_source` also takes `target` to write the files instead. Warnings come first in the
-result, so a cut never removes them. A failure is a result with `isError: true`.
+The output is limited to 200 000 bytes. To get the rest, `api_source` (with `cat`), `pbo_cat`, `model_check` and
+`model_diff` take `offset` and `length` (bytes). `api_source` also takes `target` to write the files instead. Warnings
+come first in the result, so a cut never removes them. A failure is a result with `isError: true`.
 
 ## Inspecting models and checking their textures
 
@@ -824,6 +832,10 @@ the collision components, the normals and the Memory LOD. A `<model>` is a file,
 `.p3d` files. It prints a line for each error and warning, and `-v` also prints the notes. The status is 1 when a
 model has an error, when a file cannot be read, and when there is no model to check. `--json` gives all findings.
 The book describes each rule.
+
+`dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference. Two
+numbers are equal when they differ by not more than `--tolerance` (0.00001 without it). The status is 1 when the
+models differ, and also when a file cannot be read.
 
 ## Navigation meshes
 

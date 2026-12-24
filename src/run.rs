@@ -7,7 +7,7 @@ use crate::api::steam::Branch;
 use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
 use crate::commands::{
-    binarize, config, extract, model, model_check, navmesh, p3d, paa, pbo, sign,
+    binarize, config, extract, model, model_check, model_diff, navmesh, p3d, paa, pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
@@ -52,6 +52,7 @@ Usage:
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] <model>...
+    dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -89,8 +90,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
-                of the mods. check finds the faults of MLOD models (files or folders); it needs no
-                DayZ install.
+                of the mods. check finds the faults of MLOD models (files or folders) and diff
+                lists what is different between two of them; both need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -115,6 +116,8 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
+    --tolerance <m>             model diff: the largest difference of two numbers that are equal;
+                                0 compares exactly; 0.00001 without it.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
@@ -198,6 +201,7 @@ pub struct Args {
     cmd_model: bool,
     cmd_render: bool,
     cmd_check: bool,
+    cmd_diff: bool,
     cmd_probe: bool,
     cmd_generate: bool,
     cmd_info: bool,
@@ -229,6 +233,9 @@ pub struct Args {
     flag_source: Option<String>,
     arg_word: Vec<String>,
     arg_model: Vec<String>,
+    arg_a: String,
+    arg_b: String,
+    flag_tolerance: Option<String>,
     flag_cat: bool,
     flag_ignore_case: bool,
     flag_context: Option<String>,
@@ -665,15 +672,32 @@ fn run_check(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
     report.failed.map_or(Ok(()), |why| Err(error!("{why}")))
 }
 
+/// `dayzmake model diff`: the differences are the output; the status is 1 when there are some.
+fn run_diff(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
+    let tolerance = model_diff::parse_tolerance(args.flag_tolerance.as_deref(), "--tolerance")?;
+    let report = model_diff::cmd_diff(
+        Path::new(&args.arg_a),
+        Path::new(&args.arg_b),
+        tolerance,
+        args.flag_json,
+    )?;
+    writeln!(out, "{}", report.text)?;
+    out.flush()?;
+    report.failed.map_or(Ok(()), |why| Err(error!("{why}")))
+}
+
 /// `dayzmake model ...`.
 fn run_model(
     args: &Args,
     out: &mut dyn Write,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
-    // a check needs no DayZ install
+    // a check and a diff need no DayZ install
     if args.cmd_check {
         return run_check(args, out);
+    }
+    if args.cmd_diff {
+        return run_diff(args, out);
     }
     let ctx = api_context(args);
     if args.cmd_render {
