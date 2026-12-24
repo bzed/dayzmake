@@ -2856,6 +2856,20 @@ fn export_then_import_gives_the_same_file() {
 }
 
 #[test]
+fn import_reads_a_file_with_a_byte_order_mark() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.json"]);
+    assert_eq!(ran.0, 0, "{ran:?}");
+    let text = fs::read_to_string(home.join("a.json")).expect("read");
+    write(&home.join("bom.json"), format!("\u{feff}{text}").as_bytes());
+    let ran = world.0.run(&["model", "import", "bom.json", "b.p3d"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let source = fs::read(home.join("a.p3d")).expect("read");
+    assert_eq!(fs::read(home.join("b.p3d")).expect("read"), source);
+}
+
+#[test]
 fn export_to_stdout() {
     let world = Edit::new();
     let (code, out, err) = world.0.run(&["model", "export", "a.p3d"]);

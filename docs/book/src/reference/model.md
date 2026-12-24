@@ -359,6 +359,7 @@ dayzmake model import [-v] [-f] <source> <target>
 
 An unchanged JSON file gives the same bytes as the model that `export` read. The command checks the indexes and the
 sizes that the file format needs, but not the model itself. Run [`model check`](#dayzmake-model-check) on the result.
+The command ignores a byte order mark at the start of the file, which some Windows tools write.
 
 The exit status is 1 when the JSON is not correct, when the model is too large, and when the target exists without
 `-f`. The command then writes nothing. An error in the JSON names the place:

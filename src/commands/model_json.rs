@@ -41,6 +41,10 @@ fn read_text(path: &Path) -> Result<String, Error> {
     if text.len() > MAX_JSON_BYTES {
         return Err(too_large());
     }
+    // some Windows tools start a UTF-8 file with a byte order mark
+    if text.starts_with('\u{feff}') {
+        text.remove(0);
+    }
     Ok(text)
 }
 
