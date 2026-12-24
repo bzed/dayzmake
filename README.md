@@ -27,6 +27,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- Documentation: the guide *Placing objects* names `g_Game.SurfaceY(x, z)` for the height of the ground (#175). Before,
+  it named a function that DayZ does not have.
+
 ### 3.3.1
 
 With dayzmake-core 0.7.1.

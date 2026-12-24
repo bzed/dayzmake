@@ -8,7 +8,8 @@ This guide shows how to get the size of an object, how it looks and the height t
 1. Run `dayzmake model info Land_Wall_Gate_Wood1`.
 2. Read `Size:` for the room that the object needs. Read `With parts:` instead, when it appears.
 3. Read `To place:` for your way of placing the object.
-4. Add the number to the height of the ground at your position, for example from `GetSurfaceY`.
+4. Add the number to the height of the ground at your position, for example from
+   `g_Game.SurfaceY(x, z)`.
 
 ```text
 $ dayzmake model info Land_Wall_Gate_Wood1
