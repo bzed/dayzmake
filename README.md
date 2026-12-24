@@ -35,6 +35,10 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   such as `mymap.kept.nm`, and the error names that file.
 - Bug fix: a mod folder that dayzmake cannot read is an error or the warning `api-bad-mod`, not a mod without PBOs
   (#193).
+- Bug fix: a workshop or game folder that dayzmake cannot read gives the warning `api-bad-mod`, not a list without
+  mods. A workshop mod that dayzmake cannot reach is not "not installed" (#195).
+- Bug fix: an unreadable `dta` or `addons` folder of the game always gives the warning `api-config-limit` (#195).
+  Before, a linked folder, or a folder with a list but no access to its entries, gave no warning.
 - Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them
   only on the run that built the index. dayzmake builds each old cache file again one time.
 - `model info` (and the MCP tool `model_info`) shows the heights under `To place:` also for MLOD models (#191). The

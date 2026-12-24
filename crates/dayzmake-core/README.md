@@ -129,6 +129,12 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   file of the run. The option is off by default.
 - Bug fix: `index::mods::resolve_mod` gives an error when the mod folder, its `addons` folder or a PBO entry there
   cannot be read (#193). `installed_mods` gives the warning `api-bad-mod` for such a mod.
+- Bug fix: `index::mods::installed_mods` gives the warning `api-bad-mod` for a workshop or game folder that it cannot
+  list, and for an entry that it cannot read (#195). `resolve_mod` gives an error with the reason for a workshop mod
+  that it cannot reach. For a mod that is not installed, the error now has the kind `NotFound`.
+- Bug fix: `index::config::vanilla_config_pbos_with_warnings` gives `api-config-limit` also for a `dta` or `addons`
+  folder that is a link, or whose entries it cannot read (#195).
+- Bug fix: an index whose build gives `api-bad-mod` can be stored in the cache.
 - Bug fix: `index::cache::cached` gives the warnings of the build again when it uses a cache file (#192). If your
   program stores these warnings itself, remove that code, or you get each warning two times. A cache file is now
   `{"warnings": [...], "index": {...}}`, and an old file is built again one time.

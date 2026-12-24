@@ -6,7 +6,7 @@
 //! The library reads no environment variable: the caller gives the Steam root, the home directory and any
 //! other root in [`SteamOptions`].
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -211,18 +211,55 @@ pub fn find_game(branch: Branch, libraries: &[PathBuf]) -> Option<AppInstall> {
         .find(|install| install.dir.join("dta/scripts.pbo").is_file())
 }
 
-/// The workshop content folder of the branch's client app, if it exists.
+/// The workshop content folder of the branch's client app, if it exists and can be read.
 #[must_use]
 pub fn workshop_dir(branch: Branch, libraries: &[PathBuf]) -> Option<PathBuf> {
-    libraries.iter().find_map(|lib| {
-        let app = branch.client_app();
+    // a caller that must tell "not there" from "cannot be read" uses `find_workshop_dir`
+    find_workshop_dir(branch, libraries).ok().flatten()
+}
+
+/// Like [`workshop_dir`]; a folder that cannot be read is an error with its path.
+///
+/// The first library that has the folder wins. An error is returned only when no library has it.
+pub(super) fn find_workshop_dir(
+    branch: Branch,
+    libraries: &[PathBuf],
+) -> Result<Option<PathBuf>, (PathBuf, std::io::Error)> {
+    let app = branch.client_app();
+    let mut unreadable = None;
+    for lib in libraries {
         let steamapps = lib.join("steamapps");
-        if !steamapps.join(format!("appmanifest_{app}.acf")).is_file() {
-            return None;
-        }
+        let manifest = steamapps.join(format!("appmanifest_{app}.acf"));
         let dir = steamapps.join("workshop/content").join(app.to_string());
-        dir.is_dir().then_some(dir)
-    })
+        match fs::metadata(&manifest) {
+            Ok(found) if found.is_file() => {}
+            Ok(_) => continue,
+            Err(e) => {
+                if !is_absent(&e) {
+                    unreadable.get_or_insert((manifest, e));
+                }
+                continue;
+            }
+        }
+        match fs::metadata(&dir) {
+            Ok(found) if found.is_dir() => return Ok(Some(dir)),
+            Ok(_) => {}
+            Err(e) => {
+                if !is_absent(&e) {
+                    unreadable.get_or_insert((dir, e));
+                }
+            }
+        }
+    }
+    unreadable.map_or(Ok(None), Err)
+}
+
+/// Whether the error says that there is nothing at the path.
+pub(super) fn is_absent(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
 }
 
 #[cfg(test)]

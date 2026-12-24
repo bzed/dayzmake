@@ -102,3 +102,136 @@ fn installed_mods_warns_about_a_mod_that_cannot_be_read() {
         warning.message
     );
 }
+
+// ---- the folders that hold the mods (#195) ----
+
+/// A Steam library with the client app of the stable branch. Returns the library and the workshop content folder.
+fn library(root: &Path) -> (PathBuf, PathBuf) {
+    let lib = root.join("lib");
+    let content = lib.join("steamapps/workshop/content/221100");
+    fs::create_dir_all(&content).expect("the folders are created");
+    fs::write(lib.join("steamapps/appmanifest_221100.acf"), b"").expect("the manifest is written");
+    (lib, content)
+}
+
+fn listed(lib: &Path, game: &Path) -> (Vec<String>, Vec<String>) {
+    let mut warnings = Warnings::new();
+    let mods = installed_mods(
+        Branch::Stable,
+        &[lib.to_path_buf()],
+        Some(game),
+        &mut warnings,
+    );
+    (
+        mods.into_iter().map(|m| m.name).collect(),
+        // the PBOs of these mods are not PBOs, which is another warning
+        warnings
+            .warnings()
+            .iter()
+            .filter(|w| w.name != Some("api-bad-pbo"))
+            .inspect(|w| assert_eq!(w.name, Some("api-bad-mod"), "{}", w.message))
+            .map(|w| w.message.clone())
+            .collect(),
+    )
+}
+
+#[test]
+fn installed_mods_warns_about_a_folder_that_cannot_be_listed() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let (lib, content) = library(tmp.path());
+    mod_dir(&content, "1234");
+    let game = tmp.path().join("game");
+    mod_dir(&game, "@linked");
+    let workshop = lib.join("steamapps/workshop");
+    for (locked, mode, others) in [
+        (&content, 0o000, "@linked"),
+        // the list works, the entries cannot be read
+        (&content, 0o600, "@linked"),
+        (&workshop, 0o000, "@linked"),
+        (&game, 0o000, "1234"),
+        (&game, 0o600, "1234"),
+    ] {
+        let Some(_lock) = Locked::new(locked, mode) else {
+            return;
+        };
+        let (names, warnings) = listed(&lib, &game);
+        let case = format!("{} {mode:o}: {warnings:?}", locked.display());
+        assert_eq!(names, [others], "{case}");
+        assert_eq!(warnings.len(), 1, "{case}");
+        assert!(
+            warnings[0].contains(&locked.display().to_string())
+                && warnings[0].contains("Permission denied"),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn installed_mods_is_silent_about_folders_that_do_not_exist() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let (lib, content) = library(tmp.path());
+    let none = (Vec::new(), Vec::new());
+    assert_eq!(listed(&lib, &tmp.path().join("no-game")), none);
+    fs::remove_dir(&content).expect("removed");
+    fs::write(tmp.path().join("file"), b"").expect("written");
+    assert_eq!(listed(&lib, &tmp.path().join("file")), none);
+    assert_eq!(
+        listed(&tmp.path().join("no-lib"), &tmp.path().join("file/below")),
+        none
+    );
+}
+
+#[test]
+fn one_entry_that_cannot_be_read_does_not_hide_the_others() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let game = tmp.path().join("game");
+    mod_dir(&game, "@good");
+    let elsewhere = tmp.path().join("elsewhere");
+    mod_dir(&elsewhere, "@far");
+    std::os::unix::fs::symlink(elsewhere.join("@far"), game.join("@far"))
+        .expect("the link is made");
+    std::os::unix::fs::symlink("nowhere", game.join("@dangling")).expect("the link is made");
+    let Some(_lock) = Locked::new(&elsewhere, 0o000) else {
+        return;
+    };
+    let (names, warnings) = listed(&tmp.path().join("no-lib"), &game);
+    assert_eq!(names, ["@good"]);
+    let [warning] = warnings.as_slice() else {
+        panic!("one warning: {warnings:?}");
+    };
+    assert!(
+        warning.contains("@far") && warning.contains("Permission denied"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_workshop_mod_that_cannot_be_read_is_not_called_not_installed() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let (lib, content) = library(tmp.path());
+    mod_dir(&content, "1234");
+    let resolve = |id| {
+        resolve_mod(
+            &ModSpec::Workshop(id),
+            Branch::Stable,
+            std::slice::from_ref(&lib),
+        )
+    };
+    let absent = resolve(999).expect_err("not installed");
+    assert_eq!(absent.kind(), std::io::ErrorKind::NotFound);
+    assert!(absent.to_string().contains("not installed"), "{absent}");
+    let workshop = lib.join("steamapps/workshop");
+    for (locked, mode) in [(&content, 0o000), (&content, 0o600), (&workshop, 0o000)] {
+        let Some(_lock) = Locked::new(locked, mode) else {
+            return;
+        };
+        let error = resolve(1234).expect_err("unreadable");
+        let text = error.to_string();
+        assert_ne!(error.kind(), std::io::ErrorKind::NotFound, "{text}");
+        assert!(
+            text.contains(&content.display().to_string()) && text.contains("Permission denied"),
+            "{mode:o}: {text}"
+        );
+        assert!(!text.contains("not installed"), "{text}");
+    }
+}

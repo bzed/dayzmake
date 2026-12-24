@@ -52,13 +52,16 @@ warning: cannot read "<entry name>": <reason> [api-bad-entry]   (the message for
 
 Raised by: `api`, `model`, `mcp`, and the mod list of `dayzmake-core` (feature `index`).
 
-dayzmake cannot read or index a mod. For example, you do not have the permission to read its folder or its `addons` folder, its folder disappeared, or an indexing thread failed. With `-m all` and `-m aliases`, dayzmake skips the mod and answers for the other mods. If you name a mod that dayzmake cannot read, the command fails.
+dayzmake cannot read or index a mod. For example, you do not have the permission to read its folder or its `addons` folder, its folder disappeared, or an indexing thread failed. With `-m all` and `-m aliases`, dayzmake skips the mod and answers for the other mods.
+
+The list of the installed mods (`api mods`, `-m all`) also gives this warning when dayzmake cannot list the workshop folder or the game folder, or cannot read an entry there. The list then does not have these mods. A folder that does not exist gives no warning. If you name a mod that dayzmake cannot read, the command fails.
 
 The `model` commands give it also when they cannot read the models of a mod.
 
 ```text
 warning: skipping mod <name>: <reason> [api-bad-mod]   (the message format)
 warning: cannot read the mod <folder name>: <reason> [api-bad-mod]   (the message format of the mod list)
+warning: cannot list the installed mods: cannot read "<folder>": <reason> [api-bad-mod]   (the message format of the mod list)
 ```
 
 ## api-bad-pbo
@@ -137,7 +140,7 @@ Raised by: `api config`, `model`, `mcp`.
 
 The config of one source (the game or a mod) has more than 2 million classes or 10 million properties. The merge of the selected sources can also exceed these limits. dayzmake skips the rest. You can still look up the classes that it read before.
 
-The search for the addons folders of the game (the folders of the maps) also gives this warning. This occurs when it cannot list a folder, or when it stops at one of its limits.
+The search for the `dta` folder and the addons folders of the game (also the folders of the maps) gives this warning too. This occurs when dayzmake cannot read a folder or a PBO entry there, or when the search stops at one of its limits.
 
 ```text
 In file …/mod/addons/huge.pbo: warning: the config of mod is too large (more than 2000000 classes or 10000000 properties); the rest is skipped [api-config-limit]   (the message format; no synthetic file in this manual triggers it)

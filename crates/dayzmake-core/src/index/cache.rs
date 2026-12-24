@@ -27,6 +27,7 @@ const MAX_OF_A_NAME: usize = 100;
 const WARNINGS: &[&str] = &[
     CACHE_WARNING,
     "api-bad-config",
+    "api-bad-mod",
     "api-bad-pbo",
     "api-bad-stringtable",
     "api-config-base-changed",

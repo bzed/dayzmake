@@ -27,6 +27,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::cache::{Cacheable, InputStamp};
 use super::files::WarningNames;
 use super::mods::child_ignore_case;
+use super::steam::is_absent;
 use crate::config::{
     Config, ConfigArray, ConfigArrayElement, ConfigClass, ConfigEntry, is_rapified,
 };
@@ -1243,7 +1244,8 @@ pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error>
 /// A folder whose name starts with `@` or `!` holds mods, so the list does not include it. The list also does not
 /// include deeper addons folders, such as the workshop items in `steamapps/workshop` of a server.
 ///
-/// A folder that the walk cannot list, or a limit of the walk, gives the warning `api-config-limit`.
+/// A folder that cannot be read (also `dta` and `addons`), or a limit of the walk, gives the warning
+/// `api-config-limit`.
 ///
 /// # Errors
 ///
@@ -1256,26 +1258,8 @@ pub fn vanilla_config_pbos_with_warnings(
     // these two folders are looked up by name, so that a symbolic link to one of them is followed
     for folder in ["dta", "addons"] {
         // a game directory that cannot be listed ends in the "no PBOs found" error below
-        let found = child_ignore_case(game, folder).ok().flatten();
-        let Some(dir) = found.filter(|d| d.is_dir()) else {
-            continue;
-        };
-        let dir_name = dir
-            .file_name()
-            .map_or_else(|| folder.to_string(), |n| n.to_string_lossy().into_owned());
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            if path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("pbo"))
-            {
-                let rel = format!("{dir_name}/{}", entry.file_name().to_string_lossy());
-                out.push((path, rel));
-            }
+        if let Some(dir) = child_ignore_case(game, folder).ok().flatten() {
+            top_folder_pbos(&dir, &mut out, warnings);
         }
     }
     sort_by_name(&mut out);
@@ -1289,6 +1273,77 @@ pub fn vanilla_config_pbos_with_warnings(
         ));
     }
     Ok(out)
+}
+
+/// Adds the `*.pbo` files of `dir` (the `dta` or `addons` folder of the game) to `out`. What cannot be read is
+/// left out with the warning `api-config-limit`.
+fn top_folder_pbos(dir: &Path, out: &mut Vec<(PathBuf, String)>, warnings: &mut dyn WarningSink) {
+    let unread = |path: &Path, why: &Error, warnings: &mut dyn WarningSink| {
+        let shown = printable(&path.display().to_string());
+        warnings.warn(
+            Warning::new(
+                Some(CONFIG_NAMES.capped),
+                format!("cannot read \"{shown}\"; some configs are missing: {why}"),
+            )
+            .in_file(shown),
+        );
+    };
+    match std::fs::metadata(dir) {
+        Ok(found) if found.is_dir() => {}
+        Ok(_) => return,
+        Err(e) => {
+            if !is_absent(&e) {
+                unread(dir, &e, warnings);
+            }
+            return;
+        }
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            // the walk of the map folders also meets this folder and warns, but it does not follow a link
+            if dir.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                unread(dir, &e, warnings);
+            }
+            return;
+        }
+    };
+    // `dir/.` fails for a folder that can be listed but whose entries cannot be read
+    if let Err(e) = std::fs::metadata(dir.join(".")) {
+        unread(dir, &e, warnings);
+        return;
+    }
+    let dir_name = dir
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                unread(dir, &e, warnings);
+                continue;
+            }
+        };
+        let path = entry.path();
+        if !path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("pbo"))
+        {
+            continue;
+        }
+        match std::fs::metadata(&path) {
+            Ok(found) if found.is_file() => {
+                let rel = format!("{dir_name}/{}", entry.file_name().to_string_lossy());
+                out.push((path, rel));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                if !is_absent(&e) {
+                    unread(&path, &e, warnings);
+                }
+            }
+        }
+    }
 }
 
 /// The PBOs of the addons folders of the maps below `game`: every walked PBO that is not in the top `addons`

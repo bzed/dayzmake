@@ -2734,6 +2734,41 @@ mod from_pbo {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_workshop_folder_that_cannot_be_read_is_not_an_empty_one() {
+        let w = World::new();
+        let ws = w.root.join("steamapps/workshop/content/221100");
+        make_pbo(
+            &fixture("mod/JM/CF"),
+            &[],
+            Some("jm\\cf"),
+            &ws.join("1559212036/addons/jm_cf.pbo"),
+        );
+        let Some(_lock) = lock(&ws) else {
+            return;
+        };
+        for args in [
+            &["api", "mods"][..],
+            &["api", "class", "Base", "-m", "all"],
+            &["api", "class", "Base", "-m", "aliases"],
+        ] {
+            let (code, _, err) = w.run(args);
+            assert_eq!(code, 0, "{args:?}: {err}");
+            assert!(
+                err.contains("api-bad-mod") && err.contains("Permission denied"),
+                "{args:?}: {err}"
+            );
+            assert!(!err.contains("not installed"), "{args:?}: {err}");
+        }
+        let (code, _, err) = w.run(&["api", "class", "Base", "-m", "cf"]);
+        assert_eq!(code, 1, "{err}");
+        assert!(
+            err.contains("Permission denied") && !err.contains("not installed"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn api_src_cat_json() {
         let w = World::new();

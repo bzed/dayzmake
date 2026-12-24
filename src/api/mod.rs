@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::Error;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -162,7 +162,7 @@ fn locate_mods(
                     {
                         match installed_source(m) {
                             Ok(source) => add(source),
-                            Err(e) => warnings.warn(skipped_mod(&m.name, &m.dir, &e)),
+                            Err(e) => warnings.warn(skipped_mod(&m.name, Some(&m.dir), &e)),
                         }
                     }
                 }
@@ -173,11 +173,10 @@ fn locate_mods(
                     Err(e) => match &spec {
                         ModSpec::Alias(alias, id) if !explicit.iter().any(|x| x == alias) => {
                             // nothing to say about an alias that is not installed
-                            let dir = workshop_dir(ctx.branch, &libs)
-                                .map(|w| w.join(id.to_string()))
-                                .filter(|d| d.is_dir());
-                            if let Some(dir) = dir {
-                                warnings.warn(skipped_mod(alias, &dir, &e));
+                            if e.kind() != ErrorKind::NotFound {
+                                let dir =
+                                    workshop_dir(ctx.branch, &libs).map(|w| w.join(id.to_string()));
+                                warnings.warn(skipped_mod(alias, dir.as_deref(), &e));
                             }
                         }
                         _ => return Err(e),
@@ -196,12 +195,15 @@ fn locate_mods(
 }
 
 /// The warning for a selected mod that is left out.
-fn skipped_mod(name: &str, dir: &Path, reason: &Error) -> Warning {
-    Warning::new(
+fn skipped_mod(name: &str, dir: Option<&Path>, reason: &Error) -> Warning {
+    let warning = Warning::new(
         Some("api-bad-mod"),
         format!("skipping mod {}: {reason}", printable(name)),
-    )
-    .in_file(dir.display().to_string())
+    );
+    match dir {
+        Some(dir) => warning.in_file(dir.display().to_string()),
+        None => warning,
+    }
 }
 
 /// Make the index names unique and different from `vanilla`: a clash gets `-<workshop id>`, else `-2`, `-3`, ...

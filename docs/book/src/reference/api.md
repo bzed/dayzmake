@@ -26,7 +26,7 @@ is one of these:
 | a directory | A mod folder that has an `addons` folder with PBOs. The command treats a name as a directory when the name exists as a path or contains `/` or `\`. |
 | a name | The `name` in the `meta.cpp` of an installed mod, or its `@folder` name. The match ignores case. A unique part of the name is enough. See [api mods](#dayzmake-api-mods). |
 
-A mod that you name must be readable. If dayzmake cannot read its folder, its `addons` folder or a PBO entry there, the command fails and names the path. With `all` and `aliases`, the command skips such a mod and gives the warning [`api-bad-mod`](warnings.md#api-bad-mod).
+A mod that you name must be readable. If dayzmake cannot read its folder, its `addons` folder or a PBO entry there, the command fails and names the path. With `all` and `aliases`, the command skips such a mod and gives the warning [`api-bad-mod`](warnings.md#api-bad-mod). A workshop folder that dayzmake cannot read is such a case: dayzmake does not report its mods as "not installed".
 
 The index for vanilla is named `vanilla`. The index for a mod is named with the alias, the workshop id, or the
 folder name or title of the mod. In that name, each character other than a letter, a digit, `.`, `_` and `-` becomes
