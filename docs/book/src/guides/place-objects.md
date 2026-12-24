@@ -70,6 +70,7 @@ How to read the sheet:
   and +z is up.
 - The grid is in metres. The label at the top of a view gives the distance between its lines.
 - The brown line in the front and side views is the height of the ground, when you put the zero of the author on it.
+  On the dark page, the line is orange.
 
 With `--turn`, the directions on the page change. The names of the axes and the numbers stay those of the object. See
 [The turn of the camera](../reference/model.md#the-turn-of-the-camera).

@@ -1074,6 +1074,12 @@ fn the_dark_theme_changes_only_the_page_and_the_decorations() {
             }
         }
         assert!(seen[0] > 1000 && seen[3] > 10, "{view:?}: {seen:?}");
+        // without decorations and on one background, nothing is left that a theme may change
+        let plain = |theme| {
+            let options = options.without_decorations().with_theme(theme);
+            drawn(&scene, options.with_background(BACKDROP))
+        };
+        assert!(plain(Theme::Light) == plain(Theme::Dark), "{view:?}");
         if view.is_none() {
             assert!(seen.iter().all(|&count| count > 10), "{seen:?}");
         }
