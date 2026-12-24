@@ -2991,3 +2991,70 @@ fn export_of_a_binarized_model_fails() {
     }
     assert!(!world.0.home.join("a.json").exists());
 }
+
+/// #192: the cache does not keep the warnings of the folder walk. Its key has only the PBOs, so such a warning
+/// would stay after the folder can be read again.
+#[test]
+fn a_folder_warning_is_given_once_and_not_after_the_folder_can_be_read() {
+    let world = World::new();
+    let locked = world.game.join("locked");
+    fs::create_dir_all(&locked).expect("mkdir");
+    let set = |mode| {
+        fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    set(0o000);
+    if fs::read_dir(&locked).is_ok() {
+        set(0o755);
+        return; // root reads it all the same
+    }
+    let game = world.game.to_str().expect("utf-8").to_string();
+    let args = ["model", "find", "--dayz", &game, "chair"];
+    let first = world.run(&args);
+    let second = world.run(&args);
+    set(0o755);
+    let third = world.run(&args);
+
+    for (code, out, err) in [&first, &second] {
+        assert_eq!(*code, 0, "{out}{err}");
+        assert_eq!(err.matches("some files are missing").count(), 1, "{err}");
+        assert!(!err.contains("some models are missing"), "{err}");
+    }
+    assert_eq!(third.0, 0, "{}", third.2);
+    assert!(!third.2.contains("are missing"), "{}", third.2);
+}
+
+/// The PBOs and folders that cannot be read are named one time each. With `-v` all of them are named, also more
+/// than the quota of one sink, on the run that builds the cache and on the run that uses it.
+#[test]
+fn many_unreadable_pbos_and_folders_are_each_named_once() {
+    let world = World::new();
+    for at in 0..12 {
+        write(
+            &world.game.join(format!("Addons/bad{at:02}.pbo")),
+            b"nonsense",
+        );
+    }
+    let locked: Vec<PathBuf> = (0..12)
+        .map(|at| world.game.join(format!("locked{at:02}")))
+        .collect();
+    let set = |mode| {
+        for folder in &locked {
+            fs::create_dir_all(folder).expect("mkdir");
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).expect("mode");
+        }
+    };
+    set(0o000);
+    let readable = fs::read_dir(&locked[0]).is_ok(); // root reads it all the same
+    let game = world.game.to_str().expect("utf-8").to_string();
+    let args = ["model", "find", "-v", "--dayz", &game, "chair"];
+    let runs = [world.run(&args), world.run(&args)];
+    set(0o755);
+    for (code, out, err) in &runs {
+        assert_eq!(*code, 0, "{out}{err}");
+        assert_eq!(err.matches("[api-bad-pbo]").count(), 12, "{err}");
+        if !readable {
+            assert_eq!(err.matches("some files are missing").count(), 12, "{err}");
+            assert!(!err.contains("some models are missing"), "{err}");
+        }
+    }
+}

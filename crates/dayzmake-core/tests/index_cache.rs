@@ -210,3 +210,17 @@ fn an_old_or_damaged_file_is_built_again() {
         assert_eq!(json["index"]["inputs"], serde_json::json!([]));
     }
 }
+
+/// The codes of the model check are warning names of the library too: a build that checks models is stored.
+#[test]
+fn a_code_of_the_model_check_is_a_known_name() {
+    let cache = Cache::new();
+    let raise: Vec<Warning> = dayzmake_core::p3d::check::codes()
+        .iter()
+        .map(|code| Warning::new(Some(code), *code))
+        .collect();
+    assert!(raise.len() > 20);
+    assert_eq!(cache.call(&raise), raise);
+    assert_eq!(cache.call(&[]), raise);
+    assert_eq!(cache.builds.get(), 1);
+}

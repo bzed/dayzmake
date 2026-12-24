@@ -139,7 +139,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - Bug fix: an index whose build gives `api-bad-mod` can be stored in the cache.
 - Bug fix: `index::cache::cached` gives the warnings of the build again when it uses a cache file (#192). If your
   program stores these warnings itself, remove that code, or you get each warning two times. A cache file is now
-  `{"warnings": [...], "index": {...}}`, and an old file is built again one time.
+  `{"warnings": [...], "index": {...}}`, and an old file is built again one time. The codes of `p3d::check` are
+  known warning names, so an index whose build checks models is stored.
+- New: `index::catalogue::ShapeOptions::folder_warnings` and `without_folder_warnings` leave out the warnings about
+  folders that cannot be read. Use it if your program stores the index and gets these warnings from
+  `index::files::files`.
 - New: `CacheOptions::warning_names` and `CacheOptions::with_warning_names` for the warning names of your program.
   An index whose build gave an unknown name is not stored.
 - New: `measure::ModelShape::binarized_center`, the bounding centre of an MLOD model as `binarize.exe` computes it

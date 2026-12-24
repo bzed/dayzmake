@@ -745,9 +745,31 @@ pub(crate) fn walk(
     names: &WarningNames,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<FileEntry>, Error> {
+    let pbos = walked_pbos(root, skip_mod_folders, names, warnings)?;
+    Ok(walk_pbos(
+        root,
+        source,
+        filter,
+        max_entries,
+        pbos,
+        names,
+        warnings,
+    ))
+}
+
+/// [`walk`] over `pbos`, the result of [`walked_pbos`] for `root`.
+pub(crate) fn walk_pbos(
+    root: &Path,
+    source: &str,
+    filter: &dyn Fn(&str) -> bool,
+    max_entries: usize,
+    pbos: Vec<PathBuf>,
+    names: &WarningNames,
+    warnings: &mut dyn WarningSink,
+) -> Vec<FileEntry> {
     let mut out: Vec<FileEntry> = Vec::new();
     let mut skipped = Skipped::default();
-    for file in walked_pbos(root, skip_mod_folders, names, warnings)? {
+    for file in pbos {
         let shown = printable(&file.display().to_string());
         let reference = PboRef::new(source, relative_name(root, &file));
         let unreadable = |warnings: &mut dyn WarningSink, why: String| {
@@ -830,7 +852,7 @@ pub(crate) fn walk(
             ),
         ));
     }
-    Ok(out)
+    out
 }
 
 /// The number of files the index skipped, and the first unsafe path with its PBO.

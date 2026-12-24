@@ -43,6 +43,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   Before, a linked folder, or a folder with a list but no access to its entries, gave no warning.
 - Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them
   only on the run that built the index. dayzmake builds each old cache file again one time.
+- Bug fix: `model` does not keep the warnings about folders that it cannot read in its cache (#192). Each run gives
+  them again, and only while the folder cannot be read.
 - `model info` (and the MCP tool `model_info`) shows the heights under `To place:` also for MLOD models (#191). The
   JSON has the new field `binarized_center`, the centre that `binarize.exe` computes. The next run reads the models
   again.

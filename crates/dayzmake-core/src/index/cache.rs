@@ -107,7 +107,10 @@ impl CacheOptions {
 
     /// All names that a cache file can hold.
     fn known_names(&self) -> impl Iterator<Item = &&'static str> {
-        WARNINGS.iter().chain(&self.warning_names)
+        WARNINGS
+            .iter()
+            .chain(crate::p3d::check::codes())
+            .chain(&self.warning_names)
     }
 }
 

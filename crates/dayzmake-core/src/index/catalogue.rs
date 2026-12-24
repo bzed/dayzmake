@@ -110,7 +110,7 @@ use super::config::{ConfigLayer, PropValue, display_path};
 use super::config_query::ClassView;
 use super::files::{
     FileEntry, FileIndexOptions, FileLookup, MODEL_NAMES, inner_name, lookup_key, pbo_files_with,
-    walk, with_extension,
+    walk_pbos, walked_pbos, with_extension,
 };
 use super::stringtable::{Stringtable, resolve};
 use crate::error::printable;
@@ -167,6 +167,10 @@ pub struct ShapeOptions {
     /// [`FileIndexOptions::skip_mod_folders`](super::files::FileIndexOptions::skip_mod_folders) does. Set it for
     /// a game folder.
     pub skip_mod_folders: bool,
+    /// Give the warnings about folders that the walk does not read (`api-models-capped`). They are not about the
+    /// content of a PBO: the key of a cache does not tell when they end. A program that stores the index, and gets
+    /// these warnings from [`files`](super::files::files), turns this off.
+    pub folder_warnings: bool,
 }
 
 impl ShapeOptions {
@@ -177,7 +181,15 @@ impl ShapeOptions {
             threads,
             max_models,
             skip_mod_folders: false,
+            folder_warnings: true,
         }
+    }
+
+    /// The same options without the warnings about folders, see [`ShapeOptions::folder_warnings`].
+    #[must_use]
+    pub fn without_folder_warnings(mut self) -> Self {
+        self.folder_warnings = false;
+        self
     }
 
     /// The same options for a game folder: without the folders of mods inside it.
@@ -263,15 +275,22 @@ impl ShapeIndex {
         warnings: &mut dyn WarningSink,
     ) -> Result<Self, Error> {
         probe(root, options.skip_mod_folders)?;
-        let mut files = walk(
+        let mut dropped = Warnings::new();
+        let folders: &mut dyn WarningSink = if options.folder_warnings {
+            &mut *warnings
+        } else {
+            &mut dropped
+        };
+        let pbos = walked_pbos(root, options.skip_mod_folders, &MODEL_NAMES, folders)?;
+        let mut files = walk_pbos(
             root,
             source,
             &|name| with_extension(name, "p3d"),
             usize::MAX,
-            options.skip_mod_folders,
+            pbos,
             &MODEL_NAMES,
             warnings,
-        )?;
+        );
         let total = files.len();
         if options.max_models > 0 && total > options.max_models {
             files.truncate(options.max_models);
@@ -389,7 +408,7 @@ fn cannot_read(root: &Path, pbo: &str, why: &str) -> Error {
     error!("cannot read the PBO \"{}\": {why}", printable(&path))
 }
 
-/// Fails when the system cannot open a PBO of `root` or cannot read its header. [`walk`] only warns for such a
+/// Fails when the system cannot open a PBO of `root` or cannot read its header. the walk only warns for such a
 /// PBO, and the index would then lack its models.
 fn probe(root: &Path, skip_mod_folders: bool) -> Result<(), Error> {
     // the walk that follows gives the warnings of the folders

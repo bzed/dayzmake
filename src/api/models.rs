@@ -104,6 +104,24 @@ impl Inputs {
     }
 }
 
+/// Passes on the warnings that are not in `listed`.
+struct Unlisted<'a> {
+    inner: &'a mut dyn WarningSink,
+    listed: &'a [Warning],
+}
+
+impl WarningSink for Unlisted<'_> {
+    fn warn(&mut self, warning: Warning) {
+        if !self.listed.contains(&warning) {
+            self.inner.warn(warning);
+        }
+    }
+
+    fn is_suppressed(&self, name: Option<&str>) -> bool {
+        self.inner.is_suppressed(name)
+    }
+}
+
 /// The files and the shapes of one source.
 fn source(
     root: &Path,
@@ -119,22 +137,20 @@ fn source(
         options = options.without_mod_folders();
         shape_options = shape_options.without_mod_folders();
     }
-    // the walks of `files` and of the build give the warnings of the folders
+    // the walk of `files` gives the warnings of the folders on each run; the cache must not keep them
+    shape_options = shape_options.without_folder_warnings();
     let inputs = pbo_files_with(root, &options, &mut Warnings::new())?;
+    // no quota: the sink of the caller has one
     let mut listed = Warnings::new();
+    listed.unlimited();
     let list = files(root, name, &options, &mut listed)?;
-    // no quota here: the sink of the caller has one, and the cache keeps its own number
-    let mut built = Warnings::new();
-    built.unlimited();
     let shapes = cache::cached(key, &inputs, refresh, warnings, |w| {
-        let index = ShapeIndex::build(root, name, &shape_options, &mut built);
-        for warning in built.into_warnings() {
-            // the walk of `files` gave this one already
-            if !listed.warnings().contains(&warning) {
-                w.warn(warning);
-            }
-        }
-        index
+        // the walk of `files` gives the warnings about damaged PBOs too
+        let mut unlisted = Unlisted {
+            inner: w,
+            listed: listed.warnings(),
+        };
+        ShapeIndex::build(root, name, &shape_options, &mut unlisted)
     })?;
     for warning in listed.into_warnings() {
         warnings.warn(warning);
