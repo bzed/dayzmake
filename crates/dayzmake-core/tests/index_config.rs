@@ -403,6 +403,12 @@ fn the_maps_addons_folders_belong_to_the_game() {
         "other.pbo",
         "class CfgVehicles { class Listed {}; };",
     );
+    // a workshop item that SteamCMD put into the server folder (#166)
+    add(
+        "steamapps/workshop/content/221100/1/addons",
+        "item.pbo",
+        "class CfgVehicles { class Item {}; };",
+    );
 
     let pbos = vanilla_config_pbos(tmp.path()).expect("the PBOs");
     let names: Vec<&str> = pbos.iter().map(|(_, name)| name.as_str()).collect();

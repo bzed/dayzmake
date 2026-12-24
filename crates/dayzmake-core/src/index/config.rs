@@ -1239,7 +1239,8 @@ pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error>
 /// the other addons folders follow, also sorted by name: the folders of the maps, such as `sakhal/addons`. The
 /// sequence is the tie-break of [`merge_sources`], so a map config without a load order stays behind the
 /// configs of `dta` and `addons`. [`super::files::pbo_files`] uses the same folder walk, with the same limits.
-/// A folder whose name starts with `@` or `!` holds mods, so the list does not include it.
+/// A folder whose name starts with `@` or `!` holds mods, so the list does not include it. The list also does not
+/// include deeper addons folders, such as the workshop items in `steamapps/workshop` of a server.
 ///
 /// A folder that the walk cannot list, or a limit of the walk, gives the warning `api-config-limit`.
 ///

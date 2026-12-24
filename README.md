@@ -32,6 +32,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - Bug fix: `extract` of a game folder also reads the `addons` folders of the maps, such as `sakhal/addons`. Before,
   it left them out without a message (#158). The new warning `extract-folder-unreadable` names a folder that it
   cannot read.
+- Bug fix: `api config`, `model` and the stringtables do not read the workshop items in `steamapps/workshop` of a
+  server folder as part of the game (#166). Name these mods with `-m`.
 
 ### 3.3.0
 
