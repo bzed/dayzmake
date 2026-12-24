@@ -566,9 +566,8 @@ box.p3d: warning: LOD 1 (Geometry): 1 face is not fully in a component; the firs
 
 Raised by: `model check`, `build --check-models`.
 
-Severity: error. The LOD has an index of a point or of a normal that is out of range, an active selection of the
-wrong size, or a tag with the name `#EndOfFile#`. dayzmake cannot write such a model. The other rules do not check
-this LOD.
+Severity: error. The LOD has an index of a point or of a normal that is out of range, or an active selection of the
+wrong size. dayzmake cannot write such a model. The other rules do not check this LOD.
 
 The data of the LOD does not agree with itself. The game can draw wrong faces or stop with an error.
 

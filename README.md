@@ -33,8 +33,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   points, textures, selections, mass and properties. `--tolerance` sets how much two numbers can differ. The status
   is 1 when the models differ.
 
-- Bug fix: dayzmake does not write an MLOD model that has a tag with the name `#EndOfFile#` (#182). The name ends the
-  list of tags, so a reader lost the tags after it.
+- Bug fix: `P3D::write` of `dayzmake-core` refuses an MLOD model that has a tag with the name `#EndOfFile#` (#182).
+  The name ends the list of tags, so a reader lost the tags after it. The CLI is not affected.
 
 - Bug fix: `model render` and the `With parts:` size of `model info` turn the fixed proxies of a model the correct
   way (#180). Before, they used the opposite turn. The next run reads the models and draws the pictures again.

@@ -150,7 +150,8 @@ no differences (tolerance 0.00001)
 ```
 
 The exit status is 0 when there are no differences. It is 1 when there are differences, with the message
-`the models differ`. It is also 1 when a file cannot be read or is binarized, with a message that names the file:
+`the models differ`. A negative or non-finite `--tolerance` is an error with status 1. The status is also 1 when a
+file cannot be read or is binarized, with a message that names the file:
 
 ```text
 $ dayzmake model diff barrel.p3d missing.p3d
@@ -163,10 +164,13 @@ error: missing.p3d: No such file or directory (os error 2)
   LODs differs, there is one difference, `lod-order`.
 - A tag pairs by its name. A property pairs also by the name of the property, and a UV set also by its number.
 - The tolerance applies to each component of points, normals, UVs, masses and the points of animation frames.
-  It does not apply to the time of a frame or to the resolution number.
+  It does not apply to the time of a frame, to the resolution number or to the unused fourth corner of a triangle.
 - With `--tolerance 0`, there are no differences exactly when dayzmake would write the same bytes for both models.
 - When two LODs have a different number of points, normals or faces, the command does not compare the elements of
   that list, and it does not compare the tags whose size depends on that number.
+- The command also does not compare UV sets when the number of face corners differs.
+- The command compares a pair of tags with an inactive tag in all cases. It always lists a tag that is only in one
+  model.
 - `at most` is the largest distance between two values.
 
 A LOD has at most one difference of each kind. `property`, `selection`, `uv-set` and `tag` are an exception: there
