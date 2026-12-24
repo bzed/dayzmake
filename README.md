@@ -27,6 +27,10 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- Bug fix: without `-f`, a command does not replace a target that another process made during the run (#189).
+
 ### 3.4.0
 
 With dayzmake-core 0.7.2.

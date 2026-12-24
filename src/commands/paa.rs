@@ -36,7 +36,7 @@ pub fn cmd_paa2img(input_path: &Path, output_path: &Path, force: bool) -> Result
         .map_err(|e| error!("{}", e))
         .prepend_error("Failed to save output image:")?;
     let mut file =
-        AtomicTarget::create_with(output_path, true, false, "Failed to save output image:")?;
+        AtomicTarget::create_with(output_path, force, false, "Failed to save output image:")?;
     file.write_all(encoded.get_ref())
         .prepend_error("Failed to save output image:")?;
     file.commit()?;
@@ -78,7 +78,7 @@ pub fn cmd_img2paa(
 
     let mut file = AtomicTarget::create_with(
         output_path,
-        true,
+        force,
         false,
         "Failed to create output PAA file:",
     )?;

@@ -33,7 +33,7 @@ An unknown command or option prints `Invalid arguments.` followed by the usage t
 | Option | Meaning |
 |---|---|
 | `-v`, `--verbose` | Remove the limit of ten warnings for each warning name. `api` also prints a `# <index>: <build>` line for each index. |
-| `-f`, `--force` | Overwrite the target if it exists. Without it, an existing target is an error: `Target file "x" already exists. Use --force to overwrite.` |
+| `-f`, `--force` | Overwrite the target if it exists. Without it, an existing target is an error: `Target file "x" already exists. Use --force to overwrite.` This is also true for a target that another process makes during the run. |
 | `-w <name>`, `--warning <name>` | Mute the warning with this name. Repeatable. See [Warnings](warnings.md). |
 | `-i <folder>`, `--include <folder>` | A folder that dayzmake searches for absolute includes. Repeatable. See [Config files and the preprocessor](../guides/configs.md). |
 

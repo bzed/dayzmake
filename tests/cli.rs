@@ -3,7 +3,7 @@
 #[path = "../crates/dayzmake-core/tests/support/mod.rs"]
 mod support;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Points `HOME` and the XDG directories of `cmd` at `home`, so a test never reads or writes the
@@ -2358,4 +2358,170 @@ fn proton_binarize_finds_the_materials_of_the_game() {
     assert!(err.contains("gone.rvmat"), "{err}");
     let drive = std::fs::read_to_string(dir.path().join("out.p3d")).unwrap();
     assert!(drive.contains("./dz/data/data/wood.rvmat"), "{drive}");
+}
+
+// ---- a target made during the run (#189) ----
+
+fn exists_text(target: &Path) -> String {
+    format!(
+        "Target file \"{}\" already exists. Use --force to overwrite.",
+        target.display()
+    )
+}
+
+/// An [`AtomicTarget`](dayzmake::cli_io::AtomicTarget) for `target` with `data` written, not committed.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn pending(target: &Path, force: bool) -> dayzmake::cli_io::AtomicTarget {
+    use std::io::Write;
+    let mut t = dayzmake::cli_io::AtomicTarget::create(target, force).unwrap();
+    t.write_all(b"mine").unwrap();
+    t
+}
+
+#[test]
+fn atomic_target_does_not_replace_a_file_made_during_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out.pbo");
+    let t = pending(&target, false);
+    std::fs::write(&target, b"theirs").unwrap();
+    let err = t.commit().unwrap_err().to_string();
+    assert_eq!(err, exists_text(&target));
+    assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
+    assert_eq!(names(dir.path()), ["out.pbo"]);
+}
+
+#[test]
+fn atomic_target_with_force_replaces_a_file_made_during_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out.pbo");
+    let t = pending(&target, true);
+    std::fs::write(&target, b"theirs").unwrap();
+    t.commit().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"mine");
+    assert_eq!(names(dir.path()), ["out.pbo"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_target_and_links_made_during_the_run() {
+    use std::os::unix::fs::symlink;
+    for force in [false, true] {
+        // the given path is a dangling link; its target appears
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link.pbo");
+        let real = dir.path().join("real.pbo");
+        symlink("real.pbo", &link).unwrap();
+        let t = pending(&link, force);
+        std::fs::write(&real, b"theirs").unwrap();
+        let result = t.commit().map_err(|e| e.to_string());
+        if force {
+            result.unwrap();
+            assert_eq!(std::fs::read(&real).unwrap(), b"mine");
+        } else {
+            assert_eq!(result.unwrap_err(), exists_text(&link));
+            assert_eq!(std::fs::read(&real).unwrap(), b"theirs");
+        }
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(names(dir.path()), ["link.pbo", "real.pbo"]);
+
+        // a link (here a dangling one) appears at the target
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("out.pbo");
+        let t = pending(&target, force);
+        symlink("nowhere", &target).unwrap();
+        let result = t.commit().map_err(|e| e.to_string());
+        if force {
+            result.unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"mine");
+        } else {
+            assert_eq!(result.unwrap_err(), exists_text(&target));
+            assert_eq!(std::fs::read_link(&target).unwrap(), Path::new("nowhere"));
+        }
+        assert_eq!(names(dir.path()), ["out.pbo"]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_target_writes_through_a_dangling_link_without_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("link.pbo");
+    std::os::unix::fs::symlink("real.pbo", &link).unwrap();
+    pending(&link, false).commit().unwrap();
+    assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(dir.path().join("real.pbo")).unwrap(), b"mine");
+    assert_eq!(names(dir.path()), ["link.pbo", "real.pbo"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_target_gives_a_new_file_the_default_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let target = dir.path().join("out.pbo");
+    pending(&target, false).commit().unwrap();
+    let probe = dir.path().join("probe");
+    std::fs::write(&probe, b"").unwrap();
+    assert_eq!(mode(&target), mode(&probe));
+}
+
+/// `binarize` passes its `force` to the target: the output appears between the check of the command and the
+/// rename (the warning about the binarized input comes in between).
+#[test]
+fn binarize_does_not_replace_an_output_made_during_the_run() {
+    struct MakeOutput(PathBuf);
+    impl dayzmake_core::warning::WarningSink for MakeOutput {
+        fn warn(&mut self, _: dayzmake_core::warning::Warning) {
+            std::fs::write(&self.0, b"theirs").unwrap();
+        }
+        fn is_suppressed(&self, _: Option<&str>) -> bool {
+            false
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.p3d");
+    std::fs::write(&input, b"ODOL\x38\0\0\0data").unwrap();
+    let output = dir.path().join("out.p3d");
+    let mut sink = MakeOutput(output.clone());
+    let err = dayzmake::commands::binarize::cmd_binarize(input, &output, false, &mut sink)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(err, exists_text(&output));
+    assert_eq!(std::fs::read(&output).unwrap(), b"theirs");
+    assert_eq!(names(dir.path()), ["in.p3d", "out.p3d"]);
+}
+
+/// `img2paa` passes its `force` to the target: the input is a FIFO, so the output appears after the check
+/// of the command (opening the FIFO for writing waits until the command opens it).
+#[cfg(unix)]
+#[test]
+fn img2paa_does_not_replace_an_output_made_during_the_run() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.pnm");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&input)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let output = dir.path().join("out.paa");
+    let (source, target) = (input.clone(), output.clone());
+    let command = std::thread::spawn(move || {
+        dayzmake::commands::paa::cmd_img2paa(&source, &target, "DXT1", false, false)
+            .map_err(|e| e.to_string())
+    });
+    let mut fifo = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&input)
+        .unwrap();
+    std::fs::write(&output, b"theirs").unwrap();
+    fifo.write_all(b"P6\n4 4\n255\n").unwrap();
+    fifo.write_all(&[128; 48]).unwrap();
+    drop(fifo);
+    assert_eq!(command.join().unwrap().unwrap_err(), exists_text(&output));
+    assert_eq!(std::fs::read(&output).unwrap(), b"theirs");
+    assert_eq!(names(dir.path()), ["in.pnm", "out.paa"]);
 }

@@ -1,7 +1,7 @@
 //! Key generation, signing and verification commands.
 
 use std::io::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::cli_io::{AtomicTarget, open_input};
 use dayzmake_core::error;
@@ -44,7 +44,7 @@ pub fn cmd_keygen(keyname: PathBuf, force: bool) -> Result<(), Error> {
     }
     let mut private_file = AtomicTarget::create_with(
         &private_key_path,
-        true,
+        force,
         true,
         "Failed to create private key:",
     )?;
@@ -62,22 +62,31 @@ pub fn cmd_keygen(keyname: PathBuf, force: bool) -> Result<(), Error> {
     }
     let mut public_file = AtomicTarget::create_with(
         &public_key_path,
-        true,
+        force,
         false,
         "Failed to create public key:",
     )?;
     public_key
         .write(&mut public_file)
         .prepend_error("Failed to write public key:")?;
-    // the public key first: if the second rename fails, the old private key is kept; that can leave a new public key
-    // without its private key, and the error says the public key was already replaced
-    public_file.commit()?;
-    private_file.commit().prepend_error(format!(
-        "The public key \"{}\" was already replaced:",
-        public_key_path.display()
-    ))?;
+    commit_keys(public_file, private_file, &public_key_path, force)
+}
 
-    Ok(())
+/// The public key first: if the second rename fails, the old private key is kept. That can leave a new public key
+/// without its private key, and the error says so.
+fn commit_keys(
+    public_file: AtomicTarget,
+    private_file: AtomicTarget,
+    public_key_path: &Path,
+    force: bool,
+) -> Result<(), Error> {
+    public_file.commit()?;
+    // without `force` there was no public key to replace
+    let done = if force { "replaced" } else { "written" };
+    private_file.commit().prepend_error(format!(
+        "The public key \"{}\" was already {done}:",
+        public_key_path.display()
+    ))
 }
 
 /// Signs a PBO with the given private key.
@@ -116,7 +125,7 @@ pub fn cmd_sign(
     }
     let sig = privatekey.sign(&pbo, version)?;
     let mut file =
-        AtomicTarget::create_with(&sig_path, true, false, "Failed to open signature file:")?;
+        AtomicTarget::create_with(&sig_path, force, false, "Failed to open signature file:")?;
     sig.write(&mut file)
         .prepend_error("Failed to write signature:")?;
     file.commit()?;
@@ -154,4 +163,30 @@ pub fn cmd_verify(
         .prepend_error("Failed to read signature:")?;
 
     publickey.verify(&pbo, &sig)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `keygen` cannot be raced from outside, so this tests the step that it runs last.
+    #[test]
+    fn a_private_key_made_during_the_run_is_kept() {
+        for (force, done) in [(false, "written"), (true, "replaced")] {
+            let dir = tempfile::tempdir().unwrap();
+            let public = dir.path().join("k.bikey");
+            let private = dir.path().join("k.biprivatekey");
+            let public_file = AtomicTarget::create(&public, force).unwrap();
+            let private_file = AtomicTarget::create(&private, force).unwrap();
+            // a directory cannot be replaced, with and without `force`
+            std::fs::create_dir(&private).unwrap();
+            let text = commit_keys(public_file, private_file, &public, force)
+                .unwrap_err()
+                .to_string();
+            assert!(text.contains(&format!("was already {done}:")), "{text}");
+            assert_eq!(text.contains("Use --force"), !force, "{text}");
+            assert!(public.is_file() && private.is_dir());
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
 }

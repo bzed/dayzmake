@@ -54,13 +54,13 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 dayzmake-core = { path = "crates/dayzmake-core", version = "0.7.2", features = ["index", "p3d-json", "render"] }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
+tempfile = "3.27"
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1.11"
 winreg = "0.52"
 
 [dev-dependencies]
-tempfile = "3.10"
 insta = { version = "1.49.0", features = ["json"] }
 lzo1x = "0.2.2"
 

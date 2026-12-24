@@ -38,14 +38,14 @@ pub fn cmd_binarize(
             .in_file(input.to_string_lossy()),
         );
         let mut source = crate::cli_io::open_input(&input, "input file")?;
-        let mut file = AtomicTarget::create_with(output, true, false, "Failed to open output:")?;
+        let mut file = AtomicTarget::create_with(output, force, false, "Failed to open output:")?;
         std::io::copy(&mut source, &mut file).prepend_error("Failed to write result to file:")?;
         file.commit()?;
         return Ok(());
     }
 
     // the target first: no sandbox is set up for a target that is rejected
-    let mut file = AtomicTarget::create_with(output, true, false, "Failed to open output:")?;
+    let mut file = AtomicTarget::create_with(output, force, false, "Failed to open output:")?;
     // `dayzmake binarize` always goes through Proton on unix; `close()` below removes the sandbox
     let mut binarizer = Binarizer::new(if cfg!(windows) {
         BinarizeBackend::Native
