@@ -403,6 +403,53 @@ UV set and make it again.
 box.p3d: warning: LOD 0 (Resolution 1): tag "#UVSet#" has 36 bytes, which is the wrong size for 3 points, 1 faces and 3 face corners [model-bad-tag]
 ```
 
+## model-component-name
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A collision LOD (Geometry, View Geometry or Fire Geometry) has selections that start with
+`component`, but none is `Component` and a number. The case of the letters does not count.
+
+The game reads only the selections `Component01`, `Component02` and so on as components. The object has no collision
+there.
+
+To correct it, give each selection the name `Component` and a number, without `_` and without other characters. In
+Object Builder, "Find components" makes these selections.
+
+```text
+box.p3d: warning: LOD 2 (View Geometry): no selection is "Component" and a number; 1 name starts with "component", the first is "Component_01" [model-component-name]
+```
+
+## model-degenerate-face
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A face of a collision LOD has no area: its area is below 5e-9 square metres. A quad with three
+corners in one line has an area and does not count.
+
+A face without area has no direction. The game can compute a wrong collision for its component.
+
+To correct it, remove the face or move its points apart. In Object Builder, merge the points that are too near.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 face has no area; the first is face 6 [model-degenerate-face]
+```
+
+## model-face-without-component
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A collision LOD has components, but a face, or a point of a face, is in none of them. The faces
+of a proxy do not count. The faces that `model-part-without-component` reports do not count.
+
+That face or point is not a part of the collision.
+
+To correct it, add the face and its points to a component. In Object Builder, run "Find components" again.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 face is not fully in a component; the first is face 3 [model-face-without-component]
+```
+
 ## model-inconsistent
 
 Raised by: `model check`, `build --check-models`.
@@ -465,6 +512,22 @@ the model to stay.
 box.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-autocenter]
 ```
 
+## model-no-component
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. A collision LOD has faces and no selection that starts with `component`. The faces of a proxy do not
+count.
+
+Without components, the game has no collision for the LOD. Players and bullets go through the object.
+
+To correct it, select each closed convex part and give it the name `Component01`, `Component02` and so on. In Object
+Builder, use "Find components".
+
+```text
+box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]
+```
+
 ## model-normals-budget
 
 Raised by: `model check`, `build --check-models`.
@@ -477,6 +540,60 @@ To correct it, make the LOD simpler, split the model into proxies, or let faces 
 
 ```text
 box.p3d: warning: LOD 0 (Resolution 1): the LOD has 40000 normals, more than 32768 [model-normals-budget]
+```
+
+## model-open-edges
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A collision LOD has an edge that an odd number of faces use. The faces of a proxy do not count.
+Corners at the same position are the same corner, although they can be separate points.
+
+The part has a hole. The game can compute a wrong collision for it.
+
+To correct it, close the part: add the missing face, or merge the points that must be at the same position.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 4 edges have an odd number of faces; the first is at face 0 [model-open-edges]
+```
+
+## model-part-inside-out
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error, warning or note. The faces of a closed part point out. The normals of an editable model must point
+into the solid. A part is the faces that share corner positions. An open part and a flat part are not tested.
+
+| LOD | All closed parts are inside out | Some closed parts are inside out |
+|---|---|---|
+| collision LOD | error | warning |
+| visual LOD | warning | note |
+
+In a collision LOD, the game does not collide correctly with such a part. In a visual LOD, the player sees the object
+from inside. A part of a visual LOD can also be a room that the player sees from inside, so one part is only a note.
+The test uses the signed volume of a part. The volume is a sum, so a part that is turned can cancel a healthy part
+that touches it.
+
+To correct it, turn the faces of the part around (in Object Builder, select the part and reverse its faces). If the
+whole model comes from Blender, check the settings of the export.
+
+```text
+box.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+```
+
+## model-part-without-component
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. A collision LOD has components, but a closed part has no face and no point in any of them.
+
+The game has no collision for that part.
+
+To correct it, give the part its own component, for example `Component02`. In Object Builder, run "Find components"
+again.
+
+```text
+box.p3d: error: LOD 1 (Geometry): 1 closed part is in no component; the first has face 6 [model-part-without-component]
 ```
 
 ## model-unknown-lod

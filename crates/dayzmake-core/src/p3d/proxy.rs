@@ -141,8 +141,14 @@ fn narrow(vector: [f64; 3]) -> [f32; 3] {
     vector.map(narrow_value)
 }
 
-/// The proxy of the selection `tagg`, or the reason why it is not one.
-fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, String> {
+/// The face of the selection `tagg` and the point indices of its corners, if the selection has
+/// the shape of a proxy: one face, a triangle, and the three points of that face. Else the reason
+/// why it does not. The area and the coordinates of the triangle do not count.
+pub(crate) fn triangle_of(
+    lod: &LOD,
+    tagg: &Tagg,
+    counts: LodCounts,
+) -> Result<(usize, [usize; 3]), String> {
     let weights = match TagData::decode(tagg, counts) {
         Ok(TagData::Weights(weights)) => weights,
         Ok(_) => return Err("the tag is not a selection".to_string()),
@@ -162,16 +168,23 @@ fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, 
     // Four points are enough to see that the selection has too many. A face that uses a point
     // twice never agrees, because the selected points are all different.
     let selected: Vec<usize> = weights.point_indices().take(4).collect();
-    let three_points = || "the selection must have the three points of its face".to_string();
     if selected != sorted {
-        return Err(three_points());
+        return Err(THREE_POINTS.to_string());
     }
+    Ok((face, indices))
+}
+
+const THREE_POINTS: &str = "the selection must have the three points of its face";
+
+/// The proxy of the selection `tagg`, or the reason why it is not one.
+fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, String> {
+    let (_, indices) = triangle_of(lod, tagg, counts)?;
     let mut triangle = [[0.0f32; 3]; 3];
     for (corner, index) in triangle.iter_mut().zip(indices) {
         *corner = lod
             .points
             .get(index)
-            .ok_or_else(three_points)?
+            .ok_or_else(|| THREE_POINTS.to_string())?
             .coords
             .into();
     }

@@ -3,6 +3,10 @@
 //! [`P3D::check`](crate::p3d::P3D::check) gives the faults of a model as [`Finding`]s. A finding has a
 //! [`Severity`], a code and a message, and usually the LOD. [`codes`] lists the codes.
 //!
+//! The rules find faults in the structure, in the names and in the collision geometry. The triangle
+//! of a proxy does not count as a face of the collision geometry. A *part* is the faces that share
+//! corner positions, and a *component* is a selection `Component` and a number.
+//!
 //! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
 //! the licence text.
@@ -12,17 +16,26 @@ use std::fmt;
 use super::{LOD, P3D};
 use crate::error::printable;
 
+mod collision;
 mod names;
+mod parts;
 
 /// The codes of all findings, sorted.
 const CODES: &[&str] = &[
     "model-absolute-path",
     "model-bad-tag",
+    "model-component-name",
+    "model-degenerate-face",
+    "model-face-without-component",
     "model-inconsistent",
     "model-long-property",
     "model-mass-outside-geometry",
     "model-no-autocenter",
+    "model-no-component",
     "model-normals-budget",
+    "model-open-edges",
+    "model-part-inside-out",
+    "model-part-without-component",
     "model-unknown-lod",
 ];
 
@@ -171,4 +184,5 @@ fn check_lod(lod: &LOD, options: &CheckOptions, report: &mut Report<'_>) {
         return;
     }
     names::check(lod, options, report);
+    collision::check(lod, &parts::proxy_faces(lod), report);
 }

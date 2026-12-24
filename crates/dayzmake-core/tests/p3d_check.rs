@@ -1,5 +1,11 @@
 //! The check of MLOD models.
 
+#![expect(
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "the helpers of the tests work on their own data"
+)]
+
 use dayzmake_core::p3d::check::{CheckOptions, Finding, Severity, codes};
 use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 
@@ -329,12 +335,460 @@ fn the_codes_are_sorted() {
         [
             "model-absolute-path",
             "model-bad-tag",
+            "model-component-name",
+            "model-degenerate-face",
+            "model-face-without-component",
             "model-inconsistent",
             "model-long-property",
             "model-mass-outside-geometry",
             "model-no-autocenter",
+            "model-no-component",
             "model-normals-budget",
+            "model-open-edges",
+            "model-part-inside-out",
+            "model-part-without-component",
             "model-unknown-lod",
         ]
     );
+}
+
+const VIEW_GEOMETRY: f32 = 6.0e15;
+const FIRE_GEOMETRY: f32 = 7.0e15;
+
+/// The corners of the sides of a box, for faces that point in. Bit 0 of a corner is x, bit 1 is
+/// y, bit 2 is z.
+const SIDES: [[usize; 4]; 6] = [
+    [2, 6, 4, 0],
+    [5, 7, 3, 1],
+    [4, 5, 1, 0],
+    [3, 7, 6, 2],
+    [1, 3, 2, 0],
+    [6, 7, 5, 4],
+];
+
+fn point(coords: [f32; 3]) -> Point {
+    let mut point = Point::new();
+    point.coords = coords.into();
+    point
+}
+
+/// Adds a face on the points with these indices.
+fn add_face(lod: &mut LOD, corners: &[usize]) {
+    let mut face = Face::new();
+    face.vertices = corners
+        .iter()
+        .map(|&index| {
+            let mut vertex = Vertex::new();
+            vertex.point_index = u32::try_from(index).unwrap();
+            vertex
+        })
+        .collect();
+    lod.faces.push(face);
+}
+
+/// Adds a box of 8 points and 6 quads that point in.
+fn add_box(lod: &mut LOD, min: [f32; 3], max: [f32; 3]) {
+    let first = lod.points.len();
+    for corner in 0..8 {
+        lod.points.push(point(std::array::from_fn(|axis| {
+            if corner & (1 << axis) == 0 {
+                min[axis]
+            } else {
+                max[axis]
+            }
+        })));
+    }
+    for side in SIDES {
+        add_face(lod, &side.map(|corner| first + corner));
+    }
+}
+
+/// A copy of the parts of the LOD that these tests use.
+fn copy(lod: &LOD) -> LOD {
+    let mut copy = LOD::new(lod.resolution);
+    copy.points = lod.points.iter().map(|p| point(p.coords.into())).collect();
+    copy.face_normals.clone_from(&lod.face_normals);
+    for face in &lod.faces {
+        let corners: Vec<usize> = face
+            .vertices
+            .iter()
+            .map(|v| v.point_index as usize)
+            .collect();
+        add_face(&mut copy, &corners);
+    }
+    copy.taggs.clone_from(&lod.taggs);
+    copy
+}
+
+/// Turns the faces from `from` around.
+fn turn(lod: &mut LOD, from: usize) {
+    for face in &mut lod.faces[from..] {
+        face.vertices.reverse();
+    }
+}
+
+/// A LOD with this number, the property `autocenter` and one normal.
+fn solid(resolution: f32) -> LOD {
+    let mut lod = LOD::new(resolution);
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    lod.taggs.push(property(b"autocenter", b"0"));
+    lod
+}
+
+/// Adds a selection. Call it after the last point and face.
+fn select(lod: &mut LOD, name: &str, points: &[usize], faces: &[usize]) {
+    let mut data = vec![0; lod.points.len() + lod.faces.len()];
+    for &index in points {
+        data[index] = 1;
+    }
+    for &index in faces {
+        data[lod.points.len() + index] = 1;
+    }
+    lod.taggs.push(Tagg::new(1, name, data));
+}
+
+/// Adds a selection with all points and faces.
+fn select_all(lod: &mut LOD, name: &str) {
+    let points: Vec<usize> = (0..lod.points.len()).collect();
+    let faces: Vec<usize> = (0..lod.faces.len()).collect();
+    select(lod, name, &points, &faces);
+}
+
+/// A LOD with one box of 1 m.
+fn boxed(resolution: f32) -> LOD {
+    let mut lod = solid(resolution);
+    add_box(&mut lod, [0.0; 3], [1.0; 3]);
+    lod
+}
+
+fn component_box() -> LOD {
+    let mut lod = boxed(GEOMETRY);
+    select_all(&mut lod, "Component01");
+    lod
+}
+
+#[test]
+fn a_healthy_box_has_no_finding() {
+    for resolution in [GEOMETRY, VIEW_GEOMETRY, FIRE_GEOMETRY] {
+        let mut lod = boxed(resolution);
+        select_all(&mut lod, "Component01");
+        assert_eq!(found(lod), NONE, "{resolution}");
+    }
+    assert_eq!(found(boxed(1.0)), NONE);
+}
+
+#[test]
+fn a_box_without_component_is_an_error_in_each_collision_lod() {
+    let lods = vec![
+        boxed(GEOMETRY),
+        boxed(VIEW_GEOMETRY),
+        boxed(FIRE_GEOMETRY),
+        boxed(1.0),
+        boxed(3.0e15),
+    ];
+    let findings = model(lods).check(&CheckOptions::new());
+    assert_eq!(findings.len(), 3, "{findings:?}");
+    for (index, finding) in findings.iter().enumerate() {
+        assert_eq!(finding.code, "model-no-component");
+        assert_eq!(finding.severity, Severity::Error);
+        assert_eq!(finding.lod, Some(index));
+        assert_eq!(
+            finding.message,
+            "6 faces and no selection \"Component01\", \"Component02\" and so on"
+        );
+    }
+}
+
+#[test]
+fn an_inactive_component_does_not_count() {
+    let mut lod = component_box();
+    lod.taggs.last_mut().unwrap().active = 0;
+    assert_eq!(found(lod), ["model-no-component"]);
+}
+
+#[test]
+fn component01_in_lower_case_is_a_component() {
+    for name in ["component01", "COMPONENT7"] {
+        let mut lod = boxed(GEOMETRY);
+        select_all(&mut lod, name);
+        assert_eq!(found(lod), NONE, "{name}");
+    }
+}
+
+#[test]
+fn component_with_underscore_warns() {
+    for name in ["Component_01", "component", "Component01a"] {
+        let mut lod = boxed(GEOMETRY);
+        select_all(&mut lod, name);
+        let finding = one(lod);
+        assert_eq!(finding.code, "model-component-name", "{name}");
+        assert_eq!(finding.severity, Severity::Warning);
+        assert!(finding.message.contains(name), "{}", finding.message);
+    }
+    let mut lod = component_box();
+    select_all(&mut lod, "component_extra");
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn a_second_box_outside_the_components_is_an_error() {
+    let mut lod = boxed(GEOMETRY);
+    add_box(&mut lod, [3.0; 3], [4.0; 3]);
+    let points: Vec<usize> = (0..8).collect();
+    select(&mut lod, "Component01", &points, &[0, 1, 2, 3, 4, 5]);
+    // The faces and points of that part give no second finding.
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-part-without-component");
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(
+        finding.message,
+        "1 closed part is in no component; the first has face 6"
+    );
+}
+
+#[test]
+fn one_uncovered_face_of_a_covered_box_warns() {
+    let mut lod = boxed(GEOMETRY);
+    let points: Vec<usize> = (0..8).collect();
+    select(&mut lod, "Component01", &points, &[0, 1, 2, 4, 5]);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-face-without-component");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "1 face is not fully in a component; the first is face 3"
+    );
+}
+
+#[test]
+fn a_face_whose_points_are_uncovered_warns() {
+    let mut lod = boxed(GEOMETRY);
+    let points: Vec<usize> = (1..8).collect();
+    select(&mut lod, "Component01", &points, &[0, 1, 2, 3, 4, 5]);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-face-without-component");
+    assert_eq!(
+        finding.message,
+        "3 faces are not fully in a component; the first is face 0"
+    );
+}
+
+#[test]
+fn two_components_cover_together() {
+    let mut lod = boxed(GEOMETRY);
+    select(&mut lod, "Component01", &[0, 1, 2, 3], &[0, 1, 2]);
+    select(&mut lod, "Component02", &[4, 5, 6, 7], &[3, 4, 5]);
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn an_inside_out_box_is_an_error_and_one_of_two_is_a_warning() {
+    let mut lod = component_box();
+    turn(&mut lod, 0);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-part-inside-out");
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(
+        finding.message,
+        "1 of 1 closed part is inside out; the first has face 0"
+    );
+
+    let mut lod = boxed(GEOMETRY);
+    add_box(&mut lod, [3.0; 3], [4.0; 3]);
+    turn(&mut lod, 6);
+    select_all(&mut lod, "Component01");
+    let finding = one(lod);
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "1 of 2 closed parts is inside out; the first has face 6"
+    );
+}
+
+#[test]
+fn an_inside_out_visual_lod_is_a_warning_and_one_part_a_note() {
+    let mut lod = boxed(1.0);
+    turn(&mut lod, 0);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-part-inside-out");
+    assert_eq!(finding.severity, Severity::Warning);
+
+    let mut lod = boxed(1.0);
+    add_box(&mut lod, [3.0; 3], [4.0; 3]);
+    turn(&mut lod, 6);
+    let finding = one(lod);
+    assert_eq!(finding.severity, Severity::Note);
+
+    // Other kinds of LOD are not solids.
+    for resolution in [1.0e3, 3.0e15] {
+        let mut lod = boxed(resolution);
+        turn(&mut lod, 0);
+        assert_eq!(found(lod), NONE, "{resolution}");
+    }
+}
+
+#[test]
+fn a_small_box_far_from_the_origin_has_a_volume() {
+    let mut lod = solid(GEOMETRY);
+    add_box(&mut lod, [1000.0; 3], [1000.5; 3]);
+    select_all(&mut lod, "Component01");
+    turn(&mut lod, 0);
+    assert_eq!(found(lod), ["model-part-inside-out"]);
+}
+
+#[test]
+fn two_boxes_that_share_an_edge_are_closed() {
+    let mut lod = boxed(GEOMETRY);
+    add_box(&mut lod, [1.0, 1.0, 0.0], [2.0, 2.0, 1.0]);
+    select_all(&mut lod, "Component01");
+    assert_eq!(found(copy(&lod)), NONE);
+    // The part is closed, so the sign of its volume counts.
+    turn(&mut lod, 0);
+    assert_eq!(found(lod), ["model-part-inside-out"]);
+}
+
+#[test]
+fn a_box_without_component_has_one_finding() {
+    assert_eq!(found(boxed(GEOMETRY)), ["model-no-component"]);
+}
+
+#[test]
+fn a_box_with_split_corners_is_closed() {
+    let mut lod = component_box();
+    lod.taggs.pop();
+    // Each face gets its own points; one of them has -0.0 for 0.0.
+    let old: Vec<[f32; 3]> = lod.points.iter().map(|p| p.coords.into()).collect();
+    lod.points.clear();
+    for face in &mut lod.faces {
+        for vertex in &mut face.vertices {
+            let mut coords = old[vertex.point_index as usize];
+            if lod.points.is_empty() {
+                coords = coords.map(|v| if v == 0.0 { -0.0 } else { v });
+            }
+            vertex.point_index = u32::try_from(lod.points.len()).unwrap();
+            lod.points.push(point(coords));
+        }
+    }
+    select_all(&mut lod, "Component01");
+    assert_eq!(found(copy(&lod)), NONE);
+    turn(&mut lod, 0);
+    assert_eq!(found(lod), ["model-part-inside-out"]);
+}
+
+#[test]
+fn a_box_with_a_missing_face_has_open_edges() {
+    let mut lod = boxed(GEOMETRY);
+    lod.faces.pop();
+    select_all(&mut lod, "Component01");
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-open-edges");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "4 edges have an odd number of faces; the first is at face 0"
+    );
+}
+
+#[test]
+fn a_flat_double_sheet_is_not_a_closed_part() {
+    let mut lod = solid(GEOMETRY);
+    lod.points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+        .map(point)
+        .into();
+    add_face(&mut lod, &[0, 1, 2]);
+    add_face(&mut lod, &[2, 1, 0]);
+    select(&mut lod, "Component01", &[], &[]);
+    // Neither inside out nor a part without component.
+    assert_eq!(found(lod), ["model-face-without-component"]);
+}
+
+/// Adds a proxy: three new points, a triangle and its selection. Call it before other selections.
+fn add_proxy(lod: &mut LOD, name: &str) {
+    let first = lod.points.len();
+    for coords in [[5.0, 0.0, 0.0], [5.0, 2.0, 0.0], [5.0, 0.0, 1.0]] {
+        lod.points.push(point(coords));
+    }
+    add_face(lod, &[first, first + 1, first + 2]);
+    select(
+        lod,
+        name,
+        &[first, first + 1, first + 2],
+        &[lod.faces.len() - 1],
+    );
+}
+
+#[test]
+fn a_proxy_triangle_in_geometry_does_not_count() {
+    let mut lod = boxed(GEOMETRY);
+    add_proxy(&mut lod, "PROXY:dz\\a.001");
+    let points: Vec<usize> = (0..8).collect();
+    select(&mut lod, "Component01", &points, &[0, 1, 2, 3, 4, 5]);
+    assert_eq!(found(lod), NONE);
+
+    // A LOD with proxies only has no faces.
+    let mut lod = solid(GEOMETRY);
+    add_proxy(&mut lod, "proxy:dz\\a.001");
+    assert_eq!(found(lod), NONE);
+
+    // A box below a proxy name is collision geometry.
+    let mut lod = boxed(GEOMETRY);
+    select_all(&mut lod, "proxy:dz\\a.001");
+    assert_eq!(found(lod), ["model-no-component"]);
+}
+
+#[test]
+fn a_face_without_area_warns() {
+    let mut lod = component_box();
+    lod.taggs.pop();
+    add_face(&mut lod, &[0, 1, 1]);
+    select_all(&mut lod, "Component01");
+    let finding = check(lod)
+        .into_iter()
+        .find(|f| f.code == "model-degenerate-face")
+        .unwrap();
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(finding.message, "1 face has no area; the first is face 6");
+}
+
+#[test]
+fn a_quad_with_three_corners_in_line_is_not_degenerate() {
+    let mut lod = solid(GEOMETRY);
+    lod.points = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ]
+    .map(point)
+    .into();
+    add_face(&mut lod, &[0, 1, 2, 3]);
+    select_all(&mut lod, "Component01");
+    assert_eq!(found(lod), ["model-open-edges"]);
+}
+
+#[test]
+fn nan_coordinates_do_not_panic() {
+    for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+        for resolution in [GEOMETRY, 1.0] {
+            let mut lod = boxed(resolution);
+            turn(&mut lod, 0);
+            lod.points[0].coords = (bad, -bad, bad);
+            select_all(&mut lod, "Component01");
+            let codes = found(lod);
+            if !bad.is_finite() {
+                assert!(!codes.contains(&"model-part-inside-out"), "{codes:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn many_faces_are_checked_in_a_short_time() {
+    let mut lod = solid(GEOMETRY);
+    for index in 0..30_000_u16 {
+        let x = f32::from(index) * 2.0;
+        add_box(&mut lod, [x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]);
+    }
+    select_all(&mut lod, "Component01");
+    assert_eq!(found(lod), NONE);
 }
