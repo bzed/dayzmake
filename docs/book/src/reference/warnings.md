@@ -754,7 +754,7 @@ Raised by: `model check`, `build --check-models`.
 Severity: warning or note. A closed part of a component of a collision LOD is not convex: one of its points is in
 front of one of its triangles. The distance must be more than 1 mm plus 0.1 % of the diagonal of the box of the part.
 A file holds the coordinates with a limited precision, so a narrow triangle has an inexact direction. For each
-triangle, the check adds `4 * 1.19e-7 * reach * diagonal / height` to the distance. `reach` is the largest absolute
+triangle, the check adds `4 * 1.19e-7 * reach * diagonal / height` to this limit. `reach` is the largest absolute
 coordinate of the part (at least 1). `height` is the smallest height of the triangle.
 A face with four corners counts as two triangles. Triangles below 5e-9 square metres do not count. An open part is not
 tested. Each component that is not convex has one finding, with the largest distance.

@@ -229,8 +229,9 @@ fn triangles(lod: &LOD, face: &Face) -> impl Iterator<Item = [[f64; 3]; 3]> {
 /// The largest distance of a point in front of a triangle of the part, and the face of that
 /// triangle, of the distances above the tolerance of their triangle. `points` is from [`points`].
 ///
-/// The tolerance grows for a narrow triangle far from the origin: the rounding of the file turns
-/// its plane, so that its distances say nothing.
+/// The tolerance grows for a narrow triangle: the rounding of the file turns its plane, so that
+/// small distances to it say nothing. It grows more for a part far from the origin. Near the origin
+/// it still grows, because the reach is at least 1.
 fn bent(lod: &LOD, part: &Part, points: &[[f64; 3]]) -> Option<(f64, usize)> {
     let origin = part
         .faces

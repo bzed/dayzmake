@@ -1337,6 +1337,22 @@ fn a_box_with_a_corner_pushed_in_is_not_convex() {
     lod.points[7].coords = (0.5, 0.5, 0.5);
     let finding = one(lod);
     assert_eq!(finding.code, "model-part-not-convex");
+    assert!(finding.message.contains("0.707 m"), "{}", finding.message);
+}
+
+/// A bend of 1 cm is far above the tolerance, also 100 m from the origin, where the rounding of the
+/// coordinates is larger. A factor of the rounding that is much too large would hide it.
+#[test]
+fn a_bend_of_1_cm_far_from_the_origin_is_found() {
+    for offset in [0.0, 100.0] {
+        let mut lod = folded(1.01);
+        for point in &mut lod.points {
+            point.coords.0 += offset;
+        }
+        let finding = one(lod);
+        assert_eq!(finding.code, "model-part-not-convex");
+        assert!(finding.message.contains("0.010 m"), "{}", finding.message);
+    }
 }
 
 /// A box of 1 m whose corner (1, 1, 1) is moved in y. The tolerance is 2.7 mm.
