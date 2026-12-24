@@ -265,7 +265,8 @@ are the position in the model, in metres: x, y (up) and z. A number must be fini
   This is a reflection. A proxy moves with its triangle, but the attached model is not mirrored.
 - `--remove-proxy` takes the name of the selection, for example `proxy:\mymod\proxies\lamp.001`, as
   [`inspect`](pbo.md#dayzmake-inspect) shows it. It removes the face and the three points of the proxy. It is an
-  error when no LOD has the proxy, or when something else uses these points.
+  error when no LOD has the proxy, when a LOD has more than one selection with this name, or when something else
+  uses these points.
 - `--double-sided` adds a twin for each face of each visual LOD. A proxy triangle gets no twin. If you run it two
   times on one model, the second run adds twins again, also for the first twins.
 - `--triangulate` splits each quad of each LOD. UVs, textures and selections stay with their corners and faces.
@@ -277,8 +278,12 @@ are the position in the model, in metres: x, y (up) and z. A number must be fini
   without `.p3d`. The proxy gets the first number from 1 that is free in all visual LODs. It is an error without a
   visual LOD.
 
-An edit that changes the number of points or faces fails for a LOD with an unknown `#...#` tag, because the
-command cannot keep the tag.
+An edit can fail for a tag that it cannot keep:
+
+- An edit that changes the number of points or faces fails for a LOD with an unknown `#...#` tag.
+- Such an edit also fails for a known tag that depends on these numbers and that the command cannot decode, for
+  example a `#UVSet#` tag of the wrong size.
+- `--from-blender` fails for a damaged `#Animation#` tag.
 
 ## dayzmake model info
 

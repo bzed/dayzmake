@@ -1,5 +1,6 @@
 //! `dayzmake model edit`: changes an MLOD model with the edits of `dayzmake_core::p3d`.
 
+use std::collections::BTreeSet;
 use std::io::{Error, Write};
 use std::path::Path;
 
@@ -71,23 +72,27 @@ fn is_visual(lod: &LOD) -> bool {
     lod.kind() == Some(LodKind::Visual)
 }
 
-/// Whether the LOD has an active tag with this name.
-fn has_tag(lod: &LOD, name: &str) -> bool {
-    lod.taggs
-        .iter()
-        .any(|tagg| tagg.active != 0 && tagg.name == name)
-}
-
 fn remove_proxy(model: &mut P3D, name: &str) -> Result<String, Error> {
     let mut lods = Vec::new();
     for (index, lod) in model.lods.iter_mut().enumerate() {
-        if !has_tag(lod, name) {
+        let count = lod
+            .taggs
+            .iter()
+            .filter(|tagg| tagg.active != 0 && tagg.name == name)
+            .count();
+        if count == 0 {
             continue;
         }
-        // a LOD can have the same selection two times
-        while has_tag(lod, name) {
-            lod.remove_proxy(name)?;
+        // core removes one selection in each call, and each call reads the whole LOD
+        if count > 1 {
+            return Err(error!(
+                "{} has {count} selections with the name \"{}\"; --remove-proxy needs a name that one \
+                 selection has",
+                lod_text(index, lod),
+                printable(name)
+            ));
         }
+        lod.remove_proxy(name)?;
         lods.push(lod_text(index, lod));
     }
     if lods.is_empty() {
@@ -155,21 +160,17 @@ fn add_proxy(model: &mut P3D, path: &str, position: [f32; 3]) -> Result<String, 
         return Err(error!("--add-proxy: the model has no visual LOD"));
     }
     // the first number that no visual LOD uses; core compares the names without case
-    let mut number = 1u32;
-    loop {
-        let name = format!("proxy:{path}.{number:03}");
-        let used = model.lods.iter().filter(|lod| is_visual(lod)).any(|lod| {
-            lod.taggs
-                .iter()
-                .any(|tagg| tagg.active != 0 && tagg.name.eq_ignore_ascii_case(&name))
-        });
-        if !used {
-            break;
-        }
-        number = number
-            .checked_add(1)
-            .ok_or_else(|| error!("--add-proxy: no free number"))?;
-    }
+    let used: BTreeSet<String> = model
+        .lods
+        .iter()
+        .filter(|lod| is_visual(lod))
+        .flat_map(|lod| &lod.taggs)
+        .filter(|tagg| tagg.active != 0)
+        .map(|tagg| tagg.name.to_ascii_lowercase())
+        .collect();
+    let number = (1..=u32::MAX)
+        .find(|number| !used.contains(&format!("proxy:{path}.{number:03}").to_ascii_lowercase()))
+        .ok_or_else(|| error!("--add-proxy: no free number"))?;
     let placement = ProxyPlacement::at(position);
     let mut name = String::new();
     for lod in model.lods.iter_mut().filter(|lod| is_visual(lod)) {

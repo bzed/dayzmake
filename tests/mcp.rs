@@ -2445,4 +2445,29 @@ fn mcp_model_edit() {
     }
     assert!(!tmp.path().join("c.p3d").exists());
     assert!(!tmp.path().join("d.p3d").exists());
+
+    // the edits of a visual LOD
+    let mut model =
+        P3D::read(&mut std::io::Cursor::new(model_without_component())).expect("read MLOD");
+    model.lods[0].resolution = 1.0;
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    fs::write(tmp.path().join("v.p3d"), bytes).expect("write");
+    let r = run(
+        &[call(
+            1,
+            "model_edit",
+            &json!({"source":"v.p3d","target":"w.p3d","from_blender":true,"double_sided":true,
+                "triangulate":true,"add_proxies":["x=1,2,3"]}),
+        )],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "from-blender: converted 1 LOD\n\
+         double-sided: 1 face added in 1 visual LOD\n\
+         triangulate: 0 quads split in 0 LODs\n\
+         add-proxy: \"proxy:x.001\" at (1, 2, 3) in 1 visual LOD"
+    );
+    assert!(!is_error(&r.replies[0]));
 }

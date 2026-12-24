@@ -21,7 +21,23 @@ inside out.
    error: the check found 1 error
    ```
 
-2. Convert the axes. In the same call, set the mass and a memory point.
+2. Make sure that the height of the model is on z. These findings alone do not show the axes of Blender. A model
+   with y up and reversed faces gives the same findings. This crate is 0.5 m high, and 2 m long from front to back.
+   Run `dayzmake model info` on the file.
+
+   ```text
+   $ dayzmake model info crate_blender.p3d
+   Model:      crate_blender.p3d   MLOD
+   Size:       W 1.00 (x)  H 2.00 (y)  L 0.50 (z) m
+   …
+   ```
+
+   The height of 0.5 m is on z, so this model has the axes of Blender. A model editor also shows which axis is up.
+
+   Do not convert a model that has its height on y. The conversion turns it on its side. Reverse its faces in your
+   3D program instead (see [`model-part-inside-out`](../reference/warnings.md#model-part-inside-out)).
+
+3. Convert the axes. In the same call, set the mass and a memory point.
 
    ```text
    $ dayzmake model edit --from-blender --mass 20 --memory-point ce_center=0,0.5,0 crate_blender.p3d crate.p3d
@@ -30,11 +46,20 @@ inside out.
    memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
    ```
 
-3. Check the result.
+4. Check the result.
 
    ```text
    $ dayzmake model check crate.p3d
    checked 1 model: 0 errors, 0 warnings, 1 note
+   ```
+
+   `-v` shows the notes. `model check` does not find wrong axes, so look at the size again.
+
+   ```text
+   $ dayzmake model info crate.p3d
+   Model:      crate.p3d   MLOD
+   Size:       W 1.00 (x)  H 0.50 (y)  L 2.00 (z) m
+   …
    ```
 
 The edits run in a fixed order, and `--from-blender` is the first one. Thus you give all positions of the same call

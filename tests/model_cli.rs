@@ -20,7 +20,7 @@ use dayzmake::api::ApiContext;
 use dayzmake::api::models::load_catalogue;
 use dayzmake::api::steam::Branch;
 use dayzmake::commands::model::{PictureArgs, render};
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
@@ -2693,34 +2693,118 @@ fn edit_in_place_needs_force() {
     );
 }
 
+/// The names of the files in the home folder, sorted.
+fn files(world: &World) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(&world.home)
+        .expect("home")
+        .map(|entry| entry.expect("entry").file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
 #[test]
 fn a_failed_edit_leaves_the_target() {
     let world = Edit::new();
     write(&world.0.home.join("b.p3d"), b"old");
     let before = fs::read(world.0.home.join("a.p3d")).expect("read");
+    // the first edit changes the model, the second one fails
+    let edits: [&[&str]; 2] = [
+        &["--from-blender", "--remove-proxy", "proxy:none.001"],
+        &["--triangulate", "--add-proxy", "x.p3d=0,0,0"],
+    ];
     for target in ["a.p3d", "b.p3d"] {
-        // the first edit works, the second one fails
-        let (code, _, err) = world.0.run(&[
-            "model",
-            "edit",
-            "-f",
-            "--triangulate",
-            "--remove-proxy",
-            "proxy:none.001",
-            "a.p3d",
-            target,
-        ]);
-        assert_eq!(code, 1, "{err}");
+        for edit in edits {
+            let mut args = vec!["model", "edit", "-f"];
+            args.extend_from_slice(edit);
+            args.extend_from_slice(&["a.p3d", target]);
+            let (code, out, err) = world.0.run(&args);
+            assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        }
     }
     assert_eq!(fs::read(world.0.home.join("a.p3d")).expect("read"), before);
     assert_eq!(fs::read(world.0.home.join("b.p3d")).expect("read"), b"old");
-    let left = fs::read_dir(&world.0.home)
-        .expect("home")
-        .filter_map(Result::ok)
-        .map(|entry| entry.file_name())
-        .filter(|name| name != "a.p3d" && name != "b.p3d")
-        .collect::<Vec<_>>();
-    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(files(&world.0), ["a.p3d", "b.p3d"]);
+}
+
+#[test]
+fn an_edit_in_place_through_a_link_keeps_the_link() {
+    let world = Edit::new();
+    let file = world.0.home.join("a.p3d");
+    let link = world.0.home.join("link.p3d");
+    symlink("a.p3d", &link).expect("symlink");
+    let before = fs::read(&file).expect("read");
+    let is_link = || {
+        fs::symlink_metadata(&link)
+            .expect("metadata")
+            .file_type()
+            .is_symlink()
+    };
+    let edit = |more: &[&str]| {
+        let mut args = vec!["model", "edit", "-f", "--triangulate"];
+        args.extend_from_slice(more);
+        args.extend_from_slice(&["link.p3d", "link.p3d"]);
+        world.0.run(&args)
+    };
+
+    let (code, _, err) = edit(&["--remove-proxy", "proxy:none.001"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(is_link());
+    assert_eq!(fs::read(&file).expect("read"), before);
+    assert_eq!(files(&world.0), ["a.p3d", "link.p3d"]);
+
+    let (code, out, err) = edit(&[]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(is_link());
+    assert_eq!(read_model(&file).lods[0].faces.len(), 2);
+    assert_eq!(files(&world.0), ["a.p3d", "link.p3d"]);
+}
+
+/// The model of [`editable`] with a proxy `x.001` in the first LOD and `count` more tags in
+/// it: copies of that selection, each with the name `name(index)`.
+fn many_selections(world: &Edit, count: u32, name: impl Fn(u32) -> String) {
+    let path = world.0.home.join("a.p3d");
+    let mut model = read_model(&path);
+    model.lods[0]
+        .add_proxy("x", 1, &ProxyPlacement::at([0.0; 3]))
+        .expect("add");
+    let proxy = model.lods[0]
+        .taggs
+        .iter()
+        .find(|tagg| tagg.name == "proxy:x.001")
+        .expect("proxy")
+        .clone();
+    for index in 0..count {
+        let mut tagg = proxy.clone();
+        tagg.name = name(index);
+        model.lods[0].taggs.push(tagg);
+    }
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&path, &bytes);
+}
+
+#[test]
+fn edit_finds_a_free_proxy_number_among_many() {
+    let world = Edit::new();
+    many_selections(&world, 60_000, |i| format!("PROXY:X.{:03}", i + 2));
+    let (out, _) = world.edit(&["--add-proxy", "x=0,0,0"]);
+    assert_eq!(
+        out,
+        "add-proxy: \"proxy:x.60002\" at (0, 0, 0) in 2 visual LODs\n"
+    );
+}
+
+#[test]
+fn edit_refuses_a_proxy_selection_that_a_lod_has_more_than_once() {
+    let world = Edit::new();
+    many_selections(&world, 20_000, |_| "proxy:x.001".to_string());
+    let err = world.fail(&["--remove-proxy", "proxy:x.001"]);
+    assert!(
+        err.contains("LOD 0 (Resolution 1) has 20001 selections with the name \"proxy:x.001\""),
+        "{err}"
+    );
 }
 
 #[test]
