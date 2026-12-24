@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- Bug fix: dayzmake does not write an MLOD model that has a tag with the name `#EndOfFile#` (#182). The name ends the
+  list of tags, so a reader lost the tags after it.
+
 - Bug fix: `model render` and the `With parts:` size of `model info` turn the fixed proxies of a model the correct
   way (#180). Before, they used the opposite turn. The next run reads the models and draws the pictures again.
 - `inspect` and `pbo_inspect` show more of MLOD models: the total mass of each LOD, the proxies with their

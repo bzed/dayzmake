@@ -85,6 +85,17 @@ fn write_accepts_marker_taggs_of_any_length() {
 }
 
 #[test]
+fn write_rejects_a_tag_named_end_of_file() {
+    // the reader stops at this name, so the tags after it would be lost (#182)
+    for active in [1, 0] {
+        let mut lod = LOD::new(1.0);
+        lod.taggs.push(Tagg::new(active, "#EndOfFile#", Vec::new()));
+        let msg = write_error(lod);
+        assert!(msg.contains("#EndOfFile#"), "{msg}");
+    }
+}
+
+#[test]
 fn write_rejects_a_vertex_index_out_of_range() {
     let mut lod = triangle_lod();
     lod.faces[0].vertices[1].point_index = 3;

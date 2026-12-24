@@ -104,6 +104,9 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
 
 ### Unreleased
 
+- Bug fix: `p3d::P3D::write` refuses a tag with the name `#EndOfFile#`, also an inactive one (#182). The reader stops
+  at this name, so the tags after it were lost.
+
 - Bug fix: `odol::OdolProxy::transform` is not transposed (#180). Its first three columns are the local axes of the
   proxy, as its documentation says. The size with the parts and the pictures of turned proxies change.
 - `index::catalogue::SHAPES_FORMAT` is 4, and the names of the pictures in `render::PictureCache` change.

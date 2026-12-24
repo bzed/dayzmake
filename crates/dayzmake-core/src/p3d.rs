@@ -452,6 +452,12 @@ impl LOD {
                     printable(&tagg.name),
                 )));
             }
+            // the reader stops at this name, so the tags after it would be lost
+            if tagg.name == "#EndOfFile#" {
+                return Err(invalid(format!(
+                    "{label}: tagg {i} has the name \"#EndOfFile#\", which ends the list of taggs"
+                )));
+            }
             // The length of an inactive tagg is not enforced (real files carry empty ones).
             if tagg.active != 0 && tagg.is_selection() && tagg.data.len() != expected {
                 return Err(invalid(format!(
@@ -592,7 +598,8 @@ impl P3D {
     ///
     /// Returns an error on I/O failure, or if a LOD is inconsistent (a selection whose size is not
     /// points + faces, a vertex index out of range, a tagg name or face texture or material
-    /// containing a NUL byte, a face that does not have 3 or 4 vertices).
+    /// containing a NUL byte, a tagg with the name `#EndOfFile#`, a face that does not have 3 or 4
+    /// vertices).
     pub fn write<O: Write>(&self, output: &mut O) -> Result<(), Error> {
         for (index, lod) in self.lods.iter().enumerate() {
             lod.validate(index)?;
