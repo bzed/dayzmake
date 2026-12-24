@@ -394,6 +394,9 @@ $ dayzmake unpack mymod.pbo out
 error: Target folder "out" already contains files of this PBO (first: "$PBOPREFIX$"). Use --force to overwrite.
 ```
 
+Without `-f`, this is also true for a file that another process makes during the run. The file does not change.
+The files that `unpack` wrote before stay.
+
 This PBO has an entry name that starts with a separator and a header extension that contains a line break:
 
 ```text
@@ -498,6 +501,9 @@ $ ls game/dz/scripts
 $ dayzmake extract install out
 error: Target folder "out" already exists. Use --force to replace it.
 ```
+
+Without `-f`, this is also true for a folder that another process makes during the run. `extract` does not
+change the folder and removes its own work.
 
 See also: [unpack](#dayzmake-unpack), [derapify](config.md#dayzmake-derapify),
 [Looking up the script API](../guides/script-api.md#reading-the-game-sources).

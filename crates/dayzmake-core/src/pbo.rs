@@ -1693,6 +1693,7 @@ fn sanitize_header(text: &str) -> String {
 fn write_prefix_file(
     extensions: &LinkedHashMap<String, String>,
     base: &Path,
+    force: bool,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
     let prefix_path = base.join("$PBOPREFIX$");
@@ -1703,8 +1704,13 @@ fn write_prefix_file(
         ));
         return Ok(());
     }
-    let mut prefix_file =
-        File::create(prefix_path).prepend_error("Failed to create prefix file:")?;
+    let mut prefix_file = create_output(&prefix_path, force).map_err(|e| {
+        if !force && e.kind() == std::io::ErrorKind::AlreadyExists {
+            unpack_conflict(base, "$PBOPREFIX$")
+        } else {
+            error!("Failed to create prefix file:\n{e}")
+        }
+    })?;
 
     for (key, value) in extensions {
         let clean_key = sanitize_header(key);
@@ -1866,13 +1872,31 @@ fn check_unpack_conflicts(
             })
         });
     match first {
-        Some(name) => Err(error!(
-            "Target folder \"{}\" already contains files of this PBO (first: \"{}\"). Use --force to overwrite.",
-            printable(&base.display().to_string()),
-            printable(name)
-        )),
+        Some(name) => Err(unpack_conflict(base, name)),
         None => Ok(()),
     }
+}
+
+/// The error for a file of the PBO that is already in the folder.
+fn unpack_conflict(base: &Path, name: &str) -> Error {
+    error!(
+        "Target folder \"{}\" already contains files of this PBO (first: \"{}\"). Use --force to overwrite.",
+        printable(&base.display().to_string()),
+        printable(name)
+    )
+}
+
+/// Opens `path` to write it. With `replace`, an existing file is emptied; without, anything at `path` is an error
+/// of the kind `AlreadyExists`, also one that came a moment ago.
+fn create_output(path: &Path, replace: bool) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if replace {
+        options.create(true).truncate(true);
+    } else {
+        options.create_new(true);
+    }
+    options.open(path)
 }
 
 /// One entry that [`unpack`] writes or leaves out, in the order of the first header with its name.
@@ -1959,11 +1983,22 @@ fn write_entry<I: Read>(
     header: &PBOHeader,
     base: &Path,
     path: &Path,
+    replace: bool,
+    taken: &mut bool,
 ) -> Result<(), Error> {
-    let make_file = || {
+    let mut make_file = || {
         create_dir_all(path.parent().unwrap_or(base))
             .prepend_error("Failed to create output folder:")
-            .and_then(|()| File::create(path).prepend_error("Failed to open output file:"))
+            .and_then(|()| {
+                create_output(path, replace)
+                    .inspect_err(|e| {
+                        // a folder is never written over; this run can have made it for an earlier entry
+                        *taken = !replace
+                            && e.kind() == std::io::ErrorKind::AlreadyExists
+                            && !path.is_dir();
+                    })
+                    .prepend_error("Failed to open output file:")
+            })
     };
     if header.packing_method != PACKING_COMPRESSED {
         let mut file = make_file()?;
@@ -2073,7 +2108,8 @@ fn unpack_target(
 /// Returns an error if the PBO cannot be read, the prefix is unsafe with `use_prefix`, or, without
 /// `options.force`, a selected file of the PBO (or `$PBOPREFIX$`) already exists in the target. That
 /// check covers the selected entries plus `$PBOPREFIX$` and runs before anything is written, so a
-/// conflict leaves the target untouched.
+/// conflict leaves the target untouched. A file or a link that another process makes at one of these paths
+/// during the run is the same error: it stays as it is, and so do the files that this run wrote before.
 ///
 /// An input that ends before the data of an entry is an error too. The files that this run wrote before
 /// the input ended stay, and so does the part of the truncated entry that was written.
@@ -2107,7 +2143,7 @@ pub fn unpack<I: Read>(
     create_dir_all(&base).prepend_error("Failed to create output folder:")?;
 
     if !header_extensions.is_empty() {
-        write_prefix_file(&header_extensions, &base, warnings)?;
+        write_prefix_file(&header_extensions, &base, force, warnings)?;
     }
 
     let mut written: HashSet<String> = HashSet::new();
@@ -2137,14 +2173,21 @@ pub fn unpack<I: Read>(
             }
             continue;
         };
+        // without `force`, only the file that this run made from the headers can be written over
+        let replace =
+            force || (!header_extensions.is_empty() && dest.relative == Path::new("$PBOPREFIX$"));
+        let mut taken = false;
         let (result, consumed) = {
             let mut counter = CountingReader {
                 inner: &mut *input,
                 read: 0,
             };
-            let result = write_entry(&mut counter, header, &base, &dest.path);
+            let result = write_entry(&mut counter, header, &base, &dest.path, replace, &mut taken);
             (result, counter.read)
         };
+        if taken {
+            return Err(unpack_conflict(&base, file_name));
+        }
         let rest = size.saturating_sub(consumed);
         let drained = discard_entry(input, rest).prepend_error("Failed to read PBO:")?;
         if consumed.saturating_add(drained) != size {
@@ -2175,6 +2218,24 @@ pub fn unpack<I: Read>(
 
 #[cfg(test)]
 mod tests {
+    /// #196: the start check is over when the prefix file is written, and no warning comes before it.
+    #[test]
+    fn a_prefix_file_made_during_the_run_is_kept_without_force() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("$PBOPREFIX$");
+        std::fs::write(&file, b"theirs").unwrap();
+        let mut extensions = linked_hash_map::LinkedHashMap::new();
+        extensions.insert("prefix".to_string(), "p".to_string());
+        let mut warnings = crate::warning::Warnings::new();
+        let err = super::write_prefix_file(&extensions, dir.path(), false, &mut warnings)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("already contains files of this PBO"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+        super::write_prefix_file(&extensions, dir.path(), true, &mut warnings).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"prefix=p\n");
+    }
+
     /// #62: the full list of Windows device names, in any case, with and without an extension.
     #[test]
     fn device_names_are_complete() {

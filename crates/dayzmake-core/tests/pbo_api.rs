@@ -1274,3 +1274,56 @@ fn insert_entry_over_a_windows_1252_name_stores_the_new_names_bytes() {
     assert!(header.is_some(), "{headers:?}");
     assert!(!headers.iter().any(|h| h.name_bytes.contains(&0x97)));
 }
+
+/// #196: a file that comes at the path of an entry during the run is not replaced without `force`.
+#[test]
+fn unpack_keeps_a_file_that_is_made_during_the_run() {
+    use dayzmake_core::warning::{Warning, WarningSink};
+
+    /// Writes the file at the first warning, which the unpack raises between two entries.
+    struct Meanwhile(std::path::PathBuf);
+    impl WarningSink for Meanwhile {
+        fn warn(&mut self, _warning: Warning) {
+            std::fs::write(&self.0, b"theirs").unwrap();
+        }
+    }
+
+    let data = support::raw_pbo(&[("../evil", b"e"), ("a.txt", b"mine")], &[]);
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out");
+    let file = target.join("a.txt");
+    let err = unpack(
+        &mut data.as_slice(),
+        &target,
+        &UnpackOptions::default(),
+        &mut Meanwhile(file.clone()),
+    )
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        err,
+        format!(
+            "Target folder \"{}\" already contains files of this PBO (first: \"a.txt\"). Use --force to overwrite.",
+            target.display()
+        )
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+}
+
+/// Without `force` the entry `$PBOPREFIX$` still replaces the file that the run made from the headers.
+#[test]
+fn unpack_lets_the_prefix_entry_replace_the_prefix_file_of_the_run() {
+    let data = support::raw_pbo(&[("$PBOPREFIX$", b"entry")], &[("prefix", "p")]);
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("out");
+    let mut warnings = dayzmake_core::warning::Warnings::new();
+    unpack(
+        &mut data.as_slice(),
+        &target,
+        &UnpackOptions::default(),
+        &mut warnings,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(target.join("$PBOPREFIX$")).unwrap(), b"entry");
+    assert!(warnings.warnings().is_empty(), "{:?}", warnings.warnings());
+}

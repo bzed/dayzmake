@@ -6,7 +6,7 @@ use std::path::Path;
 
 use dayzmake_core::config::Config;
 use dayzmake_core::extract::{ExtractOptions, extract};
-use dayzmake_core::warning::{Warning, Warnings};
+use dayzmake_core::warning::{Warning, WarningSink, Warnings};
 
 #[expect(clippy::unwrap_used, reason = "test helper")]
 fn write_pbo(path: &Path, prefix: &str, entries: &[(&str, &[u8])]) {
@@ -1170,4 +1170,99 @@ fn two_entries_below_one_file_give_two_warnings_with_their_own_paths() {
             "Skipping \"p/x/z\" from addons/b.pbo: it needs \"p/x\" as a folder, but addons/a.pbo has a file there.",
         ]
     );
+}
+
+/// A sink that runs `make` at the first warning, which the extract raises while it writes its tree.
+struct Meanwhile<F: FnMut()> {
+    make: Option<F>,
+}
+
+impl<F: FnMut()> WarningSink for Meanwhile<F> {
+    fn warn(&mut self, _warning: Warning) {
+        if let Some(mut make) = self.make.take() {
+            make();
+        }
+    }
+}
+
+/// Extracts a PBO with one unsafe entry name into `tree` and runs `make(tree)` during the run. Returns the
+/// error of a run without `force`; the folder of the target must hold nothing but what `make` made.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn extract_with_a_target_made_meanwhile(tmp: &Path, make: impl Fn(&Path)) -> String {
+    let source = tmp.join("m.pbo");
+    write_pbo(&source, "m", &[("../evil.txt", b"e"), ("a.txt", b"a")]);
+    let tree = tmp.join("out/tree");
+    let mut sink = Meanwhile {
+        make: Some(|| {
+            fs::create_dir_all(tmp.join("out")).unwrap();
+            make(&tree);
+        }),
+    };
+    let err = extract(&source, &tree, &ExtractOptions::default(), &mut sink).unwrap_err();
+    assert!(sink.make.is_none(), "the hook did not run");
+    let names: Vec<_> = fs::read_dir(tmp.join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["tree"], "the staging folder must be gone");
+    err.to_string()
+}
+
+fn taken_text(tree: &Path) -> String {
+    format!(
+        "Target folder \"{}\" already exists. Use --force to replace it.",
+        tree.display()
+    )
+}
+
+#[test]
+fn a_folder_made_during_the_run_is_kept_without_force() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let err = extract_with_a_target_made_meanwhile(tmp.path(), |tree| {
+        fs::create_dir(tree).expect("mkdir");
+        fs::write(tree.join("precious.txt"), b"mine").expect("write");
+    });
+    let tree = tmp.path().join("out/tree");
+    assert_eq!(err, taken_text(&tree));
+    assert_eq!(files_below(&tree), ["precious.txt"]);
+}
+
+#[test]
+fn an_empty_folder_made_during_the_run_is_kept_without_force() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let err = extract_with_a_target_made_meanwhile(tmp.path(), |tree| {
+        fs::create_dir(tree).expect("mkdir");
+    });
+    let tree = tmp.path().join("out/tree");
+    assert_eq!(err, taken_text(&tree));
+    assert_eq!(fs::read_dir(&tree).expect("still a folder").count(), 0);
+}
+
+#[test]
+fn a_file_made_during_the_run_is_kept_without_force() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let err = extract_with_a_target_made_meanwhile(tmp.path(), |tree| {
+        fs::write(tree, b"mine").expect("write");
+    });
+    let tree = tmp.path().join("out/tree");
+    assert_eq!(
+        err,
+        format!("Target \"{}\" exists and is not a folder.", tree.display())
+    );
+    assert_eq!(fs::read(&tree).expect("read"), b"mine");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_made_during_the_run_is_kept_without_force() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let err = extract_with_a_target_made_meanwhile(tmp.path(), |tree| {
+        std::os::unix::fs::symlink("nowhere", tree).expect("symlink");
+    });
+    let tree = tmp.path().join("out/tree");
+    assert_eq!(
+        err,
+        format!("Target \"{}\" exists and is not a folder.", tree.display())
+    );
+    assert_eq!(fs::read_link(&tree).expect("link"), Path::new("nowhere"));
 }

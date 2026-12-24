@@ -127,6 +127,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - New: `navmesh::generate::GenerateOptions::keep_existing`. With it, the first checkpoint does not replace a file, and
   the recording must not exist. `GenerateReport::checkpoint_written` says that the file at the checkpoint path is a
   file of the run. The option is off by default.
+- Bug fix: without `force`, `extract::extract` does not replace a target folder that another process made during
+  the run, and `pbo::unpack` does not replace such a file. Each gives an error (#196).
 - Bug fix: `index::mods::resolve_mod` gives an error when the mod folder, its `addons` folder or a PBO entry there
   cannot be read (#193). `installed_mods` gives the warning `api-bad-mod` for such a mod.
 - Bug fix: `index::mods::installed_mods` gives the warning `api-bad-mod` for a workshop or game folder that it cannot
