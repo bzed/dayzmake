@@ -7,7 +7,7 @@
 //! ([`SteamOptions`](crate::index::steam::SteamOptions)) and the game directory.
 
 use std::fs::{self, File};
-use std::io::{BufReader, Error, Read};
+use std::io::{BufReader, Error, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
@@ -112,23 +112,79 @@ fn sanitize(name: &str) -> String {
         .collect()
 }
 
-/// A child of `dir` whose name equals `name` ignoring ASCII case.
-pub(super) fn child_ignore_case(dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut found: Vec<PathBuf> = fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))
-        .map(|e| e.path())
-        .collect();
+/// A child of `dir` whose name equals `name` ignoring ASCII case, `None` when there is none.
+///
+/// # Errors
+///
+/// Returns an error when `dir` or one of its entries cannot be read.
+pub(super) fn child_ignore_case(dir: &Path, name: &str) -> std::io::Result<Option<PathBuf>> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(name)
+        {
+            found.push(entry.path());
+        }
+    }
     found.sort();
-    found.into_iter().next()
+    Ok(found.into_iter().next())
+}
+
+/// The error for a folder or a file of a mod that cannot be read.
+fn unreadable(path: &Path, reason: &Error) -> Error {
+    error!(
+        "cannot read \"{}\": {reason}",
+        printable(&path.display().to_string())
+    )
+}
+
+/// The metadata of `path` (links followed), `None` when there is nothing there (a dangling link).
+fn metadata_of(path: &Path) -> Result<Option<fs::Metadata>, Error> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(unreadable(path, &e)),
+    }
+}
+
+/// The `addons/*.pbo` entries of a mod directory, sorted, each with whether it is a file. The `addons` folder is
+/// found case-insensitively; a mod without one has no entries.
+///
+/// # Errors
+///
+/// Returns an error, naming the path, when the mod directory, `addons` or one of its PBO entries cannot be read.
+fn addon_pbos(dir: &Path) -> Result<Vec<(PathBuf, bool)>, Error> {
+    let Some(addons) = child_ignore_case(dir, "addons").map_err(|e| unreadable(dir, &e))? else {
+        return Ok(Vec::new());
+    };
+    if !metadata_of(&addons)?.is_some_and(|m| m.is_dir()) {
+        return Ok(Vec::new());
+    }
+    let mut pbos = Vec::new();
+    for entry in fs::read_dir(&addons).map_err(|e| unreadable(&addons, &e))? {
+        let path = entry.map_err(|e| unreadable(&addons, &e))?.path();
+        if path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("pbo"))
+        {
+            let is_file = metadata_of(&path)?.is_some_and(|m| m.is_file());
+            pbos.push((path, is_file));
+        }
+    }
+    pbos.sort();
+    Ok(pbos)
 }
 
 /// Find the directory of a mod and its PBOs.
 ///
 /// # Errors
 ///
-/// Returns an error when the mod is not installed or the directory does not exist.
+/// Returns an error when the mod is not installed or the directory does not exist. Returns an error that names
+/// the path and the reason when the mod directory, its `addons` folder or a PBO entry there cannot be read. A mod
+/// without an `addons` folder is not an error: it has no PBOs.
 pub fn resolve_mod(
     spec: &ModSpec,
     branch: Branch,
@@ -171,19 +227,10 @@ pub fn resolve_mod(
             (name, dir, None)
         }
     };
-    let mut pbos: Vec<PathBuf> = child_ignore_case(&dir, "addons")
-        .filter(|a| a.is_dir())
-        .and_then(|a| fs::read_dir(a).ok())
-        .map(|rd| {
-            rd.filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo"))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    pbos.sort();
+    let pbos = addon_pbos(&dir)?
+        .into_iter()
+        .filter_map(|(path, is_file)| is_file.then_some(path))
+        .collect();
     Ok(ModSource {
         name,
         dir,
@@ -270,22 +317,28 @@ pub struct InstalledMod {
 }
 
 /// Whether any `addons/*.pbo` of `dir` lists a `.c` entry, and whether any lists a config, as
-/// `(has_scripts, has_config)`. Only the PBO headers are read; an unreadable PBO is a warning.
+/// `(has_scripts, has_config)`. Only the PBO headers are read; an unreadable PBO is a warning (`api-bad-pbo`). A
+/// mod that cannot be read has neither, with a warning (`api-bad-mod`).
 fn dir_contents(dir: &Path, warnings: &mut dyn WarningSink) -> (bool, bool) {
-    let Some(addons) = child_ignore_case(dir, "addons").filter(|a| a.is_dir()) else {
-        return (false, false);
+    let pbos = match addon_pbos(dir) {
+        Ok(pbos) => pbos,
+        Err(e) => {
+            let name = dir.file_name().unwrap_or(dir.as_os_str());
+            warnings.warn(
+                Warning::new(
+                    Some("api-bad-mod"),
+                    format!(
+                        "cannot read the mod {}: {e}",
+                        printable(&name.to_string_lossy())
+                    ),
+                )
+                .in_file(dir.display().to_string()),
+            );
+            return (false, false);
+        }
     };
-    let Ok(rd) = fs::read_dir(addons) else {
-        return (false, false);
-    };
-    let mut pbos: Vec<PathBuf> = rd
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pbo")))
-        .collect();
-    pbos.sort();
     let (mut scripts, mut config) = (false, false);
-    for path in pbos {
+    for (path, _) in pbos {
         match pbo_entry_names(&path) {
             Ok(names) => {
                 scripts |= names
@@ -313,7 +366,8 @@ fn dir_contents(dir: &Path, warnings: &mut dyn WarningSink) -> (bool, bool) {
 
 /// Every mod in the branch's workshop content directory plus every `@*` directory of the game install (the
 /// DayZ launcher links mods there), deduplicated by canonical path and sorted by name. Only directory
-/// listings, `meta.cpp` and PBO header blocks are read.
+/// listings, `meta.cpp` and PBO header blocks are read. A mod that cannot be read is in the list without scripts
+/// and config, with a warning (`api-bad-mod`).
 #[must_use]
 pub fn installed_mods(
     branch: Branch,
@@ -440,7 +494,7 @@ fn alias_of(id: u64) -> Option<&'static str> {
 ///
 /// # Errors
 ///
-/// Returns an error when the directory vanished.
+/// Returns an error when the directory vanished or cannot be read (see [`resolve_mod`]).
 pub fn installed_source(m: &InstalledMod) -> Result<ModSource, Error> {
     let mut source = resolve_mod(&ModSpec::Dir(m.dir.clone()), Branch::Stable, &[])?;
     let name =

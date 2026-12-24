@@ -1255,7 +1255,9 @@ pub fn vanilla_config_pbos_with_warnings(
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     // these two folders are looked up by name, so that a symbolic link to one of them is followed
     for folder in ["dta", "addons"] {
-        let Some(dir) = child_ignore_case(game, folder).filter(|d| d.is_dir()) else {
+        // a game directory that cannot be listed ends in the "no PBOs found" error below
+        let found = child_ignore_case(game, folder).ok().flatten();
+        let Some(dir) = found.filter(|d| d.is_dir()) else {
             continue;
         };
         let dir_name = dir

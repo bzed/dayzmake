@@ -50,14 +50,15 @@ warning: cannot read "<entry name>": <reason> [api-bad-entry]   (the message for
 
 ## api-bad-mod
 
-Raised by: `api`, `model`, `mcp`.
+Raised by: `api`, `model`, `mcp`, and the mod list of `dayzmake-core` (feature `index`).
 
-dayzmake cannot index a selected mod. For example, its folder disappeared, or an indexing thread failed. dayzmake skips the mod and answers for the other mods.
+dayzmake cannot read or index a mod. For example, you do not have the permission to read its folder or its `addons` folder, its folder disappeared, or an indexing thread failed. With `-m all` and `-m aliases`, dayzmake skips the mod and answers for the other mods. If you name a mod that dayzmake cannot read, the command fails.
 
 The `model` commands give it also when they cannot read the models of a mod.
 
 ```text
 warning: skipping mod <name>: <reason> [api-bad-mod]   (the message format)
+warning: cannot read the mod <folder name>: <reason> [api-bad-mod]   (the message format of the mod list)
 ```
 
 ## api-bad-pbo

@@ -30,6 +30,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ### Unreleased
 
 - Bug fix: without `-f`, a command does not replace a target that another process made during the run (#189).
+- Bug fix: a mod folder that dayzmake cannot read is an error or the warning `api-bad-mod`, not a mod without PBOs
+  (#193).
 
 ### 3.4.0
 

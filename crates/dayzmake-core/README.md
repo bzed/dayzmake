@@ -118,6 +118,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ## Changes
 
+### Unreleased
+
+- Bug fix: `index::mods::resolve_mod` gives an error when the mod folder, its `addons` folder or a PBO entry there
+  cannot be read (#193). `installed_mods` gives the warning `api-bad-mod` for such a mod.
+
 ### 0.7.2
 
 - New feature `p3d-json` (off by default; it adds the dependencies `serde` and `serde_json`): `p3d::json::to_json`

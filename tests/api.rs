@@ -2671,6 +2671,60 @@ mod from_pbo {
         assert!(String::from_utf8_lossy(&out.stderr).contains("not installed"));
     }
 
+    /// A folder with mode 000 (#193). `None` when that does not stop this process (it runs as root).
+    #[cfg(unix)]
+    fn lock(path: &Path) -> Option<impl Drop> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Locked(PathBuf);
+        impl Drop for Locked {
+            fn drop(&mut self) {
+                fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755)).expect("restored");
+            }
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("mode");
+        let locked = Locked(path.to_path_buf());
+        fs::read_dir(path).is_err().then_some(locked)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mod_that_cannot_be_read_is_skipped_or_is_an_error() {
+        let w = World::new();
+        let ws = w.root.join("steamapps/workshop/content/221100");
+        make_pbo(
+            &fixture("mod/JM/CF"),
+            &[],
+            Some("jm\\cf"),
+            &ws.join("1559212036/addons/jm_cf.pbo"),
+        );
+        let locked = ws.join("1559212036/addons");
+        let dir = ws.join("1559212036").to_string_lossy().into_owned();
+        let Some(_lock) = lock(&locked) else {
+            return;
+        };
+        let skipped = |args: &[&str]| {
+            let (code, _, err) = w.run(args);
+            assert_eq!(code, 0, "{args:?}: {err}");
+            assert!(
+                err.contains("api-bad-mod") && err.contains("Permission denied"),
+                "{args:?}: {err}"
+            );
+            assert!(!err.contains("not installed"), "{args:?}: {err}");
+        };
+        skipped(&["api", "mods"]);
+        skipped(&["api", "class", "Base", "-m", "all"]);
+        // `aliases`: the installed one cannot be read, the three others are not installed
+        skipped(&["api", "class", "Base", "-m", "aliases"]);
+        let (_, _, err) = w.run(&["api", "class", "Base", "-m", "aliases"]);
+        assert_eq!(err.matches("api-bad-mod").count(), 1, "{err}");
+        for named in ["cf", "1559212036", dir.as_str(), "aliases,cf"] {
+            let (code, _, err) = w.run(&["api", "class", "Base", "-m", named]);
+            assert_eq!(code, 1, "{named}: {err}");
+            assert!(err.contains("Permission denied"), "{named}: {err}");
+        }
+    }
+
     #[test]
     fn api_src_cat_json() {
         let w = World::new();

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
@@ -19,7 +19,7 @@ use source::{
     InstalledMod, ModSource, ModSpec, build_mod, build_vanilla, index_entry_name, installed_mods,
     installed_source, match_installed, parse_mods, resolve_mod, script_texts,
 };
-use steam::{Branch, find_game, libraries, steam_roots};
+use steam::{Branch, find_game, libraries, steam_roots, workshop_dir};
 
 /// What to load: the branch, where DayZ is, which mods.
 #[derive(Debug, Clone)]
@@ -160,16 +160,28 @@ fn locate_mods(
                         .iter()
                         .filter(|m| m.has_scripts || (configs && m.has_config))
                     {
-                        add(installed_source(m)?);
+                        match installed_source(m) {
+                            Ok(source) => add(source),
+                            Err(e) => warnings.warn(skipped_mod(&m.name, &m.dir, &e)),
+                        }
                     }
                 }
                 ModSpec::Name(token) => add(installed_source(match_installed(token, &installed)?)?),
                 _ => match resolve_mod(&spec, ctx.branch, &libs) {
                     Ok(m) => add(m),
                     // `aliases` means the installed aliases; an alias that is named explicitly must be there.
-                    Err(_) if matches!(&spec, ModSpec::Alias(a, _) if !explicit.iter().any(|e| e == a)) =>
-                        {}
-                    Err(e) => return Err(e),
+                    Err(e) => match &spec {
+                        ModSpec::Alias(alias, id) if !explicit.iter().any(|x| x == alias) => {
+                            // nothing to say about an alias that is not installed
+                            let dir = workshop_dir(ctx.branch, &libs)
+                                .map(|w| w.join(id.to_string()))
+                                .filter(|d| d.is_dir());
+                            if let Some(dir) = dir {
+                                warnings.warn(skipped_mod(alias, &dir, &e));
+                            }
+                        }
+                        _ => return Err(e),
+                    },
                 },
             }
         }
@@ -181,6 +193,15 @@ fn locate_mods(
         build,
         mods,
     })
+}
+
+/// The warning for a selected mod that is left out.
+fn skipped_mod(name: &str, dir: &Path, reason: &Error) -> Warning {
+    Warning::new(
+        Some("api-bad-mod"),
+        format!("skipping mod {}: {reason}", printable(name)),
+    )
+    .in_file(dir.display().to_string())
 }
 
 /// Make the index names unique and different from `vanilla`: a clash gets `-<workshop id>`, else `-2`, `-3`, ...
