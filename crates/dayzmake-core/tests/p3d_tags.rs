@@ -1,6 +1,8 @@
 //! LOD kinds and the typed tag data of MLOD models.
 
-use dayzmake_core::p3d::{Face, LOD, LodCounts, LodKind, Point, TagData, Tagg, Vertex, Weights};
+use dayzmake_core::p3d::{
+    Face, LOD, LodCounts, LodKind, P3D, Point, TagData, Tagg, Vertex, Weights,
+};
 
 /// A LOD with 4 points, a triangle and a quad: 7 face corners.
 fn lod() -> LOD {
@@ -258,4 +260,139 @@ fn a_long_or_nul_property_does_not_encode() {
             assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
         }
     }
+}
+
+#[test]
+fn accessors_read_the_active_tag() {
+    let mut lod = lod();
+    let weights = vec![1, 0, 255, 0, 0, 1];
+    let mut uv_1 = ints(&[1]);
+    uv_1.extend(floats(&[0.5; 14]));
+    let mut uv_0 = ints(&[0]);
+    uv_0.extend(floats(&[0.25; 14]));
+    lod.taggs = vec![
+        Tagg::new(0, "#Mass#", vec![1]),
+        Tagg::new(1, "#Mass#", floats(&[1.0, 2.0, 3.0, 4.0])),
+        Tagg::new(0, "#Selected#", vec![1]),
+        Tagg::new(1, "#Selected#", weights.clone()),
+        Tagg::new(0, "door", vec![1]),
+        Tagg::new(1, "door", weights.clone()),
+        Tagg::new(0, "#SharpEdges#", vec![1]),
+        Tagg::new(1, "#SharpEdges#", ints(&[0, 1])),
+        Tagg::new(0, "#UVSet#", vec![1]),
+        Tagg::new(1, "#UVSet#", uv_1),
+        Tagg::new(1, "#UVSet#", uv_0),
+    ];
+    let expected = Weights::new(vec![1, 0, 255, 0], vec![0, 1]);
+    assert_eq!(lod.masses().unwrap(), Some(vec![1.0, 2.0, 3.0, 4.0]));
+    assert_eq!(lod.selected().unwrap(), Some(expected.clone()));
+    assert_eq!(lod.selection("door").unwrap(), Some(expected));
+    assert_eq!(lod.sharp_edges().unwrap(), [[0, 1]]);
+    assert_eq!(
+        lod.uv_sets().unwrap(),
+        [(1, vec![(0.5, 0.5); 7]), (0, vec![(0.25, 0.25); 7])]
+    );
+}
+
+#[test]
+fn the_first_selection_of_a_name_counts() {
+    let mut lod = lod();
+    lod.taggs = vec![
+        Tagg::new(1, "door", vec![1, 0, 0, 0, 0, 0]),
+        Tagg::new(1, "door", vec![0, 1, 0, 0, 0, 0]),
+    ];
+    let first = lod.selection("door").unwrap().unwrap();
+    assert_eq!(first.points, [1, 0, 0, 0]);
+    // The name is exact.
+    assert_eq!(lod.selection("Door").unwrap(), None);
+}
+
+#[test]
+fn a_bad_tag_is_an_error_and_a_missing_one_is_none() {
+    let mut lod = lod();
+    assert_eq!(lod.selection("door").unwrap(), None);
+    assert_eq!(lod.selected().unwrap(), None);
+    assert_eq!(lod.masses().unwrap(), None);
+    assert_eq!(lod.total_mass().unwrap(), None);
+    assert_eq!(lod.sharp_edges().unwrap(), Vec::<[u32; 2]>::new());
+    assert_eq!(lod.uv_sets().unwrap(), Vec::new());
+    // A `#...#` tag is not a selection.
+    lod.taggs = vec![Tagg::new(1, "#Mass#", vec![0; 6])];
+    assert_eq!(lod.selection("#Mass#").unwrap(), None);
+
+    for name in ["door", "#Selected#", "#Mass#", "#SharpEdges#", "#UVSet#"] {
+        lod.taggs = vec![Tagg::new(1, name, vec![0; 3])];
+        let error = match name {
+            "door" => lod.selection(name).map(drop),
+            "#Selected#" => lod.selected().map(drop),
+            "#Mass#" => lod.total_mass().map(drop),
+            "#SharpEdges#" => lod.sharp_edges().map(drop),
+            _ => lod.uv_sets().map(drop),
+        }
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        let message = error.to_string();
+        assert!(message.contains("LOD Resolution 1"), "{message}");
+        assert!(message.contains(name), "{message}");
+    }
+}
+
+#[test]
+fn total_mass_sums() {
+    let mut lod = lod();
+    // The sum in `f32` is 16777216: each 1 is lost.
+    let masses = [16_777_216.0, 1.0, 1.0, 1.0];
+    lod.taggs = vec![Tagg::new(1, "#Mass#", floats(&masses))];
+    let total = lod.total_mass().unwrap().unwrap();
+    assert!((total - 16_777_219.0).abs() < 1e-6, "{total}");
+}
+
+#[test]
+fn a_model_gives_the_first_lod_of_a_kind_and_the_finest_visual_one() {
+    let mut model = P3D::new(257);
+    assert!(model.lod(LodKind::Visual).is_none());
+    let mut first_memory = LOD::new(1.0e15);
+    first_memory.flags = 1;
+    model.lods = vec![LOD::new(2.0), first_memory, LOD::new(1.0), LOD::new(1.0e15)];
+    let visual = model.lod(LodKind::Visual).unwrap();
+    assert!(std::ptr::eq(visual, &raw const model.lods[2]));
+    assert_eq!(model.lod(LodKind::Memory).unwrap().flags, 1);
+    assert!(model.lod(LodKind::Geometry).is_none());
+}
+
+#[test]
+fn memory_points_have_their_coordinates() {
+    let mut model = P3D::new(257);
+    model.lods = vec![lod()];
+    assert_eq!(model.memory_points().unwrap(), Vec::new());
+
+    let mut memory = LOD::new(1.0e15);
+    for x in [1.0, 2.0, 3.0] {
+        let mut point = Point::new();
+        point.coords = (x, 2.0 * x, 3.0 * x);
+        memory.points.push(point);
+    }
+    memory.taggs = vec![
+        Tagg::new(0, "old", vec![1, 1, 1]),
+        Tagg::new(1, "#Selected#", vec![1, 1, 1]),
+        Tagg::new(1, "Zeta_axis", vec![1, 0, 255]),
+        Tagg::new(1, "empty", vec![0, 0, 0]),
+        Tagg::new(1, "alpha", vec![0, 1, 0]),
+    ];
+    model.lods.push(memory);
+    assert_eq!(
+        model.memory_points().unwrap(),
+        [
+            (
+                "Zeta_axis".to_string(),
+                vec![[1.0, 2.0, 3.0], [3.0, 6.0, 9.0]]
+            ),
+            ("alpha".to_string(), vec![[2.0, 4.0, 6.0]]),
+        ]
+    );
+
+    model.lods[1].taggs.push(Tagg::new(1, "bad", vec![1]));
+    let message = model.memory_points().unwrap_err().to_string();
+    assert!(message.contains("LOD Memory"), "{message}");
+    assert!(message.contains("bad"), "{message}");
 }

@@ -100,6 +100,9 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
 - New: `p3d::TagData` decodes and encodes the data of the tags of MLOD models, with `p3d::LodCounts`,
   `p3d::Weights` and `p3d::LOD::decode`.
 - New: `p3d::LodKind` and `p3d::LOD::kind` tell what a LOD is for.
+- New: `p3d::LOD` reads selections, masses, sharp edges and UV sets (`selection`, `selected`, `masses`,
+  `total_mass`, `sharp_edges`, `uv_sets`). `p3d::P3D::lod` finds a LOD by its kind, and
+  `p3d::P3D::memory_points` gives the memory points of an MLOD model.
 
 ### 0.7.1
 

@@ -6,7 +6,7 @@
 
 use std::io::{Error, ErrorKind};
 
-use super::{LOD, Tagg, invalid};
+use super::{LOD, LodKind, P3D, Tagg, invalid};
 use crate::error::printable;
 
 /// The size of each of the two names of a `#Property#` tag.
@@ -324,7 +324,172 @@ impl LOD {
     /// Returns an error of kind `InvalidData` if the tag is known and its size does not agree with
     /// the LOD. The message names the LOD and the tag.
     pub fn decode(&self, tagg: &Tagg) -> Result<TagData, Error> {
-        TagData::decode(tagg, self.counts())
+        self.decode_counted(tagg, self.counts())
+    }
+
+    /// [`LOD::decode`] with the counts of this LOD, which the caller has.
+    fn decode_counted(&self, tagg: &Tagg, counts: LodCounts) -> Result<TagData, Error> {
+        TagData::decode(tagg, counts)
             .map_err(|e| Error::new(e.kind(), format!("LOD {}: {e}", self.name())))
+    }
+
+    /// The active tags with this name, in file order.
+    fn active<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Tagg> {
+        self.taggs
+            .iter()
+            .filter(move |tagg| tagg.active != 0 && tagg.name == name)
+    }
+
+    /// The decoded data of the first active tag with this name.
+    fn first(&self, name: &str) -> Result<Option<TagData>, Error> {
+        self.active(name)
+            .next()
+            .map(|tagg| self.decode(tagg))
+            .transpose()
+    }
+
+    /// The weights of the selection `name`: the first active tag with exactly this name.
+    ///
+    /// A name that starts with `#` is not the name of a selection and gives `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidData` if the size of the tag does not agree with the LOD.
+    pub fn selection(&self, name: &str) -> Result<Option<Weights>, Error> {
+        if name.starts_with('#') {
+            return Ok(None);
+        }
+        Ok(match self.first(name)? {
+            Some(TagData::Weights(weights)) => Some(weights),
+            _ => None,
+        })
+    }
+
+    /// The weights of the first active `#Selected#` tag.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidData` if the size of the tag does not agree with the LOD.
+    pub fn selected(&self) -> Result<Option<Weights>, Error> {
+        Ok(match self.first("#Selected#")? {
+            Some(TagData::Weights(weights)) => Some(weights),
+            _ => None,
+        })
+    }
+
+    /// The mass of each point, from the first active `#Mass#` tag.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidData` if the size of the tag does not agree with the LOD.
+    pub fn masses(&self) -> Result<Option<Vec<f32>>, Error> {
+        Ok(match self.first("#Mass#")? {
+            Some(TagData::Mass(masses)) => Some(masses),
+            _ => None,
+        })
+    }
+
+    /// The sum of [`LOD::masses`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`LOD::masses`].
+    pub fn total_mass(&self) -> Result<Option<f64>, Error> {
+        Ok(self.masses()?.map(|masses| {
+            masses
+                .into_iter()
+                .fold(0.0, |sum, mass| sum + f64::from(mass))
+        }))
+    }
+
+    /// The pairs of point indices of the first active `#SharpEdges#` tag. The list is empty
+    /// without the tag. The indices are not checked against the LOD.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidData` if the tag does not hold pairs of indices.
+    pub fn sharp_edges(&self) -> Result<Vec<[u32; 2]>, Error> {
+        Ok(match self.first("#SharpEdges#")? {
+            Some(TagData::SharpEdges(edges)) => edges,
+            _ => Vec::new(),
+        })
+    }
+
+    /// The number and the UV pairs of each active `#UVSet#` tag, in file order. See
+    /// [`TagData::UvSet`] for the order of the pairs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidData` if the size of one of these tags does not agree with
+    /// the LOD.
+    #[expect(
+        clippy::type_complexity,
+        reason = "a list of pairs needs no type of its own"
+    )]
+    pub fn uv_sets(&self) -> Result<Vec<(u32, Vec<(f32, f32)>)>, Error> {
+        let counts = self.counts();
+        let mut sets = Vec::new();
+        for tagg in self.active("#UVSet#") {
+            if let TagData::UvSet { id, uvs } = self.decode_counted(tagg, counts)? {
+                sets.push((id, uvs));
+            }
+        }
+        Ok(sets)
+    }
+}
+
+impl P3D {
+    /// The first LOD of this kind in the file. For [`LodKind::Visual`], it is the visual LOD with
+    /// the lowest resolution number.
+    #[must_use]
+    pub fn lod(&self, kind: LodKind) -> Option<&LOD> {
+        let mut lods = self.lods.iter().filter(|lod| lod.kind() == Some(kind));
+        if kind == LodKind::Visual {
+            lods.min_by(|a, b| a.resolution.total_cmp(&b.resolution))
+        } else {
+            lods.next()
+        }
+    }
+
+    /// The points of each selection of the Memory LOD, in file order, with the names as in the
+    /// file. ([`Odol::memory_points`] has the names in lower case and sorted.)
+    ///
+    /// The list is empty without a Memory LOD. A selection without points and an inactive tag are
+    /// not in it. Two selections with the same name are both in the list, so a search by name finds
+    /// the first one.
+    ///
+    /// [`Odol::memory_points`]: crate::odol::Odol::memory_points
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidData` if the size of a selection does not agree with the
+    /// LOD.
+    #[expect(
+        clippy::type_complexity,
+        reason = "a list of pairs needs no type of its own"
+    )]
+    pub fn memory_points(&self) -> Result<Vec<(String, Vec<[f32; 3]>)>, Error> {
+        let Some(lod) = self.lod(LodKind::Memory) else {
+            return Ok(Vec::new());
+        };
+        let counts = lod.counts();
+        let mut selections = Vec::new();
+        for tagg in &lod.taggs {
+            if tagg.active == 0 || !tagg.is_selection() {
+                continue;
+            }
+            let TagData::Weights(weights) = lod.decode_counted(tagg, counts)? else {
+                continue;
+            };
+            let points: Vec<[f32; 3]> = weights
+                .point_indices()
+                .filter_map(|index| lod.points.get(index))
+                .map(|point| point.coords.into())
+                .collect();
+            if !points.is_empty() {
+                selections.push((tagg.name.clone(), points));
+            }
+        }
+        Ok(selections)
     }
 }
