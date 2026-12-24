@@ -1238,7 +1238,8 @@ pub fn vanilla_config_pbos(game: &Path) -> Result<Vec<(PathBuf, String)>, Error>
 /// The list starts with every `*.pbo` of `dta` and `addons` (any case), sorted by name. The `*.pbo` files of
 /// the other addons folders follow, also sorted by name: the folders of the maps, such as `sakhal/addons`. The
 /// sequence is the tie-break of [`merge_sources`], so a map config without a load order stays behind the
-/// configs of `dta` and `addons`. [`super::files::pbo_files`] uses the same folder walk, with the same limits.
+/// configs of `dta` and `addons`. [`super::files::pbo_files_with`] uses the same folder walk with the option
+/// [`super::files::FileIndexOptions::without_mod_folders`].
 /// A folder whose name starts with `@` or `!` holds mods, so the list does not include it. The list also does not
 /// include deeper addons folders, such as the workshop items in `steamapps/workshop` of a server.
 ///
