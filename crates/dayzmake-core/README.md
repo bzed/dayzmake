@@ -97,7 +97,8 @@ software. The zlib licence is compatible with GPL-2.0-or-later.
   leaves out the `addons` folders deeper than `<folder>/addons`, such as the workshop items in `steamapps/workshop` of
   a server (#166). `index::config::vanilla_config_pbos` follows the same rule.
 - Bug fix: a store of `render::PictureCache` is faster (#169). It does not wait for the disk, and it does not read
-  the whole folder each time. Past `max_bytes`, it removes pictures down to 9/10 of the limit.
+  the whole folder each time. Past `max_bytes`, it removes pictures down to 9/10 of the limit. Many threads and
+  programs can use one folder: the new file `.size` in it has the size that they share.
 
 ### 0.7.0
 

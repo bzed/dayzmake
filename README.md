@@ -35,7 +35,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - Bug fix: `api config`, `model` and the stringtables do not read the workshop items in `steamapps/workshop` of a
   server folder as part of the game (#166). Name these mods with `-m`.
 - Bug fix: `model render` stores a picture faster (#169). Past the limit of 256 MiB, it removes the oldest pictures
-  until at most 90 % of the limit are left.
+  until at most 90 % of the limit are left. Programs that run at the same time share the size of the picture folder
+  in its new file `.size`.
 
 ### 3.3.0
 

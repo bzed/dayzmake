@@ -1016,3 +1016,42 @@ fn the_mod_folders_of_a_game_folder_are_left_out_on_request() {
     // the three models of the game are no models, so they are counted
     assert_eq!(shapes.not_models, 3);
 }
+
+/// Threads that use one key of one cache folder all get the index, and leave one whole file.
+#[test]
+fn threads_share_a_cached_index() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let root = tmp.path().join("game");
+    plant_root(&root);
+    let dir = tmp.path().join("cache");
+    fs::create_dir_all(&dir).expect("the cache folder is created");
+    let index = |refresh| {
+        let mut warnings = Warnings::new();
+        let inputs = pbo_files(&root, &mut warnings).expect("the PBO files of the game");
+        let options = CacheOptions::new(dir.clone(), "test");
+        let found = cached(&options, "files", &inputs, refresh, &mut warnings, |w| {
+            FileIndex::build(&root, "vanilla", &FileIndexOptions::default(), w)
+        })
+        .expect("the index");
+        assert!(warnings.warnings().is_empty(), "{:?}", warnings.warnings());
+        paths(&found.files).join("\n")
+    };
+    let want = index(false);
+    fs::remove_file(dir.join("files.json")).expect("remove");
+    std::thread::scope(|scope| {
+        for thread in 0..4 {
+            let (index, want) = (&index, &want);
+            scope.spawn(move || {
+                for i in 0..20 {
+                    assert_eq!(&index((i + thread) % 3 == 0), want);
+                }
+            });
+        }
+    });
+    let names: Vec<_> = fs::read_dir(&dir)
+        .expect("dir")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(names, ["files.json"]);
+    assert_eq!(index(false), want);
+}
