@@ -2824,3 +2824,112 @@ fn edit_rejects_a_binarized_model() {
         "{err}"
     );
 }
+
+#[test]
+fn export_then_import_gives_the_same_file() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.json"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let ran = world.0.run(&["model", "import", "a.json", "b.p3d"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let source = fs::read(home.join("a.p3d")).expect("read");
+    assert_eq!(fs::read(home.join("b.p3d")).expect("read"), source);
+    assert!(!world.0.cache.exists(), "no index is built");
+
+    // an existing target stays without -f
+    for args in [["export", "a.p3d", "a.json"], ["import", "a.json", "b.p3d"]] {
+        let (code, out, err) = world.0.run(&["model", args[0], args[1], args[2]]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains("already exists. Use --force"), "{err}");
+        let ran = world.0.run(&["model", args[0], "-f", args[1], args[2]]);
+        assert_eq!(ran, (0, String::new(), String::new()));
+    }
+}
+
+#[test]
+fn export_to_stdout() {
+    let world = Edit::new();
+    let (code, out, err) = world.0.run(&["model", "export", "a.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        out.starts_with("{\"format\":\"dayzmake-mlod\",\"format_version\":1,"),
+        "{out}"
+    );
+    assert!(out.ends_with("]}\n"), "{out}");
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.json"]);
+    assert_eq!(ran.0, 0, "{ran:?}");
+    assert_eq!(
+        fs::read_to_string(world.0.home.join("a.json")).expect("read"),
+        out
+    );
+}
+
+#[test]
+fn import_of_bad_json_names_the_place_and_writes_nothing() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    let fail = |text: &str| {
+        write(&home.join("bad.json"), text.as_bytes());
+        let (code, out, err) = world.0.run(&["model", "import", "bad.json", "b.p3d"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(!home.join("b.p3d").exists(), "{err}");
+        assert!(
+            err.starts_with("error: bad.json: invalid model JSON: "),
+            "{err}"
+        );
+        err
+    };
+    let head = "{\"format\":\"dayzmake-mlod\",\"format_version\":1,\"version\":257,\"lods\":[";
+    let err = fail(&format!("{head}\n{{\"resolution\":true}}]}}"));
+    assert!(err.contains("at line 2 column 19"), "{err}");
+    let err = fail("{\"format\":\"dayzmake-mlod\",\"format_version\":9}");
+    assert!(err.contains('9'), "{err}");
+
+    // a target of an earlier import stays with -f
+    write(&home.join("b.p3d"), b"old");
+    let (code, _, err) = world.0.run(&["model", "import", "-f", "bad.json", "b.p3d"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(fs::read(home.join("b.p3d")).expect("read"), b"old");
+}
+
+#[test]
+fn import_refuses_a_text_that_is_too_large_or_not_a_file() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    // a sparse file: only its length counts, it is not read
+    let length = u64::try_from(dayzmake_core::p3d::json::MAX_JSON_BYTES).expect("u64") + 1;
+    fs::File::create(home.join("big.json"))
+        .and_then(|file| file.set_len(length))
+        .expect("sparse file");
+    for (source, why) in [
+        ("big.json", "more than 536870912 bytes"),
+        ("/dev/zero", "not a regular file"),
+    ] {
+        let (code, out, err) = world.0.run(&["model", "import", source, "b.p3d"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains(why), "{err}");
+        assert!(!home.join("b.p3d").exists(), "{err}");
+    }
+    let (code, _, err) = world.0.run(&["model", "export", "/dev/zero", "a.json"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("not a regular file"), "{err}");
+    assert!(!home.join("a.json").exists(), "{err}");
+}
+
+#[test]
+fn export_of_a_binarized_model_fails() {
+    let world = Edit::new();
+    write(&world.0.home.join("gate.p3d"), &gate());
+    for target in [&["a.json"][..], &[][..]] {
+        let mut args = vec!["model", "export", "gate.p3d"];
+        args.extend_from_slice(target);
+        let (code, out, err) = world.0.run(&args);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(
+            err.contains("gate.p3d: this is a binarized ODOL model"),
+            "{err}"
+        );
+    }
+    assert!(!world.0.home.join("a.json").exists());
+}

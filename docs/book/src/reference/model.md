@@ -4,7 +4,9 @@
 It also draws a picture of the object. `info`, `render` and `find` read the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
 shows how to use the answers. [`check`](#dayzmake-model-check) finds the faults of your own editable models.
 [`diff`](#dayzmake-model-diff) lists what is different between two of them.
-[`edit`](#dayzmake-model-edit) changes one of them. The guide [Editing models](../guides/edit-models.md) shows how.
+[`edit`](#dayzmake-model-edit) changes one of them. [`export`](#dayzmake-model-export) writes one as JSON, and
+[`import`](#dayzmake-model-import) makes a model from JSON. The guide [Editing models](../guides/edit-models.md) shows
+how.
 
 All lengths are in metres. The axes are x (width), y (height, up) and z (length). The zero of the author is the
 point that the maker of the model used as zero.
@@ -12,7 +14,8 @@ point that the maker of the model used as zero.
 ## What the commands read
 
 This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check),
-[`diff`](#dayzmake-model-diff) and [`edit`](#dayzmake-model-edit) read only the files that you name.
+[`diff`](#dayzmake-model-diff), [`edit`](#dayzmake-model-edit), [`export`](#dayzmake-model-export) and
+[`import`](#dayzmake-model-import) read only the files that you name.
 
 - The commands read every `.p3d` entry of the game and of each mod, also in the `addons` folders of the maps,
   such as `sakhal/addons`. They read the merged config and the stringtables. In-game names and descriptions are
@@ -281,9 +284,89 @@ are the position in the model, in metres: x, y (up) and z. A number must be fini
 An edit can fail for a tag that it cannot keep:
 
 - An edit that changes the number of points or faces fails for a LOD with an unknown `#...#` tag.
-- Such an edit also fails for a known tag that depends on these numbers and that the command cannot decode, for
-  example a `#UVSet#` tag of the wrong size.
+- Such an edit also fails for a known tag that depends on these numbers, if the command cannot decode it. An
+  example is a `#UVSet#` tag of the wrong size.
 - `--from-blender` fails for a damaged `#Animation#` tag.
+
+## dayzmake model export
+
+Write an editable (MLOD) model as JSON, for scripts in any language. The command needs no DayZ install.
+
+<div class="synopsis">
+
+```text
+dayzmake model export [-v] [-f] <source> [<target>]
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<source>` | | The model to read. |
+| `<target>` | standard output | The JSON file to write. |
+| `-f`, `--force` | off | Overwrite the target. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+The exit status is 1 when the source is not a readable MLOD model, and when the target exists without `-f`. The
+command then writes nothing. A binarized (ODOL) model is not an MLOD model.
+
+The limits are 256 MiB of MLOD data and 512 MiB of JSON text. The command refuses a larger model or text.
+
+### The JSON format
+
+```json
+{"format": "dayzmake-mlod", "format_version": 1, "version": 257,
+ "lods": [{"resolution": 1.0, "name": "Resolution 1", "version": [28, 256], "flags": 0,
+   "points": [[0.0, 0.0, 0.0, 0]], "normals": [[0.0, 0.0, -1.0]],
+   "faces": [{"corners": [[0, 0, 0.0, 0.0], [0, 0, 1.0, 0.0], [0, 0, 0.0, 1.0]],
+              "flags": 0, "texture": "", "material": "", "spare": null}],
+   "tags": [{"property": ["autocenter", "0"]}, {"mass": [1.0]}, {"sharp_edges": [[0, 0]]},
+            {"uv_set": {"id": 0, "uvs": [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]}},
+            {"animation": {"time": 0.0, "points": [[0.0, 0.0, 0.0]]}},
+            {"selection": {"name": "Component01", "points": [[0, 1]], "faces": [[0, 1]]}},
+            {"raw": {"name": "#X#", "active": 1, "hex": "00ff"}}]}]}
+```
+
+- A point is x, y, z and its flags. A corner is the index of its point, the index of its normal, u and v.
+- `spare` is the unused fourth corner of a triangle. It can be missing.
+- `name` of a LOD helps you to find the LOD. `import` ignores it, so a change of `name` has no effect.
+- An entry of a selection is an index and its weight byte. The tags `#Selected#`, `#Lock#` and `#Hide#` are
+  selections too.
+- A tag has a typed form only if it is active and if the typed form gives the same bytes. Each other tag is `raw`,
+  with its bytes in hexadecimal.
+- A number that is not finite is a string with its bits, for example `"0x7fc00000"`.
+- All other fields are necessary, and an unknown field is an error.
+
+## dayzmake model import
+
+Make an editable (MLOD) model from the JSON of [`model export`](#dayzmake-model-export). The command needs no DayZ
+install.
+
+<div class="synopsis">
+
+```text
+dayzmake model import [-v] [-f] <source> <target>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<source>` | | The JSON file to read, of at most 512 MiB. |
+| `<target>` | | The model file to write. |
+| `-f`, `--force` | off | Overwrite the target. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+An unchanged JSON file gives the same bytes as the model that `export` read. The command checks the indexes and the
+sizes that the file format needs, but not the model itself. Run [`model check`](#dayzmake-model-check) on the result.
+
+The exit status is 1 when the JSON is not correct, when the model is too large, and when the target exists without
+`-f`. The command then writes nothing. An error in the JSON names the place:
+
+```text
+$ dayzmake model import bad.json bad.p3d
+error: bad.json: invalid model JSON: unknown field `textur`, expected one of `corners`, `flags`, `texture`, `material`, `spare` at line 2 column 411
+```
 
 ## dayzmake model info
 

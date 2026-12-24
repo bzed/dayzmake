@@ -165,10 +165,12 @@ fn mcp_initialize_and_list_tools() {
         "model_check",
         "model_diff",
         "model_edit",
+        "model_export",
+        "model_import",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 35);
+    assert_eq!(names.len(), 37);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -2470,4 +2472,73 @@ fn mcp_model_edit() {
          add-proxy: \"proxy:x.001\" at (1, 2, 3) in 1 visual LOD"
     );
     assert!(!is_error(&r.replies[0]));
+}
+
+#[test]
+fn mcp_export_and_import() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let model = model_without_component();
+    fs::write(tmp.path().join("a.p3d"), &model).expect("write");
+    // a model with a JSON text of more than 200000 bytes
+    let mut large = P3D::read(&mut std::io::Cursor::new(model.clone())).expect("read MLOD");
+    let point = large.lods[0].points[0].clone();
+    large.lods[0].points.resize(20_000, point);
+    large.lods[0].taggs.clear();
+    let mut bytes = Vec::new();
+    large.write(&mut bytes).expect("write MLOD");
+    fs::write(tmp.path().join("large.p3d"), bytes).expect("write");
+    fs::write(tmp.path().join("bad.json"), "{").expect("write");
+
+    let file = json!({"source":"a.p3d","target":"a.json"});
+    let back = json!({"source":"a.json","target":"b.p3d"});
+    let r = run(
+        &[
+            call(1, "model_export", &json!({"source":"a.p3d"})),
+            call(2, "model_export", &file),
+            call(3, "model_export", &file),
+            call(
+                4,
+                "model_export",
+                &json!({"source":"a.p3d","target":"a.json","force":true}),
+            ),
+            call(5, "model_import", &back),
+            call(6, "model_import", &back),
+            call(
+                7,
+                "model_import",
+                &json!({"source":"a.json","target":"b.p3d","force":true}),
+            ),
+            call(
+                8,
+                "model_import",
+                &json!({"source":"bad.json","target":"c.p3d"}),
+            ),
+            call(9, "model_export", &json!({"source":"large.p3d"})),
+            call(
+                10,
+                "model_export",
+                &json!({"source":"large.p3d","target":"large.json"}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let json = fs::read_to_string(tmp.path().join("a.json")).expect("read");
+    assert_eq!(text(&r.replies[0]), json);
+    assert_eq!(text(&r.replies[1]), "exported a.p3d to a.json");
+    assert!(is_error(&r.replies[2]), "the target exists: {}", r.stdout);
+    assert_eq!(text(&r.replies[3]), "exported a.p3d to a.json");
+    assert_eq!(text(&r.replies[4]), "imported a.json to b.p3d");
+    assert!(is_error(&r.replies[5]), "the target exists: {}", r.stdout);
+    assert_eq!(text(&r.replies[6]), "imported a.json to b.p3d");
+    assert_eq!(fs::read(tmp.path().join("b.p3d")).expect("read"), model);
+    assert!(is_error(&r.replies[7]));
+    assert!(text(&r.replies[7]).contains("bad.json: invalid model JSON:"));
+    assert!(!tmp.path().join("c.p3d").exists());
+    assert!(is_error(&r.replies[8]));
+    assert!(
+        text(&r.replies[8]).contains("more than 200000 bytes; give a target"),
+        "{}",
+        text(&r.replies[8])
+    );
+    assert!(!is_error(&r.replies[9]), "{}", text(&r.replies[9]));
 }

@@ -53,6 +53,7 @@ fails returns the same shape with `isError: true` and the error message as the t
   `[truncated: showing bytes A-B of N; call again with offset=B]`. The `offset` and `length` arguments exist on
   `pbo_cat`, `api_source`, `model_check` and `model_diff`. The other tools have no such arguments. Their output is
   usually short.
+  `model_export` without `target` does not cut its JSON text. A longer text is an error.
 - The server catches a panic in a tool and reports it as `internal error: the tool "<name>" panicked`.
 
 Protocol errors are JSON-RPC errors:
@@ -342,6 +343,32 @@ The edits run in the order of this table. A call needs at least one edit.
 
 Result: The text of [`dayzmake model edit`](model.md#dayzmake-model-edit), one line for each edit. A failed call
 writes nothing.
+
+### model_export
+
+Convert an editable (MLOD) model to JSON. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `source` | string | yes | The model file on disk. |
+| `target` | string | no | The JSON file to write. |
+| `force` | boolean | no | Overwrite existing target files. |
+
+Result: Without `target`, the JSON text of [`dayzmake model export`](model.md#dayzmake-model-export). A text of more
+than 200000 bytes is an error, which tells you to give a `target`. With `target`, `exported <source> to <target>`.
+
+### model_import
+
+Make an editable (MLOD) model from JSON. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `source` | string | yes | The JSON file on disk. |
+| `target` | string | yes | The model file to write. |
+| `force` | boolean | no | Overwrite existing target files. |
+
+Result: `imported <source> to <target>`. An error names the place in the JSON, as
+[`dayzmake model import`](model.md#dayzmake-model-import) does. A failed call writes nothing.
 
 ### model_find
 

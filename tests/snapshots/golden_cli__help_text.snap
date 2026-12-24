@@ -34,6 +34,8 @@ Usage:
     dayzmake model check [-v] [--json] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model export [-v] [-f] <source> [<target>]
+    dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -73,7 +75,8 @@ Commands:
                 for one class, model path or .p3d file, find to search all models of the game and
                 of the mods. check finds the faults of MLOD models (files or folders) and diff
                 lists what is different between two of them. edit changes one of them: its proxies, faces,
-                mass and memory points. check, diff and edit need no DayZ install.
+                mass and memory points. export writes one as JSON and import makes a model from JSON.
+                check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.

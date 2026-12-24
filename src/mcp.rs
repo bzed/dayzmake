@@ -22,7 +22,8 @@ use crate::api::{self, ApiContext};
 use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
 use crate::commands::{
-    binarize, config, extract, model, model_check, model_diff, model_edit, p3d, paa, pbo, sign,
+    binarize, config, extract, model, model_check, model_diff, model_edit, model_json, p3d, paa,
+    pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
@@ -714,6 +715,26 @@ fn tools() -> Value {
             ],
             &["source", "target"],
         ),
+        tool(
+            "model_export",
+            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the model again with the same bytes. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+            &[
+                ("source", 's', "The model file on disk."),
+                ("target", 's', "The JSON file to write."),
+                FORCE_ARG,
+            ],
+            &["source"],
+        ),
+        tool(
+            "model_import",
+            "Make an MLOD model (editable .p3d file) from the JSON of model_export. An error names the place in the JSON. A failed call writes nothing. Needs no DayZ install.",
+            &[
+                ("source", 's', "The JSON file on disk."),
+                ("target", 's', "The model file to write."),
+                FORCE_ARG,
+            ],
+            &["source", "target"],
+        ),
         api_tool(
             "model_find",
             "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length of the whole object (the mesh with its fixed parts), how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
@@ -1386,7 +1407,7 @@ fn model_tool_call(
     args: &Args,
     warnings: &mut dyn WarningSink,
 ) -> Result<String, Error> {
-    // a check, a diff and an edit need no DayZ install
+    // a check, a diff, an edit and the JSON need no DayZ install
     if name == "model_check" {
         return model_check_call(args);
     }
@@ -1395,6 +1416,12 @@ fn model_tool_call(
     }
     if name == "model_edit" {
         return model_edit_call(args);
+    }
+    if name == "model_export" {
+        return model_export_call(args);
+    }
+    if name == "model_import" {
+        return model_import_call(args);
     }
     let ctx = api_context(args, false)?;
     let output = model::Output {
@@ -1462,6 +1489,38 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
     };
     let lines = model_edit::cmd_edit(&source, &target, bool_arg(args, "force")?, &edits)?;
     Ok(lines.join("\n"))
+}
+
+fn model_export_call(args: &Args) -> Result<String, Error> {
+    let source = path_arg(args, "source")?;
+    let target = opt_path(args, "target")?;
+    let force = bool_arg(args, "force")?;
+    let shown = printable(&source.display().to_string());
+    let Some(text) = model_json::cmd_export(&source, target.as_deref(), force)? else {
+        let target = target.unwrap_or_default();
+        return Ok(format!(
+            "exported {shown} to {}",
+            printable(&target.display().to_string())
+        ));
+    };
+    // a cut JSON text is of no use
+    if text.len() > MAX_OUTPUT {
+        return Err(error!(
+            "the JSON of {shown} has more than {MAX_OUTPUT} bytes; give a target"
+        ));
+    }
+    Ok(text)
+}
+
+fn model_import_call(args: &Args) -> Result<String, Error> {
+    let source = path_arg(args, "source")?;
+    let target = path_arg(args, "target")?;
+    model_json::cmd_import(&source, &target, bool_arg(args, "force")?)?;
+    Ok(format!(
+        "imported {} to {}",
+        printable(&source.display().to_string()),
+        printable(&target.display().to_string())
+    ))
 }
 
 fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {

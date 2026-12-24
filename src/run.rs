@@ -7,8 +7,8 @@ use crate::api::steam::Branch;
 use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
 use crate::commands::{
-    binarize, config, extract, model, model_check, model_diff, model_edit, navmesh, p3d, paa, pbo,
-    sign,
+    binarize, config, extract, model, model_check, model_diff, model_edit, model_json, navmesh,
+    p3d, paa, pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
@@ -55,6 +55,8 @@ Usage:
     dayzmake model check [-v] [--json] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model export [-v] [-f] <source> [<target>]
+    dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -94,7 +96,8 @@ Commands:
                 for one class, model path or .p3d file, find to search all models of the game and
                 of the mods. check finds the faults of MLOD models (files or folders) and diff
                 lists what is different between two of them. edit changes one of them: its proxies, faces,
-                mass and memory points. check, diff and edit need no DayZ install.
+                mass and memory points. export writes one as JSON and import makes a model from JSON.
+                check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -220,6 +223,8 @@ pub struct Args {
     cmd_check: bool,
     cmd_diff: bool,
     cmd_edit: bool,
+    cmd_export: bool,
+    cmd_import: bool,
     flag_from_blender: bool,
     flag_remove_proxy: Vec<String>,
     flag_double_sided: bool,
@@ -736,13 +741,24 @@ fn run_edit(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
     Ok(())
 }
 
+/// `dayzmake model export`: the JSON goes to the target, or to the output without one.
+fn run_export(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
+    let target = args.arg_target.as_ref().map(PathBuf::from);
+    let text = model_json::cmd_export(&required_source(args)?, target.as_deref(), args.flag_force)?;
+    if let Some(text) = text {
+        out.write_all(text.as_bytes())?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
 /// `dayzmake model ...`.
 fn run_model(
     args: &Args,
     out: &mut dyn Write,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
-    // a check, a diff and an edit need no DayZ install
+    // a check, a diff, an edit and the JSON need no DayZ install
     if args.cmd_check {
         return run_check(args, out);
     }
@@ -751,6 +767,13 @@ fn run_model(
     }
     if args.cmd_edit {
         return run_edit(args, out);
+    }
+    if args.cmd_export {
+        return run_export(args, out);
+    }
+    if args.cmd_import {
+        let (source, target) = (required_source(args)?, required_target(args)?);
+        return model_json::cmd_import(&source, &target, args.flag_force);
     }
     let ctx = api_context(args);
     if args.cmd_render {

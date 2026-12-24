@@ -619,6 +619,55 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_edit"
   },
   {
+    "description": "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the model again with the same bytes. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "force": {
+          "description": "Overwrite existing target files.",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "The model file on disk.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The JSON file to write.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "name": "model_export"
+  },
+  {
+    "description": "Make an MLOD model (editable .p3d file) from the JSON of model_export. An error names the place in the JSON. A failed call writes nothing. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "force": {
+          "description": "Overwrite existing target files.",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "The JSON file on disk.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The model file to write.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "model_import"
+  },
+  {
     "description": "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length of the whole object (the mesh with its fixed parts), how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
     "inputSchema": {
       "properties": {

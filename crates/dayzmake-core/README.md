@@ -44,7 +44,8 @@ With the `p3d-json` feature, `p3d::json::to_json` writes an MLOD model as JSON, 
 that comes back gives the same bytes. The limits are 256 MiB of MLOD data and 512 MiB of text
 (`p3d::json::MAX_JSON_BYTES`). Both functions refuse a larger model or text, so `from_json` reads each text that
 `to_json` gives. `from_json` stops as soon as the model is too large. The [API
-documentation](https://docs.rs/dayzmake-core) of the module gives the format.
+documentation](https://docs.rs/dayzmake-core) of the module gives the format. The commands `dayzmake model export` and
+`dayzmake model import` use these functions.
 
 ## Pictures of models
 

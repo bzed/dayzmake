@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New commands `model export` and `model import` (MCP tools `model_export` and `model_import`): they write an MLOD
+  model as JSON and make a model from the JSON again, for scripts in any language. An unchanged JSON file gives the
+  same bytes as the source model. The JSON text of a model can have at most 512 MiB.
 - New command `model edit` (MCP tool `model_edit`): it changes an MLOD model. It converts the axes of Blender, adds
   and removes proxies, makes faces double-sided, splits quads, sets the mass and sets memory points. A failed edit
   writes nothing.
@@ -548,6 +551,8 @@ Usage:
     dayzmake model check [-v] [--json] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model export [-v] [-f] <source> [<target>]
+    dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -587,7 +592,8 @@ Commands:
                 for one class, model path or .p3d file, find to search all models of the game and
                 of the mods. check finds the faults of MLOD models (files or folders) and diff
                 lists what is different between two of them. edit changes one of them: its proxies, faces,
-                mass and memory points. check, diff and edit need no DayZ install.
+                mass and memory points. export writes one as JSON and import makes a model from JSON.
+                check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -814,6 +820,9 @@ Tools:
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
   `double_sided`, `triangulate`, `mass`, `memory_points` and `add_proxies`.
+- `model_export`: `dayzmake model export`. It takes `source`, `target` and `force`. Without `target`, the JSON is the
+  result, and a JSON text of more than 200 000 bytes is an error.
+- `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `turn`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,

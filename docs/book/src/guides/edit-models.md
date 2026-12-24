@@ -1,7 +1,7 @@
 # Editing models
 
-This guide shows how to correct an editable (MLOD) model with `dayzmake model edit`, without a 3D editor. The
-command needs no DayZ install. [`model edit`](../reference/model.md#dayzmake-model-edit) is the reference. The
+This guide shows how to correct an editable (MLOD) model with `dayzmake model edit`, without a 3D editor. It also
+shows how to change a model with your own script. The command needs no DayZ install. [`model edit`](../reference/model.md#dayzmake-model-edit) is the reference. The
 examples use a small crate that was made with the axes of Blender.
 
 The command always writes a `<target>` file. Keep your source file until you have checked the result.
@@ -31,6 +31,8 @@ inside out.
    Size:       W 1.00 (x)  H 2.00 (y)  L 0.50 (z) m
    …
    ```
+
+   `model info` always shows y as H. Compare the numbers with the real height of your model.
 
    The height of 0.5 m is on z, so this model has the axes of Blender. A model editor also shows which axis is up.
 
@@ -118,3 +120,59 @@ error: no LOD has the proxy "proxy:x.001"
 ```
 
 To see what an edit changed, compare the two files with [`model diff`](../reference/model.md#dayzmake-model-diff).
+
+## Change a model with a script
+
+For a change that `model edit` does not have, write the model as JSON, change the JSON and make the model again. You
+can use each language that reads JSON. [`model export`](../reference/model.md#the-json-format) gives the format.
+
+This Python script gives all faces of the visual LODs one texture. It uses only the standard library. Save it as
+`set_texture.py`.
+
+```python
+import json
+import sys
+
+source, target, texture = sys.argv[1:]
+with open(source, encoding="utf-8") as file:
+    model = json.load(file)
+
+count = 0
+for lod in model["lods"]:
+    if lod["name"].startswith("Resolution"):
+        for face in lod["faces"]:
+            face["texture"] = texture
+            count += 1
+
+with open(target, "w", encoding="utf-8") as file:
+    json.dump(model, file)
+print(f"{count} faces changed")
+```
+
+1. Write the model as JSON.
+
+   ```text
+   $ dayzmake model export crate.p3d crate.json
+   ```
+
+2. Run the script.
+
+   ```text
+   $ python3 set_texture.py crate.json crate_new.json 'mymod\data\crate_co.paa'
+   6 faces changed
+   ```
+
+3. Make the new model.
+
+   ```text
+   $ dayzmake model import crate_new.json crate_new.p3d
+   ```
+
+4. Compare the two models. The status of `model diff` is 1 because the models differ.
+
+   ```text
+   $ dayzmake model diff crate.p3d crate_new.p3d
+   LOD 0 (Resolution 1): textures: 6 of 6 differ, first face 0: "" != "mymod\data\crate_co.paa"
+   1 difference
+   error: the models differ
+   ```
