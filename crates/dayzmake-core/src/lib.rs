@@ -30,7 +30,7 @@
 //! - `index`: the config index with the class lookup, the file index, the catalogue of models and classes and its
 //!   search, the stringtables, mod discovery and the Steam lookup (feature `index`).
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
-//! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton.
+//! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton, with the files of the game that a model names.
 //! - [`warning`]: the warnings that library calls raise.
 //! - [`mod@error`]: the `error!` macro and the helpers that add context to an error.
 //!

@@ -41,6 +41,12 @@ use crate::error::printable;
 use texpresso::{Algorithm, Params};
 
 const OFFS_TAGG: &str = "GGATSFFO"; // mipmap offsets (16 u32, zero padded)
+#[cfg(feature = "image")]
+const AVERAGE_TAGG: &str = "GGATCGVA"; // average colour (blue, green, red, alpha)
+#[cfg(feature = "image")]
+const MAXIMUM_TAGG: &str = "GGATCXAM"; // maximum colour (blue, green, red, alpha)
+#[cfg(feature = "image")]
+const FLAG_TAGG: &str = "GGATGALF"; // u32: the kind of the alpha channel
 
 /// Largest mipmap width or height accepted when reading.
 const MAX_PAA_DIMENSION: usize = 16384;
@@ -330,6 +336,85 @@ pub struct MipmapData {
     pub height: u16,
     /// The decoded bytes, held to the dimensions and the format.
     pub bytes: Vec<u8>,
+}
+
+/// The part of the light, 0 to 1, that an sRGB value stands for. `libm` gives the same result on every machine.
+#[cfg(feature = "image")]
+fn light(value: u8) -> f64 {
+    let value = f64::from(value) / 255.0;
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        libm::pow((value + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// The sRGB value of a part of the light; the reverse of [`light`].
+#[cfg(feature = "image")]
+fn shade(light: f64) -> f64 {
+    255.0
+        * if light <= 0.003_130_8 {
+            light * 12.92
+        } else {
+            1.055 * libm::pow(light, 1.0 / 2.4) - 0.055
+        }
+}
+
+/// The nearest byte of a value.
+#[cfg(feature = "image")]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is rounded and in the range of a byte"
+)]
+fn byte(value: f64) -> u8 {
+    value.round().clamp(0.0, 255.0) as u8
+}
+
+/// The colour tags of an image: the average colour, the maximum colour and, for an image with alpha, the alpha
+/// flag.
+///
+/// The rules come from the output of BI's `ImageToPAA` for own images. The average is taken in linear light, and
+/// a pixel counts by its alpha. An image without a visible pixel has the average 0. The maximum is white for
+/// every image, and also for every texture of the game that was looked at. The flag is 2 for DXT1, which has
+/// only opaque and transparent pixels, and 1 for the other formats.
+#[cfg(feature = "image")]
+fn colour_taggs(
+    image: &ImageBuffer<Rgba<u8>, Vec<u8>>,
+    format: PaaFormat,
+) -> LinkedHashMap<String, Vec<u8>> {
+    let mut lights = [0.0; 256];
+    for (value, slot) in (0..=u8::MAX).zip(&mut lights) {
+        *slot = light(value);
+    }
+    let (mut sums, mut weight, mut count) = ([0.0; 3], 0.0, 0.0);
+    let mut opaque = true;
+    for Rgba([red, green, blue, alpha]) in image.pixels() {
+        let part = f64::from(*alpha);
+        for (sum, value) in sums.iter_mut().zip([red, green, blue]) {
+            *sum += part * lights.get(usize::from(*value)).copied().unwrap_or(0.0);
+        }
+        weight += part;
+        count += 1.0;
+        opaque &= *alpha == u8::MAX;
+    }
+    let [red, green, blue] = sums.map(|sum| {
+        if weight > 0.0 {
+            byte(shade(sum / weight))
+        } else {
+            0
+        }
+    });
+    let alpha = if count > 0.0 { byte(weight / count) } else { 0 };
+
+    let mut taggs = LinkedHashMap::new();
+    taggs.insert(AVERAGE_TAGG.to_string(), vec![blue, green, red, alpha]);
+    taggs.insert(MAXIMUM_TAGG.to_string(), vec![u8::MAX; 4]);
+    if !opaque {
+        let flag: u32 = if format == PaaFormat::Dxt1 { 2 } else { 1 };
+        taggs.insert(FLAG_TAGG.to_string(), flag.to_le_bytes().to_vec());
+    }
+    taggs
 }
 
 /// A PAA texture.
@@ -737,6 +822,10 @@ impl Paa {
 
     /// Encodes an image as a PAA texture, building the mipmap chain down to 4x4.
     ///
+    /// The texture has the colour tags of a texture of the game: the average colour (`GGATCGVA`), the maximum
+    /// colour (`GGATCXAM`, always white) and, when a pixel is not opaque, the alpha flag (`GGATGALF`: 2 for DXT1,
+    /// 1 for the other formats). [`Paa::tagg`] gives them.
+    ///
     /// # Errors
     ///
     /// Returns an error for images too large for the format.
@@ -744,6 +833,7 @@ impl Paa {
     #[cfg(feature = "image")]
     pub fn from_dynamic_image(img: &DynamicImage, format: PaaFormat) -> Result<Paa, Error> {
         let mut current = img.to_rgba8();
+        let taggs = colour_taggs(&current, format);
         let compression = format.name().to_string();
 
         // Build the mipmap chain down to 4x4.
@@ -811,7 +901,7 @@ impl Paa {
         let (width, height) = first.dimensions();
 
         let mut paa = Paa {
-            taggs: LinkedHashMap::new(),
+            taggs,
             palette: None,
             mipmaps,
             width: to_u16(width)?,

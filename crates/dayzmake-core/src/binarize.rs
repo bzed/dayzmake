@@ -5,6 +5,9 @@
 //! that the sandbox is removed and its notes reach your sink. `Drop` also cleans up, but it cannot report.
 //! [`is_binarized`] and [`binarized_description`] read the magic of a file without a binarizer.
 //!
+//! `binarize.exe` copies the data of a material into the model, so it must find the material. Under Proton it sees only
+//! the addon and the files that [`GameFiles`] gives; see [`Binarizer::with_game_files`].
+//!
 //! The module reads five environment variables to find the tools: `BIOUTPUT` (show the output of the tool),
 //! `STEAM_ROOT`, `HOME`, `DAYZ_TOOLS` and `PROTON`.
 
@@ -31,6 +34,26 @@ use crate::error;
 use crate::error::ErrorExt;
 use crate::warning::WarningSink;
 
+#[cfg(unix)]
+mod drive;
+
+/// The files of the game, and of mods, for the models that name them.
+///
+/// `index::files::LookupFiles` (feature `index`) reads them from the PBOs of an install.
+pub trait GameFiles {
+    /// The whole file at `path`: a game path in lower case, with `\\` as the separator and without a leading
+    /// separator. [`None`]: there is no such file. The binarizer asks for a file only when the addon does not have it.
+    ///
+    /// # Errors
+    ///
+    /// The implementor returns an error when the file is there but cannot be read.
+    fn read(
+        &mut self,
+        path: &str,
+        warnings: &mut dyn WarningSink,
+    ) -> Option<Result<Vec<u8>, Error>>;
+}
+
 #[cfg(windows)]
 fn find_binarize_exe() -> Result<PathBuf, Error> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
@@ -51,10 +74,22 @@ pub enum BinarizeBackend {
 }
 
 /// Binarizes models with BI's binarize.exe. Owns the Proton sandbox (if any) and removes it on drop.
-#[derive(Debug)]
 pub struct Binarizer {
     #[cfg(unix)]
     sandbox: Option<proton::Sandbox>,
+    #[cfg(unix)]
+    game_files: Option<Box<dyn GameFiles + Send + Sync>>,
+}
+
+impl std::fmt::Debug for Binarizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut shown = f.debug_struct("Binarizer");
+        #[cfg(unix)]
+        shown
+            .field("sandbox", &self.sandbox)
+            .field("game_files", &self.game_files.is_some());
+        shown.finish()
+    }
 }
 
 impl Binarizer {
@@ -74,15 +109,50 @@ impl Binarizer {
             _ => Ok(Binarizer {
                 #[cfg(unix)]
                 sandbox: None,
+                #[cfg(unix)]
+                game_files: None,
             }),
         }
+    }
+
+    /// The same binarizer with the files of the game.
+    ///
+    /// Under Proton, `binarize.exe` sees only the addon. A material of the game, for example
+    /// `dz\\data\\data\\penetration\\wood.rvmat`, then loses its data in the binarized model, such as the surface for
+    /// bullets. With `files`, the binarizer copies the materials that a model names, the textures of these materials
+    /// and the textures of the model into its sandbox. A file of the addon always wins. The copies have a limit of
+    /// 4096 files and 2 GiB.
+    ///
+    /// On Windows, `binarize.exe` uses the drive `P:` of the user, and `files` has no effect.
+    #[must_use]
+    #[cfg_attr(
+        windows,
+        expect(
+            unused_variables,
+            unused_mut,
+            clippy::needless_pass_by_value,
+            reason = "Windows has the drive of the user"
+        )
+    )]
+    pub fn with_game_files(mut self, files: Box<dyn GameFiles + Send + Sync>) -> Self {
+        #[cfg(unix)]
+        {
+            self.game_files = Some(files);
+        }
+        self
     }
 
     /// Binarizes the given path with BI's binarize.exe.
     ///
     /// `addon_root` is the folder the addon is built from and `prefix` its PBO prefix: binarize.exe
     /// resolves texture references (`prefix\data\x.paa`) relative to its current directory, so the
-    /// addon is made available at `P:\<prefix>`.
+    /// addon is made available at `P:\<prefix>`. The files of [`Binarizer::with_game_files`] are there too.
+    ///
+    /// # Warnings
+    ///
+    /// - `binarize-missing-file` (Proton): a material of the model is not found, a file of the game or an entry of the
+    ///   addon in its place does not read, or the models need too many files of the game.
+    /// - `binarize-missing-texture` (Proton): `binarize.exe` says that it cannot find a texture.
     ///
     /// # Errors
     ///
@@ -103,7 +173,8 @@ impl Binarizer {
                 .sandbox
                 .as_mut()
                 .ok_or_else(|| error!("Binarize sandbox not initialized."))?;
-            proton::binarize(sb, input, addon_root, prefix, warnings)
+            let files = self.game_files.as_deref_mut();
+            proton::binarize(sb, input, addon_root, prefix, files, warnings)
         }
         #[cfg(windows)]
         {
@@ -327,6 +398,7 @@ mod tests {
 
 #[cfg(unix)]
 mod proton {
+    use std::collections::BTreeSet;
     use std::fs::{File, create_dir_all, read_to_string, remove_dir_all, remove_file};
     use std::io::{Error, Read};
     use std::os::unix::fs::symlink;
@@ -335,6 +407,8 @@ mod proton {
     use std::thread::sleep;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+    use super::GameFiles;
+    use super::drive::{Staged, link_addon, stage_references};
     use crate::error;
     use crate::error::{ErrorExt, printable};
     use crate::warning::{Warning, WarningSink};
@@ -349,6 +423,9 @@ mod proton {
         proton_dir: PathBuf,
         steam_root: PathBuf,
         counter: u32,
+        /// The addons on drive P:, with their prefixes.
+        addons: BTreeSet<(String, PathBuf)>,
+        staged: Staged,
     }
 
     impl Sandbox {
@@ -359,6 +436,8 @@ mod proton {
                 proton_dir: PathBuf::from("/nonexistent"),
                 steam_root: PathBuf::new(),
                 counter: 0,
+                addons: BTreeSet::new(),
+                staged: Staged::default(),
             }
         }
     }
@@ -482,7 +561,7 @@ mod proton {
         Ok(())
     }
 
-    /// Textures outside the addon (e.g. vanilla `dz\\...`) can't be resolved; their alpha flags stay unset.
+    /// Textures that are not on drive P: can't be resolved; their alpha flags stay unset.
     fn warn_missing_textures(log: &Path, model: &str, warnings: &mut dyn WarningSink) {
         let text = read_to_string(log).unwrap_or_default();
         for line in text.lines() {
@@ -615,6 +694,8 @@ mod proton {
             proton_dir,
             steam_root,
             counter: 0,
+            addons: BTreeSet::new(),
+            staged: Staged::default(),
         };
 
         // from here on the sandbox exists on disk, so a failure must remove it again
@@ -700,21 +781,14 @@ mod proton {
             .collect()
     }
 
-    /// Makes the addon visible at `<sandbox>/P/<prefix>` (once per addon).
+    /// Makes the addon visible at `<sandbox>/P/<prefix>`: a link, or a link for each entry of the addon when the
+    /// folder is already there (an empty prefix is drive P: itself).
     ///
     /// # Errors
     ///
     /// Returns an error if the prefix would leave the sandbox, or the link cannot be created.
     pub fn stage_addon(root: &Path, prefix: &str, addon_root: &Path) -> Result<(), Error> {
-        let mut link = root.join("P");
-        link.extend(prefix_parts(prefix)?);
-        if link.symlink_metadata().is_ok() {
-            return Ok(());
-        }
-        if let Some(parent) = link.parent() {
-            create_dir_all(parent)?;
-        }
-        symlink(addon_root.canonicalize()?, &link)
+        link_addon(&root.join("P"), &prefix_parts(prefix)?, addon_root)
     }
 
     /// Windows path on the P: drive of `relative_dir` inside the addon with the given prefix.
@@ -738,6 +812,7 @@ mod proton {
         input: &Path,
         addon_root: &Path,
         prefix: &str,
+        files: Option<&mut (dyn GameFiles + Send + Sync + 'static)>,
         warnings: &mut dyn WarningSink,
     ) -> Result<Vec<u8>, Error> {
         let name = input
@@ -756,8 +831,16 @@ mod proton {
                     addon_root.display()
                 )
             })?;
-        stage_addon(&sb.root, prefix, addon_root)
-            .prepend_error("Failed to map the addon onto drive P:")?;
+        if sb
+            .addons
+            .insert((prefix.to_lowercase(), addon_root.to_path_buf()))
+        {
+            stage_addon(&sb.root, prefix, addon_root)
+                .prepend_error("Failed to map the addon onto drive P:")?;
+            sb.staged.addon_added();
+        }
+        stage_references(&sb.root.join("P"), input, files, &mut sb.staged, warnings)
+            .prepend_error("Failed to put the files of the game on drive P:")?;
 
         sb.counter += 1;
         let out_dir = sb.root.join("out").join(sb.counter.to_string());

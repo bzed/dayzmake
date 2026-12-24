@@ -83,6 +83,9 @@ Behaviour:
 - The output has a chain of mipmaps. Each mipmap has half the size of the one before, until a side reaches 4 pixels
   (five levels for a 64 by 64 image). The sizes of the image must be powers of two, as the game expects. dayzmake
   does not change the size (a 100 by 50 image stays 100 by 50).
+- The file has the colour tags that `ImageToPAA.exe` of DayZ Tools writes: the average colour of the image, the
+  maximum colour (always white, as in the textures of the game) and the kind of alpha. For an image with soft alpha,
+  the average colour can differ a little from the one of `ImageToPAA.exe`.
 - An unknown type is an error: `Unsupported PAA compression type for creation: foo`.
 
 Examples (a 64 by 64 image gives these sizes):
@@ -92,9 +95,9 @@ $ dayzmake img2paa tex.png t21/data/a_co.paa
 $ dayzmake img2paa -t dxt1 tex.png t21/data/b_co.paa
 $ dayzmake img2paa -t rgba tex.png t21/data/c.paa
 $ ls -l t21/data
--rw-r--r-- 1 me me  5577 Nov 16 15:34 a_co.paa
--rw-r--r-- 1 me me  2849 Nov 16 15:34 b_co.paa
--rw-r--r-- 1 me me 21945 Nov 16 15:34 c.paa
+-rw-r--r-- 1 me me  5609 Nov 16 15:34 a_co.paa
+-rw-r--r-- 1 me me  2881 Nov 16 15:34 b_co.paa
+-rw-r--r-- 1 me me 21977 Nov 16 15:34 c.paa
 ```
 
 ```text

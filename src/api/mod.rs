@@ -678,6 +678,8 @@ pub fn grep_lines(
     Ok(out)
 }
 
+/// The files of the installed game for `binarize.exe`.
+pub mod game_files;
 /// Steam and DayZ install discovery, with the locations this program reads from the environment.
 pub mod steam;
 

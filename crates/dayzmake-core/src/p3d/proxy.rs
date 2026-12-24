@@ -57,6 +57,18 @@ impl Proxy {
     pub fn engine_frame(&self) -> [[f32; 3]; 3] {
         engine_from_raw(self.frame.map(|row| row.map(f64::from))).map(narrow)
     }
+
+    /// The rows of the 3×4 matrix that places the proxy: the columns are the axes of
+    /// [`Proxy::engine_frame`] and [`Proxy::position`].
+    fn transform(&self) -> [[f32; 4]; 3] {
+        let [right, up, forward] = self.engine_frame();
+        let at = self.position;
+        [
+            [right[0], up[0], forward[0], at[0]],
+            [right[1], up[1], forward[1], at[1]],
+            [right[2], up[2], forward[2], at[2]],
+        ]
+    }
 }
 
 /// The engine frame of a raw frame, `M * frame` with `M = [[-1,0,0],[0,0,1],[0,1,0]]`. `M` is its
@@ -330,7 +342,31 @@ impl ProxyPlacement {
     }
 }
 
+/// The name, the path and the matrix of a `proxy:` selection.
+type PlacedProxy<'a> = (&'a str, &'a str, Option<[[f32; 4]; 3]>);
+
 impl LOD {
+    /// The name, the path and the matrix of each `proxy:` selection, in file order. The matrix is as in
+    /// `OdolProxy::transform`; [`None`] for a selection that is off or is not a well-formed proxy.
+    pub(crate) fn proxy_transforms(&self) -> Vec<PlacedProxy<'_>> {
+        let counts = self.counts();
+        self.taggs
+            .iter()
+            .filter(|tagg| tagg.is_selection())
+            .filter_map(|tagg| proxy_path(&tagg.name).map(|path| (tagg, path)))
+            .map(|(tagg, path)| {
+                let proxy = (tagg.active != 0)
+                    .then(|| read(self, tagg, path, counts).ok())
+                    .flatten();
+                (
+                    tagg.name.as_str(),
+                    path,
+                    proxy.map(|proxy| proxy.transform()),
+                )
+            })
+            .collect()
+    }
+
     /// The proxies of this LOD, in file order.
     ///
     /// A selection that is not a well-formed proxy is not in the list, and [`LOD::proxy`] tells

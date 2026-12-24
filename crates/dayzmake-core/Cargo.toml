@@ -21,9 +21,9 @@ default = ["sign", "image", "navmesh"]
 # BI signatures and keys (`sign` module): keys, signing, verification and key generation use `rsa` (pure Rust).
 sign = ["dep:rsa", "dep:getrandom", "dep:zeroize"]
 # PAA <-> image conversion (`Paa::from_dynamic_image`, `Paa::to_dynamic_image`, `pub use image`).
-image = ["dep:image"]
+image = ["dep:image", "dep:libm"]
 # Pictures of models (`render` module): a software rasteriser that draws a scene into an image, on the processor.
-render = ["image", "dep:libm"]
+render = ["image"]
 # Navmesh generation (`navmesh` module): the data-server client and wire format, the tile builder and the `.nm` reader and writer.
 navmesh = ["dep:safe_arch"]
 # `navmesh::testing`: a fake navmesh data server and the synthetic 3x3 world, for tests of programs that call `navmesh::generate`.
@@ -53,7 +53,8 @@ same-file = "1.0.6"
 getrandom = { version = "0.4", default-features = false, features = ["sys_rng"], optional = true }
 zeroize = { version = "1.9.1", optional = true }
 lzokay-native = { version = "0.2.1", default-features = false, features = ["decompress"] }
-# Sine and cosine with the same result on every machine, for the turn of the camera (`render`).
+# Functions with the same result on every machine: the average colour of a PAA (`image`) and the turn of the camera
+# (`render`).
 libm = { version = "0.2.16", default-features = false, optional = true }
 # Bound-checked CSV reader for `stringtable.csv` (see `index::stringtable`).
 csv = { version = "1.4.0", optional = true }

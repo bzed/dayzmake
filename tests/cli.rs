@@ -2264,3 +2264,98 @@ fn extract_unpacks_an_install_by_prefix_with_a_map() {
     assert!(dir.path().join("out/a/config.cpp").is_file());
     assert!(!dir.path().join("out/a/x.txt").exists());
 }
+
+/// A fake Steam tree with a DayZ install: its `proton` "binarizes" by writing the files of drive P: into the model.
+#[cfg(unix)]
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn steam_with_game(root: &Path) {
+    use dayzmake_core::pbo::PBO;
+    use std::os::unix::fs::PermissionsExt;
+    chatty_steam(root);
+    std::fs::write(
+        root.join("steamapps/common/Proton Hotfix/proton"),
+        "#!/bin/sh\ncase \"$*\" in\n*cmd.exe*) mkdir -p \"$STEAM_COMPAT_DATA_PATH/pfx/dosdevices\"; exit 0;;\nesac\nroot=$(dirname \"$STEAM_COMPAT_DATA_PATH\")\nout=$(printf '%s' \"$8\" | sed 's/^Z://; s#\\\\#/#g')\n(echo ODOL; echo \"$7\"; cd \"$root/P\" && find -L . -type f | sort) > \"$root$out/$9\"\nexit 0\n",
+    )
+    .unwrap();
+    let script = root.join("steamapps/common/Proton Hotfix/proton");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        root.join("steamapps/appmanifest_221100.acf"),
+        "\"AppState\"\n{\n\t\"appid\"\t\t\"221100\"\n\t\"installdir\"\t\t\"DayZ\"\n}\n",
+    )
+    .unwrap();
+    let game = root.join("steamapps/common/DayZ");
+    std::fs::create_dir_all(game.join("dta")).unwrap();
+    std::fs::create_dir_all(game.join("Addons")).unwrap();
+    std::fs::write(game.join("dta/scripts.pbo"), b"").unwrap();
+    let mut pbo = PBO::new();
+    pbo.set_header_extension("prefix", "DZ\\data");
+    pbo.insert_entry("data\\wood.rvmat", b"x = 1;".to_vec())
+        .unwrap();
+    pbo.write(&mut std::fs::File::create(game.join("Addons/dz.pbo")).unwrap())
+        .unwrap();
+}
+
+/// #185: a material of the game is on drive P:, a missing one gives a warning, and a prefix of only `\` maps the addon
+/// to the root of the drive.
+#[cfg(unix)]
+#[test]
+fn proton_binarize_finds_the_materials_of_the_game() {
+    use dayzmake_core::p3d::{Face, LOD, P3D, Point, Vertex};
+    let dir = tempfile::tempdir().unwrap();
+    let steam = dir.path().join("steam");
+    steam_with_game(&steam);
+    let mut lod = LOD::new(1.0);
+    lod.points.push(Point::default());
+    lod.face_normals.push((0.0, 1.0, 0.0));
+    for material in ["dz\\data\\data\\wood.rvmat", "dz\\data\\gone.rvmat"] {
+        let mut face = Face::new();
+        material.clone_into(&mut face.material);
+        face.vertices = vec![Vertex::default(); 3];
+        lod.faces.push(face);
+    }
+    let mut model = P3D::new(257);
+    model.lods.push(lod);
+    let src = dir.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    model
+        .write(&mut std::fs::File::create(src.join("m.p3d")).unwrap())
+        .unwrap();
+    let run = |args: &[&str]| {
+        let home = dir.path().join("home");
+        let out = Command::new(env!("CARGO_BIN_EXE_dayzmake"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("STEAM_ROOT", &steam)
+            .env_remove("DAYZ_TOOLS")
+            .env_remove("PROTON")
+            .env_remove("BIOUTPUT")
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{err}");
+        (String::from_utf8_lossy(&out.stdout).into_owned(), err)
+    };
+    for (prefix, folder, own) in [
+        ("my\\mod", "P:\\my\\mod", "./my/mod/m.p3d"),
+        ("\\", "P:\\", "./m.p3d"),
+    ] {
+        std::fs::write(src.join("$PBOPREFIX$"), prefix).unwrap();
+        let (_, err) = run(&["build", "-f", "--proton-binarize", "src", "out.pbo"]);
+        assert_eq!(err.matches("[binarize-missing-file]").count(), 1, "{err}");
+        assert!(err.contains("gone.rvmat"), "{err}");
+        let (drive, _) = run(&["cat", "out.pbo", "m.p3d"]);
+        let lines: Vec<&str> = drive.lines().collect();
+        assert!(lines.contains(&folder), "{drive}");
+        assert!(lines.contains(&own), "{drive}");
+        assert!(lines.contains(&"./dz/data/data/wood.rvmat"), "{drive}");
+    }
+    let (_, err) = run(&["binarize", "-f", "src/m.p3d", "out.p3d"]);
+    assert!(err.contains("gone.rvmat"), "{err}");
+    let drive = std::fs::read_to_string(dir.path().join("out.p3d")).unwrap();
+    assert!(drive.contains("./dz/data/data/wood.rvmat"), "{drive}");
+}

@@ -43,6 +43,9 @@ Behaviour:
   for a model in the root of an addon that has one component. For a model in a subfolder (`data\`), or an addon
   whose prefix has several components (`my\mod`), use [build](pbo.md#dayzmake-build) with `--proton-binarize`. It
   takes the prefix from `$PBOPREFIX$`.
+- On Linux, `binarize.exe` also gets the materials and textures of the installed game that the model names. A material
+  that is not in the addon and not in the game gives the
+  [`binarize-missing-file`](warnings.md#binarize-missing-file) warning.
 - On Linux, the first model of a run is slow. dayzmake creates a Wine prefix in a temporary sandbox, and it removes
   the sandbox when the command ends. It does not change anything in the Steam installation.
 - `BIOUTPUT=1` shows the output of `binarize.exe` and Proton. Otherwise, dayzmake shows it only when the run fails.

@@ -261,6 +261,67 @@ fn compressed_paa_decodes_without_a_round_trip() {
     assert_eq!(direct, read.to_dynamic_image().expect("decodes"));
 }
 
+/// An image of 16 x 16 pixels: the left half has the first colour, the right half the second one.
+#[cfg(feature = "image")]
+fn halves(left: [u8; 4], right: [u8; 4]) -> DynamicImage {
+    DynamicImage::ImageRgba8(RgbaImage::from_fn(16, 16, |x, _| {
+        Rgba(if x < 8 { left } else { right })
+    }))
+}
+
+/// The average colour is what BI's `ImageToPAA` writes for the same images (`tests/fixtures/bi/README.md`), as
+/// blue, green, red, alpha (#184). The image with a partly transparent half is the exception.
+#[cfg(feature = "image")]
+#[test]
+fn a_converted_paa_has_the_colour_tags_of_image_to_paa() {
+    let left = [200, 100, 40, 255];
+    let cases = [
+        (halves(left, [20, 60, 120, 255]), [91, 83, 147, 255], false),
+        // `ImageToPAA` writes [46, 92, 181, 160]: it mixes partly transparent colours in another way
+        (halves(left, [20, 60, 120, 64]), [66, 94, 181, 160], true),
+        (halves(left, [20, 60, 120, 0]), [40, 100, 200, 128], true),
+        (halves([200, 100, 40, 0], [9, 9, 9, 0]), [0, 0, 0, 0], true),
+        (
+            halves([10, 20, 30, 255], [10, 20, 30, 255]),
+            [30, 20, 10, 255],
+            false,
+        ),
+    ];
+    for (image, average, alpha) in cases {
+        for (format, flag) in [
+            (PaaFormat::Dxt1, 2),
+            (PaaFormat::Dxt3, 1),
+            (PaaFormat::Dxt5, 1),
+            (PaaFormat::Rgba, 1),
+        ] {
+            let bytes = to_bytes(&Paa::from_dynamic_image(&image, format).expect("converts"));
+            let paa = Paa::read(&mut Cursor::new(bytes)).expect("reads back");
+            assert_eq!(paa.tagg("GGATCGVA"), Some(&average[..]), "{format:?}");
+            // BI writes white for every image, and so do all textures of the game
+            assert_eq!(paa.tagg("GGATCXAM"), Some(&[255; 4][..]), "{format:?}");
+            let flag = [flag, 0, 0, 0];
+            assert_eq!(
+                paa.tagg("GGATGALF"),
+                alpha.then_some(&flag[..]),
+                "{format:?} {average:?}"
+            );
+        }
+    }
+}
+
+/// The tags are in the order of the textures of the game, and the offsets are the last tag.
+#[cfg(feature = "image")]
+#[test]
+fn the_colour_tags_come_before_the_offsets() {
+    let image = halves([1, 2, 3, 0], [1, 2, 3, 255]);
+    let bytes = to_bytes(&Paa::from_dynamic_image(&image, PaaFormat::Dxt5).expect("converts"));
+    let at = |name: &[u8]| bytes.windows(8).position(|window| window == name);
+    assert_eq!(at(b"GGATCGVA"), Some(2));
+    assert_eq!(at(b"GGATCXAM"), Some(18));
+    assert_eq!(at(b"GGATGALF"), Some(34));
+    assert_eq!(at(b"GGATSFFO"), Some(50));
+}
+
 #[cfg(feature = "image")]
 #[test]
 fn rewritten_paa_has_one_offset_tagg() {

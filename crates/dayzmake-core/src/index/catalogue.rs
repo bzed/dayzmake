@@ -124,7 +124,7 @@ use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Version of the shape index layout. Bump it on every change of the model or of what a shape holds; the cache
 /// treats other values as stale.
-pub const SHAPES_FORMAT: u32 = 4;
+pub const SHAPES_FORMAT: u32 = 5;
 
 /// Models that one worker takes at a time.
 const BATCH: usize = 40;
@@ -690,8 +690,8 @@ pub struct Whole {
     /// box of its parts.
     pub measurement: Measurement,
     /// The [`model_key`]s of the fixed proxies that are not in the box, sorted: the model is not found or does
-    /// not read, the parent is an MLOD model (dayzmake does not place its proxies), or the transform puts it at a
-    /// position that is not finite.
+    /// not read, the proxy has no transform (a damaged proxy of an MLOD model), or the transform puts it
+    /// at a position that is not finite.
     pub left_out: Vec<String>,
     /// A limit cut the walk over the proxies, so the box can be too small: a depth of 4, 1000 proxies of one
     /// entry, or the limit for all entries together.

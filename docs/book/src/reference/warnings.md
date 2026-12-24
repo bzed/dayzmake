@@ -245,13 +245,33 @@ The prefix in the header of a mod PBO is unsafe. dayzmake skips the whole PBO.
 In file …/badmod/addons/unsafe.pbo: warning: skipping PBO with unsafe prefix "..\evil" [api-unsafe-prefix]
 ```
 
+## binarize-missing-file
+
+Raised by: `build --proton-binarize`, `binarize`, and the MCP tools `pbo_build` and `binarize`, on Linux.
+
+`binarize.exe` does not get a file that a model names. dayzmake looks for each material and texture in the addon and
+then in the installed game. This warning has one of these causes:
+
+- A material is not in the addon and not in the game. The path can be wrong, or the material is from another mod. The
+  binarized model then does not have the data of the material, such as the surface for bullets. For a path below the
+  prefix of the addon, `build` also gives the warning [`missing-material`](#missing-material).
+- A file of the game does not read.
+- The addon has an entry in the place of the file that does not read, such as a link without a target.
+- The models of the addon need more than 4096 files or 2 GiB of the game.
+
+A texture that is not found gives no `binarize-missing-file` warning.
+
+```text
+In file m.p3d: warning: The material "dz\data\gone.rvmat" was not found in the addon or in the game. The binarized model loses the data of the material, such as the surface for bullets. [binarize-missing-file]
+```
+
 ## binarize-missing-texture
 
 Raised by: `build --proton-binarize`, `binarize`, and the MCP tools `pbo_build` and `binarize`.
 
 `binarize.exe` printed a line that says it cannot find a texture or material (`cannot`, `not found`). This is typical
-for references outside the addon. `binarize.exe` resolves paths relative to the addon only, so vanilla `dz\...`
-textures stay unresolved. `binarize.exe` still binarizes the model. Only the alpha flags depend on the texture.
+for the files of another mod. On Linux, `binarize.exe` gets the files of the addon and of the installed game only.
+`binarize.exe` still binarizes the model. The alpha flags depend on the texture.
 
 ```text
 warning: <model>: <the line binarize.exe printed> [binarize-missing-texture]   (needs DayZ Tools; not reproducible without it)
@@ -954,9 +974,9 @@ warning: The scene needs more than 4096 files. It does not read "dz\data\a_co.pa
 Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
 `dayzmake-core`.
 
-A proxy model is not in the picture. The model is not found or does not read, or the parent is an editable (MLOD)
-model: dayzmake does not draw the proxies of an MLOD model. A walk over more than 1000 proxies, or deeper than 4,
-also raises this warning. The function raises one warning for each model.
+A proxy model is not in the picture. The model is not found or does not read. In an editable (MLOD) model, a proxy
+whose selection is off, or is not a well-formed triangle, also raises this warning. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
+function raises one warning for each model.
 
 ```text
 $ dayzmake model render M4A1 m4a1.png
