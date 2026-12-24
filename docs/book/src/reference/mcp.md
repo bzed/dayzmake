@@ -51,7 +51,9 @@ fails returns the same shape with `isError: true` and the error message as the t
   A cut never removes them. Each call has its own limit of ten warnings for each name.
 - The output has a limit of 200000 bytes. A cut result ends with
   `[truncated: showing bytes A-B of N; call again with offset=B]`. The `offset` and `length` arguments exist on
-  `pbo_cat` and `api_source`. The other tools return their whole (short) output.
+  `pbo_cat`, `api_source`, `model_check` and `model_diff`. The other tools have no such arguments. Their output is
+  usually short.
+  `model_export` without `target` does not cut its JSON text. A longer text is an error.
 - The server catches a panic in a tool and reports it as `internal error: the tool "<name>" panicked`.
 
 Protocol errors are JSON-RPC errors:
@@ -283,6 +285,95 @@ When the drawing gives warnings, the text starts with `warnings:`, one line for 
 [Results and errors](#results-and-errors)). [`model render`](model.md#dayzmake-model-render) says what the picture
 shows and how to read it.
 
+### model_check
+
+Find the faults of editable (MLOD) models. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `paths` | array of strings | yes | Model files or folders on disk. |
+| `json` | boolean | no | Return JSON instead of text. |
+| `notes` | boolean | no | Also show the findings of the severity `note`. The summary and the JSON always have them. |
+| `offset` | integer (&ge; 0) | no | Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest. |
+| `length` | integer (&ge; 0) | no | Return at most this many bytes (default and maximum 200000). |
+
+Result: The text of [`dayzmake model check`](model.md#dayzmake-model-check). Faults in the models do not make the call
+fail. When the command line would end with status 1, the last line of the text gives the reason, for example
+`the check found 1 error` or `no models to check`. With `json`, the result is the JSON only.
+
+The summary and the reason are at the end of the output. For a cut result, call again with `offset` to read them. Each
+call checks the models again.
+
+### model_diff
+
+List what is different between two editable (MLOD) models. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `a` | string | yes | The first model file on disk. |
+| `b` | string | yes | The second model file on disk. |
+| `tolerance` | number or string | no | The largest difference of two equal points, normals, UVs, masses and animation points. `0` compares exactly (default 0.00001). Other numbers always compare exactly. |
+| `json` | boolean | no | Return JSON instead of text. |
+| `offset` | integer (&ge; 0) | no | Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest. |
+| `length` | integer (&ge; 0) | no | Return at most this many bytes (default and maximum 200000). |
+
+Result: The text of [`dayzmake model diff`](model.md#dayzmake-model-diff). Differences do not make the call fail,
+and the text has no `the models differ` line. A file that cannot be read, a binarized model, or a negative or
+non-finite `tolerance` makes the call fail. For a cut result, call again with `offset`. Each call compares the models
+again.
+
+### model_edit
+
+Change an editable (MLOD) model and write the result. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `source` | string | yes | The model file on disk. |
+| `target` | string | yes | The file to write. It can be the source, with `force`. |
+| `force` | boolean | no | Overwrite existing target files. |
+| `from_blender` | boolean | no | Convert the axes of Blender to the axes of DayZ. |
+| `remove_proxies` | array of strings | no | Selection names of the proxies to remove from all LODs. |
+| `double_sided` | boolean | no | Give each face of the visual LODs a twin. A second call on its result adds twins again. |
+| `triangulate` | boolean | no | Split the quads of all LODs. |
+| `mass` | number or string | no | The mass of the Geometry LOD in kg. |
+| `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. |
+| `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`. |
+
+The edits run in the order of this table. A call needs at least one edit.
+
+If the target is the source, a second call applies the edits again. For example, `double_sided` adds more twins.
+[`model_diff`](#model_diff) cannot show if the first call was successful, because the source is changed. Write to a new
+target if you must be able to repeat a call.
+
+Result: The text of [`dayzmake model edit`](model.md#dayzmake-model-edit), one line for each edit. A failed call
+writes nothing.
+
+### model_export
+
+Convert an editable (MLOD) model to JSON. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `source` | string | yes | The model file on disk. |
+| `target` | string | no | The JSON file to write. |
+| `force` | boolean | no | Overwrite existing target files. |
+
+Result: Without `target`, the JSON text of [`dayzmake model export`](model.md#dayzmake-model-export). A text of more
+than 200000 bytes is an error, which tells you to give a `target`. With `target`, `exported <source> to <target>`.
+
+### model_import
+
+Make an editable (MLOD) model from JSON. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `source` | string | yes | The JSON file on disk. |
+| `target` | string | yes | The model file to write. |
+| `force` | boolean | no | Overwrite existing target files. |
+
+Result: `imported <source> to <target>`. An error names the place in the JSON, as
+[`dayzmake model import`](model.md#dayzmake-model-import) does. A failed call writes nothing.
+
 ### model_find
 
 Search all objects by words and size. Use it when you do not know the object.
@@ -349,7 +440,7 @@ Result: The installed mods, as `dayzmake api mods` (JSON with `json`).
 
 ### pbo_inspect
 
-List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections).
+List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections, mass, proxies; MLOD also memory points).
 
 | Argument | Type | Required | Meaning |
 |---|---|---|---|
@@ -433,6 +524,7 @@ Build a PBO from a folder, rapifying configs and binarizing models.
 | `include` | array of strings | no | Folders to search for includes (the current directory is only checked directly, not searched). |
 | `key` | string | no | Private key (.biprivatekey): sign the PBO after packing. |
 | `proton_binarize` | boolean | no | Linux: binarize models with DayZ Tools' binarize.exe under Proton. |
+| `check_models` | boolean | no | Warn about the faults of the MLOD models. See [Model checks of a build](pbo.md#model-checks-of-a-build). |
 
 Result: `wrote <target>`. The warnings of the build come first in the text.
 

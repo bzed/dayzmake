@@ -3,6 +3,17 @@
 //! [`crate::p3d::P3D`] handles the editable MLOD format and keeps everything the file holds, so that
 //! `write(read(x))` reproduces `x` byte for byte. Binarized ODOL models are only recognised
 //! (format and version); they are produced by BI's binarize.exe, not by this crate.
+//!
+//! [`crate::p3d::LodKind`] tells what a LOD is for. [`crate::p3d::TagData`] decodes and encodes the
+//! data of the tags of a LOD. [`crate::p3d::Proxy`] is a proxy of a LOD with its frame.
+//! [`crate::p3d::check`] finds the faults of a model that DayZ does not report.
+//! [`crate::p3d::diff`] lists what is different between two models.
+//! With the feature `p3d-json`, `p3d::json` writes a model as JSON and reads it again.
+//!
+//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces and
+//! proxies (with a [`crate::p3d::ProxyPlacement`]). [`crate::p3d::P3D::transform`] turns, mirrors
+//! and scales a model, and [`crate::p3d::P3D::convert_from_blender`] converts its axes. An edit
+//! that fails changes nothing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -15,8 +26,33 @@ use crate::error::{ErrorExt, printable};
 use crate::io::{ReadExt, WriteExt};
 use crate::warning::{Warning, WarningSink};
 
+pub mod check;
+pub mod diff;
+mod edit;
+#[cfg(feature = "p3d-json")]
+#[cfg_attr(docsrs, doc(cfg(feature = "p3d-json")))]
+pub mod json;
+mod kind;
+mod proxy;
+mod tags;
+
+pub use kind::LodKind;
+pub use proxy::{Proxy, ProxyPlacement};
+pub use tags::{LodCounts, TagData, Weights};
+
 fn invalid<S: Into<String>>(msg: S) -> Error {
     Error::new(ErrorKind::InvalidData, msg.into())
+}
+
+/// The most characters of a name from a file that a message shows.
+const NAME_CHARS: usize = 200;
+
+/// A name from a file, as a message shows it: printable, and cut if it is long.
+fn shown(name: &str) -> String {
+    match name.char_indices().nth(NAME_CHARS) {
+        Some((end, _)) => format!("{}...", printable(name.get(..end).unwrap_or(name))),
+        None => printable(name),
+    }
 }
 
 /// Counts in the file are not trusted for preallocation.
@@ -25,7 +61,7 @@ fn capacity(n: u32) -> usize {
 }
 
 /// A vertex position with its flags.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Point {
     /// Position in model space.
@@ -35,7 +71,7 @@ pub struct Point {
 }
 
 /// A face vertex: indices into the point and normal arrays plus a UV pair.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Vertex {
     /// Index into the LOD's points.
@@ -47,7 +83,7 @@ pub struct Vertex {
 }
 
 /// A face with its vertices, texture and material.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Face {
     /// The face's vertices (3 for a triangle, 4 for a quad).
@@ -76,7 +112,7 @@ pub struct Tagg {
 }
 
 /// One level of detail of the model.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct LOD {
     /// LOD format version, major part.
@@ -102,7 +138,7 @@ pub struct LOD {
 /// ```compile_fail,E0639
 /// let _ = dayzmake_core::p3d::P3D { version: 0, lods: Vec::new() };
 /// ```
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct P3D {
     /// MLOD format version.
@@ -286,24 +322,7 @@ impl Tagg {
 /// Human readable name of a LOD resolution, for the values that are well known.
 #[must_use]
 pub fn lod_name(resolution: f32) -> Option<&'static str> {
-    const NAMES: &[(f32, &str)] = &[
-        (1.0e3, "View - Gunner"),
-        (1.1e3, "View - Pilot"),
-        (1.2e3, "View - Cargo"),
-        (1.0e4, "Shadow Volume"),
-        (1.0e13, "Geometry"),
-        (1.0e15, "Memory"),
-        (2.0e15, "Land Contact"),
-        (3.0e15, "Roadway"),
-        (4.0e15, "Paths"),
-        (5.0e15, "Hit-points"),
-        (6.0e15, "View Geometry"),
-        (7.0e15, "Fire Geometry"),
-    ];
-    NAMES
-        .iter()
-        .find(|(r, _)| (resolution - r).abs() <= r * 1e-4)
-        .map(|(_, n)| *n)
+    kind::named(resolution).map(|&(_, _, name)| name)
 }
 
 /// Name of a LOD resolution: the well known name, else "Resolution N" or the number itself.
@@ -451,14 +470,20 @@ impl LOD {
             if tagg.name.contains('\0') {
                 return Err(invalid(format!(
                     "{label}: tagg {i} name \"{}\" contains a NUL byte",
-                    printable(&tagg.name),
+                    shown(&tagg.name),
+                )));
+            }
+            // the reader stops at this name, so the tags after it would be lost
+            if tagg.name == "#EndOfFile#" {
+                return Err(invalid(format!(
+                    "{label}: tagg {i} has the name \"#EndOfFile#\", which ends the list of taggs"
                 )));
             }
             // The length of an inactive tagg is not enforced (real files carry empty ones).
             if tagg.active != 0 && tagg.is_selection() && tagg.data.len() != expected {
                 return Err(invalid(format!(
                     "{label}: tagg {i} \"{}\" is a selection with {} bytes, expected {expected} ({} points + {} faces)",
-                    printable(&tagg.name),
+                    shown(&tagg.name),
                     tagg.data.len(),
                     self.points.len(),
                     self.faces.len(),
@@ -470,7 +495,7 @@ impl LOD {
                 if value.contains('\0') {
                     return Err(invalid(format!(
                         "{label}: face {i} {field} \"{}\" contains a NUL byte",
-                        printable(value),
+                        shown(value),
                     )));
                 }
             }
@@ -594,7 +619,8 @@ impl P3D {
     ///
     /// Returns an error on I/O failure, or if a LOD is inconsistent (a selection whose size is not
     /// points + faces, a vertex index out of range, a tagg name or face texture or material
-    /// containing a NUL byte, a face that does not have 3 or 4 vertices).
+    /// containing a NUL byte, a tagg with the name `#EndOfFile#`, a face that does not have 3 or 4
+    /// vertices).
     pub fn write<O: Write>(&self, output: &mut O) -> Result<(), Error> {
         for (index, lod) in self.lods.iter().enumerate() {
             lod.validate(index)?;
@@ -659,30 +685,61 @@ fn exists_ignore_case(root: &Path, rel: &str) -> bool {
     dir != root
 }
 
-/// Warns about textures and materials of the MLOD model at `path` that don't exist, before it
-/// is handed to binarize.exe (which silently leaves the model's alpha flags unset instead).
+/// Where [`check_dependencies`] looks for the textures and materials of a model.
+pub(crate) struct References<'a, S> {
+    /// The prefix of the addon.
+    pub prefix: &'a str,
+    /// The files of the addon (lowercase, relative to the addon, separated by `\`).
+    pub addon_files: &'a HashSet<String, S>,
+    /// Folders that hold files of the game or of other mods.
+    pub search_roots: &'a [PathBuf],
+}
+
+/// Checks the MLOD model at `path` of an addon that is being packed. It reads the model once.
 ///
-/// References that start with the addon's `prefix` are looked up in the addon, whose files are
-/// `addon_files` (lowercase, relative to the addon, separated by `\`). Anything else
-/// (vanilla `dz\...`, other mods) can only be checked if it is below one of `search_roots`;
+/// With `rules`, each error and warning of [`P3D::check`] becomes a warning with the code of the
+/// finding. Notes are left out.
+///
+/// With `references`, warns about textures and materials that don't exist, before the model is
+/// handed to binarize.exe (which silently leaves the model's alpha flags unset instead).
+/// References that start with the addon's prefix are looked up in the files of the addon. Anything
+/// else (vanilla `dz\...`, other mods) can only be checked if it is below one of the search roots;
 /// if it isn't, there is no way to know whether the reference is wrong, so it is not reported.
-/// Procedural textures (`#(argb,...)`) are skipped. A model that can't be read only gets a warning.
+/// Procedural textures (`#(argb,...)`) are skipped.
+///
+/// A model that can't be read only gets a warning. Without `references`, the caller does not know
+/// whether the file is binarized, so a binarized model is left out here.
 pub(crate) fn check_dependencies<S: std::hash::BuildHasher>(
     path: &Path,
     display: &str,
-    prefix: &str,
-    addon_files: &HashSet<String, S>,
-    search_roots: &[PathBuf],
+    references: Option<&References<'_, S>>,
+    rules: bool,
     warnings: &mut dyn WarningSink,
 ) {
-    let p3d = match File::open(path).and_then(|f| P3D::read(&mut BufReader::new(f))) {
-        Ok(p) => p,
+    let textures = references.is_some();
+    let read = File::open(path).and_then(|file| {
+        let mut reader = BufReader::new(file);
+        if !textures
+            && matches!(model_magic(&mut reader)?, Some(m) if &m == b"ODOL" || &m == b"BMTR")
+        {
+            return Ok(None);
+        }
+        P3D::read(&mut reader).map(Some)
+    });
+    let p3d = match read {
+        Ok(Some(p)) => p,
+        Ok(None) => return,
         Err(e) => {
+            let what = if textures {
+                "textures and materials"
+            } else {
+                "the model"
+            };
             warnings.warn(
                 Warning::new(
                     Some("model-unreadable"),
                     format!(
-                        "Cannot check textures and materials: {}",
+                        "Cannot check {what}: {}",
                         printable(&e.to_string().replace('\n', " "))
                     ),
                 )
@@ -690,6 +747,22 @@ pub(crate) fn check_dependencies<S: std::hash::BuildHasher>(
             );
             return;
         }
+    };
+
+    if rules {
+        for finding in p3d.check(&check::CheckOptions::new()) {
+            if finding.severity != check::Severity::Note {
+                warnings.warn(Warning::new(Some(finding.code), finding.located()).in_file(display));
+            }
+        }
+    }
+    let Some(References {
+        prefix,
+        addon_files,
+        search_roots,
+    }) = references
+    else {
+        return;
     };
 
     let prefix = prefix.replace('/', "\\").trim_matches('\\').to_lowercase();

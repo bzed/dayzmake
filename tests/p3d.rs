@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use dayzmake_core::p3d::P3D;
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 
 #[cfg(test)]
 #[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
@@ -146,6 +146,198 @@ fn inspect_escapes_control_characters_in_names() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("bo\\u{1b}d"), "{out:?}");
     assert!(out.contains("a_c\\u{1b}.paa"), "{out:?}");
+    assert!(!out.contains('\x1b'), "{out:?}");
+}
+
+/// A LOD with these points. A triangle uses the first three points if `triangle` is true. The
+/// tags are written as they are given.
+fn mlod_lod(resolution: f32, points: &[(f32, f32, f32)], triangle: bool, tags: Vec<Tagg>) -> LOD {
+    let mut lod = LOD::new(resolution);
+    for &coords in points {
+        let mut point = Point::new();
+        point.coords = coords;
+        lod.points.push(point);
+    }
+    if triangle {
+        let mut face = Face::new();
+        for corner in 0..3 {
+            let mut vertex = Vertex::new();
+            vertex.point_index = corner;
+            face.vertices.push(vertex);
+        }
+        lod.faces.push(face);
+        lod.face_normals.push((0.0, 0.0, -1.0));
+    }
+    lod.taggs = tags;
+    lod
+}
+
+fn mass(masses: &[f32]) -> Tagg {
+    Tagg::new(
+        1,
+        "#Mass#",
+        masses.iter().flat_map(|m| m.to_le_bytes()).collect(),
+    )
+}
+
+/// The corners of a proxy at (1, 0, 2): a leg of 1 to +y and a leg of 2 to +z.
+const PROXY: [(f32, f32, f32); 3] = [(1.0, 0.0, 2.0), (1.0, 1.0, 2.0), (1.0, 0.0, 4.0)];
+
+/// Takes the last byte from the data of the first tag `name`. [`P3D::write`] refuses a selection of
+/// the wrong size, so a test must change the file.
+#[expect(clippy::unwrap_used, clippy::indexing_slicing, reason = "test helper")]
+fn shorten(bytes: &mut Vec<u8>, name: &str) {
+    let marker = format!("\x01{name}\0").into_bytes();
+    let at = bytes
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap()
+        + marker.len();
+    let size = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    bytes[at..at + 4].copy_from_slice(&(size - 1).to_le_bytes());
+    bytes.remove(at + 4 + size as usize - 1);
+}
+
+/// `inspect` of a model with these LODs, from the line `Selections:` on. The tags in `short` get
+/// one byte less.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn inspect_lods(lods: Vec<LOD>, short: &[&str]) -> String {
+    let mut p3d = P3D::new(0x101);
+    p3d.lods = lods;
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    for name in short {
+        shorten(&mut bytes, name);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("m.p3d"), bytes).unwrap();
+    let (code, out, err) = dayzmake(&["inspect", "m.p3d"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    let at = out.find("Selections:").unwrap();
+    out[at..].to_string()
+}
+
+#[test]
+fn inspect_lists_mass_proxies_and_memory_points() {
+    let visual = mlod_lod(
+        1.0,
+        &PROXY,
+        true,
+        vec![
+            Tagg::new(1, "proxy:\\dz\\weapons\\x.001", vec![1, 1, 1, 1]),
+            Tagg::new(1, "door", vec![1, 0, 128, 1]),
+            Tagg::new(0, "old", Vec::new()),
+        ],
+    );
+    let geometry = mlod_lod(1.0e13, &PROXY[..2], false, vec![mass(&[12.5, 12.5])]);
+    let memory = mlod_lod(
+        1.0e15,
+        &[(0.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+        false,
+        vec![
+            Tagg::new(1, "start", vec![0, 1]),
+            Tagg::new(1, "axis", vec![1, 1]),
+            // Neither of these has points to show.
+            Tagg::new(1, "empty", vec![0, 0]),
+            Tagg::new(0, "off", vec![1, 1]),
+        ],
+    );
+    assert_eq!(
+        inspect_lods(vec![visual, geometry, memory], &[]),
+        "Selections:
+- LOD 0 (Resolution 1): proxy:\\dz\\weapons\\x.001 (3p/1f), door (2p/1f), old (inactive)
+- LOD 2 (Memory): start (1p/0f), axis (2p/0f), empty (0p/0f), off (inactive)
+
+Mass:
+- LOD 1 (Geometry): 25
+
+Proxies:
+- LOD 0: \\dz\\weapons\\x at (1, 0, 2)
+
+Memory points:
+- start: (0, 1, 0)
+- axis: (0, 0, 0), (0, 1, 0)
+"
+    );
+}
+
+#[test]
+fn inspect_shows_a_total_mass_that_is_too_large_for_f32() {
+    let geometry = mlod_lod(1.0e13, &PROXY[..2], false, vec![mass(&[3.0e38, 3.0e38])]);
+    let out = inspect_lods(vec![geometry], &[]);
+    assert!(out.contains("- LOD 0 (Geometry): 6000000"), "{out}");
+}
+
+#[test]
+fn inspect_survives_a_bad_tag() {
+    let visual = mlod_lod(
+        1.0,
+        &PROXY,
+        true,
+        vec![
+            Tagg::new(1, "short", vec![1, 0, 0, 0]),
+            Tagg::new(1, "proxy:a.001", vec![1, 1, 1, 1]),
+        ],
+    );
+    let geometry = mlod_lod(
+        1.0e13,
+        &PROXY[..1],
+        false,
+        vec![Tagg::new(1, "#Mass#", vec![0; 3])],
+    );
+    // 0.1 is not exact: the sum must not show the digits of an `f64`.
+    let fire = mlod_lod(7.0e15, &PROXY[..1], false, vec![mass(&[0.1])]);
+    let memory = mlod_lod(
+        1.0e15,
+        &[(f32::NAN, f32::INFINITY, 0.0)],
+        false,
+        vec![
+            Tagg::new(1, "broken", vec![1]),
+            Tagg::new(1, "a", vec![1]),
+            Tagg::new(1, "a", vec![1]),
+        ],
+    );
+    assert_eq!(
+        inspect_lods(vec![visual, geometry, fire, memory], &["short", "broken"]),
+        "Selections:
+- LOD 0 (Resolution 1): short (unreadable), proxy:a.001 (3p/1f)
+- LOD 3 (Memory): broken (unreadable), a (1p/0f), a (1p/0f)
+
+Mass:
+- LOD 1 (Geometry): (unreadable)
+- LOD 2 (Fire Geometry): 0.1
+
+Proxies:
+- LOD 0: a at (1, 0, 2)
+
+Memory points:
+- broken: (unreadable)
+- a: (NaN, inf, 0)
+- a: (NaN, inf, 0)
+"
+    );
+}
+
+#[test]
+fn inspect_escapes_names_of_proxies_and_memory_points() {
+    let visual = mlod_lod(
+        1.0,
+        &PROXY,
+        true,
+        vec![Tagg::new(1, "proxy:a\x1bb.001", vec![1, 1, 1, 1])],
+    );
+    let memory = mlod_lod(
+        1.0e15,
+        &PROXY[..1],
+        false,
+        vec![Tagg::new(1, "c\nd", vec![1])],
+    );
+    let out = inspect_lods(vec![visual, memory], &[]);
+    assert!(
+        out.contains("\n- LOD 0: a\\u{1b}b at (1, 0, 2)\n"),
+        "{out:?}"
+    );
+    assert!(out.contains("\n- c\\nd: (1, 0, 2)\n"), "{out:?}");
     assert!(!out.contains('\x1b'), "{out:?}");
 }
 
@@ -360,4 +552,145 @@ fn build_warns_about_missing_textures_without_proton() {
     assert_eq!(code, 0, "{err}");
     assert!(!err.contains("missing-texture"), "{}", err);
     assert!(!err.contains("missing-material"), "{}", err);
+}
+
+/// A model that `model check` gives one error (`model-no-component`), one warning
+/// (`model-absolute-path`) and one note (`model-no-autocenter`). It names no file of the addon.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn faulty_model() -> Vec<u8> {
+    let mut lod = LOD::new(1.0e13);
+    lod.points = (0..3).map(|_| Point::new()).collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    let mut face = Face::new();
+    face.texture = "P:\\x_co.paa".into();
+    face.vertices = (0..3)
+        .map(|index| {
+            let mut vertex = Vertex::new();
+            vertex.point_index = index;
+            vertex
+        })
+        .collect();
+    lod.faces.push(face);
+    let mut p3d = P3D::new(0x101);
+    p3d.lods = vec![lod];
+    let mut data = Vec::new();
+    p3d.write(&mut data).unwrap();
+    data
+}
+
+/// A folder with the addon `src`, which holds the faulty model.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn faulty_addon() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(src.join("$PBOPREFIX$"), "t21\n").unwrap();
+    std::fs::write(src.join("model.p3d"), faulty_model()).unwrap();
+    dir
+}
+
+#[cfg(unix)]
+const NO_COMPONENT: &str = "In file model.p3d: warning: LOD 0 (Geometry): ";
+
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
+#[test]
+fn build_check_models_warns_and_still_builds() {
+    let dir = faulty_addon();
+    let (code, _, err) = dayzmake(&["build", "--check-models", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(dir.path().join("out.pbo").is_file());
+    // The error and the warning of the check are warnings of the build, the note is not there.
+    for code in ["[model-no-component]", "[model-absolute-path]"] {
+        let line = err.lines().find(|line| line.ends_with(code));
+        assert!(line.is_some_and(|l| l.starts_with(NO_COMPONENT)), "{err}");
+    }
+    assert!(!err.contains("model-no-autocenter"), "{err}");
+}
+
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
+#[test]
+fn build_without_the_option_does_not_check() {
+    let dir = faulty_addon();
+    let (code, _, err) = dayzmake(&["build", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("model-no-component"), "{err}");
+    assert!(!err.contains("model-absolute-path"), "{err}");
+}
+
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
+#[test]
+fn the_code_mutes_the_warning() {
+    let dir = faulty_addon();
+    let (code, _, err) = dayzmake(
+        &[
+            "build",
+            "--check-models",
+            "-w",
+            "model-no-component",
+            "src",
+            "out.pbo",
+        ],
+        dir.path(),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("model-no-component"), "{err}");
+    assert!(err.contains("model-absolute-path"), "{err}");
+}
+
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
+#[test]
+fn the_option_does_not_change_the_pbo() {
+    let dir = faulty_addon();
+    for args in [
+        &["build", "src", "a.pbo"][..],
+        &["build", "--check-models", "src", "b.pbo"],
+    ] {
+        let (code, _, err) = dayzmake(args, dir.path());
+        assert_eq!(code, 0, "{err}");
+    }
+    assert_eq!(
+        std::fs::read(dir.path().join("a.pbo")).unwrap(),
+        std::fs::read(dir.path().join("b.pbo")).unwrap()
+    );
+}
+
+#[test]
+fn check_models_works_with_nobin() {
+    let dir = faulty_addon();
+    let src = dir.path().join("src");
+    std::fs::write(src.join("$NOBIN$"), "").unwrap();
+    // A binarized model cannot be checked and is left out; a file that is no model is named.
+    std::fs::write(src.join("done.p3d"), b"ODOL\x38\0\0\0").unwrap();
+    std::fs::write(src.join("junk.p3d"), b"junk").unwrap();
+    let (code, _, err) = dayzmake(&["build", "--check-models", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("[model-no-component]"), "{err}");
+    assert!(!err.contains("done.p3d"), "{err}");
+    assert!(
+        err.contains("In file junk.p3d: warning: Cannot check the model: "),
+        "{err}"
+    );
+    // without a binarization there is no check of the textures
+    assert!(!err.contains("missing-texture"), "{err}");
+    assert!(!err.contains("textures and materials"), "{err}");
+}
+
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
+#[test]
+fn check_models_keeps_the_check_of_the_textures() {
+    let dir = faulty_addon();
+    let src = dir.path().join("src");
+    std::fs::copy(fixture(), src.join("small.p3d")).unwrap();
+    std::fs::write(src.join("junk.p3d"), b"junk").unwrap();
+    let (code, _, err) = dayzmake(&["build", "--check-models", "src", "out.pbo"], dir.path());
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("[missing-texture]"), "{err}");
+    assert!(err.contains("[model-no-component]"), "{err}");
+    // one warning for a file that is not a model, not one for each check
+    assert_eq!(err.matches("[model-unreadable]").count(), 1, "{err}");
 }

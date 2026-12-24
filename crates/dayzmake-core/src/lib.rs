@@ -11,7 +11,11 @@
 //! - [`pbo`]: read, build, pack, unpack and selectively read PBO archives ([`pbo::PBO`]).
 //! - [`extract`]: extract a whole install or mod into one tree by prefix.
 //! - [`config`], [`preprocess`]: config parsing, rapification and derapification.
-//! - [`p3d`]: MLOD model reading and inspection (ODOL is only detected there).
+//! - [`p3d`]: MLOD models, read and written, with the data of their tags: selections, masses, UV sets, memory points
+//!   and proxies (ODOL is only detected there). [`p3d::check`] finds the faults of an MLOD model, also while a PBO
+//!   is built ([`pbo::PackOptions::check_models`]). [`p3d::diff`] compares two MLOD models. Methods of
+//!   [`p3d::LOD`] edit them and their proxies. [`p3d::P3D`] transforms them and converts them from the axes of
+//!   Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again.
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
@@ -54,6 +58,8 @@
 //! - `navmesh` (default): the `navmesh` module.
 //! - `render`: the `render` module. It makes a scene from a model, draws it into an image and enables `image`.
 //!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` too.
+//! - `p3d-json`: the `p3d::json` module, the JSON form of MLOD models. It adds the `serde` and `serde_json`
+//!   dependencies.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
 //! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with

@@ -426,6 +426,7 @@ fn every_mcp_tool_is_documented() {
 /// Every warning name the sources raise: the string after `Some(` in `Warning::new(Some("name"), ...)`
 /// and the config parser's `Some("name")` tuples, plus the two names of the model texture check, which
 /// `p3d.rs` keeps in a table. There is no central list in dayzmake-core, so the sources are the list.
+/// The codes of the model check are not part of it, see `p3d::check::codes`.
 fn warning_names() -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
     let mut files = Vec::new();
@@ -484,8 +485,14 @@ fn every_warning_is_documented() {
                 .to_string()
         })
         .collect();
-    let names = warning_names();
+    let mut names = warning_names();
     assert!(names.len() >= 20, "the scan found only {names:?}");
+    // The findings of the model check have no `Some("...")` in the sources; `codes` lists them.
+    names.extend(
+        dayzmake_core::p3d::check::codes()
+            .iter()
+            .map(ToString::to_string),
+    );
     let missing: Vec<&String> = names.iter().filter(|n| !headings.contains(n)).collect();
     assert!(
         missing.is_empty(),

@@ -1,0 +1,235 @@
+//! The check of MLOD models for faults that DayZ does not report.
+//!
+//! [`P3D::check`](crate::p3d::P3D::check) gives the faults of a model as [`Finding`]s. A finding has a
+//! [`Severity`], a code and a message, and usually the LOD. [`codes`] lists the codes.
+//!
+//! The rules find faults in the structure, in the names, in the collision geometry, in the normals
+//! and the direction of the edges, and in the Memory LOD. The triangle of a proxy does not count as
+//! a face. A *part* is the faces that share corner positions, and a *component* is a selection
+//! `Component` and a number.
+//!
+//! Two faces that run a shared edge the same way are a warning in a collision LOD. In a visual LOD
+//! they are only a note, because sheets that share points do this without a fault.
+//!
+//! In a collision LOD, each closed part of a component must be convex: no point of the part is
+//! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. The rounding of the
+//! coordinates adds to this distance for a narrow triangle, more for a part far from the origin.
+//! A component must have one part, and no face can have a very thin triangle. The test for convex
+//! parts has a limit of work for the whole model; a note tells about the parts and components of a
+//! LOD that it did not test.
+//!
+//! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
+//! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
+//! the licence text.
+
+use std::fmt;
+
+use super::{LOD, P3D};
+use crate::error::printable;
+
+mod collision;
+mod convex;
+mod memory;
+mod names;
+mod normals;
+pub(super) mod parts;
+
+/// The codes of all findings, sorted.
+const CODES: &[&str] = &[
+    "model-absolute-path",
+    "model-axis-empty-selection",
+    "model-axis-points",
+    "model-axis-short",
+    "model-axis-without-selection",
+    "model-bad-tag",
+    "model-box-placing",
+    "model-component-name",
+    "model-component-parts",
+    "model-degenerate-face",
+    "model-edge-direction",
+    "model-face-without-component",
+    "model-inconsistent",
+    "model-long-property",
+    "model-mass-outside-geometry",
+    "model-memory-faces",
+    "model-no-autocenter",
+    "model-no-component",
+    "model-no-pos-center",
+    "model-normals-against-winding",
+    "model-normals-budget",
+    "model-normals-mixed",
+    "model-open-edges",
+    "model-part-inside-out",
+    "model-part-not-convex",
+    "model-part-without-component",
+    "model-thin-face",
+    "model-unknown-lod",
+];
+
+/// How bad a finding is. The most severe value sorts first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Severity {
+    /// The model does not work in the game, or dayzmake cannot write it.
+    Error,
+    /// The model probably does not work as intended.
+    Warning,
+    /// Something to know. Many healthy models have notes.
+    Note,
+}
+
+impl fmt::Display for Severity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Note => "note",
+        })
+    }
+}
+
+/// A fault of a model.
+///
+/// The text form is `error: LOD 1 (Geometry): <message> [model-no-component]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Finding {
+    /// How bad the fault is.
+    pub severity: Severity,
+    /// The name of the rule, one of [`codes`].
+    pub code: &'static str,
+    /// The index of the LOD in the file, from 0.
+    pub lod: Option<usize>,
+    /// The name of the LOD, see [`LOD::name`](crate::p3d::LOD::name).
+    pub lod_name: Option<String>,
+    /// What is wrong. Text from the file is safe to print.
+    pub message: String,
+}
+
+impl Finding {
+    /// Creates a finding without a LOD.
+    #[must_use]
+    pub fn new(severity: Severity, code: &'static str, message: impl Into<String>) -> Finding {
+        Finding {
+            severity,
+            code,
+            lod: None,
+            lod_name: None,
+            message: message.into(),
+        }
+    }
+
+    /// The LOD and the message, without the severity and the code.
+    pub(super) fn located(&self) -> String {
+        let message = printable(&self.message);
+        match (self.lod, &self.lod_name) {
+            (Some(lod), Some(name)) => format!("LOD {lod} ({}): {message}", printable(name)),
+            (Some(lod), None) => format!("LOD {lod}: {message}"),
+            (None, _) => message,
+        }
+    }
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {} [{}]", self.severity, self.located(), self.code)
+    }
+}
+
+/// The options of [`P3D::check`](crate::p3d::P3D::check).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct CheckOptions {
+    /// The largest number of normals of a LOD without a finding. The default is 32768.
+    pub normals_budget: usize,
+}
+
+impl CheckOptions {
+    /// Creates the default options.
+    #[must_use]
+    pub fn new() -> CheckOptions {
+        CheckOptions {
+            normals_budget: 32768,
+        }
+    }
+}
+
+impl Default for CheckOptions {
+    fn default() -> CheckOptions {
+        CheckOptions::new()
+    }
+}
+
+/// The codes of all findings that [`P3D::check`](crate::p3d::P3D::check) can give, sorted.
+#[must_use]
+pub fn codes() -> &'static [&'static str] {
+    CODES
+}
+
+/// "1 face" or "2 faces".
+fn count(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// Takes the findings of one LOD.
+struct Report<'a> {
+    findings: &'a mut Vec<Finding>,
+    index: usize,
+    name: String,
+}
+
+impl Report<'_> {
+    fn add(&mut self, severity: Severity, code: &'static str, message: impl Into<String>) {
+        let mut finding = Finding::new(severity, code, message);
+        finding.lod = Some(self.index);
+        finding.lod_name = Some(self.name.clone());
+        self.findings.push(finding);
+    }
+}
+
+impl P3D {
+    /// The faults of the model, in the order of the LODs in the file.
+    ///
+    /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
+    /// a LOD. The exception is `model-part-not-convex`, which gives one for each component that is
+    /// not convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets
+    /// only `model-inconsistent`.
+    #[must_use]
+    pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        let visuals = memory::Visuals::new(self);
+        let mut work = convex::Work::default();
+        for (index, lod) in self.lods.iter().enumerate() {
+            let mut report = Report {
+                findings: &mut findings,
+                index,
+                name: lod.name(),
+            };
+            check_lod(lod, options, &visuals, &mut work, &mut report);
+        }
+        findings
+    }
+}
+
+fn check_lod(
+    lod: &LOD,
+    options: &CheckOptions,
+    visuals: &memory::Visuals,
+    work: &mut convex::Work,
+    report: &mut Report<'_>,
+) {
+    if let Err(error) = lod.validate(report.index) {
+        // The text starts with the LOD, which the finding has too.
+        let text = error.to_string();
+        let prefix = format!("LOD {} ({}): ", report.index, report.name);
+        let message = text.strip_prefix(&prefix).unwrap_or(&text);
+        report.add(Severity::Error, "model-inconsistent", message);
+        return;
+    }
+    let proxies = parts::proxy_faces(lod);
+    names::check(lod, &proxies, options, report);
+    collision::check(lod, &proxies, report);
+    convex::check(lod, &proxies, work, report);
+    normals::check(lod, &proxies, report);
+    memory::check(lod, &proxies, visuals, report);
+}

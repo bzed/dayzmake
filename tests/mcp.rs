@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 use dayzmake_core::pbo::{PBO, PackOptions};
 use dayzmake_core::warning::Warnings;
 use serde_json::{Value, json};
@@ -161,10 +162,15 @@ fn mcp_initialize_and_list_tools() {
         "model_info",
         "model_find",
         "model_render",
+        "model_check",
+        "model_diff",
+        "model_edit",
+        "model_export",
+        "model_import",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 37);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -975,6 +981,33 @@ fn prerapified_warnings(extra: &[&str]) -> usize {
     );
     let r = run_with(extra, lines(&[req]), &[], &work);
     text(&r.replies[0]).matches("[prerapified-file]").count()
+}
+
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
+#[test]
+fn mcp_pbo_build_checks_models_only_with_check_models() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir(&src).unwrap();
+    // The fixture has UV sets of the wrong size, which only the model check reports.
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mlod/small.p3d");
+    fs::copy(model, src.join("model.p3d")).unwrap();
+    let build = |id, check: bool| {
+        call(
+            id,
+            "pbo_build",
+            &json!({"source": "src", "target": "out.pbo", "force": true, "check_models": check}),
+        )
+    };
+    let replies = run(&[build(1, false), build(2, true)], tmp.path()).replies;
+    assert!(!text(&replies[0]).contains("[model-bad-tag]"));
+    assert!(!is_error(&replies[1]));
+    assert!(
+        text(&replies[1]).contains("[model-bad-tag]"),
+        "{}",
+        text(&replies[1])
+    );
 }
 
 #[test]
@@ -2153,4 +2186,381 @@ fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
         "{answer}"
     );
     assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
+}
+
+/// An MLOD model with one Geometry LOD: a triangle without a component.
+fn model_without_component() -> Vec<u8> {
+    let mut lod = LOD::new(1.0e13);
+    lod.points = (0..3).map(|_| Point::new()).collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    let mut face = Face::new();
+    face.vertices = (0..3)
+        .map(|index| {
+            let mut vertex = Vertex::new();
+            vertex.point_index = index;
+            vertex
+        })
+        .collect();
+    lod.faces.push(face);
+    let mut model = P3D::new(0x101);
+    model.lods.push(lod);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+#[test]
+fn mcp_model_diff() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let a = model_without_component();
+    let mut model = P3D::read(&mut std::io::Cursor::new(a.clone())).expect("read MLOD");
+    model.lods[0].points[2].coords.1 = 0.25;
+    let mut b = Vec::new();
+    model.write(&mut b).expect("write MLOD");
+    fs::write(tmp.path().join("a.p3d"), a).expect("write");
+    fs::write(tmp.path().join("b.p3d"), b).expect("write");
+    let pair = json!({"a":"a.p3d","b":"b.p3d"});
+    let with = |key: &str, value: Value| {
+        let mut args = pair.clone();
+        args[key] = value;
+        args
+    };
+    let r = run(
+        &[
+            call(1, "model_diff", &pair),
+            call(2, "model_diff", &with("json", json!(true))),
+            call(3, "model_diff", &with("tolerance", json!(1))),
+            call(4, "model_diff", &with("tolerance", json!("0"))),
+            call(5, "model_diff", &with("tolerance", json!(-1))),
+            call(6, "model_diff", &with("tolerance", json!("NaN"))),
+            call(7, "model_diff", &with("tolerance", json!(true))),
+            call(8, "model_diff", &json!({"a":"a.p3d"})),
+            call(9, "model_diff", &json!({"a":"a.p3d","b":"none.p3d"})),
+        ],
+        tmp.path(),
+    );
+    let moved = "LOD 0 (Geometry): points: 1 of 3 differ, at most 0.25 m, first 2: (0, 0, 0) != \
+                 (0, 0.25, 0)\n1 difference";
+    assert_eq!(text(&r.replies[0]), moved);
+    // differences are a normal result
+    assert!(!is_error(&r.replies[0]));
+    let answer: Value = serde_json::from_str(text(&r.replies[1])).expect("JSON");
+    assert_eq!(answer["schema"], 1);
+    assert_eq!(answer["equal"], false);
+    assert_eq!(answer["differences"][0]["what"], "points");
+    assert!(!is_error(&r.replies[1]));
+    assert_eq!(text(&r.replies[2]), "no differences (tolerance 1)");
+    assert_eq!(text(&r.replies[3]), moved);
+    for reply in &r.replies[4..6] {
+        assert!(is_error(reply), "{}", r.stdout);
+        assert!(
+            text(reply).starts_with("tolerance must be a number of 0 or more"),
+            "{}",
+            text(reply)
+        );
+    }
+    for reply in &r.replies[6..] {
+        assert!(is_error(reply), "{}", r.stdout);
+    }
+    assert!(
+        text(&r.replies[8]).starts_with("none.p3d: "),
+        "{}",
+        r.stdout
+    );
+}
+
+#[test]
+fn mcp_model_diff_reads_a_long_result_in_parts() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let write = |name: &str, tags: u32| {
+        let mut lod = LOD::new(1.0);
+        lod.taggs = (0..tags)
+            .map(|i| Tagg::new(1, format!("selection{i:05}"), Vec::new()))
+            .collect();
+        let mut model = P3D::new(0x101);
+        model.lods.push(lod);
+        let mut bytes = Vec::new();
+        model.write(&mut bytes).expect("write MLOD");
+        fs::write(tmp.path().join(name), bytes).expect("write");
+    };
+    write("a.p3d", 5000);
+    write("b.p3d", 0);
+    let args = |key: &str, value: u32| {
+        let mut args = json!({"a":"a.p3d","b":"b.p3d"});
+        args[key] = json!(value);
+        args
+    };
+    let r = run(
+        &[
+            call(1, "model_diff", &json!({"a":"a.p3d","b":"b.p3d"})),
+            call(2, "model_diff", &args("offset", 200_000)),
+            call(3, "model_diff", &args("length", 100)),
+        ],
+        tmp.path(),
+    );
+    let first = text(&r.replies[0]);
+    assert!(
+        first.contains("call again with offset=200000]"),
+        "not cut: {}",
+        first.len()
+    );
+    let second = text(&r.replies[1]);
+    assert!(second.contains("\n5000 differences\n"), "{second}");
+    let short = text(&r.replies[2]);
+    assert!(short.contains("showing bytes 0-100 of "), "{short}");
+}
+
+#[test]
+fn mcp_model_check_returns_findings() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(1, "model_check", &json!({"paths":["a.p3d"]})),
+            call(2, "model_check", &json!({"paths":["a.p3d"],"notes":true})),
+            call(3, "model_check", &json!({"paths":["a.p3d"],"json":true})),
+            call(4, "model_check", &json!({"paths":"a.p3d"})),
+            call(5, "model_check", &json!({})),
+        ],
+        tmp.path(),
+    );
+    let plain = text(&r.replies[0]);
+    assert!(!is_error(&r.replies[0]), "{plain}");
+    let lines: Vec<&str> = plain.lines().collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("a.p3d: error: LOD 0 (Geometry): ")
+                && l.ends_with("[model-no-component]")),
+        "{plain}"
+    );
+    assert!(!plain.contains("note: "), "{plain}");
+    assert!(plain.contains("\nchecked 1 model: "), "{plain}");
+    assert!(
+        lines
+            .last()
+            .is_some_and(|l| l.starts_with("the check found ")),
+        "{plain}"
+    );
+    assert!(
+        text(&r.replies[1]).contains("a.p3d: note: "),
+        "{}",
+        r.stdout
+    );
+    let answer: Value = serde_json::from_str(text(&r.replies[2])).expect("JSON");
+    assert_eq!(answer["models"][0]["path"], "a.p3d");
+    assert!(!is_error(&r.replies[2]));
+    for reply in &r.replies[3..] {
+        assert!(is_error(reply), "{}", r.stdout);
+    }
+}
+
+#[test]
+fn mcp_model_check_needs_no_install() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::create_dir(tmp.path().join("empty")).expect("mkdir");
+    let none = tmp.path().join("none");
+    let r = run_raw(
+        lines(&[call(1, "model_check", &json!({"paths":["empty"]}))]),
+        &[("STEAM_ROOT", &none), ("HOME", tmp.path())],
+        tmp.path(),
+    );
+    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    assert_eq!(
+        text(&r.replies[0]),
+        "checked 0 models: 0 errors, 0 warnings, 0 notes\nno models to check"
+    );
+}
+
+#[test]
+fn mcp_model_check_reads_a_long_result_in_parts() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    // the same model many times: each time gives its lines again
+    let paths = vec!["a.p3d"; 1000];
+    let r = run(
+        &[
+            call(1, "model_check", &json!({"paths": paths})),
+            call(
+                2,
+                "model_check",
+                &json!({"paths": paths, "offset": 200_000}),
+            ),
+            call(3, "model_check", &json!({"paths": paths, "length": 100})),
+        ],
+        tmp.path(),
+    );
+    let first = text(&r.replies[0]);
+    assert!(
+        first.contains("call again with offset=200000]"),
+        "not cut: {}",
+        first.len()
+    );
+    let second = text(&r.replies[1]);
+    assert!(second.contains("\nchecked 1000 models: "), "{second}");
+    assert!(second.contains("\nthe check found "), "{second}");
+    let short = text(&r.replies[2]);
+    assert!(short.contains("showing bytes 0-100 of "), "{short}");
+}
+
+#[test]
+fn mcp_model_edit() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let edit = json!({
+        "source": "a.p3d",
+        "target": "b.p3d",
+        "mass": 6,
+        "memory_points": ["axis=1,2,3"],
+    });
+    let with = |key: &str, value: Value| {
+        let mut args = edit.clone();
+        args[key] = value;
+        args
+    };
+    let r = run(
+        &[
+            call(1, "model_edit", &edit),
+            call(2, "model_edit", &edit),
+            call(3, "model_edit", &with("force", json!(true))),
+            call(4, "model_edit", &json!({"source":"a.p3d","target":"c.p3d"})),
+            call(5, "model_edit", &{
+                let mut args = with("mass", json!("NaN"));
+                args["target"] = json!("e.p3d");
+                args
+            }),
+            call(6, "model_edit", &{
+                let mut args = with("memory_points", json!("axis=1,2,3"));
+                args["target"] = json!("f.p3d");
+                args
+            }),
+            call(
+                7,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","from_blender":true,
+                    "double_sided":true,"triangulate":true,"add_proxies":["x=0,0,0"],
+                    "remove_proxies":["proxy:none.001"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let done = "mass: 6 kg on 3 points of LOD 0 (Geometry)\n\
+                memory point: \"axis\" is point 0 of LOD 1 (Memory) at (1, 2, 3)";
+    assert_eq!(text(&r.replies[0]), done);
+    assert!(!is_error(&r.replies[0]));
+    assert!(is_error(&r.replies[1]), "the target exists: {}", r.stdout);
+    assert_eq!(text(&r.replies[2]), done);
+    assert!(is_error(&r.replies[3]));
+    assert!(text(&r.replies[3]).contains("no edit is given"));
+    for reply in &r.replies[4..] {
+        assert!(is_error(reply), "{}", r.stdout);
+    }
+    assert!(
+        text(&r.replies[4]).contains("mass"),
+        "{}",
+        text(&r.replies[4])
+    );
+    assert!(!tmp.path().join("c.p3d").exists());
+    assert!(!tmp.path().join("e.p3d").exists());
+    assert!(
+        text(&r.replies[5]).contains("memory_points"),
+        "{}",
+        text(&r.replies[5])
+    );
+    assert!(!tmp.path().join("f.p3d").exists());
+    assert!(!tmp.path().join("d.p3d").exists());
+
+    // the edits of a visual LOD
+    let mut model =
+        P3D::read(&mut std::io::Cursor::new(model_without_component())).expect("read MLOD");
+    model.lods[0].resolution = 1.0;
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    fs::write(tmp.path().join("v.p3d"), bytes).expect("write");
+    let r = run(
+        &[call(
+            1,
+            "model_edit",
+            &json!({"source":"v.p3d","target":"w.p3d","from_blender":true,"double_sided":true,
+                "triangulate":true,"add_proxies":["x=1,2,3"]}),
+        )],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "from-blender: converted 1 LOD\n\
+         double-sided: 1 face added in 1 visual LOD\n\
+         triangulate: 0 quads split in 0 LODs\n\
+         add-proxy: \"proxy:x.001\" at (1, 2, 3) in 1 visual LOD"
+    );
+    assert!(!is_error(&r.replies[0]));
+}
+
+#[test]
+fn mcp_export_and_import() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let model = model_without_component();
+    fs::write(tmp.path().join("a.p3d"), &model).expect("write");
+    // a model with a JSON text of more than 200000 bytes
+    let mut large = P3D::read(&mut std::io::Cursor::new(model.clone())).expect("read MLOD");
+    let point = large.lods[0].points[0].clone();
+    large.lods[0].points.resize(20_000, point);
+    large.lods[0].taggs.clear();
+    let mut bytes = Vec::new();
+    large.write(&mut bytes).expect("write MLOD");
+    fs::write(tmp.path().join("large.p3d"), bytes).expect("write");
+    fs::write(tmp.path().join("bad.json"), "{").expect("write");
+
+    let file = json!({"source":"a.p3d","target":"a.json"});
+    let back = json!({"source":"a.json","target":"b.p3d"});
+    let r = run(
+        &[
+            call(1, "model_export", &json!({"source":"a.p3d"})),
+            call(2, "model_export", &file),
+            call(3, "model_export", &file),
+            call(
+                4,
+                "model_export",
+                &json!({"source":"a.p3d","target":"a.json","force":true}),
+            ),
+            call(5, "model_import", &back),
+            call(6, "model_import", &back),
+            call(
+                7,
+                "model_import",
+                &json!({"source":"a.json","target":"b.p3d","force":true}),
+            ),
+            call(
+                8,
+                "model_import",
+                &json!({"source":"bad.json","target":"c.p3d"}),
+            ),
+            call(9, "model_export", &json!({"source":"large.p3d"})),
+            call(
+                10,
+                "model_export",
+                &json!({"source":"large.p3d","target":"large.json"}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let json = fs::read_to_string(tmp.path().join("a.json")).expect("read");
+    assert_eq!(text(&r.replies[0]), json);
+    assert_eq!(text(&r.replies[1]), "exported a.p3d to a.json");
+    assert!(is_error(&r.replies[2]), "the target exists: {}", r.stdout);
+    assert_eq!(text(&r.replies[3]), "exported a.p3d to a.json");
+    assert_eq!(text(&r.replies[4]), "imported a.json to b.p3d");
+    assert!(is_error(&r.replies[5]), "the target exists: {}", r.stdout);
+    assert_eq!(text(&r.replies[6]), "imported a.json to b.p3d");
+    assert_eq!(fs::read(tmp.path().join("b.p3d")).expect("read"), model);
+    assert!(is_error(&r.replies[7]));
+    assert!(text(&r.replies[7]).contains("bad.json: invalid model JSON:"));
+    assert!(!tmp.path().join("c.p3d").exists());
+    assert!(is_error(&r.replies[8]));
+    assert!(
+        text(&r.replies[8]).contains("more than 200000 bytes; give a target"),
+        "{}",
+        text(&r.replies[8])
+    );
+    assert!(!is_error(&r.replies[9]), "{}", text(&r.replies[9]));
 }

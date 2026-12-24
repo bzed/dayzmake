@@ -87,6 +87,13 @@ Generated 2026-10-31 with DayZ Tools (Steam app 830640) under Proton Hotfix.
   directory at the project root (`P:\`), as BI's tools do. Its model and section flags contain `0x802020`
   (IsAlpha|IsTransparent|IsAlphaFog). Binarized without the textures, the output is identical except
   that those flags are `0` (upstream #21).
+- `binarize/proxy/`: addon with prefix `t22` in `t22/`, for the orientation of proxies (#180). `t22/model.p3d`
+  is an MLOD (made by `mkproxy.py`) with a visual LOD (a box and three proxies `t22\a`, `t22\b`, `t22\c`: no
+  turn, a yaw of 30°, a turn of 25° around (1, 2, 3)) and a Geometry LOD. Each proxy triangle is anchor,
+  anchor + 0.1 y, anchor + 0.2 z of its raw frame. The models of the proxies do not exist.
+  `model.expected.p3d` is the ODOL v56 that binarize.exe made from it on 2026-12-24 (`dayzmake build
+  --proton-binarize`, then `dayzmake unpack`). Its 12 values of a proxy are the local x, y and z axis (the rows
+  of `[[-1,0,0],[0,0,1],[0,1,0]]` times the raw frame), then the anchor.
 - `paa/`: 16-bit PAA files made by `ImageToPAA.exe` (DayZ Tools, Steam app 830640, as installed 2026-11-16) under
   Proton Hotfix on 2026-11-16. `rgbq.png` is the input: 8 × 8 RGBA, red top left, green top right, blue bottom
   left, white with alpha 136 bottom right (4 × 4 pixel quadrants; made by a small Python script, committed as the

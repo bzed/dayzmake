@@ -449,7 +449,9 @@ pub struct OdolSection {
 pub struct OdolProxy {
     /// Path of the proxy model.
     pub model: String,
-    /// The rows of the 3×4 matrix that places the proxy, in model space.
+    /// The rows of the 3×4 matrix that places the proxy, in model space: `transform * (x, y, z, 1)` is the place
+    /// of the point `(x, y, z)` of the proxy. The first three columns are the local x, y and z axis of the proxy,
+    /// the last column is its position.
     pub transform: [[f32; 4]; 3],
     /// Index of the named selection that the proxy belongs to; [`u32::MAX`] if it has none.
     pub selection: u32,
@@ -1514,14 +1516,14 @@ fn section_ranges(
         .collect()
 }
 
-/// The rows of a 3×4 matrix from the 12 values of the format: three orientation values and a position
-/// per row.
+/// The rows of a 3×4 matrix from the 12 values of the format: the local x, y and z axis, which are the
+/// columns of the matrix, then the position.
 fn matrix_rows(values: [f32; 12]) -> [[f32; 4]; 3] {
     let at = |index: usize| values.get(index).copied().unwrap_or(0.0);
     [
-        [at(0), at(1), at(2), at(9)],
-        [at(3), at(4), at(5), at(10)],
-        [at(6), at(7), at(8), at(11)],
+        [at(0), at(3), at(6), at(9)],
+        [at(1), at(4), at(7), at(10)],
+        [at(2), at(5), at(8), at(11)],
     ]
 }
 

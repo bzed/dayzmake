@@ -475,6 +475,199 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_render"
   },
   {
+    "description": "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "json": {
+          "description": "Return JSON instead of text.",
+          "type": "boolean"
+        },
+        "length": {
+          "description": "Return at most this many bytes (default and maximum 200000).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notes": {
+          "description": "Also show the notes. The summary and the JSON always have them.",
+          "type": "boolean"
+        },
+        "offset": {
+          "description": "Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "Model files or folders on disk.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "name": "model_check"
+  },
+  {
+    "description": "List what is different between two MLOD models (editable .p3d files): LODs, points, faces, textures, properties, selections, mass and so on, with one line for each difference and then their number. Model a is at the left of != in a line. Binarized (ODOL) models cannot be compared. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "a": {
+          "description": "The first model file on disk.",
+          "type": "string"
+        },
+        "b": {
+          "description": "The second model file on disk.",
+          "type": "string"
+        },
+        "json": {
+          "description": "Return JSON instead of text.",
+          "type": "boolean"
+        },
+        "length": {
+          "description": "Return at most this many bytes (default and maximum 200000).",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tolerance": {
+          "description": "The largest difference of points, normals, UVs, masses and animation points that are equal; 0 compares exactly (default 0.00001). The resolution, the frame time and the unused corner always compare exactly.",
+          "type": [
+            "number",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ],
+      "type": "object"
+    },
+    "name": "model_diff"
+  },
+  {
+    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "add_proxies": {
+          "description": "Proxies for all visual LODs, each as model=x,y,z. The model has no .p3d ending.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "double_sided": {
+          "description": "Give each face of the visual LODs a twin. A second call on its result adds twins again.",
+          "type": "boolean"
+        },
+        "force": {
+          "description": "Overwrite existing target files.",
+          "type": "boolean"
+        },
+        "from_blender": {
+          "description": "Convert the axes of Blender to the axes of DayZ.",
+          "type": "boolean"
+        },
+        "mass": {
+          "description": "The mass of the Geometry LOD in kg. The other LODs lose their masses.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "memory_points": {
+          "description": "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remove_proxies": {
+          "description": "Selection names of the proxies to remove from all LODs, for example proxy:\\dz\\x\\a.001.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "description": "The model file on disk.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The file to write. It can be the source, with force.",
+          "type": "string"
+        },
+        "triangulate": {
+          "description": "Split the quads of all LODs.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "model_edit"
+  },
+  {
+    "description": "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "force": {
+          "description": "Overwrite existing target files.",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "The model file on disk.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The JSON file to write.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "name": "model_export"
+  },
+  {
+    "description": "Make an MLOD model (editable .p3d file) from the JSON of model_export. An error names the place in the JSON. A failed call writes nothing. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "force": {
+          "description": "Overwrite existing target files.",
+          "type": "boolean"
+        },
+        "source": {
+          "description": "The JSON file on disk.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The model file to write.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target"
+      ],
+      "type": "object"
+    },
+    "name": "model_import"
+  },
+  {
     "description": "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length of the whole object (the mesh with its fixed parts), how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
     "inputSchema": {
       "properties": {
@@ -621,7 +814,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "api_mods"
   },
   {
-    "description": "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections).",
+    "description": "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections, mass, proxies; MLOD also memory points).",
     "inputSchema": {
       "properties": {
         "json": {
@@ -812,6 +1005,10 @@ expression: "r.result(2)[\"tools\"]"
     "description": "Build a PBO from a folder, rapifying configs and binarizing models.",
     "inputSchema": {
       "properties": {
+        "check_models": {
+          "description": "Warn about the faults of the MLOD models, as model_check finds them.",
+          "type": "boolean"
+        },
         "exclude": {
           "description": "Glob patterns to leave out.",
           "items": {

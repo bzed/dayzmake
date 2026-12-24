@@ -224,7 +224,8 @@ pub fn cmd_pack<O: Write>(
     Ok(())
 }
 
-/// Builds a PBO from a folder, binarizing and rapifying where needed.
+/// Builds a PBO from a folder, binarizing and rapifying where needed. With `check_models`, it also
+/// gives the faults of the MLOD models as warnings.
 ///
 /// # Errors
 ///
@@ -241,11 +242,13 @@ pub fn cmd_build<O: Write>(
     includefolders: &IncludeFolders,
     exclude_paths: &[PathBuf],
     exclude_stdout: bool,
+    check_models: bool,
     binarizer: Option<&mut Binarizer>,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
     let mut options = PackOptions::build();
     options.exclude_stdout = exclude_stdout;
+    options.check_models = check_models;
     options.exclude = excludes.to_vec();
     options.include_folders.clone_from(&includefolders.search);
     options

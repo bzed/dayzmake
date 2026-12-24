@@ -20,13 +20,32 @@ limits recursion.
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
+| `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
 models (the `measure` module). The `index` feature is off by
 default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
-JSON cache. The `render` feature is off by default too.
+JSON cache. The `render` and `p3d-json` features are off by default too.
+
+For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
+proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
+the Memory LOD of such a model. The command `dayzmake model check` uses it.
+`p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
+both models give the same bytes.
+Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces and proxies. `p3d::P3D::transform`
+turns, mirrors and scales a model, and `p3d::P3D::convert_from_blender` converts the axes of Blender to the axes of
+DayZ. An edit that fails changes nothing, and a tag that an edit does not change keeps its bytes. The command
+`dayzmake model edit` uses these methods.
+
+With the `p3d-json` feature, `p3d::json::to_json` writes an MLOD model as JSON, for scripts in any language.
+`p3d::json::from_json` reads it again. For each model that `P3D::write` accepts and that is in the limits, the model
+that comes back gives the same bytes. The limits are 256 MiB of MLOD data and 512 MiB of text
+(`p3d::json::MAX_JSON_BYTES`). Both functions refuse a larger model or text, so `from_json` reads each text that
+`to_json` gives. `from_json` stops as soon as the model is too large. The [API
+documentation](https://docs.rs/dayzmake-core) of the module gives the format. The commands `dayzmake model export` and
+`dayzmake model import` use these functions.
 
 ## Pictures of models
 
@@ -92,10 +111,48 @@ by Mikko Mononen (zlib licence), altered for DayZ. The ported source files keep 
 zlib notice. They also say that they were ported to Rust, that they were altered and that they are not the original
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
+The frame rule of MLOD proxies (`p3d::Proxy`), the rules of the model check (`p3d::check`) and the ideas for the
+edits of MLOD models (double-sided faces, memory points and the conversion from Blender) come from
+[py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c) 2017 Felix Wiegand). The file
+`src/p3d/LICENSE-py3d` holds the licence text.
+
 ## Changes
 
 ### Unreleased
 
+- New feature `p3d-json` (off by default; it adds the dependencies `serde` and `serde_json`): `p3d::json::to_json`
+  and `p3d::json::from_json` convert an MLOD model to JSON and back. `write` gives the same bytes before and after.
+  `p3d::json::MAX_JSON_BYTES` (512 MiB) is the limit of the text.
+- New: `p3d::LOD` edits MLOD models (`set_selection`, `remove_selection`, `set_property`, `remove_property`,
+  `set_total_mass`, `remove_mass`, `set_memory_point`, `triangulate`, `make_double_sided`). An edit that fails changes
+  nothing. `p3d::P3D`, `p3d::LOD`, `p3d::Face`, `p3d::Vertex` and `p3d::Point` are `Clone` and `PartialEq`.
+- New: `p3d::LOD::add_proxy`, `align_proxy` and `remove_proxy` place proxies, with `p3d::ProxyPlacement`.
+- New: `p3d::P3D::transform` turns, mirrors and scales an MLOD model, and `p3d::P3D::convert_from_blender` converts
+  a model with the axes of Blender.
+- Bug fix: `p3d::P3D::write` refuses a tag with the name `#EndOfFile#`, also an inactive one (#182). The reader stops
+  at this name, so the tags after it were lost.
+- Bug fix: `odol::OdolProxy::transform` is not transposed (#180). Its first three columns are the local axes of the
+  proxy, as its documentation says. The size with the parts and the pictures of turned proxies change. If your code
+  transposed this transform to correct it, remove that step.
+- `index::catalogue::SHAPES_FORMAT` is 4, and the names of the pictures in `render::PictureCache` change.
+- New: `p3d::TagData` decodes and encodes the data of the tags of MLOD models, with `p3d::LodCounts`,
+  `p3d::Weights` and `p3d::LOD::decode`.
+- New: `p3d::LodKind` and `p3d::LOD::kind` tell what a LOD is for.
+- New: `p3d::LOD` reads selections, masses, sharp edges and UV sets (`selection`, `selected`, `masses`,
+  `total_mass`, `sharp_edges`, `uv_sets`). `p3d::P3D::lod` finds a LOD by its kind, and
+  `p3d::P3D::memory_points` gives the memory points of an MLOD model.
+- New: `p3d::LOD::proxies` and `p3d::LOD::proxy` read the proxies of MLOD models as `p3d::Proxy`, with their frames.
+- New: `p3d::P3D::check` (module `p3d::check`) finds faults in the structure and the names of MLOD models.
+- New: `p3d::P3D::check` also checks the collision geometry: components, open edges, faces without area and parts
+  that are inside out.
+- New: `p3d::P3D::check` also checks the normals of the visual LODs, the direction of the edges and the points and
+  axes of the Memory LOD.
+- New: `p3d::P3D::check` finds collision components that are not convex (#181) or have more than one part, and very
+  thin triangles.
+- New: `pbo::PackOptions::check_models` gives the errors and warnings of `p3d::P3D::check` for the MLOD models of an
+  addon to the warning sink. The PBO does not change.
+- New: `p3d::diff` compares two MLOD models. `p3d::diff::diff` gives a `p3d::diff::Difference` for each thing that
+  is different.
 - New in `render`: `RenderOptions::turn` with the builder `with_turn`, and the type `Turn` (#174). It turns the camera
   around the vertical axis, clockwise seen from above. `RenderOptions::check` checks the options without a scene.
   Without a turn, the pictures do not change. The names of the pictures in `render::PictureCache` change.

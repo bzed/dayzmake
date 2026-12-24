@@ -12,6 +12,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,6 +20,7 @@ use dayzmake::api::ApiContext;
 use dayzmake::api::models::load_catalogue;
 use dayzmake::api::steam::Branch;
 use dayzmake::commands::model::{PictureArgs, render};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
@@ -2003,4 +2005,953 @@ fn the_seats_are_empty_and_not_called_attachments() {
         world.render("rack.p3d", &front),
         world.render("Land_Sign", &front)
     );
+}
+
+/// An MLOD model with one Geometry LOD: a box of 1 m. A healthy one has `component` and `autocenter`.
+fn mlod_box(component: bool, autocenter: bool) -> Vec<u8> {
+    // the corners of the sides, for faces that point in; bit 0 of a corner is x, bit 1 y, bit 2 z
+    const SIDES: [[u16; 4]; 6] = [
+        [2, 6, 4, 0],
+        [5, 7, 3, 1],
+        [4, 5, 1, 0],
+        [3, 7, 6, 2],
+        [1, 3, 2, 0],
+        [6, 7, 5, 4],
+    ];
+    let mut lod = LOD::new(GEOMETRY);
+    lod.points = (0..8u8)
+        .map(|corner| {
+            let mut point = Point::new();
+            point.coords = (
+                f32::from(corner & 1),
+                f32::from((corner >> 1) & 1),
+                f32::from((corner >> 2) & 1),
+            );
+            point
+        })
+        .collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    for side in SIDES {
+        let mut face = Face::new();
+        face.vertices = side
+            .iter()
+            .map(|&index| {
+                let mut vertex = Vertex::new();
+                vertex.point_index = index.into();
+                vertex
+            })
+            .collect();
+        lod.faces.push(face);
+    }
+    if component {
+        lod.taggs.push(Tagg::new(1, "Component01", vec![1; 14]));
+    }
+    if autocenter {
+        let mut data = b"autocenter".to_vec();
+        data.resize(64, 0);
+        data.push(b'0');
+        data.resize(128, 0);
+        lod.taggs.push(Tagg::new(1, "#Property#", data));
+    }
+    let mut model = P3D::new(0x101);
+    model.lods.push(lod);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+const NO_COMPONENT: &str = "error: LOD 0 (Geometry): 6 faces and no selection \"Component01\", \
+                            \"Component02\" and so on [model-no-component]";
+const NO_AUTOCENTER: &str =
+    "note: LOD 0 (Geometry): the LOD has no property \"autocenter\" [model-no-autocenter]";
+
+#[test]
+fn check_prints_findings_and_ends_with_1() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(false, true));
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        format!("box.p3d: {NO_COMPONENT}\nchecked 1 model: 1 error, 0 warnings, 0 notes\n")
+    );
+    assert!(err.contains("the check found 1 error"), "{err}");
+}
+
+#[test]
+fn check_of_a_healthy_model_ends_with_0() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(true, true));
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 0 notes\n");
+    assert!(!world.cache.exists(), "a check builds no index");
+}
+
+#[test]
+fn check_searches_a_folder_in_order() {
+    let world = World::new();
+    let folder = world.home.join("mod");
+    let faulty = mlod_box(false, true);
+    for name in ["b.p3d", "A.P3D", "sub/c.p3d", "d.p3d/e.p3d", "z\u{1b}.p3d"] {
+        write(&folder.join(name), &faulty);
+    }
+    write(&folder.join("notes.txt"), b"not a model");
+    write(&folder.join("sub/odol.p3d"), &gate());
+    write(&world.home.join("elsewhere/linked.p3d"), &faulty);
+    symlink(world.home.join("elsewhere"), folder.join("folder_link")).expect("link");
+    symlink(world.home.join("elsewhere"), folder.join("folder_link.p3d")).expect("link");
+    symlink(
+        world.home.join("elsewhere/linked.p3d"),
+        folder.join("f.p3d"),
+    )
+    .expect("link");
+    let (code, out, err) = world.run(&["model", "check", "mod"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let names = [
+        "mod/A.P3D",
+        "mod/b.p3d",
+        "mod/d.p3d/e.p3d",
+        "mod/f.p3d",
+        "mod/sub/c.p3d",
+        "mod/z\\u{1b}.p3d",
+    ];
+    let mut expected = String::new();
+    for name in names {
+        writeln!(expected, "{name}: {NO_COMPONENT}").expect("string");
+    }
+    expected
+        .push_str("checked 6 models: 6 errors, 0 warnings, 0 notes (1 binarized model left out)\n");
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn check_follows_a_named_link_to_a_folder() {
+    let world = World::new();
+    write(&world.home.join("real/box.p3d"), &mlod_box(true, true));
+    symlink("real", world.home.join("link")).expect("link");
+    let (code, out, err) = world.run(&["model", "check", "link"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 0 notes\n");
+}
+
+#[test]
+fn check_of_an_empty_folder_fails() {
+    let world = World::new();
+    write(&world.home.join("empty/readme.txt"), b"");
+    let (code, out, err) = world.run(&["model", "check", "empty"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(out, "checked 0 models: 0 errors, 0 warnings, 0 notes\n");
+    assert!(err.contains("no models to check"), "{err}");
+    // only binarized models: nothing is checked
+    write(&world.home.join("built/a.p3d"), &gate());
+    write(&world.home.join("built/b.p3d"), b"BMTR\0\0\0\0");
+    let (code, out, err) = world.run(&["model", "check", "built"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "checked 0 models: 0 errors, 0 warnings, 0 notes (2 binarized models left out)\n"
+    );
+    assert!(err.contains("no models to check"), "{err}");
+}
+
+#[test]
+fn check_of_a_named_odol_fails() {
+    let world = World::new();
+    write(&world.home.join("gate.p3d"), &gate());
+    let (code, out, err) = world.run(&["model", "check", "gate.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "gate.p3d: error: this is a binarized ODOL model; only MLOD models can be read\n\
+         checked 0 models: 1 error, 0 warnings, 0 notes\n"
+    );
+}
+
+#[test]
+fn check_goes_on_after_an_unreadable_file() {
+    let world = World::new();
+    let folder = world.home.join("mod");
+    let mut damaged = mlod_box(true, true);
+    damaged.truncate(40);
+    write(&folder.join("a.p3d"), &damaged);
+    symlink("nowhere", folder.join("b.p3d")).expect("link");
+    // not a regular file: a read of a device or a pipe could have no end
+    symlink("/dev/null", folder.join("c.p3d")).expect("link");
+    write(&folder.join("d.p3d"), &mlod_box(true, true));
+    let locked = folder.join("locked");
+    write(&locked.join("e.p3d"), &mlod_box(true, true));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
+    // root reads the folder all the same
+    let denied = fs::read_dir(&locked).is_err();
+    let (code, out, err) = world.run(&["model", "check", "mod"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert_eq!(code, 1, "{out}{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("mod/a.p3d: error: "), "{out}");
+    assert!(lines[1].starts_with("mod/b.p3d: error: "), "{out}");
+    assert_eq!(lines[2], "mod/c.p3d: error: not a regular file");
+    if denied {
+        assert!(lines[3].starts_with("mod/locked: error: "), "{out}");
+        assert_eq!(lines[4], "checked 1 model: 4 errors, 0 warnings, 0 notes");
+    }
+}
+
+#[test]
+fn check_goes_on_after_a_missing_file() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(false, true));
+    let (code, out, err) = world.run(&["model", "check", "gone.p3d", "box.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("gone.p3d: error: "), "{out}");
+    assert_eq!(lines[1], format!("box.p3d: {NO_COMPONENT}"));
+    assert_eq!(lines[2], "checked 1 model: 2 errors, 0 warnings, 0 notes");
+    assert!(err.contains("the check found 2 errors"), "{err}");
+}
+
+#[test]
+fn check_json_has_the_schema() {
+    let world = World::new();
+    write(&world.home.join("mod/box.p3d"), &mlod_box(false, false));
+    write(&world.home.join("mod/odol.p3d"), &gate());
+    let (code, out, err) = world.run(&["model", "check", "--json", "mod", "gone.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let mut json: Value = serde_json::from_str(&out).expect("JSON");
+    let why = json["models"][1]["error"].take();
+    assert!(why.as_str().is_some_and(|why| !why.is_empty()), "{out}");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "schema": 1,
+            "models": [
+                {"path": "mod/box.p3d", "error": null, "findings": [
+                    {"severity": "note", "code": "model-no-autocenter", "lod": 0, "lod_name": "Geometry",
+                     "message": "the LOD has no property \"autocenter\""},
+                    {"severity": "error", "code": "model-no-component", "lod": 0, "lod_name": "Geometry",
+                     "message": "6 faces and no selection \"Component01\", \"Component02\" and so on"},
+                ]},
+                {"path": "gone.p3d", "error": null, "findings": []},
+            ],
+            "skipped_binarized": 1,
+            "errors": 2,
+            "warnings": 0,
+            "notes": 1,
+        })
+    );
+    let empty = world.home.join("empty");
+    fs::create_dir_all(&empty).expect("mkdir");
+    let (code, out, err) = world.run(&["model", "check", "--json", "empty"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let json: Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(json["models"], serde_json::json!([]));
+}
+
+#[test]
+fn notes_print_with_verbose_only() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(true, false));
+    let summary = "checked 1 model: 0 errors, 0 warnings, 1 note\n";
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, summary);
+    let (code, out, err) = world.run(&["model", "check", "-v", "box.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, format!("box.p3d: {NO_AUTOCENTER}\n{summary}"));
+}
+
+#[test]
+fn check_with_warnings_only_ends_with_0() {
+    let world = World::new();
+    let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read");
+    let mut data = b"class".to_vec();
+    data.resize(64, 0);
+    data.extend_from_slice(&[b'a'; 63]);
+    data.resize(128, 0);
+    model.lods[0].taggs.push(Tagg::new(1, "#Property#", data));
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("box.p3d"), &bytes);
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(
+        out,
+        "box.p3d: warning: LOD 0 (Geometry): 1 property has a name or a value that other tools cut; \
+         the first is \"class\": the value has 63 bytes [model-long-property]\nchecked 1 model: \
+         0 errors, 1 warning, 0 notes\n"
+    );
+}
+
+/// The box of [`mlod_box`] with the point 7 moved along y by `by` metres.
+fn moved_box(by: f32) -> Vec<u8> {
+    let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read MLOD");
+    model.lods[0].points[7].coords.1 += by;
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A world with the box `a.p3d` and `b.p3d`, which differs by a move of `by` metres.
+fn two_boxes(by: f32) -> World {
+    let world = World::new();
+    write(&world.home.join("a.p3d"), &mlod_box(true, true));
+    write(&world.home.join("b.p3d"), &moved_box(by));
+    world
+}
+
+#[test]
+fn diff_of_equal_models_ends_with_0() {
+    let world = two_boxes(0.0);
+    let (code, out, err) = world.run(&["model", "diff", "a.p3d", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(out, "no differences (tolerance 0.00001)\n");
+    assert!(!world.cache.exists(), "a diff builds no index");
+}
+
+#[test]
+fn diff_lists_a_moved_point_and_ends_with_1() {
+    let world = two_boxes(0.25);
+    let (code, out, err) = world.run(&["model", "diff", "a.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "LOD 0 (Geometry): points: 1 of 8 differ, at most 0.25 m, first 7: (1, 1, 1) != \
+         (1, 1.25, 1)\n1 difference\n"
+    );
+    assert!(err.contains("the models differ"), "{err}");
+}
+
+#[test]
+fn diff_has_a_tolerance_and_0_is_exact() {
+    // one bit of 1.0
+    let world = two_boxes(f32::EPSILON);
+    let (code, out, _) = world.run(&["model", "diff", "a.p3d", "b.p3d"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "no differences (tolerance 0.00001)\n")
+    );
+    let (code, out, _) = world.run(&["model", "diff", "--tolerance", "0", "a.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.ends_with("\n1 difference\n"), "{out}");
+    let (code, out, _) = world.run(&["model", "diff", "--tolerance=0.5", "a.p3d", "b.p3d"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "no differences (tolerance 0.5)\n")
+    );
+}
+
+#[test]
+fn diff_counts_several_differences() {
+    let world = two_boxes(0.25);
+    write(&world.home.join("c.p3d"), &mlod_box(false, true));
+    let (code, out, _) = world.run(&["model", "diff", "c.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(out.lines().count(), 3, "{out}");
+    assert!(out.ends_with("\n2 differences\n"), "{out}");
+}
+
+#[test]
+fn diff_rejects_a_binarized_model() {
+    let world = two_boxes(0.0);
+    write(&world.home.join("o.p3d"), &gate());
+    for models in [["o.p3d", "a.p3d"], ["a.p3d", "o.p3d"]] {
+        let (code, out, err) = world.run(&["model", "diff", models[0], models[1]]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(
+            err.contains("o.p3d: this is a binarized ODOL model; only MLOD models can be read"),
+            "{err}"
+        );
+        assert!(!err.contains("the models differ"), "{err}");
+    }
+}
+
+#[test]
+fn diff_names_the_file_that_it_cannot_read() {
+    let world = two_boxes(0.0);
+    write(&world.home.join("bad.p3d"), b"MLOD");
+    for bad in ["none.p3d", "bad.p3d", "."] {
+        let (code, out, err) = world.run(&["model", "diff", "a.p3d", bad]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains(&format!("{bad}: ")), "{err}");
+        assert!(!err.contains("the models differ"), "{err}");
+    }
+}
+
+#[test]
+fn diff_json() {
+    let world = two_boxes(0.25);
+    let (code, out, err) = world.run(&["model", "diff", "--json", "a.p3d", "b.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "{\"schema\":1,\"equal\":false,\"tolerance\":0.00001,\"differences\":[{\"what\":\"points\",\
+         \"lod_a\":0,\"lod_b\":0,\"lod_name\":\"Geometry\",\"message\":\"1 of 8 differ, at most \
+         0.25 m, first 7: (1, 1, 1) != (1, 1.25, 1)\"}]}\n"
+    );
+    let (code, out, err) = world.run(&["model", "diff", "--json", "a.p3d", "a.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let answer: Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(answer["equal"], true);
+    assert_eq!(answer["differences"], serde_json::json!([]));
+}
+
+#[test]
+fn diff_rejects_a_negative_tolerance() {
+    let world = two_boxes(0.0);
+    for tolerance in ["-1", "-0.00001", "NaN", "inf", "1e39", "x", ""] {
+        let option = format!("--tolerance={tolerance}");
+        let (code, out, err) = world.run(&["model", "diff", &option, "a.p3d", "b.p3d"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{tolerance}: {err}");
+        assert!(
+            err.contains("--tolerance must be a number of 0 or more"),
+            "{tolerance}: {err}"
+        );
+    }
+}
+
+/// A healthy model for edits: a visual LOD with one quad, a visual LOD with one triangle and a
+/// Geometry LOD with 4 points. It has no Memory LOD.
+fn editable() -> Vec<u8> {
+    let lod = |resolution: f32, faces: &[&[u32]], points: u32| {
+        let mut lod = LOD::new(resolution);
+        for i in 0..points {
+            let mut point = Point::new();
+            point.coords.0 = if i % 2 == 0 { 0.0 } else { 1.0 };
+            point.coords.1 = if i < 2 { 0.0 } else { 2.0 };
+            point.coords.2 = 0.5;
+            lod.points.push(point);
+        }
+        lod.face_normals.push((0.0, 0.0, -1.0));
+        for corners in faces {
+            let mut face = Face::new();
+            face.vertices = corners
+                .iter()
+                .map(|&index| {
+                    let mut vertex = Vertex::new();
+                    vertex.point_index = index;
+                    vertex
+                })
+                .collect();
+            lod.faces.push(face);
+        }
+        lod
+    };
+    let mut model = P3D::new(0x101);
+    model.lods.push(lod(1.0, &[&[0, 1, 3, 2]], 4));
+    model.lods.push(lod(2.0, &[&[0, 1, 2]], 4));
+    model.lods.push(lod(1.0e13, &[], 4));
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+fn read_model(path: &Path) -> P3D {
+    P3D::read(&mut std::io::Cursor::new(fs::read(path).expect("read"))).expect("read MLOD")
+}
+
+/// A world with the model `a.p3d`; `edit` runs `model edit <args> a.p3d b.p3d`.
+struct Edit(World);
+
+impl Edit {
+    fn new() -> Edit {
+        let world = World::new();
+        write(&world.home.join("a.p3d"), &editable());
+        Edit(world)
+    }
+
+    /// The edit must succeed; its output and the new model.
+    fn edit(&self, args: &[&str]) -> (String, P3D) {
+        let mut all = vec!["model", "edit", "-f"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["a.p3d", "b.p3d"]);
+        let (code, out, err) = self.0.run(&all);
+        assert_eq!((code, err.as_str()), (0, ""), "{out}");
+        (out, read_model(&self.0.home.join("b.p3d")))
+    }
+
+    /// The edit must fail and write nothing; the error.
+    fn fail(&self, args: &[&str]) -> String {
+        let mut all = vec!["model", "edit"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["a.p3d", "b.p3d"]);
+        // a target of an earlier edit; there may be none
+        let _ = fs::remove_file(self.0.home.join("b.p3d"));
+        let (code, out, err) = self.0.run(&all);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(!self.0.home.join("b.p3d").exists(), "{err}");
+        err
+    }
+}
+
+#[test]
+fn edit_from_blender_swaps_y_and_z() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--from-blender"]);
+    assert_eq!(out, "from-blender: converted 3 LODs\n");
+    let point = model.lods[0].points[3].coords;
+    assert_eq!(<[f32; 3]>::from(point), [1.0, 0.5, 2.0]);
+    assert!(!world.0.cache.exists(), "an edit builds no index");
+}
+
+#[test]
+fn edit_adds_and_removes_proxies() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--add-proxy", "\\dz\\x\\a=b.p3=1,2,3"]);
+    assert_eq!(
+        out,
+        "add-proxy: \"proxy:\\dz\\x\\a=b.p3.001\" at (1, 2, 3) in 2 visual LODs\n"
+    );
+    for lod in &model.lods[..2] {
+        let proxy = lod.proxy("proxy:\\dz\\x\\a=b.p3.001").expect("proxy");
+        assert_eq!(proxy.position, [1.0, 2.0, 3.0]);
+        assert_eq!(
+            proxy.engine_frame(),
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        );
+    }
+    assert_eq!(model.lods[2].proxies().len(), 0);
+
+    // the number is free in all visual LODs, and the same in each
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    let mut changed = read_model(&world.0.home.join("a.p3d"));
+    changed.lods[0]
+        .remove_proxy("proxy:\\dz\\x\\a=b.p3.001")
+        .expect("remove");
+    let mut bytes = Vec::new();
+    changed.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let (_, model) = world.edit(&["--add-proxy", "\\dz\\x\\a=b.p3=0,0,0"]);
+    assert!(model.lods[0].proxy("proxy:\\dz\\x\\a=b.p3.002").is_ok());
+    assert!(model.lods[1].proxy("proxy:\\dz\\x\\a=b.p3.002").is_ok());
+
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    let (out, model) = world.edit(&["--remove-proxy", "proxy:\\dz\\x\\a=b.p3.001"]);
+    assert_eq!(
+        out,
+        "remove-proxy: \"proxy:\\dz\\x\\a=b.p3.001\" removed from LOD 1 (Resolution 2)\n"
+    );
+    assert_eq!(model.lods[0].proxies().len(), 1);
+    assert_eq!(model.lods[1].proxies().len(), 1);
+
+    let err = world.fail(&["--remove-proxy", "proxy:none.001"]);
+    assert!(
+        err.contains("no LOD has the proxy \"proxy:none.001\""),
+        "{err}"
+    );
+}
+
+#[test]
+fn edit_add_proxy_needs_a_visual_lod() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods.drain(..2);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let err = world.fail(&["--add-proxy", "x=0,0,0"]);
+    assert!(err.contains("the model has no visual LOD"), "{err}");
+}
+
+#[test]
+fn edit_add_proxy_refuses_a_model_that_starts_with_proxy() {
+    let world = Edit::new();
+    let err = world.fail(&["--add-proxy", "Proxy:x=0,0,0"]);
+    assert!(err.contains("without \"proxy:\""), "{err}");
+}
+
+#[test]
+fn edit_makes_the_visual_lods_double_sided() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--double-sided"]);
+    assert_eq!(out, "double-sided: 2 faces added in 2 visual LODs\n");
+    assert_eq!(model.lods[0].faces.len(), 2);
+    assert_eq!(model.lods[1].faces.len(), 2);
+    assert_eq!(model.lods[2].faces.len(), 0);
+}
+
+#[test]
+fn edit_triangulates_all_lods() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--triangulate"]);
+    assert_eq!(out, "triangulate: 1 quad split in 1 LOD\n");
+    assert_eq!(model.lods[0].faces.len(), 2);
+}
+
+#[test]
+fn edit_sets_the_mass_of_the_geometry_lod_only() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods[0].set_total_mass(3.0).expect("mass");
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let (out, model) = world.edit(&["--mass", "25"]);
+    assert_eq!(
+        out,
+        "mass: 25 kg on 4 points of LOD 2 (Geometry), removed from 1 other LOD\n"
+    );
+    assert_eq!(model.lods[0].total_mass().expect("mass"), None);
+    assert_eq!(model.lods[2].total_mass().expect("mass"), Some(25.0));
+
+    for bad in ["NaN", "inf", "1e39", "-1", "x"] {
+        let err = world.fail(&["--mass", bad]);
+        assert!(err.contains("mass"), "{bad}: {err}");
+    }
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods.pop();
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let err = world.fail(&["--mass", "1"]);
+    assert!(err.contains("the model has no Geometry LOD"), "{err}");
+}
+
+#[test]
+fn edit_puts_memory_points_in_a_new_memory_lod() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&[
+        "--memory-point",
+        "axis=0,-1.5,0",
+        "--memory-point=a=b=1,2,3",
+    ]);
+    assert_eq!(
+        out,
+        "memory point: \"axis\" is point 0 of LOD 3 (Memory) at (0, -1.5, 0)\n\
+         memory point: \"a=b\" is point 1 of LOD 3 (Memory) at (1, 2, 3)\n"
+    );
+    let points = model.memory_points().expect("memory points");
+    assert_eq!(points.len(), 2);
+
+    for bad in [
+        "axis",
+        "axis=1,2",
+        "axis=1,2,3,4",
+        "axis=NaN,0,0",
+        "axis=0,1e39,0",
+    ] {
+        let err = world.fail(&["--memory-point", bad]);
+        assert!(err.contains("--memory-point"), "{bad}: {err}");
+    }
+    let err = world.fail(&["--add-proxy", "x=0,inf,0"]);
+    assert!(err.contains("--add-proxy"), "{err}");
+}
+
+#[test]
+fn edits_run_in_the_documented_order() {
+    let world = Edit::new();
+    let (_, _) = world.edit(&["--add-proxy", "x=9,9,9"]);
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    // the options are given in the reverse of the order in which they run
+    let (out, model) = world.edit(&[
+        "--add-proxy",
+        "x=1,2,3",
+        "--memory-point",
+        "m=1,2,3",
+        "--mass",
+        "8",
+        "--triangulate",
+        "--double-sided",
+        "--remove-proxy",
+        "proxy:x.001",
+        "--from-blender",
+    ]);
+    let edits: Vec<&str> = out
+        .lines()
+        .map(|line| line.split(':').next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            "from-blender",
+            "remove-proxy",
+            "double-sided",
+            "triangulate",
+            "mass",
+            "memory point",
+            "add-proxy"
+        ]
+    );
+    // the positions on the command line are not converted
+    assert_eq!(
+        model.lods[0].proxy("proxy:x.001").expect("proxy").position,
+        [1.0, 2.0, 3.0]
+    );
+    let memory = model.memory_points().expect("memory points");
+    assert_eq!(memory[0].1, [[1.0, 2.0, 3.0]]);
+    // the quad and its twin are two triangles each, the proxy has one face
+    assert_eq!(model.lods[0].faces.len(), 5);
+}
+
+#[test]
+fn edit_in_place_needs_force() {
+    let world = Edit::new();
+    let before = fs::read(world.0.home.join("a.p3d")).expect("read");
+    let (code, out, err) = world
+        .0
+        .run(&["model", "edit", "--triangulate", "a.p3d", "a.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(fs::read(world.0.home.join("a.p3d")).expect("read"), before);
+    let (code, out, err) = world
+        .0
+        .run(&["model", "edit", "-f", "--triangulate", "a.p3d", "a.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(
+        read_model(&world.0.home.join("a.p3d")).lods[0].faces.len(),
+        2
+    );
+}
+
+/// The names of the files in the home folder, sorted.
+fn files(world: &World) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(&world.home)
+        .expect("home")
+        .map(|entry| entry.expect("entry").file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_failed_edit_leaves_the_target() {
+    let world = Edit::new();
+    write(&world.0.home.join("b.p3d"), b"old");
+    let before = fs::read(world.0.home.join("a.p3d")).expect("read");
+    // the first edit changes the model, the second one fails
+    let edits: [&[&str]; 2] = [
+        &["--from-blender", "--remove-proxy", "proxy:none.001"],
+        &["--triangulate", "--add-proxy", "x.p3d=0,0,0"],
+    ];
+    for target in ["a.p3d", "b.p3d"] {
+        for edit in edits {
+            let mut args = vec!["model", "edit", "-f"];
+            args.extend_from_slice(edit);
+            args.extend_from_slice(&["a.p3d", target]);
+            let (code, out, err) = world.0.run(&args);
+            assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        }
+    }
+    assert_eq!(fs::read(world.0.home.join("a.p3d")).expect("read"), before);
+    assert_eq!(fs::read(world.0.home.join("b.p3d")).expect("read"), b"old");
+    assert_eq!(files(&world.0), ["a.p3d", "b.p3d"]);
+}
+
+#[test]
+fn an_edit_in_place_through_a_link_keeps_the_link() {
+    let world = Edit::new();
+    let file = world.0.home.join("a.p3d");
+    let link = world.0.home.join("link.p3d");
+    symlink("a.p3d", &link).expect("symlink");
+    let before = fs::read(&file).expect("read");
+    let is_link = || {
+        fs::symlink_metadata(&link)
+            .expect("metadata")
+            .file_type()
+            .is_symlink()
+    };
+    let edit = |more: &[&str]| {
+        let mut args = vec!["model", "edit", "-f", "--triangulate"];
+        args.extend_from_slice(more);
+        args.extend_from_slice(&["link.p3d", "link.p3d"]);
+        world.0.run(&args)
+    };
+
+    let (code, _, err) = edit(&["--remove-proxy", "proxy:none.001"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(is_link());
+    assert_eq!(fs::read(&file).expect("read"), before);
+    assert_eq!(files(&world.0), ["a.p3d", "link.p3d"]);
+
+    let (code, out, err) = edit(&[]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(is_link());
+    assert_eq!(read_model(&file).lods[0].faces.len(), 2);
+    assert_eq!(files(&world.0), ["a.p3d", "link.p3d"]);
+}
+
+/// The model of [`editable`] with a proxy `x.001` in the first LOD and `count` more tags in
+/// it: copies of that selection, each with the name `name(index)`.
+fn many_selections(world: &Edit, count: u32, name: impl Fn(u32) -> String) {
+    let path = world.0.home.join("a.p3d");
+    let mut model = read_model(&path);
+    model.lods[0]
+        .add_proxy("x", 1, &ProxyPlacement::at([0.0; 3]))
+        .expect("add");
+    let proxy = model.lods[0]
+        .taggs
+        .iter()
+        .find(|tagg| tagg.name == "proxy:x.001")
+        .expect("proxy")
+        .clone();
+    for index in 0..count {
+        let mut tagg = proxy.clone();
+        tagg.name = name(index);
+        model.lods[0].taggs.push(tagg);
+    }
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&path, &bytes);
+}
+
+#[test]
+fn edit_finds_a_free_proxy_number_among_many() {
+    let world = Edit::new();
+    many_selections(&world, 60_000, |i| format!("PROXY:X.{:03}", i + 2));
+    let (out, _) = world.edit(&["--add-proxy", "x=0,0,0"]);
+    assert_eq!(
+        out,
+        "add-proxy: \"proxy:x.60002\" at (0, 0, 0) in 2 visual LODs\n"
+    );
+}
+
+#[test]
+fn edit_refuses_a_proxy_selection_that_a_lod_has_more_than_once() {
+    let world = Edit::new();
+    many_selections(&world, 20_000, |_| "proxy:x.001".to_string());
+    let err = world.fail(&["--remove-proxy", "proxy:x.001"]);
+    assert!(
+        err.contains("LOD 0 (Resolution 1) has 20001 selections with the name \"proxy:x.001\""),
+        "{err}"
+    );
+}
+
+#[test]
+fn edit_without_an_edit_fails() {
+    let world = Edit::new();
+    let err = world.fail(&[]);
+    assert!(err.contains("no edit is given"), "{err}");
+}
+
+#[test]
+fn edit_rejects_a_binarized_model() {
+    let world = Edit::new();
+    write(&world.0.home.join("a.p3d"), &cube(1.0));
+    let err = world.fail(&["--triangulate"]);
+    assert!(
+        err.contains("a.p3d: this is a binarized ODOL model"),
+        "{err}"
+    );
+}
+
+#[test]
+fn export_then_import_gives_the_same_file() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.json"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let ran = world.0.run(&["model", "import", "a.json", "b.p3d"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let source = fs::read(home.join("a.p3d")).expect("read");
+    assert_eq!(fs::read(home.join("b.p3d")).expect("read"), source);
+    assert!(!world.0.cache.exists(), "no index is built");
+
+    // an existing target stays without -f
+    for args in [["export", "a.p3d", "a.json"], ["import", "a.json", "b.p3d"]] {
+        let (code, out, err) = world.0.run(&["model", args[0], args[1], args[2]]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains("already exists. Use --force"), "{err}");
+        let ran = world.0.run(&["model", args[0], "-f", args[1], args[2]]);
+        assert_eq!(ran, (0, String::new(), String::new()));
+    }
+}
+
+#[test]
+fn import_reads_a_file_with_a_byte_order_mark() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.json"]);
+    assert_eq!(ran.0, 0, "{ran:?}");
+    let text = fs::read_to_string(home.join("a.json")).expect("read");
+    write(&home.join("bom.json"), format!("\u{feff}{text}").as_bytes());
+    let ran = world.0.run(&["model", "import", "bom.json", "b.p3d"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let source = fs::read(home.join("a.p3d")).expect("read");
+    assert_eq!(fs::read(home.join("b.p3d")).expect("read"), source);
+}
+
+#[test]
+fn export_to_stdout() {
+    let world = Edit::new();
+    let (code, out, err) = world.0.run(&["model", "export", "a.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        out.starts_with("{\"format\":\"dayzmake-mlod\",\"format_version\":1,"),
+        "{out}"
+    );
+    assert!(out.ends_with("]}\n"), "{out}");
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.json"]);
+    assert_eq!(ran.0, 0, "{ran:?}");
+    assert_eq!(
+        fs::read_to_string(world.0.home.join("a.json")).expect("read"),
+        out
+    );
+}
+
+#[test]
+fn import_of_bad_json_names_the_place_and_writes_nothing() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    let fail = |text: &str| {
+        write(&home.join("bad.json"), text.as_bytes());
+        let (code, out, err) = world.0.run(&["model", "import", "bad.json", "b.p3d"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(!home.join("b.p3d").exists(), "{err}");
+        assert!(
+            err.starts_with("error: bad.json: invalid model JSON: "),
+            "{err}"
+        );
+        err
+    };
+    let head = "{\"format\":\"dayzmake-mlod\",\"format_version\":1,\"version\":257,\"lods\":[";
+    let err = fail(&format!("{head}\n{{\"resolution\":true}}]}}"));
+    assert!(err.contains("at line 2 column 19"), "{err}");
+    let err = fail("{\"format\":\"dayzmake-mlod\",\"format_version\":9}");
+    assert!(err.contains('9'), "{err}");
+
+    // a target of an earlier import stays with -f
+    write(&home.join("b.p3d"), b"old");
+    let (code, _, err) = world.0.run(&["model", "import", "-f", "bad.json", "b.p3d"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(fs::read(home.join("b.p3d")).expect("read"), b"old");
+}
+
+#[test]
+fn import_refuses_a_text_that_is_too_large_or_not_a_file() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    // a sparse file: only its length counts, it is not read
+    let length = u64::try_from(dayzmake_core::p3d::json::MAX_JSON_BYTES).expect("u64") + 1;
+    fs::File::create(home.join("big.json"))
+        .and_then(|file| file.set_len(length))
+        .expect("sparse file");
+    for (source, why) in [
+        ("big.json", "more than 536870912 bytes"),
+        ("/dev/zero", "not a regular file"),
+    ] {
+        let (code, out, err) = world.0.run(&["model", "import", source, "b.p3d"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains(why), "{err}");
+        assert!(!home.join("b.p3d").exists(), "{err}");
+    }
+    let (code, _, err) = world.0.run(&["model", "export", "/dev/zero", "a.json"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("not a regular file"), "{err}");
+    assert!(!home.join("a.json").exists(), "{err}");
+}
+
+#[test]
+fn export_of_a_binarized_model_fails() {
+    let world = Edit::new();
+    write(&world.0.home.join("gate.p3d"), &gate());
+    for target in [&["a.json"][..], &[][..]] {
+        let mut args = vec!["model", "export", "gate.p3d"];
+        args.extend_from_slice(target);
+        let (code, out, err) = world.0.run(&args);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(
+            err.contains("gate.p3d: this is a binarized ODOL model"),
+            "{err}"
+        );
+    }
+    assert!(!world.0.home.join("a.json").exists());
 }

@@ -1,0 +1,179 @@
+# Editing models
+
+This guide shows how to correct an editable (MLOD) model with `dayzmake model edit`, without a 3D editor. It also
+shows how to change a model with your own script. The commands `model edit`, `model export` and `model import` need
+no DayZ install. [`model edit`](../reference/model.md#dayzmake-model-edit) is the reference. The
+examples use a small crate that was made with the axes of Blender.
+
+`model edit` always writes a `<target>` file. Keep your source file until you have checked the result.
+
+## A model from Blender
+
+In Blender, z is up. In DayZ, y is up. A model that has the axes of Blender lies on its side in the game, and it is
+inside out.
+
+1. Run `dayzmake model check` on the exported file.
+
+   ```text
+   $ dayzmake model check crate_blender.p3d
+   crate_blender.p3d: warning: LOD 0 (Resolution 1): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+   crate_blender.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+   checked 1 model: 1 error, 1 warning, 0 notes
+   error: the check found 1 error
+   ```
+
+2. Make sure that the height of the model is on z. These findings alone do not show the axes of Blender. A model
+   with y up and reversed faces gives the same findings. This crate is 0.5 m high, and 2 m long from front to back.
+   Run `dayzmake model info` on the file.
+
+   ```text
+   $ dayzmake model info crate_blender.p3d
+   Model:      crate_blender.p3d   MLOD
+   Size:       W 1.00 (x)  H 2.00 (y)  L 0.50 (z) m
+   …
+   ```
+
+   `model info` always shows y as H. Compare the numbers with the real height of your model.
+
+   The height of 0.5 m is on z, so this model has the axes of Blender. A model editor also shows which axis is up.
+
+   Do not convert a model that has its height on y. The conversion turns it on its side. Reverse its faces in your
+   3D program instead (see [`model-part-inside-out`](../reference/warnings.md#model-part-inside-out)).
+
+3. Convert the axes. In the same call, set the mass and a memory point.
+
+   ```text
+   $ dayzmake model edit --from-blender --mass 20 --memory-point ce_center=0,0.5,0 crate_blender.p3d crate.p3d
+   from-blender: converted 2 LODs
+   mass: 20 kg on 8 points of LOD 1 (Geometry)
+   memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
+   ```
+
+4. Check the result.
+
+   ```text
+   $ dayzmake model check crate.p3d
+   checked 1 model: 0 errors, 0 warnings, 1 note
+   ```
+
+   `-v` shows the notes. `model check` does not find wrong axes, so look at the size again.
+
+   ```text
+   $ dayzmake model info crate.p3d
+   Model:      crate.p3d   MLOD
+   Size:       W 1.00 (x)  H 0.50 (y)  L 2.00 (z) m
+   …
+   ```
+
+The edits run in a fixed order, and `--from-blender` is the first one. Thus you give all positions of the same call
+with the axes of DayZ: x, y (up) and z.
+
+`--from-blender` is a reflection. A proxy that the source already has moves with its triangle, but the attached
+model is not mirrored. Run `dayzmake inspect` and look at the positions of the proxies. Then look at their
+directions in your editor or in the game. Do not convert a model two times. The second conversion undoes the first.
+
+## Add and remove a proxy
+
+A proxy attaches another model. `--add-proxy` takes the path of that model without `.p3d`, then `=` and the
+position. The command adds the proxy to all visual LODs, with the axes of the model.
+
+```text
+$ dayzmake model edit --add-proxy '\mymod\proxies\lamp=0,1,0' crate.p3d crate_lamp.p3d
+add-proxy: "proxy:\mymod\proxies\lamp.001" at (0, 1, 0) in 1 visual LOD
+```
+
+`--remove-proxy` takes the name of the selection. `dayzmake inspect` shows it in the list of selections.
+
+```text
+$ dayzmake inspect crate_lamp.p3d
+…
+Selections:
+- LOD 0 (Resolution 1): proxy:\mymod\proxies\lamp.001 (3p/1f)
+- LOD 1 (Geometry): Component01 (8p/6f)
+- LOD 2 (Memory): ce_center (1p/0f)
+…
+$ dayzmake model edit -f --remove-proxy 'proxy:\mymod\proxies\lamp.001' crate_lamp.p3d crate_lamp.p3d
+remove-proxy: "proxy:\mymod\proxies\lamp.001" removed from LOD 0 (Resolution 1)
+```
+
+The second call writes to its own source, so it needs `-f`.
+
+## Faces that you see from both sides
+
+The game draws a face from one side only. For a thin part, for example a flag or a fence of one layer, make the
+faces double-sided. `--triangulate` splits each quad into two triangles.
+
+```text
+$ dayzmake model edit --double-sided --triangulate crate.p3d crate_2.p3d
+double-sided: 6 faces added in 1 visual LOD
+triangulate: 18 quads split in 2 LODs
+```
+
+Run `--double-sided` one time only. A second run adds twins again.
+
+## When an edit fails
+
+A failed edit writes nothing, and all other edits of the call are lost too.
+
+```text
+$ dayzmake model edit --remove-proxy proxy:x.001 crate.p3d x.p3d
+error: no LOD has the proxy "proxy:x.001"
+```
+
+To see what an edit changed, compare the two files with [`model diff`](../reference/model.md#dayzmake-model-diff).
+
+## Change a model with a script
+
+For a change that `model edit` does not have, write the model as JSON, change the JSON and make the model again. You
+can use each language that reads JSON. [`model export`](../reference/model.md#the-json-format) gives the format.
+
+This Python script gives all faces of the visual LODs one texture. It uses only the standard library. Save it as
+`set_texture.py`.
+
+```python
+import json
+import sys
+
+source, target, texture = sys.argv[1:]
+with open(source, encoding="utf-8") as file:
+    model = json.load(file)
+
+count = 0
+for lod in model["lods"]:
+    if lod["name"].startswith("Resolution"):
+        for face in lod["faces"]:
+            face["texture"] = texture
+            count += 1
+
+with open(target, "w", encoding="utf-8") as file:
+    json.dump(model, file)
+print(f"{count} faces changed")
+```
+
+1. Write the model as JSON.
+
+   ```text
+   $ dayzmake model export crate.p3d crate.json
+   ```
+
+2. Run the script.
+
+   ```text
+   $ python3 set_texture.py crate.json crate_new.json 'mymod\data\crate_co.paa'
+   6 faces changed
+   ```
+
+3. Make the new model.
+
+   ```text
+   $ dayzmake model import crate_new.json crate_new.p3d
+   ```
+
+4. Compare the two models. The status of `model diff` is 1 because the models differ.
+
+   ```text
+   $ dayzmake model diff crate.p3d crate_new.p3d
+   LOD 0 (Resolution 1): textures: 6 of 6 differ, first face 0: "" != "mymod\data\crate_co.paa"
+   1 difference
+   error: the models differ
+   ```

@@ -6,7 +6,7 @@ use std::io::{Error, Read, Seek, SeekFrom, Write};
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::odol::Odol;
-use dayzmake_core::p3d::{P3D, model_magic};
+use dayzmake_core::p3d::{LodCounts, LodKind, P3D, TagData, Tagg, Weights, model_magic};
 
 /// Writes what is in a model to the output. MLOD and ODOL versions 53 to 56 are
 /// listed; for other ODOL versions and for BMTR only the format and version are known.
@@ -98,19 +98,128 @@ pub fn cmd_inspect<I: Read + Seek, O: Write>(input: &mut I, output: &mut O) -> R
     writeln!(output)?;
     writeln!(output, "Selections:")?;
     for (i, lod) in p3d.lods.iter().enumerate() {
-        let selections = lod.selections();
+        let counts = lod.counts();
+        let selections: Vec<String> = lod
+            .taggs
+            .iter()
+            .filter(|tagg| tagg.is_selection())
+            .map(|tagg| describe_selection(tagg, counts))
+            .collect();
         if !selections.is_empty() {
             writeln!(
                 output,
                 "- LOD {} ({}): {}",
                 i,
                 printable(&lod.name()),
-                printable(&selections.join(", "))
+                selections.join(", ")
             )?;
         }
     }
 
+    write_mlod_sections(&p3d, output)
+}
+
+/// The weights of the active selection `tagg`, or [`None`] if they cannot be decoded.
+fn weights(tagg: &Tagg, counts: LodCounts) -> Option<Weights> {
+    match TagData::decode(tagg, counts) {
+        Ok(TagData::Weights(weights)) => Some(weights),
+        _ => None,
+    }
+}
+
+/// The name of a selection with its numbers of points and faces.
+fn describe_selection(tagg: &Tagg, counts: LodCounts) -> String {
+    let name = printable(&tagg.name);
+    if tagg.active == 0 {
+        return format!("{name} (inactive)");
+    }
+    match weights(tagg, counts) {
+        Some(weights) => format!(
+            "{name} ({}p/{}f)",
+            weights.point_indices().count(),
+            weights.face_indices().count()
+        ),
+        None => format!("{name} (unreadable)"),
+    }
+}
+
+/// The mass, the proxies and the memory points of an MLOD model; a section without items is left
+/// out.
+fn write_mlod_sections<O: Write>(p3d: &P3D, output: &mut O) -> Result<(), Error> {
+    let mut masses = Vec::new();
+    let mut proxies = Vec::new();
+    for (i, lod) in p3d.lods.iter().enumerate() {
+        let mass = match lod.total_mass() {
+            Ok(None) => None,
+            Ok(Some(total)) => {
+                // The file has `f32` masses; more digits would only show noise.
+                #[expect(clippy::cast_possible_truncation, reason = "shown as f32")]
+                let shown = total as f32;
+                // A sum of large masses can be too large for `f32`.
+                Some(if shown.is_finite() || !total.is_finite() {
+                    shown.to_string()
+                } else {
+                    total.to_string()
+                })
+            }
+            Err(_) => Some("(unreadable)".to_string()),
+        };
+        if let Some(mass) = mass {
+            masses.push(format!("- LOD {i} ({}): {mass}", printable(&lod.name())));
+        }
+        for proxy in lod.proxies() {
+            proxies.push(format!(
+                "- LOD {i}: {} at {}",
+                printable(&proxy.model),
+                point_text(proxy.position)
+            ));
+        }
+    }
+
+    for (header, lines) in [
+        ("Mass:", masses),
+        ("Proxies:", proxies),
+        ("Memory points:", memory_point_lines(p3d)),
+    ] {
+        if lines.is_empty() {
+            continue;
+        }
+        writeln!(output)?;
+        writeln!(output, "{header}")?;
+        for line in lines {
+            writeln!(output, "{line}")?;
+        }
+    }
     Ok(())
+}
+
+/// One line for each selection of the Memory LOD that has points or cannot be decoded.
+/// (`P3D::memory_points` fails as a whole for one bad selection.)
+fn memory_point_lines(p3d: &P3D) -> Vec<String> {
+    let Some(lod) = p3d.lod(LodKind::Memory) else {
+        return Vec::new();
+    };
+    let counts = lod.counts();
+    lod.taggs
+        .iter()
+        .filter(|tagg| tagg.active != 0 && tagg.is_selection())
+        .filter_map(|tagg| {
+            let name = printable(&tagg.name);
+            let Some(weights) = weights(tagg, counts) else {
+                return Some(format!("- {name}: (unreadable)"));
+            };
+            let points: Vec<String> = weights
+                .point_indices()
+                .filter_map(|index| lod.points.get(index))
+                .map(|point| point_text(point.coords.into()))
+                .collect();
+            (!points.is_empty()).then(|| format!("- {name}: {}", points.join(", ")))
+        })
+        .collect()
+}
+
+fn point_text([x, y, z]: [f32; 3]) -> String {
+    format!("({x}, {y}, {z})")
 }
 
 /// The listing of an ODOL model, laid out like the MLOD one.

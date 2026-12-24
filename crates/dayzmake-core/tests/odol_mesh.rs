@@ -798,3 +798,51 @@ fn a_material_keeps_its_first_32_stages() {
     assert_eq!(material.stages.len(), 32);
     assert_eq!(material.textures.len(), 40);
 }
+
+/// The ODOL that `binarize.exe` made from an own MLOD with three turned proxies (see
+/// `tests/fixtures/bi/README.md`). The expected values are the engine frame of the design: `M` times the raw
+/// frame of `mkproxy.py`, with its rows as the local axes of the proxy.
+#[test]
+fn a_turned_proxy_has_its_axes_as_columns() {
+    let want = [
+        (
+            "t22\\a",
+            [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
+            [3.0, 0.0, 0.0],
+        ),
+        (
+            "t22\\b",
+            [[-0.8660, 0.0, -0.5], [-0.5, 0.0, 0.8660], [0.0, 1.0, 0.0]],
+            [0.0, 2.0, 1.0],
+        ),
+        (
+            "t22\\c",
+            [
+                [-0.9130, 0.3255, -0.2460],
+                [-0.2058, 0.1531, 0.9665],
+                [0.3522, 0.9331, -0.0728],
+            ],
+            [-1.0, 0.5, 2.0],
+        ),
+    ];
+    let model = read_all(include_bytes!(
+        "../../../tests/fixtures/bi/binarize/proxy/model.expected.p3d"
+    ));
+    let proxies = &model.lods[0].mesh.as_ref().expect("a mesh").proxies;
+    assert_eq!(proxies.len(), want.len());
+    for (name, axes, anchor) in want {
+        let proxy = proxies.iter().find(|proxy| proxy.model == name).unwrap();
+        for (column, axis) in axes.iter().enumerate() {
+            let got = [0, 1, 2].map(|row| proxy.transform[row][column]);
+            assert!(
+                (0..3).all(|row| near(got[row], axis[row])),
+                "{name} column {column}: {got:?} for {axis:?}"
+            );
+        }
+        let got = [0, 1, 2].map(|row| proxy.transform[row][3] + model.bounding_center[row]);
+        assert!(
+            (0..3).all(|row| near(got[row], anchor[row])),
+            "{name}: {got:?} for {anchor:?}"
+        );
+    }
+}

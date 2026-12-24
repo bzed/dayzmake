@@ -690,8 +690,8 @@ fn a_proxy_at_a_position_that_is_not_finite_is_named() {
 
 #[test]
 fn with_parts_turns_a_part() {
-    // a turn about y: (x, y, z) -> (z, y, -x)
-    let turn = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    // a turn about y: (x, y, z) -> (z, y, -x); the file has the axes, so the image of x is first
+    let turn = [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let tmp = proxy_game(PROXY_CONFIG, &with_proxy(turn, false));
     let catalogue = catalogue(&[tmp.path()]);
     let entry = class(&catalogue, "CfgVehicles/A");
@@ -712,8 +712,8 @@ fn chain_game(parent: &[u8], proxies: &[(&str, &[u8])]) -> tempfile::TempDir {
 
 #[test]
 fn with_parts_places_a_proxy_inside_a_proxy() {
-    // a turn about y, then a move
-    let outer = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 10.0, 0.0, 0.0];
+    // a turn about y, (x, y, z) -> (z, y, -x), then a move
+    let outer = [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 10.0, 0.0, 0.0];
     let parent = linked([0.0, 5.0, 0.0], Some(("\\dz\\proxy\\p1.p3d", outer)), 0);
     let first = linked(
         [1.0, 0.0, 0.0],
@@ -861,7 +861,7 @@ fn with_parts_names_the_proxies_that_it_leaves_out() {
     assert_eq!(found.left_out, ["dz\\proxy\\p.p3d"]);
 }
 
-/// An MLOD model has no transform for its proxies.
+/// dayzmake gives no transform for the proxies of an MLOD model.
 #[test]
 fn with_parts_names_the_proxies_of_an_mlod_model() {
     let path = concat!(
@@ -1102,8 +1102,8 @@ type Game = (Vec<u8>, Vec<(String, Vec<u8>)>);
 fn a_scene_has_the_parts_of_the_whole_object() {
     use dayzmake_core::render::{SceneOptions, model_scene};
 
-    // a turn about y, then a move
-    let turn = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 10.0, 0.0, 0.0];
+    // a turn about y, (x, y, z) -> (z, y, -x), then a move
+    let turn = [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 10.0, 0.0, 0.0];
     let to = |name, matrix| Some((name, matrix));
     let step = moved(10.0, 0.0, 0.0);
     let inner = linked(
@@ -1634,9 +1634,12 @@ fn solid(positions: &[[f32; 3]]) -> Vec<u8> {
     build_lods_with(knobs, &[(1.0, mesh)])
 }
 
-/// The matrix with the rows `rows` and the position `position`, as the file stores it.
+/// The matrix with the rows `rows` and the position `position`, as the file stores it: the columns of the
+/// matrix, then the position.
 fn matrix(rows: [[f32; 3]; 3], position: [f32; 3]) -> [f32; 12] {
-    let values: Vec<f32> = rows.into_iter().flatten().chain(position).collect();
+    let columns =
+        (0..3).flat_map(|column| rows.iter().filter_map(move |row| row.get(column).copied()));
+    let values: Vec<f32> = columns.chain(position).collect();
     values.try_into().unwrap()
 }
 

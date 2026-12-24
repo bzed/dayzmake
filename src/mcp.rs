@@ -21,7 +21,10 @@ use crate::api::steam::Branch;
 use crate::api::{self, ApiContext};
 use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
-use crate::commands::{binarize, config, extract, model, p3d, paa, pbo, sign};
+use crate::commands::{
+    binarize, config, extract, model, model_check, model_diff, model_edit, model_json, p3d, paa,
+    pbo, sign,
+};
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::extract::ExtractOptions;
@@ -293,10 +296,14 @@ fn with_warnings(text: &str, warnings: &[String]) -> String {
     format!("warnings:\n{}\n\n{text}", warnings.join("\n"))
 }
 
-/// The byte window (`offset`, `length`) the call asks for. Only the tools that return whole files
-/// (`api_source` with `cat`, `pbo_cat`) take `offset` and `length`; the others start at 0.
+/// The byte window (`offset`, `length`) the call asks for. Only the tools with long results (`api_source`
+/// with `cat`, `pbo_cat`, `model_check` and `model_diff`) take `offset` and `length`; the others start
+/// at 0.
 fn window_args(name: &str, args: &Args) -> Result<(usize, usize), Error> {
-    if !matches!(name, "api_source" | "pbo_cat") {
+    if !matches!(
+        name,
+        "api_source" | "pbo_cat" | "model_check" | "model_diff"
+    ) {
         return Ok((0, MAX_OUTPUT));
     }
     let number = |key: &str, default: usize| -> Result<usize, Error> {
@@ -477,6 +484,11 @@ fn tools() -> Value {
         'b',
         "Linux: binarize models with DayZ Tools' binarize.exe under Proton.",
     ));
+    build_props.push((
+        "check_models",
+        'b',
+        "Warn about the faults of the MLOD models, as model_check finds them.",
+    ));
     json!([
         api_tool(
             "api_class",
@@ -625,6 +637,104 @@ fn tools() -> Value {
             &["name"],
             (false, false)
         ),
+        tool(
+            "model_check",
+            "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
+            &[
+                ("paths", 'a', "Model files or folders on disk."),
+                JSON_ARG,
+                (
+                    "notes",
+                    'b',
+                    "Also show the notes. The summary and the JSON always have them."
+                ),
+                OFFSET_ARG,
+                LENGTH_ARG,
+            ],
+            &["paths"],
+        ),
+        tool(
+            "model_diff",
+            "List what is different between two MLOD models (editable .p3d files): LODs, points, faces, textures, properties, selections, mass and so on, with one line for each difference and then their number. Model a is at the left of != in a line. Binarized (ODOL) models cannot be compared. Needs no DayZ install.",
+            &[
+                ("a", 's', "The first model file on disk."),
+                ("b", 's', "The second model file on disk."),
+                (
+                    "tolerance",
+                    'n',
+                    "The largest difference of points, normals, UVs, masses and animation points that are equal; 0 compares exactly (default 0.00001). The resolution, the frame time and the unused corner always compare exactly."
+                ),
+                JSON_ARG,
+                OFFSET_ARG,
+                LENGTH_ARG,
+            ],
+            &["a", "b"],
+        ),
+        tool(
+            "model_edit",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            &[
+                ("source", 's', "The model file on disk."),
+                (
+                    "target",
+                    's',
+                    "The file to write. It can be the source, with force."
+                ),
+                FORCE_ARG,
+                (
+                    "from_blender",
+                    'b',
+                    "Convert the axes of Blender to the axes of DayZ."
+                ),
+                (
+                    "remove_proxies",
+                    'a',
+                    "Selection names of the proxies to remove from all LODs, for example proxy:\\dz\\x\\a.001."
+                ),
+                (
+                    "double_sided",
+                    'b',
+                    "Give each face of the visual LODs a twin. A second call on its result adds twins again."
+                ),
+                ("triangulate", 'b', "Split the quads of all LODs."),
+                (
+                    "mass",
+                    'n',
+                    "The mass of the Geometry LOD in kg. The other LODs lose their masses."
+                ),
+                (
+                    "memory_points",
+                    'a',
+                    "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary."
+                ),
+                (
+                    "add_proxies",
+                    'a',
+                    "Proxies for all visual LODs, each as model=x,y,z. The model has no .p3d ending."
+                ),
+            ],
+            &["source", "target"],
+        ),
+        tool(
+            "model_export",
+            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+            &[
+                ("source", 's', "The model file on disk."),
+                ("target", 's', "The JSON file to write."),
+                FORCE_ARG,
+            ],
+            &["source"],
+        ),
+        tool(
+            "model_import",
+            "Make an MLOD model (editable .p3d file) from the JSON of model_export. An error names the place in the JSON. A failed call writes nothing. Needs no DayZ install.",
+            &[
+                ("source", 's', "The JSON file on disk."),
+                ("target", 's', "The model file to write."),
+                FORCE_ARG,
+            ],
+            &["source", "target"],
+        ),
         api_tool(
             "model_find",
             "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length of the whole object (the mesh with its fixed parts), how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
@@ -697,7 +807,7 @@ fn tools() -> Value {
         ),
         tool(
             "pbo_inspect",
-            "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections).",
+            "List the entries of a PBO, or describe a model (P3D, MLOD or ODOL v53 to v56: format, LODs, textures, selections, mass, proxies; MLOD also memory points).",
             &[
                 ("path", 's', "PBO or P3D file."),
                 (
@@ -1297,6 +1407,22 @@ fn model_tool_call(
     args: &Args,
     warnings: &mut dyn WarningSink,
 ) -> Result<String, Error> {
+    // a check, a diff, an edit and the JSON need no DayZ install
+    if name == "model_check" {
+        return model_check_call(args);
+    }
+    if name == "model_diff" {
+        return model_diff_call(args);
+    }
+    if name == "model_edit" {
+        return model_edit_call(args);
+    }
+    if name == "model_export" {
+        return model_export_call(args);
+    }
+    if name == "model_import" {
+        return model_import_call(args);
+    }
     let ctx = api_context(args, false)?;
     let output = model::Output {
         max: max_arg(args)?,
@@ -1319,6 +1445,82 @@ fn model_tool_call(
         model::search(&ctx, &query, output, warnings)?
     };
     Ok(lines.join("\n"))
+}
+
+/// `model_check`: the faults are the answer of the tool, so they are not a tool error.
+fn model_check_call(args: &Args) -> Result<String, Error> {
+    if matches!(args.get("paths"), None | Some(Value::Null)) {
+        return Err(error!("missing required argument \"paths\""));
+    }
+    let paths: Vec<PathBuf> = strs_arg(args, "paths")?
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let json = bool_arg(args, "json")?;
+    let report = model_check::cmd_check(&paths, json, bool_arg(args, "notes")?)?;
+    let mut text = report.text;
+    if let Some(why) = report.failed.filter(|_| !json) {
+        text.push('\n');
+        text.push_str(&why);
+    }
+    Ok(text)
+}
+
+/// `model_diff`: the differences are the answer of the tool, so they are not a tool error.
+fn model_diff_call(args: &Args) -> Result<String, Error> {
+    let a = path_arg(args, "a")?;
+    let b = path_arg(args, "b")?;
+    let value = num_or_str_arg(args, "tolerance")?;
+    let tolerance = model_diff::parse_tolerance(value.as_deref(), "tolerance")?;
+    Ok(model_diff::cmd_diff(&a, &b, tolerance, bool_arg(args, "json")?)?.text)
+}
+
+fn model_edit_call(args: &Args) -> Result<String, Error> {
+    let source = path_arg(args, "source")?;
+    let target = path_arg(args, "target")?;
+    let edits = model_edit::Edits {
+        from_blender: bool_arg(args, "from_blender")?,
+        remove_proxies: strs_arg(args, "remove_proxies")?,
+        double_sided: bool_arg(args, "double_sided")?,
+        triangulate: bool_arg(args, "triangulate")?,
+        mass: num_or_str_arg(args, "mass")?,
+        memory_points: strs_arg(args, "memory_points")?,
+        add_proxies: strs_arg(args, "add_proxies")?,
+    };
+    let lines = model_edit::cmd_edit(&source, &target, bool_arg(args, "force")?, &edits)?;
+    Ok(lines.join("\n"))
+}
+
+fn model_export_call(args: &Args) -> Result<String, Error> {
+    let source = path_arg(args, "source")?;
+    let target = opt_path(args, "target")?;
+    let force = bool_arg(args, "force")?;
+    let shown = printable(&source.display().to_string());
+    let Some(text) = model_json::cmd_export(&source, target.as_deref(), force)? else {
+        let target = target.unwrap_or_default();
+        return Ok(format!(
+            "exported {shown} to {}",
+            printable(&target.display().to_string())
+        ));
+    };
+    // a cut JSON text is of no use
+    if text.len() > MAX_OUTPUT {
+        return Err(error!(
+            "the JSON of {shown} has more than {MAX_OUTPUT} bytes; give a target"
+        ));
+    }
+    Ok(text)
+}
+
+fn model_import_call(args: &Args) -> Result<String, Error> {
+    let source = path_arg(args, "source")?;
+    let target = path_arg(args, "target")?;
+    model_json::cmd_import(&source, &target, bool_arg(args, "force")?)?;
+    Ok(format!(
+        "imported {} to {}",
+        printable(&source.display().to_string()),
+        printable(&target.display().to_string())
+    ))
 }
 
 fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {
@@ -1598,6 +1800,7 @@ fn pack(build: bool, args: &Args, warnings: &mut dyn WarningSink) -> Result<Stri
             &include_folders(args)?,
             &own,
             false, // MCP never writes a PBO to stdout
+            bool_arg(args, "check_models")?,
             binarizer.as_mut(),
             warnings,
         );

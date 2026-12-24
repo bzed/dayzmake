@@ -12,6 +12,10 @@ section for each command.
 | Textures | `paa2img`, `img2paa` | [Textures](paa.md) |
 | Script API | `api class`, `api find`, `api sub`, `api enum`, `api chain`, `api src`, `api grep`, `api defines`, `api update`, `api mods` | [Script API](api.md) |
 | Object sizes, pictures and placement | `model info`, `model render`, `model find` | [Models: model](model.md) |
+| Faults of editable models | `model check` | [Models: model](model.md#dayzmake-model-check) |
+| Differences of editable models | `model diff` | [Models: model](model.md#dayzmake-model-diff) |
+| Edits of editable models | `model edit` | [Models: model](model.md#dayzmake-model-edit) |
+| Editable models as JSON | `model export`, `model import` | [Models: model](model.md#dayzmake-model-export) |
 | Navigation meshes | `navmesh probe`, `navmesh generate`, `navmesh info` | [Navigation meshes](navmesh.md) |
 | MCP server | `mcp` | [MCP server](mcp.md) |
 
@@ -38,9 +42,9 @@ Only the commands that have `-w` or `-i` in their synopsis accept these options.
 ## Input and output
 
 A command that takes `[<source>]` reads standard input when you omit it. A command that takes `[<target>]` writes
-to standard output when you omit it. This works for `rapify`, `preprocess`, `derapify`, `inspect`, `cat`, `build`
-and `pack` (the PBO goes to standard output). `build` and `pack` with `-k` need a real target, because dayzmake
-cannot sign a stream: `error: Cannot sign a pbo that is piped to stdout.`
+to standard output when you omit it. This works for `rapify`, `preprocess`, `derapify`, `inspect`, `cat`, `build`,
+`pack` (the PBO goes to standard output) and `model export`. `build` and `pack` with `-k` need a real target,
+because dayzmake cannot sign a stream: `error: Cannot sign a pbo that is piped to stdout.`
 
 dayzmake writes targets atomically. It writes a temporary file next to the target and renames it when the command
 succeeds. A failed command does not leave a half-written file.

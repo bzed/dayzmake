@@ -1,13 +1,21 @@
 # Models: model
 
 `dayzmake model` tells you the size of an object, how it stands on the ground and at which height you place it.
-It also draws a picture of the object. It reads the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
-shows how to use the answers.
+It also draws a picture of the object. `info`, `render` and `find` read the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
+shows how to use the answers. [`check`](#dayzmake-model-check) finds the faults of your own editable models.
+[`diff`](#dayzmake-model-diff) lists what is different between two of them.
+[`edit`](#dayzmake-model-edit) changes one of them. [`export`](#dayzmake-model-export) writes one as JSON, and
+[`import`](#dayzmake-model-import) makes a model from JSON. The guide [Editing models](../guides/edit-models.md) shows
+how.
 
 All lengths are in metres. The axes are x (width), y (height, up) and z (length). The zero of the author is the
 point that the maker of the model used as zero.
 
 ## What the commands read
+
+This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check),
+[`diff`](#dayzmake-model-diff), [`edit`](#dayzmake-model-edit), [`export`](#dayzmake-model-export) and
+[`import`](#dayzmake-model-import) read only the files that you name.
 
 - The commands read every `.p3d` entry of the game and of each mod, also in the `addons` folders of the maps,
   such as `sakhal/addons`. They read the merged config and the stringtables. In-game names and descriptions are
@@ -24,6 +32,346 @@ point that the maker of the model used as zero.
 - A mod that replaces a game model wins, as in the game. The `Model:` line then names the mod.
 - The commands read the config, so they can give the `api-config-*` [warnings](warnings.md).
 - Warnings about single rows of a stringtable (`api-stringtable-row`) appear only with `-v`.
+
+## dayzmake model check
+
+Find the faults of editable (MLOD) models that DayZ does not report. The command needs no DayZ install. To run the
+check when you build a PBO, use [`build --check-models`](pbo.md#model-checks-of-a-build).
+
+<div class="synopsis">
+
+```text
+dayzmake model check [-v] [--json] <model>...
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<model>` | | A model file, or a folder. |
+| `-v`, `--verbose` | off | Also print the findings of the severity `note`. |
+| `--json` | off | Print JSON. |
+
+The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
+any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
+a folder. It does follow a link to a file, and a link that you name. A model that you name two times, or also through
+its folder, is checked and counted two times.
+
+Each finding is one line: the file, the severity, the LOD, the text and the name of the rule. [Warnings](warnings.md)
+describes each rule. A summary is the last line.
+
+```text
+$ dayzmake model check mod
+mod/barrel.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag (tag 1), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
+mod/data/crate.p3d: warning: LOD 1 (Geometry): 1 property has a name or a value that other tools cut; the first is "class": the value has 63 bytes [model-long-property]
+checked 3 models: 1 error, 1 warning, 1 note (1 binarized model left out)
+error: the check found 1 error
+```
+
+The notes are always in the summary. `-v` prints them too:
+
+```text
+mod/lamp.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-autocenter]
+```
+
+A file that you name can be missing, unreadable or binarized. It then has an error line without a LOD and a name of
+a rule, and the check goes on with the other files:
+
+```text
+$ dayzmake model check mod/data/old.p3d
+mod/data/old.p3d: error: this is a binarized ODOL model; only MLOD models can be read
+checked 0 models: 1 error, 0 warnings, 0 notes
+error: the check found 1 error
+```
+
+In a folder, the command leaves out binarized models and counts them in the summary. A file or a folder below it
+that the command cannot read has an error line.
+
+The exit status is 1 in these cases, and 0 in all other cases:
+
+- A model has a finding of the severity `error`.
+- A file or a folder cannot be read, or a named file is binarized.
+- There was no model to check (`no models to check`).
+
+A warning does not change the status.
+
+### JSON of check
+
+`--json` prints one line. It has all findings, also the notes.
+
+```text
+$ dayzmake model check --json mod/lamp.p3d
+{"schema":1,"models":[{"path":"mod/lamp.p3d","error":null,"findings":[{"severity":"note","code":"model-no-autocenter","lod":1,"lod_name":"Geometry","message":"the LOD has no property \"autocenter\""}]}],"skipped_binarized":0,"errors":0,"warnings":0,"notes":1}
+```
+
+| Field | Meaning |
+|---|---|
+| `models` | A list of `{path, error, findings}`, one for each file that was checked or has an error. |
+| `error` | Why the file was not checked, else `null`. |
+| `findings` | A list of `{severity, code, lod, lod_name, message}`. `lod` is the index of the LOD in the file, from 0. |
+| `skipped_binarized` | The number of binarized models in folders that were left out. |
+| `errors`, `warnings`, `notes` | The numbers of the summary. `errors` also counts the files with an error. |
+
+## dayzmake model diff
+
+List what is different between two editable (MLOD) models. The command needs no DayZ install. Use it, for example,
+to see what an export from your editor changed.
+
+<div class="synopsis">
+
+```text
+dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<a>`, `<b>` | | The two model files. |
+| `--tolerance <m>` | 0.00001 | The largest difference of two equal points, normals, UVs, masses and animation points. `0` compares exactly. |
+| `--json` | off | Print JSON. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+Each difference is one line: the LOD, the kind of the difference and the details. The last line is the number of
+differences. The value of `<a>` is at the left of `!=`.
+
+```text
+$ dayzmake model diff barrel.p3d barrel_new.p3d
+LOD 0 (Resolution 1): points: 1 of 8 differ, at most 0.25 m, first 6: (0, 1, 1) != (0, 1.25, 1)
+LOD 0 (Resolution 1): textures: 6 of 6 differ, first face 0: "mod\data\barrel_co.paa" != "mod\data\barrel_red_co.paa"
+LOD 0 (Resolution 1): selection: "lid": points: 0 added, 1 removed, 0 with another weight; faces: 0 added, 0 removed, 0 with another weight
+LOD 1 (Geometry): mass: 8 of 8 differ, at most 0.5 kg, first 0: 2.5 != 3
+LOD 1 (Geometry): property: property "class": value "house" != "tent"
+5 differences
+error: the models differ
+```
+
+Models without a difference give one line:
+
+```text
+$ dayzmake model diff barrel.p3d barrel.p3d
+no differences (tolerance 0.00001)
+```
+
+The exit status is 0 when there are no differences. It is 1 when there are differences, with the message
+`the models differ`. A negative or non-finite `--tolerance` is an error with status 1. The status is also 1 when a
+file cannot be read or is binarized, with a message that names the file:
+
+```text
+$ dayzmake model diff barrel.p3d missing.p3d
+error: missing.p3d: No such file or directory (os error 2)
+```
+
+### How the command compares
+
+- LODs pair by their resolution number. LODs with the same number pair in file order. When only the order of the
+  LODs differs, there is one difference, `lod-order`.
+- The command lists the differences in the order of the LODs of `<a>`. A different version and `lod-order` come
+  first. The LODs that are only in `<b>` come last, in their order.
+- A tag pairs by its name. A property pairs also by the name of the property, and a UV set also by its number.
+- The tolerance applies to each component of points, normals, UVs, masses and the points of animation frames.
+  It does not apply to the time of a frame, to the resolution number or to the unused fourth corner of a triangle.
+- With `--tolerance 0`, there are no differences exactly when dayzmake would write the same bytes for both models.
+- When two LODs have a different number of points, normals or faces, the command does not compare the elements of
+  that list, and it does not compare the tags whose size depends on that number.
+- The command also does not compare UV sets when the number of face corners differs.
+- The command compares a pair of tags with an inactive tag in all cases. It always lists a tag that is only in one
+  model.
+- `at most` is the largest distance between two values.
+
+A LOD has at most one difference of each kind. `property`, `selection`, `uv-set` and `tag` are an exception: there
+is one for each tag.
+
+| Kind | What is different |
+|---|---|
+| `version` | The version of the file. |
+| `lod-only-in-a`, `lod-only-in-b` | A LOD that is only in one model. |
+| `lod-order`, `tag-order` | The order of the LODs, or of the tags of a LOD. |
+| `lod-header` | The versions or the flags of a LOD. |
+| `point-count`, `normal-count`, `face-count` | A number of elements. |
+| `points`, `point-flags`, `normals` | The values of points and normals. |
+| `corners`, `uvs`, `spare-corner`, `face-flags` | The corners, the UVs, the unused fourth corner of a triangle and the flags of faces. |
+| `textures`, `materials` | The paths of faces. |
+| `property`, `mass`, `uv-set` | Named properties, masses and UV sets. |
+| `selection` | A selection, also `#Selected#`, `#Lock#` and `#Hide#`. |
+| `tag` | Another tag, a tag that is not active or cannot be decoded, or the `active` byte. |
+
+### JSON of diff
+
+`--json` prints one line. The exit status is the same as without it.
+
+```text
+$ dayzmake model diff --json barrel.p3d barrel_heavy.p3d
+{"schema":1,"equal":false,"tolerance":0.00001,"differences":[{"what":"mass","lod_a":1,"lod_b":1,"lod_name":"Geometry","message":"8 of 8 differ, at most 0.5 kg, first 0: 2.5 != 3"}]}
+error: the models differ
+```
+
+| Field | Meaning |
+|---|---|
+| `equal` | `true` when there are no differences. |
+| `tolerance` | The tolerance of the comparison. |
+| `differences` | A list of `{what, lod_a, lod_b, lod_name, message}`. `what` is the kind. `lod_a` and `lod_b` are the indexes of the LOD in the files, from 0, or `null`. |
+
+## dayzmake model edit
+
+Change an editable (MLOD) model and write the result. The command needs no DayZ install. The guide
+[Editing models](../guides/edit-models.md) shows the common tasks.
+
+<div class="synopsis">
+
+```text
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<source>`, `<target>` | | The model to read and the file to write. They can be the same file, with `-f`. |
+| `-f`, `--force` | off | Overwrite the target. |
+| `--from-blender` | off | Convert the axes of Blender to the axes of DayZ, in all LODs. |
+| `--remove-proxy <name>` | | Remove the proxy with this selection name from all LODs that have it. |
+| `--double-sided` | off | Give each face of the visual LODs a twin that looks to the other side. |
+| `--triangulate` | off | Split the quads of all LODs into triangles. |
+| `--mass <kg>` | | The mass of the Geometry LOD. |
+| `--memory-point <name=x,y,z>` | | Set a memory point. |
+| `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
+`--memory-point` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
+them. You must give at least one edit.
+
+The output has one line for each edit:
+
+```text
+$ dayzmake model edit --from-blender --mass 20 --memory-point ce_center=0,0.5,0 crate_blender.p3d crate.p3d
+from-blender: converted 2 LODs
+mass: 20 kg on 8 points of LOD 1 (Geometry)
+memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
+```
+
+The exit status is 1 when an edit fails, when the source is not a readable MLOD model, and when the target exists
+without `-f`. The command then writes nothing, also when an earlier edit of the call worked.
+
+```text
+$ dayzmake model edit --mass 20 crate.p3d crate_blender.p3d
+error: Target file "crate_blender.p3d" already exists. Use --force to overwrite.
+```
+
+### The values
+
+`--memory-point` and `--add-proxy` split their value at the last `=`, so the name can have a `=`. The three numbers
+are the position in the model, in metres: x, y (up) and z. A number must be finite and must fit in 32 bits.
+
+### The edits
+
+- `--from-blender` swaps y and z of each point, and maps and negates the normals. The order of the corners stays.
+  This is a reflection. A proxy moves with its triangle, but the attached model is not mirrored.
+- `--remove-proxy` takes the name of the selection, for example `proxy:\mymod\proxies\lamp.001`, as
+  [`inspect`](pbo.md#dayzmake-inspect) shows it. It removes the face and the three points of the proxy. It is an
+  error when no LOD has the proxy, when a LOD has more than one selection with this name, or when something else
+  uses these points.
+- `--double-sided` adds a twin for each face of each visual LOD. A proxy triangle gets no twin. If you run it two
+  times on one model, the second run adds twins again, also for the first twins.
+- `--triangulate` splits each quad of each LOD. UVs, textures and selections stay with their corners and faces.
+- `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
+  all other LODs. It is an error without a Geometry LOD.
+- `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
+  point. If the model has no Memory LOD, the command makes one at the end.
+- `--add-proxy` adds a triangle to each visual LOD, with the axes of the model. `<model>` is the path of the model
+  without `proxy:` and without `.p3d`. The proxy gets the first number from 1 that is free in all visual LODs. It is
+  an error without a visual LOD.
+
+An edit can fail for a tag that it cannot keep:
+
+- An edit that changes the number of points or faces fails for a LOD with an unknown `#...#` tag.
+- Such an edit also fails for a known tag that depends on these numbers, if the command cannot decode it. An
+  example is a `#UVSet#` tag of the wrong size.
+- `--from-blender` fails for a damaged `#Animation#` tag.
+
+## dayzmake model export
+
+Write an editable (MLOD) model as JSON, for scripts in any language. The command needs no DayZ install.
+
+<div class="synopsis">
+
+```text
+dayzmake model export [-v] [-f] <source> [<target>]
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<source>` | | The model to read. |
+| `<target>` | standard output | The JSON file to write. |
+| `-f`, `--force` | off | Overwrite the target. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+The exit status is 1 when the source is not a readable MLOD model, and when the target exists without `-f`. The
+command then writes nothing. A binarized (ODOL) model is not an MLOD model.
+
+The limits are 256 MiB of MLOD data and 512 MiB of JSON text. The command refuses a larger model or text.
+
+### The JSON format
+
+```json
+{"format": "dayzmake-mlod", "format_version": 1, "version": 257,
+ "lods": [{"resolution": 1.0, "name": "Resolution 1", "version": [28, 256], "flags": 0,
+   "points": [[0.0, 0.0, 0.0, 0]], "normals": [[0.0, 0.0, -1.0]],
+   "faces": [{"corners": [[0, 0, 0.0, 0.0], [0, 0, 1.0, 0.0], [0, 0, 0.0, 1.0]],
+              "flags": 0, "texture": "", "material": "", "spare": null}],
+   "tags": [{"property": ["autocenter", "0"]}, {"mass": [1.0]}, {"sharp_edges": [[0, 0]]},
+            {"uv_set": {"id": 0, "uvs": [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]}},
+            {"animation": {"time": 0.0, "points": [[0.0, 0.0, 0.0]]}},
+            {"selection": {"name": "Component01", "points": [[0, 1]], "faces": [[0, 1]]}},
+            {"raw": {"name": "#X#", "active": 1, "hex": "00ff"}}]}]}
+```
+
+- A point is x, y, z and its flags. A corner is the index of its point, the index of its normal, u and v.
+- `spare` is the unused fourth corner of a triangle. It can be missing.
+- `name` of a LOD helps you to find the LOD. `import` ignores it, so a change of `name` has no effect. It can be
+  missing.
+- An entry of a selection is an index and its weight byte. The tags `#Selected#`, `#Lock#` and `#Hide#` are
+  selections too.
+- A tag has a typed form only if it is active and if the typed form gives the same bytes. Each other tag is `raw`,
+  with its bytes in hexadecimal.
+- A number that is not finite is a string with its bits, for example `"0x7fc00000"`.
+- All other fields are necessary, and an unknown field is an error.
+
+## dayzmake model import
+
+Make an editable (MLOD) model from the JSON of [`model export`](#dayzmake-model-export). The command needs no DayZ
+install.
+
+<div class="synopsis">
+
+```text
+dayzmake model import [-v] [-f] <source> <target>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<source>` | | The JSON file to read, of at most 512 MiB. |
+| `<target>` | | The model file to write. |
+| `-f`, `--force` | off | Overwrite the target. |
+| `-v`, `--verbose` | off | No effect on this command. |
+
+An unchanged JSON file gives the same model as the one that `export` read. It gives the same bytes if that file has
+no bytes after its last LOD, because `export` does not keep them. The command checks the indexes and the
+sizes that the file format needs, but not the model itself. Run [`model check`](#dayzmake-model-check) on the result.
+The command ignores a byte order mark at the start of the file, which some Windows tools write.
+
+The exit status is 1 when the JSON is not correct, when the model is too large, and when the target exists without
+`-f`. The command then writes nothing. An error in the JSON names the place:
+
+```text
+$ dayzmake model import bad.json bad.p3d
+error: bad.json: invalid model JSON: unknown field `textur`, expected one of `corners`, `flags`, `texture`, `material`, `spare` at line 2 column 411
+```
 
 ## dayzmake model info
 

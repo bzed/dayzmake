@@ -29,6 +29,30 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New commands `model export` and `model import` (MCP tools `model_export` and `model_import`): they write an MLOD
+  model as JSON and make a model from the JSON again, for scripts in any language. An unchanged JSON file gives the
+  same model. It gives the same bytes if the source has no bytes after its last LOD. The JSON text of a model can
+  have at most 512 MiB.
+- New command `model edit` (MCP tool `model_edit`): it changes an MLOD model. It converts the axes of Blender, adds
+  and removes proxies, makes faces double-sided, splits quads, sets the mass and sets memory points. A failed edit
+  writes nothing.
+- New command `model diff` (MCP tool `model_diff`): it lists what is different between two MLOD models, such as
+  points, textures, selections, mass and properties. `--tolerance` sets how much the numbers of points,
+  normals, UVs, masses and animation points can differ. The status is 1 when the models differ.
+- Bug fix: `P3D::write` of `dayzmake-core` refuses an MLOD model that has a tag with the name `#EndOfFile#` (#182).
+  The name ends the list of tags, so a reader lost the tags after it. The CLI is not affected.
+- Bug fix: `model render` and the `With parts:` size of `model info` turn the fixed proxies of a model the correct
+  way (#180). Before, they used the opposite turn. The next run reads the models and draws the pictures again.
+- `inspect` and `pbo_inspect` show more of MLOD models: the total mass of each LOD, the proxies with their
+  positions, the memory points, and the numbers of points and faces of each selection. An inactive selection shows
+  `(inactive)`. A selection or a mass that `inspect` cannot decode shows `(unreadable)`.
+- New command `model check` (MCP tool `model_check`): it finds the faults of MLOD models that DayZ does not report.
+  It reads files and folders, and it needs no DayZ install. The status is 1 when a model has an error.
+- New option `build --check-models` (MCP argument `check_models` of `pbo_build`): the errors and the warnings of
+  `model check` become warnings of the build, also with a `$NOBIN$` file. `-w` mutes them. The PBO does not change.
+- `dayzmake-core` can check the structure, the names and the collision geometry of MLOD models (`p3d::P3D::check`).
+  The check also reads the normals, the direction of the edges and the Memory LOD.
+  It finds collision components that are not convex (#181) or have more than one part, and very thin triangles.
 - `model render --turn <degrees>` (argument `turn` of the MCP tool `model_render`) turns the camera around the
   vertical axis (#174). With 180, the picture shows the back and the other side of the object. The grid keeps the axes
   of the model.
@@ -503,7 +527,7 @@ Usage:
     dayzmake preprocess [-v] [-f] [-w <wname>]... [-i <includefolder>]... [<source> [<target>]]
     dayzmake derapify [-v] [-f] [-d <indentation>] [<source> [<target>]]
     dayzmake binarize [-v] [-f] [-w <wname>]... <source> <target>
-    dayzmake build [-v] [-f] [--proton-binarize] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
+    dayzmake build [-v] [-f] [--proton-binarize] [--check-models] [-w <wname>]... [-i <includefolder>]... [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
     dayzmake pack [-v] [-f] [-x <excludepattern>]... [-e <headerext>]... [-k <privatekey>] [-s <signature>] <sourcefolder> [<target>]
     dayzmake inspect [-v] [--json] [<source>]
     dayzmake unpack [-v] [-f] [--use-prefix] [-x <excludepattern>]... [--only <pattern>]... <source> <targetfolder>
@@ -525,6 +549,11 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
+    dayzmake model check [-v] [--json] <model>...
+    dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model export [-v] [-f] <source> [<target>]
+    dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -545,7 +574,8 @@ Commands:
     build       Build a PBO from a folder.
     pack        Pack a folder into a PBO without any binarization or rapification.
     inspect     Inspect a PBO and list contained files, or a model (MLOD/ODOL v53-v56) and
-                show its format, version, LODs, textures, materials and selections.
+                show its format, version, LODs, textures, materials, selections, mass,
+                proxies and (MLOD only) memory points.
     unpack      Unpack a PBO into a folder.
     extract     Unpack every PBO of a DayZ install (with its maps), a mod folder or a single PBO into one tree by prefix,
                 optionally derapified, with a prefix -> PBO map (pbo-map.tsv).
@@ -561,7 +591,10 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
-                of the mods.
+                of the mods. check finds the faults of MLOD models (files or folders) and diff
+                lists what is different between two of them. edit changes one of them: its proxies, faces,
+                mass and memory points. export writes one as JSON and import makes a model from JSON.
+                check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -586,6 +619,18 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
+    --tolerance <m>             model diff: the largest difference of points, normals, UVs, masses and
+                                animation points that are equal; 0 compares exactly; 0.00001 without it.
+    --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
+                                in the order of the usage line.
+    --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
+    --double-sided              model edit: give each face of the visual LODs a twin.
+    --triangulate               model edit: split the quads of all LODs into triangles.
+    --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
+                                others.
+    --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
+    --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs.
+    --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -724,8 +769,10 @@ dayzmake api update                           # rebuild the cache now
 
 ## Sizes and placement of objects
 
-`dayzmake model` answers three questions about objects: how large is it, how does it look, and at which height do
-I place it? It reads the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
+`dayzmake model check <file or folder>` finds the faults of your editable models (see
+[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find` and `render` of
+`dayzmake model` answer three questions about objects: how large is it, how does it look, and at which height do
+I place it? They read the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
 quick.
 
 ```
@@ -769,6 +816,14 @@ Tools:
   `api_update` with `mods=all` warms the script indexes.
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
+- `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
+  `offset` and `length`.
+- `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
+- `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
+  `double_sided`, `triangulate`, `mass`, `memory_points` and `add_proxies`.
+- `model_export`: `dayzmake model export`. It takes `source`, `target` and `force`. Without `target`, the JSON is the
+  result, and a JSON text of more than 200 000 bytes is an error.
+- `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `turn`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
@@ -781,19 +836,21 @@ The tools take file paths as given (relative to the working directory of the ser
 of the user who runs the server. They can read and create any file that this user can, and with `force` they can
 overwrite it. Register the server only with a client that you trust to do this.
 
-The output is limited to 200 000 bytes. To get the rest, `api_source` (with `cat`) and `pbo_cat` take `offset` and
-`length` (bytes). `api_source` also takes `target` to write the files instead. Warnings come first in the result, so
-a cut never removes them. A failure is a result with `isError: true`.
+The output is limited to 200 000 bytes. To get the rest, `api_source` (with `cat`), `pbo_cat`, `model_check` and
+`model_diff` take `offset` and `length` (bytes). `api_source` also takes `target` to write the files instead. Warnings
+come first in the result, so a cut never removes them. A failure is a result with `isError: true`.
 
 ## Inspecting models and checking their textures
 
 `dayzmake inspect <file.p3d>` shows the format and version of a model. For an editable MLOD, it also lists the LODs,
-textures, materials, properties and selections. For a binarized ODOL model of version 53 to 56, it lists the
-skeleton, the bounding box, the centre, the LODs with vertex and face counts, textures, materials, proxies,
-properties, selections and animations. The models of the game are version 56, and many mod models are version 53 to
-55. The `Centre:` line gives the offset to the coordinates of the author (vertex plus centre). A damaged model is an
-error. For other ODOL versions and for BMTR, `inspect` shows only the format and version. For ODOL, a note says that
-dayzmake decodes only versions 53 to 56. If the input has no model header, `inspect` treats it as a PBO.
+textures, materials, properties and selections. Each selection has its numbers of points and faces. It also lists the
+total mass of each LOD, the proxies and the memory points. A selection or a mass that `inspect` cannot decode shows
+`(unreadable)`. For a binarized ODOL model of version 53 to 56, it lists the skeleton, the bounding box, the centre, the
+LODs with vertex and face counts, textures, materials, proxies, properties, selections and animations. The models of the
+game are version 56, and many mod models are version 53 to 55. The `Centre:` line gives the offset to the coordinates of
+the author (vertex plus centre). A damaged model is an error. For other ODOL versions and for BMTR, `inspect` shows only
+the format and version. For ODOL, a note says that dayzmake decodes only versions 53 to 56. If the input has no model
+header, `inspect` treats it as a PBO.
 
 `build` checks every MLOD model before it binarizes the model (also without `--proton-binarize`). It warns about
 textures and materials that are not in the addon (`missing-texture`, `missing-material`; mute them with `-w`).
@@ -801,6 +858,33 @@ textures and materials that are not in the addon (`missing-texture`, `missing-ma
 It checks other references (vanilla `dz\...`, other mods) only if they exist below an `-i` folder or the current
 directory. If they do not exist, `build` does not report them, because it cannot know if they are wrong. `build`
 skips procedural textures (`#(argb,...)`).
+
+With `--check-models`, `build` also runs `model check` on every MLOD model. Each error and warning of the check
+becomes a warning of the build, with the same name, so `-w` mutes it. The notes are left out. The check never stops
+the build, and the PBO is the same with and without the option. With a `$NOBIN$` file, `build` still checks the
+models, but not their textures.
+
+`dayzmake model check <model>...` finds faults of MLOD models that DayZ does not report: in the structure, the names,
+the collision components, the normals and the Memory LOD. A `<model>` is a file, or a folder that it searches for
+`.p3d` files. It prints a line for each error and warning, and `-v` also prints the notes. The status is 1 when a
+model has an error, when a file cannot be read, and when there is no model to check. `--json` gives all findings.
+The book describes each rule.
+
+`dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference.
+`--tolerance` (0.00001 without it) applies to points, normals, UVs, masses and the points of animation frames. Two
+such numbers are equal when they differ by not more than it. The resolution of a LOD, the time of a frame and the
+unused corner of a triangle must be exactly equal. The status is 1 when the models differ, and also when a file
+cannot be read.
+
+`dayzmake model edit <source> <target>` changes an MLOD model. Its options convert the axes of Blender
+(`--from-blender`), add and remove proxies (`--add-proxy`, `--remove-proxy`), make faces double-sided
+(`--double-sided`), split quads (`--triangulate`), and set the mass (`--mass`) and memory points (`--memory-point`).
+The edits run in the order of the usage line. A failed edit writes nothing.
+
+`dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
+scripts in any language. `dayzmake model import <source> <target>` makes a model from this JSON again. An unchanged
+JSON file gives the same model. It gives the same bytes if the source has no bytes after its last LOD, because the
+export does not keep them. The JSON text of a model can have at most 512 MiB. A failed import writes nothing.
 
 ## Navigation meshes
 
@@ -851,6 +935,11 @@ The `navmesh` module of `dayzmake-core` contains Rust ports of
 them for DayZ. The files keep the original copyright line and the zlib notice. They also say that they were ported to
 Rust and altered, and that they are not the original software. The zlib licence is compatible with
 GPL-2.0-or-later.
+
+The frame rule of MLOD proxies, the rules of the model check and the ideas for the edits of MLOD models
+(double-sided faces, memory points and the conversion from Blender) in `dayzmake-core` come from
+[py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c) 2017 Felix Wiegand). The file
+`crates/dayzmake-core/src/p3d/LICENSE-py3d` holds the licence text.
 <!-- ANCHOR_END: thirdparty -->
 
 ## Binarizing models on Linux

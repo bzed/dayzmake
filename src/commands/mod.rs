@@ -9,6 +9,14 @@ pub mod config;
 pub mod extract;
 /// `model`: the size, ground and placement of models.
 pub mod model;
+/// `model check`: the faults of MLOD models.
+pub mod model_check;
+/// `model diff`: what is different between two MLOD models.
+pub mod model_diff;
+/// `model edit`: changes an MLOD model.
+pub mod model_edit;
+/// `model export` and `model import`: MLOD models as JSON.
+pub mod model_json;
 /// `dayzmake navmesh`.
 pub mod navmesh;
 /// `dayzmake inspect` for models.

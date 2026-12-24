@@ -698,9 +698,9 @@ impl ModelShape {
         Ok(shape)
     }
 
-    /// The shape of an MLOD model. MLOD stores no centre, no animations and no proxy matrix, so the shape has
-    /// none. A box holds the points of the faces that no `proxy:` selection has. A `proxy:` selection counts
-    /// only if its data has one byte for each point and each face.
+    /// The shape of an MLOD model. MLOD stores no centre and no animations, and dayzmake makes no proxy matrix
+    /// here, so the shape has none. A box holds the points of the faces that no `proxy:` selection has. A
+    /// `proxy:` selection counts only if its data has one byte for each point and each face.
     #[must_use]
     pub fn of_mlod(model: &P3D) -> Self {
         let needed = Needed::of(model.lods.iter().map(|lod| lod.resolution));

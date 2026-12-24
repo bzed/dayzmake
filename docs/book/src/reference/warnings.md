@@ -10,6 +10,15 @@ The messages below are real output (`…` marks a shortened path). A note marks 
 format is quoted from the source, because the situation needs files that this manual cannot include (DayZ Tools, a
 damaged PBO of the game).
 
+The names that start with `model-` are also the codes of `model check`, except `model-unreadable`. `model check` has no
+`-w`, and it does not stop at ten findings of the same name. It ends with status 1 when a model has a finding of the
+severity `error`. `build --check-models` raises the errors and the warnings of the check as warnings, and `-w` mutes
+them there. It does not raise the notes. The MCP argument `check_models` of `pbo_build` raises the same warnings,
+but you cannot mute them there. A build shows such a warning as
+`In file <model>: warning: LOD 1 (Geometry): <text> [<name>]`. `model check` prints the notes only with `-v`. It also
+ends with status 1 when it cannot read a file, and when there is no model to check. The examples of these sections
+give the format of `model check`: the file, the severity, the LOD, the text and the name.
+
 Each section lists the commands that can raise the warning, what triggers it and an example.
 
 ## api-bad-config
@@ -366,11 +375,472 @@ An editable model references a texture that starts with the prefix of the addon,
 In file small.p3d: warning: Model references texture "t21\data\gone_co.paa", which is not in the addon. [missing-texture]
 ```
 
+## model-absolute-path
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A texture or a material of a face starts with a drive letter, for example `P:\`.
+The triangle of a proxy does not count.
+
+The game looks for the path inside the PBOs, so it does not find the file. The face has no texture or material.
+
+To correct it, set a path that starts with the prefix of the addon, or with `dz\` for a file of the game. In Object
+Builder, remove the drive letter from the path of the face.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): 12 faces have a path with a drive letter; the first is face 0: "P:\t\data\a_co.paa" [model-absolute-path]
+```
+
+## model-axis-empty-selection
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has a selection `<name>_axis`. A visual LOD has the selection `<name>`, but no
+visual LOD has a point in it. The case of the letters does not count.
+
+The animation that uses the axis has nothing to move.
+
+To correct it, add the points of the moving part to the selection `<name>` in the visual LODs.
+
+```text
+box.p3d: warning: LOD 1 (Memory): 1 axis has a selection without points in the visual LODs; the first is "doors_axis" [model-axis-empty-selection]
+```
+
+## model-axis-points
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. The selection `flag_mast_axis` of the Memory LOD does not have two points.
+
+The game needs the two points to move the flag along the mast.
+
+To correct it, give the selection exactly two points, one at the bottom and one at the top of the way of the flag.
+
+```text
+box.p3d: error: LOD 1 (Memory): "flag_mast_axis" has 1 point, not 2 [model-axis-points]
+```
+
+## model-axis-short
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The two points of `flag_mast_axis` are less than 0.1 m apart in height (y). A
+height that is not a finite number also raises it.
+
+The flag can move only along that height.
+
+To correct it, move the points apart. Put one at the bottom and one at the top of the way of the flag.
+
+```text
+box.p3d: warning: LOD 1 (Memory): the points of "flag_mast_axis" are 0.050 m apart in y, less than 0.1 m [model-axis-short]
+```
+
+## model-axis-without-selection
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has a selection `<name>_axis`, but no visual LOD has the selection `<name>`. The
+case of the letters does not count. A model without a visual LOD has no such finding.
+
+The part that the axis is for does not move. `model.cfg` can give an axis any name. If your `model.cfg` uses the axis
+with a different selection, you can ignore this finding.
+
+To correct it, give the moving part of the visual LODs the selection `<name>`.
+
+```text
+box.p3d: warning: LOD 1 (Memory): 1 axis has no selection of its name in a visual LOD; the first is "doors_axis" [model-axis-without-selection]
+```
+
+## model-bad-tag
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. An active tag of a LOD has the wrong size: `#Property#`, `#Mass#`, `#SharpEdges#`, `#UVSet#`,
+`#Animation#`, `#Selected#`, `#Lock#` or `#Hide#`. There is one finding for each LOD, with the number of such tags
+and the first of them.
+
+Tools cannot read the data of the tag. The game can read wrong UVs, masses or properties.
+
+To correct it, open the model in Object Builder or in your exporter and write the tag again. For example, delete the
+UV set and make it again.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): 1 tag does not decode (the first is tag 0): tag "#UVSet#" has 36 bytes, which is the wrong size for 3 points, 1 faces and 3 face corners [model-bad-tag]
+```
+
+## model-box-placing
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has only one of the points `box_placing_min` and `box_placing_max`.
+
+The two points are the corners of one box. One point alone does not give a box.
+
+To correct it, add the other point, or remove the point that you do not need.
+
+```text
+box.p3d: warning: LOD 1 (Memory): the LOD has the point "box_placing_min" but not "box_placing_max" [model-box-placing]
+```
+
+## model-component-name
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A collision LOD (Geometry, View Geometry or Fire Geometry) has selections that start with
+`component`, but none is `Component` and a number. The case of the letters does not count.
+
+The game reads only the selections `Component01`, `Component02` and so on as components. The object has no collision
+there.
+
+To correct it, give each selection the name `Component` and a number, without `_` and without other characters. In
+Object Builder, "Find components" makes these selections.
+
+```text
+box.p3d: warning: LOD 2 (View Geometry): no selection is "Component" and a number; 1 name starts with "component", the first is "Component_01" [model-component-name]
+```
+
+## model-component-parts
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A component of a collision LOD has more than one part. A part is the faces that share corner
+positions. Only the faces of the component count, and not the triangle of a proxy.
+
+The game treats a component as one convex body. It can compute a wrong collision for separate parts.
+
+To correct it, give each part its own component. In Object Builder, run "Find components" again.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 component has more than one part; the first is "Component01" [model-component-parts]
+```
+
+## model-degenerate-face
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A face of a collision LOD has no area: its area is below 5e-9 square metres. A quad with three
+corners in one line has an area and does not count.
+
+A face without area has no direction. The game can compute a wrong collision for its component.
+
+To correct it, remove the face or move its points apart. In Object Builder, merge the points that are too near.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 face has no area; the first is face 6 [model-degenerate-face]
+```
+
+## model-edge-direction
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning or note. In a visual or collision LOD, two faces that share two points run that edge the same way.
+Only edges that exactly two faces use count. The triangle of a proxy does not count.
+
+In a collision LOD, the finding is a warning. One of the two faces is usually turned the wrong way.
+
+In a visual LOD, the finding is a note. Sheets that share points often do this, and it is then no fault: both faces
+agree with their normals. Because it is a note, `model check` shows it only with `-v`, and `build --check-models`
+never raises it.
+
+To correct it, turn the face that points to the wrong side. In Object Builder, select it and reverse it.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 4 edges run the same way in both of their faces; the first is at face 0 [model-edge-direction]
+```
+
+## model-face-without-component
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A collision LOD has components, but a face, or a point of a face, is in none of them. The triangle
+of a proxy does not count. The faces that `model-part-without-component` reports do not count.
+
+That face or point is not a part of the collision.
+
+To correct it, add the face and its points to a component. In Object Builder, run "Find components" again.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 face is not fully in a component; the first is face 3 [model-face-without-component]
+```
+
+## model-inconsistent
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. The LOD has an index of a point or of a normal that is out of range, or an active selection of the
+wrong size. dayzmake cannot write such a model. The other rules do not check this LOD.
+
+The data of the LOD does not agree with itself. The game can draw wrong faces or stop with an error.
+
+To correct it, export the model again. If the fault stays, delete and make again the part that the text names.
+
+```text
+box.p3d: error: LOD 0 (Resolution 1): face 0 vertex 1 has point index 9 but there are 3 points [model-inconsistent]
+```
+
+## model-long-property
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The name or the value of a named property has 63 or 64 bytes. The count is in bytes, not in
+characters. There is one finding for each LOD, with the number of such properties and the first of them.
+
+The field of the file has 64 bytes. Other tools keep the last byte for the end of the text and cut the rest, so the
+game can get a different value.
+
+To correct it, make the name or the value 62 bytes long or shorter.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 property has a name or a value that other tools cut; the first is "class": the value has 63 bytes [model-long-property]
+```
+
+## model-mass-outside-geometry
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. A LOD other than Geometry has an active `#Mass#` tag. A mass of 0 counts too.
+
+Only the Geometry LOD gives the mass of an object. A mass in another LOD can give a wrong total mass or a wrong centre
+of mass.
+
+To correct it, remove the mass from all points of that LOD. Set the mass in the Geometry LOD only.
+
+```text
+box.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag (tag 0), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
+```
+
+## model-memory-faces
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The Memory LOD has faces. The triangle of a proxy does not count.
+
+The game reads the points of the Memory LOD only.
+
+To correct it, delete the faces and keep the points.
+
+```text
+box.p3d: warning: LOD 1 (Memory): the LOD has 1 face, but a Memory LOD has points only [model-memory-faces]
+```
+
+## model-no-autocenter
+
+Raised by: `model check`.
+
+Severity: note. The Geometry LOD has no named property `autocenter`. The case of the letters does not count.
+
+Without `autocenter=0`, the engine can move the model so that its centre is at the origin. Then the object is not
+where the model puts it. Many healthy models do not have the property.
+
+To correct it, add the named property `autocenter` with the value `0` to the Geometry LOD, if you want the origin of
+the model to stay.
+
+```text
+box.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-autocenter]
+```
+
+## model-no-component
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. A collision LOD has faces and no selection that starts with `component`. The triangle of a proxy does
+not count.
+
+Without components, the game has no collision for the LOD. Players and bullets go through the object.
+
+To correct it, select each closed convex part and give it the name `Component01`, `Component02` and so on. In Object
+Builder, use "Find components".
+
+```text
+box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]
+```
+
+## model-no-pos-center
+
+Raised by: `model check`.
+
+Severity: note. The Memory LOD has no point in a selection `pos center`. The case of the letters does not count.
+
+The game and scripts can use this point as the centre of the object. Many healthy models do not have it.
+
+To correct it, add a point to the Memory LOD and give it the selection `pos center`, if your object needs it.
+
+```text
+box.p3d: note: LOD 1 (Memory): the LOD has no point "pos center" [model-no-pos-center]
+```
+
+## model-normals-against-winding
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. In a visual LOD, fewer than 10 % of the faces agree with their normals. A face agrees when its
+corner normals point to the same side as the order of its corners. A face does not count in these cases: its normals or
+its area are zero, its normals are at a right angle to the face, or a value is not finite. A face also does not count
+when another face is on the same corners, or when it is the triangle of a proxy.
+
+The game can light the surface from the wrong side. The finding does not tell if the normals or the order of the
+corners are wrong. Look at `model-part-inside-out`, which tells about the order of the corners.
+
+To correct it, calculate the normals again, or turn the faces.
+
+```text
+box.p3d: error: LOD 0 (Resolution 1): 1 of 20 faces agree with their normals; the normals and the winding disagree, but this does not tell which one is wrong (model-part-inside-out tells about the winding) [model-normals-against-winding]
+```
+
+## model-normals-budget
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A LOD has more than 32768 normals.
+
+A very large number of normals in one LOD can give wrong lights or missing faces in the game.
+
+To correct it, make the LOD simpler, split the model into proxies, or let faces share normals with fewer sharp edges.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): the LOD has 40000 normals, more than 32768 [model-normals-budget]
+```
+
+## model-normals-mixed
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. In a visual LOD, from 10 % to 90 % of the faces agree with their normals. The faces count as for
+`model-normals-against-winding`.
+
+Some parts of the surface can have the wrong light.
+
+To correct it, find the parts that are different, and calculate their normals again or turn their faces.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): 2 of 4 faces agree with their normals [model-normals-mixed]
+```
+
+## model-open-edges
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A collision LOD has an edge that an odd number of faces use. The triangle of a proxy does not
+count. Corners at the same position are the same corner, although they can be separate points.
+
+The part has a hole. The game can compute a wrong collision for it.
+
+To correct it, close the part: add the missing face, or merge the points that must be at the same position.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 4 edges have an odd number of faces; the first is at face 0 [model-open-edges]
+```
+
+## model-part-inside-out
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error, warning or note. The faces of a closed part point out. The normals of an editable model must point
+into the solid. A part is the faces that share corner positions. An open part and a flat part are not tested.
+
+| LOD | All closed parts are inside out | Some closed parts are inside out |
+|---|---|---|
+| collision LOD | error | warning |
+| visual LOD | warning | note |
+
+In a collision LOD, the game does not collide correctly with such a part. In a visual LOD, the player sees the object
+from inside. A part of a visual LOD can also be a room that the player sees from inside, so one part is only a note.
+The test uses the signed volume of a part. The volume is a sum, so a part that is turned can cancel a healthy part
+that touches it.
+
+To correct it, turn the faces of the part around (in Object Builder, select the part and reverse its faces). If the
+whole model comes from Blender, check the settings of the export.
+
+```text
+box.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+```
+
+## model-part-not-convex
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning or note. A closed part of a component of a collision LOD is not convex: one of its points is in
+front of one of its triangles. The distance must be more than 1 mm plus 0.1 % of the diagonal of the box of the part.
+A file holds the coordinates with a limited precision, so a narrow triangle has an inexact direction. For each
+triangle, the check adds `4 * 1.19e-7 * reach * diagonal / height` to this limit. `reach` is the largest absolute
+coordinate of the part (at least 1). `height` is the smallest height of the triangle.
+A face with four corners counts as two triangles. Triangles below 5e-9 square metres do not count. An open part is not
+tested. Each component that is not convex has one finding, with the largest distance.
+
+The game needs convex components. It can compute a wrong collision for a bent part.
+
+To correct it, split the part into convex parts, each in its own component, or move the points so that the part is
+convex.
+
+The work of the test has a limit for the whole model: the points times the triangles of the parts, at most 200000000.
+After the first part that is above the limit, the check tests no other part. In each LOD, the components together can
+use each face four times, or 100000 faces in a small LOD. A note says how many parts or components of a LOD were not
+tested.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): Component01 is not convex: a point is 1.000 m in front of face 6 [model-part-not-convex]
+box.p3d: note: LOD 1 (Geometry): 1 closed part is not tested: the work limit is reached [model-part-not-convex]
+```
+
+## model-part-without-component
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. A collision LOD has components, but a closed part has no face and no point in any of them.
+
+The game has no collision for that part.
+
+To correct it, give the part its own component, for example `Component02`. In Object Builder, run "Find components"
+again.
+
+```text
+box.p3d: error: LOD 1 (Geometry): 1 closed part is in no component; the first has face 6 [model-part-without-component]
+```
+
+## model-thin-face
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A face of a collision LOD has a very thin triangle: its area is below 1e-4 times the square of its
+longest edge. A face with four corners counts as two triangles. A triangle below 5e-9 square metres does not count,
+and a face that `model-degenerate-face` reports does not count.
+
+A face with four corners and three of them in one line can raise the warning. The rounding of the coordinates
+decides this.
+
+One report on DayZ 1.29 says that ray casts miss a component with such a face. We did not measure this.
+
+To correct it, move the points apart, or merge the two points that are near each other. For a face with three corners
+in one line, start the face at a different corner, or split it into different triangles.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 face has a very thin triangle; the first is face 0 [model-thin-face]
+```
+
+## model-unknown-lod
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The number of the LOD is none of these: a visual LOD (0 to below 1000), a view (1000, 1100 or
+1200), a shadow volume (10000 to below 20000), Geometry, Memory, Land Contact, Roadway, Paths, Hit-points, View
+Geometry or Fire Geometry.
+
+dayzmake does not know this number, so the game possibly does not use the LOD as you intend. A common cause is a
+wrong exponent, for example `1e12` for `1e13`.
+
+To correct it, set the number of the LOD in Object Builder or in your exporter.
+
+```text
+box.p3d: warning: LOD 3 (1e12): dayzmake does not know this LOD number [model-unknown-lod]
+```
+
 ## model-unreadable
 
 Raised by: `build`, `pbo_build`.
 
 A `.p3d` is neither a readable MLOD nor a known binarized model, so dayzmake cannot check its textures and materials.
+With a `$NOBIN$` file, the build checks no textures. Then only `--check-models` raises this warning, with the text
+`Cannot check the model`.
 
 ```text
 In file data/broken.p3d: warning: Cannot check textures and materials: not an MLOD model [model-unreadable]
@@ -484,9 +954,9 @@ warning: The scene needs more than 4096 files. It does not read "dz\data\a_co.pa
 Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
 `dayzmake-core`.
 
-A proxy model is not in the picture. The model is not found or does not read, or an editable (MLOD) model stores no
-transform for its proxies. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
-function raises one warning for each model.
+A proxy model is not in the picture. The model is not found or does not read, or the parent is an editable (MLOD)
+model: dayzmake does not draw the proxies of an MLOD model. A walk over more than 1000 proxies, or deeper than 4,
+also raises this warning. The function raises one warning for each model.
 
 ```text
 $ dayzmake model render M4A1 m4a1.png
