@@ -118,9 +118,7 @@ impl Finding {
             message: message.into(),
         }
     }
-}
 
-impl Finding {
     /// The LOD and the message, without the severity and the code.
     pub(super) fn located(&self) -> String {
         let message = printable(&self.message);

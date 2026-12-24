@@ -115,12 +115,12 @@ See also: [pack](#dayzmake-pack), [Header extensions and prefixes](header-extens
 
 ### Model checks of a build
 
-`--check-models` runs [`model check`](model.md#dayzmake-model-check) on every MLOD model that goes into the PBO.
+`--check-models` runs [`model check`](model.md#dayzmake-model-check) on every MLOD model with the extension `.p3d`.
 
 - Each finding of the severity `error` or `warning` is a [warning](warnings.md) of the build. Its name is the name of
   the rule. `-w <name>` mutes it. The notes are left out. Use `model check -v` to see them.
 - The check never stops the build and does not change the exit status. The PBO is the same with and without it.
-- Binarized models are not checked.
+- Binarized models and `.p3do` files are not checked.
 - With a `$NOBIN$` file, `build` checks the models, but not their textures and materials.
 
 ```text
