@@ -2492,6 +2492,46 @@ fn binarize_does_not_replace_an_output_made_during_the_run() {
     assert_eq!(names(dir.path()), ["in.p3d", "out.p3d"]);
 }
 
+/// The same for the run through `binarize.exe`: the fake `proton` makes the output while the command waits.
+#[cfg(unix)]
+#[test]
+fn binarize_keeps_an_output_that_is_made_while_binarize_exe_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let steam = dir.path().join("steam");
+    let tmp = dir.path().join("tmp");
+    let home = dir.path().join("home");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    chatty_steam(&steam);
+    let output = work.join("out.p3d");
+    let script = steam.join("steamapps/common/Proton Hotfix/proton");
+    let text = std::fs::read_to_string(&script).unwrap().replace(
+        "echo ODOL >",
+        &format!("printf theirs > '{}'\necho ODOL >", output.display()),
+    );
+    std::fs::write(&script, text).unwrap();
+    std::fs::write(work.join("in.p3d"), b"MLOD\x01\x01\0\0").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dayzmake"))
+        .args(["binarize", "in.p3d", "out.p3d"])
+        .current_dir(&work)
+        .env("STEAM_ROOT", &steam)
+        .env_remove("DAYZ_TOOLS")
+        .env_remove("PROTON")
+        .env("TMPDIR", &tmp)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("already exists. Use --force"), "{err}");
+    assert_eq!(std::fs::read(&output).unwrap(), b"theirs");
+    assert_eq!(names(&work), ["in.p3d", "out.p3d"]);
+}
+
 /// `img2paa` passes its `force` to the target: the input is a FIFO, so the output appears after the check
 /// of the command (opening the FIFO for writing waits until the command opens it).
 #[cfg(unix)]

@@ -34,42 +34,46 @@ pub fn cmd_keygen(keyname: PathBuf, force: bool) -> Result<(), Error> {
     let public_key = private_key.to_public_key()?;
     let name = file_name;
 
-    let mut private_key_path = keyname.clone();
-    private_key_path.set_file_name(format!("{name}.biprivatekey"));
-    if !force && private_key_path.exists() {
-        return Err(error!(
-            "Target file \"{}\" already exists. Use --force to overwrite.",
-            private_key_path.display()
-        ));
-    }
-    let mut private_file = AtomicTarget::create_with(
-        &private_key_path,
-        force,
-        true,
-        "Failed to create private key:",
-    )?;
+    let mut targets = key_targets(&keyname, name, force)?;
     private_key
-        .write(&mut private_file)
+        .write(&mut targets.private)
         .prepend_error("Failed to write private key:")?;
-
-    let mut public_key_path = keyname.clone();
-    public_key_path.set_file_name(format!("{name}.bikey"));
-    if !force && public_key_path.exists() {
-        return Err(error!(
-            "Target file \"{}\" already exists. Use --force to overwrite.",
-            public_key_path.display()
-        ));
-    }
-    let mut public_file = AtomicTarget::create_with(
-        &public_key_path,
-        force,
-        false,
-        "Failed to create public key:",
-    )?;
     public_key
-        .write(&mut public_file)
+        .write(&mut targets.public)
         .prepend_error("Failed to write public key:")?;
-    commit_keys(public_file, private_file, &public_key_path, force)
+    commit_keys(targets.public, targets.private, &targets.public_path, force)
+}
+
+/// The two files of a key pair before they are written.
+struct KeyTargets {
+    public: AtomicTarget,
+    private: AtomicTarget,
+    public_path: PathBuf,
+}
+
+/// The targets `<keyname>.biprivatekey` and `<keyname>.bikey`, where `name` is the file name of `keyname`.
+fn key_targets(keyname: &Path, name: &str, force: bool) -> Result<KeyTargets, Error> {
+    let target = |extension: &str, private: bool, failure: &str| {
+        let mut path = keyname.to_path_buf();
+        path.set_file_name(format!("{name}.{extension}"));
+        if !force && path.exists() {
+            return Err(error!(
+                "Target file \"{}\" already exists. Use --force to overwrite.",
+                path.display()
+            ));
+        }
+        Ok((
+            AtomicTarget::create_with(&path, force, private, failure)?,
+            path,
+        ))
+    };
+    let (private, _) = target("biprivatekey", true, "Failed to create private key:")?;
+    let (public, public_path) = target("bikey", false, "Failed to create public key:")?;
+    Ok(KeyTargets {
+        public,
+        private,
+        public_path,
+    })
 }
 
 /// The public key first: if the second rename fails, the old private key is kept. That can leave a new public key
@@ -124,13 +128,17 @@ pub fn cmd_sign(
         ));
     }
     let sig = privatekey.sign(&pbo, version)?;
-    let mut file =
-        AtomicTarget::create_with(&sig_path, force, false, "Failed to open signature file:")?;
+    let mut file = signature_target(&sig_path, force)?;
     sig.write(&mut file)
         .prepend_error("Failed to write signature:")?;
     file.commit()?;
 
     Ok(())
+}
+
+/// The target of a signature file.
+fn signature_target(path: &Path, force: bool) -> Result<AtomicTarget, Error> {
+    AtomicTarget::create_with(path, force, false, "Failed to open signature file:")
 }
 
 /// Verifies a signature for a pbo against a given public key.
@@ -168,6 +176,30 @@ pub fn cmd_verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writes a file at `path` and commits `target`, which was made before. Without `force` the file stays.
+    fn commit_after_a_file_came(target: AtomicTarget, path: &Path) {
+        std::fs::write(path, b"theirs").unwrap();
+        let text = target.commit().unwrap_err().to_string();
+        assert!(text.contains("already exists. Use --force"), "{text}");
+        assert_eq!(std::fs::read(path).unwrap(), b"theirs");
+    }
+
+    /// `keygen` and `sign` cannot be raced from outside, so these test the targets that they make.
+    #[test]
+    fn the_key_targets_do_not_replace_a_file_that_comes_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let targets = key_targets(&dir.path().join("k"), "k", false).unwrap();
+        commit_after_a_file_came(targets.private, &dir.path().join("k.biprivatekey"));
+        commit_after_a_file_came(targets.public, &targets.public_path);
+    }
+
+    #[test]
+    fn the_signature_target_does_not_replace_a_file_that_comes_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.pbo.k.bisign");
+        commit_after_a_file_came(signature_target(&path, false).unwrap(), &path);
+    }
 
     /// `keygen` cannot be raced from outside, so this tests the step that it runs last.
     #[test]

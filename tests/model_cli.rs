@@ -606,7 +606,7 @@ fn a_mod_model_replaces_the_game_model() {
 }
 
 #[test]
-fn an_mlod_model_has_no_placement_line() {
+fn an_mlod_model_has_a_placement_line() {
     let world = World::new();
     let mlod = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mlod/small.p3d");
     fs::copy(mlod, world.home.join("small.p3d")).expect("copy");

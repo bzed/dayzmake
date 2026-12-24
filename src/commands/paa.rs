@@ -35,13 +35,17 @@ pub fn cmd_paa2img(input_path: &Path, output_path: &Path, force: bool) -> Result
     img.write_to(&mut encoded, format)
         .map_err(|e| error!("{}", e))
         .prepend_error("Failed to save output image:")?;
-    let mut file =
-        AtomicTarget::create_with(output_path, force, false, "Failed to save output image:")?;
+    let mut file = image_target(output_path, force)?;
     file.write_all(encoded.get_ref())
         .prepend_error("Failed to save output image:")?;
     file.commit()?;
 
     Ok(())
+}
+
+/// The target of the image of `paa2img`.
+fn image_target(path: &Path, force: bool) -> Result<AtomicTarget, Error> {
+    AtomicTarget::create_with(path, force, false, "Failed to save output image:")
 }
 
 /// Converts a standard image file to PAA. With `compress`, mipmaps wider than 128 pixels are LZO
@@ -87,4 +91,21 @@ pub fn cmd_img2paa(
     file.commit()?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `paa2img` cannot be raced from outside: its input must be a file that can seek.
+    #[test]
+    fn the_image_target_does_not_replace_a_file_that_comes_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.png");
+        let target = image_target(&path, false).unwrap();
+        std::fs::write(&path, b"theirs").unwrap();
+        let text = target.commit().unwrap_err().to_string();
+        assert!(text.contains("already exists. Use --force"), "{text}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+    }
 }
