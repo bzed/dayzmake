@@ -31,6 +31,8 @@ JSON cache. The `render` feature is off by default too.
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
 the Memory LOD of such a model. The command `dayzmake model check` uses it.
+`p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
+both models give the same bytes.
 
 ## Pictures of models
 
@@ -121,6 +123,8 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
   thin triangles.
 - New: `pbo::PackOptions::check_models` gives the errors and warnings of `p3d::P3D::check` for the MLOD models of an
   addon to the warning sink. The PBO does not change.
+- New: `p3d::diff` compares two MLOD models. `p3d::diff::diff` gives a `p3d::diff::Difference` for each thing that
+  is different.
 
 ### 0.7.1
 
