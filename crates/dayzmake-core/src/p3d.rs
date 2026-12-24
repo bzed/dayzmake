@@ -6,6 +6,7 @@
 //!
 //! [`crate::p3d::LodKind`] tells what a LOD is for. [`crate::p3d::TagData`] decodes and encodes the
 //! data of the tags of a LOD. [`crate::p3d::Proxy`] is a proxy of a LOD with its frame.
+//! [`crate::p3d::check`] finds the faults of a model that DayZ does not report.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -18,6 +19,7 @@ use crate::error::{ErrorExt, printable};
 use crate::io::{ReadExt, WriteExt};
 use crate::warning::{Warning, WarningSink};
 
+pub mod check;
 mod kind;
 mod proxy;
 mod tags;

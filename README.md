@@ -34,6 +34,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - `inspect` and `pbo_inspect` show more of MLOD models: the total mass of each LOD, the proxies with their
   positions, the memory points, and the numbers of points and faces of each selection. An inactive selection shows
   `(inactive)`. A selection or a mass that `inspect` cannot decode shows `(unreadable)`.
+- `dayzmake-core` can check the structure and the names of MLOD models (`p3d::P3D::check`). No command uses the check
+  yet.
 
 ### 3.3.1
 
@@ -847,7 +849,7 @@ them for DayZ. The files keep the original copyright line and the zlib notice. T
 Rust and altered, and that they are not the original software. The zlib licence is compatible with
 GPL-2.0-or-later.
 
-The frame rule of MLOD proxies in `dayzmake-core` comes from
+The frame rule of MLOD proxies and the rules of the model check in `dayzmake-core` come from
 [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c) 2017 Felix Wiegand). The file
 `crates/dayzmake-core/src/p3d/LICENSE-py3d` holds the licence text.
 <!-- ANCHOR_END: thirdparty -->

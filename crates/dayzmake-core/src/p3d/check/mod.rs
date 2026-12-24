@@ -1,0 +1,174 @@
+//! The check of MLOD models for faults that DayZ does not report.
+//!
+//! [`P3D::check`](crate::p3d::P3D::check) gives the faults of a model as [`Finding`]s. A finding has a
+//! [`Severity`], a code and a message, and usually the LOD. [`codes`] lists the codes.
+//!
+//! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
+//! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
+//! the licence text.
+
+use std::fmt;
+
+use super::{LOD, P3D};
+use crate::error::printable;
+
+mod names;
+
+/// The codes of all findings, sorted.
+const CODES: &[&str] = &[
+    "model-absolute-path",
+    "model-bad-tag",
+    "model-inconsistent",
+    "model-long-property",
+    "model-mass-outside-geometry",
+    "model-no-autocenter",
+    "model-normals-budget",
+    "model-unknown-lod",
+];
+
+/// How bad a finding is. The most severe value sorts first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum Severity {
+    /// The model does not work in the game, or dayzmake cannot write it.
+    Error,
+    /// The model probably does not work as intended.
+    Warning,
+    /// Something to know. Many healthy models have notes.
+    Note,
+}
+
+impl fmt::Display for Severity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Note => "note",
+        })
+    }
+}
+
+/// A fault of a model.
+///
+/// The text form is `error: LOD 1 (Geometry): <message> [model-no-component]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Finding {
+    /// How bad the fault is.
+    pub severity: Severity,
+    /// The name of the rule, one of [`codes`].
+    pub code: &'static str,
+    /// The index of the LOD in the file, from 0.
+    pub lod: Option<usize>,
+    /// The name of the LOD, see [`LOD::name`](crate::p3d::LOD::name).
+    pub lod_name: Option<String>,
+    /// What is wrong. Text from the file is safe to print.
+    pub message: String,
+}
+
+impl Finding {
+    /// Creates a finding without a LOD.
+    #[must_use]
+    pub fn new(severity: Severity, code: &'static str, message: impl Into<String>) -> Finding {
+        Finding {
+            severity,
+            code,
+            lod: None,
+            lod_name: None,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: ", self.severity)?;
+        if let Some(lod) = self.lod {
+            write!(f, "LOD {lod}")?;
+            if let Some(name) = &self.lod_name {
+                write!(f, " ({})", printable(name))?;
+            }
+            f.write_str(": ")?;
+        }
+        write!(f, "{} [{}]", printable(&self.message), self.code)
+    }
+}
+
+/// The options of [`P3D::check`](crate::p3d::P3D::check).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct CheckOptions {
+    /// The largest number of normals of a LOD without a finding. The default is 32768.
+    pub normals_budget: usize,
+}
+
+impl CheckOptions {
+    /// Creates the default options.
+    #[must_use]
+    pub fn new() -> CheckOptions {
+        CheckOptions {
+            normals_budget: 32768,
+        }
+    }
+}
+
+impl Default for CheckOptions {
+    fn default() -> CheckOptions {
+        CheckOptions::new()
+    }
+}
+
+/// The codes of all findings that [`P3D::check`](crate::p3d::P3D::check) can give, sorted.
+#[must_use]
+pub fn codes() -> &'static [&'static str] {
+    CODES
+}
+
+/// Takes the findings of one LOD.
+struct Report<'a> {
+    findings: &'a mut Vec<Finding>,
+    index: usize,
+    name: String,
+}
+
+impl Report<'_> {
+    fn add(&mut self, severity: Severity, code: &'static str, message: impl Into<String>) {
+        let mut finding = Finding::new(severity, code, message);
+        finding.lod = Some(self.index);
+        finding.lod_name = Some(self.name.clone());
+        self.findings.push(finding);
+    }
+}
+
+impl P3D {
+    /// The faults of the model, in the order of the LODs in the file.
+    ///
+    /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
+    /// a LOD. The exceptions are `model-bad-tag` and `model-long-property`: they give one finding
+    /// for each tag. A LOD that [`P3D::write`] would refuse gets only `model-inconsistent`.
+    #[must_use]
+    pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        for (index, lod) in self.lods.iter().enumerate() {
+            let mut report = Report {
+                findings: &mut findings,
+                index,
+                name: lod.name(),
+            };
+            check_lod(lod, options, &mut report);
+        }
+        findings
+    }
+}
+
+fn check_lod(lod: &LOD, options: &CheckOptions, report: &mut Report<'_>) {
+    if let Err(error) = lod.validate(report.index) {
+        // The text starts with the LOD, which the finding has too.
+        let text = error.to_string();
+        let prefix = format!("LOD {} ({}): ", report.index, report.name);
+        let message = text.strip_prefix(&prefix).unwrap_or(&text);
+        report.add(Severity::Error, "model-inconsistent", message);
+        return;
+    }
+    names::check(lod, options, report);
+}

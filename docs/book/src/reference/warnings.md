@@ -10,6 +10,12 @@ The messages below are real output (`…` marks a shortened path). A note marks 
 format is quoted from the source, because the situation needs files that this manual cannot include (DayZ Tools, a
 damaged PBO of the game).
 
+The names that start with `model-` are also the codes of `model check`, except `model-unreadable`. `model check` has no
+`-w`, and it does not stop at ten findings of the same name. It ends with status 1 when a model has a finding of the
+severity `error`. `build --check-models` raises the errors and the warnings of the check as warnings, and `-w` mutes
+them there. It does not raise the notes. The examples of these sections give the format of `model check`: the file, the
+severity, the LOD, the text and the name.
+
 Each section lists the commands that can raise the warning, what triggers it and an example.
 
 ## api-bad-config
@@ -364,6 +370,130 @@ An editable model references a texture that starts with the prefix of the addon,
 
 ```text
 In file small.p3d: warning: Model references texture "t21\data\gone_co.paa", which is not in the addon. [missing-texture]
+```
+
+## model-absolute-path
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A texture or a material of a face starts with a drive letter, for example `P:\`.
+
+The game looks for the path inside the PBOs, so it does not find the file. The face has no texture or material.
+
+To correct it, set a path that starts with the prefix of the addon, or with `dz\` for a file of the game. In Object
+Builder, remove the drive letter from the path of the face.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): 12 faces have a path with a drive letter; the first is face 0: "P:\t\data\a_co.paa" [model-absolute-path]
+```
+
+## model-bad-tag
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. An active tag of a LOD has the wrong size: `#Property#`, `#Mass#`, `#SharpEdges#`, `#UVSet#`,
+`#Animation#`, `#Selected#`, `#Lock#` or `#Hide#`. There is one finding for each such tag.
+
+Tools cannot read the data of the tag. The game can read wrong UVs, masses or properties.
+
+To correct it, open the model in Object Builder or in your exporter and write the tag again. For example, delete the
+UV set and make it again.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): tag "#UVSet#" has 36 bytes, which is the wrong size for 3 points, 1 faces and 3 face corners [model-bad-tag]
+```
+
+## model-inconsistent
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. The LOD has an index of a point or of a normal that is out of range, or an active selection of the
+wrong size. dayzmake cannot write such a model. The other rules do not check this LOD.
+
+The data of the LOD does not agree with itself. The game can draw wrong faces or stop with an error.
+
+To correct it, export the model again. If the fault stays, delete and make again the part that the text names.
+
+```text
+box.p3d: error: LOD 0 (Resolution 1): face 0 vertex 1 has point index 9 but there are 3 points [model-inconsistent]
+```
+
+## model-long-property
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The name or the value of a named property has 63 or 64 bytes. The count is in bytes, not in
+characters. There is one finding for each such property.
+
+The field of the file has 64 bytes. Other tools keep the last byte for the end of the text and cut the rest, so the
+game can get a different value.
+
+To correct it, make the name or the value 62 bytes long or shorter.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): property "class": the value has 63 bytes; other tools cut it there [model-long-property]
+```
+
+## model-mass-outside-geometry
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. A LOD other than Geometry has an active `#Mass#` tag. A mass of 0 counts too.
+
+Only the Geometry LOD gives the mass of an object. A mass in another LOD can give a wrong total mass or a wrong centre
+of mass.
+
+To correct it, remove the mass from all points of that LOD. Set the mass in the Geometry LOD only.
+
+```text
+box.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag(s), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
+```
+
+## model-no-autocenter
+
+Raised by: `model check`.
+
+Severity: note. The Geometry LOD has no named property `autocenter`. The case of the letters does not count.
+
+Without `autocenter=0`, the engine can move the model so that its centre is at the origin. Then the object is not
+where the model puts it. Many healthy models do not have the property.
+
+To correct it, add the named property `autocenter` with the value `0` to the Geometry LOD, if you want the origin of
+the model to stay.
+
+```text
+box.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-autocenter]
+```
+
+## model-normals-budget
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A LOD has more than 32768 normals.
+
+A very large number of normals in one LOD can give wrong lights or missing faces in the game.
+
+To correct it, make the LOD simpler, split the model into proxies, or let faces share normals with fewer sharp edges.
+
+```text
+box.p3d: warning: LOD 0 (Resolution 1): the LOD has 40000 normals, more than 32768 [model-normals-budget]
+```
+
+## model-unknown-lod
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. The number of the LOD is none of these: a visual LOD (0 to below 1000), a view (1000, 1100 or
+1200), a shadow volume (10000 to below 20000), Geometry, Memory, Land Contact, Roadway, Paths, Hit-points, View
+Geometry or Fire Geometry.
+
+The game does not know what the LOD is for. It does not use it as you intend. A common cause is a wrong exponent, for
+example `2e13` for `1e13`.
+
+To correct it, set the number of the LOD in Object Builder or in your exporter.
+
+```text
+box.p3d: warning: LOD 3 (2e13): no kind of LOD has this number [model-unknown-lod]
 ```
 
 ## model-unreadable

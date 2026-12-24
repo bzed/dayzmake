@@ -29,7 +29,7 @@ default. It adds the config index, the file index, the stringtables, mod discove
 JSON cache. The `render` feature is off by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
-proxies.
+proxies. `p3d::P3D::check` finds faults in the structure and the names of such a model.
 
 ## Pictures of models
 
@@ -93,7 +93,7 @@ by Mikko Mononen (zlib licence), altered for DayZ. The ported source files keep 
 zlib notice. They also say that they were ported to Rust, that they were altered and that they are not the original
 software. The zlib licence is compatible with GPL-2.0-or-later.
 
-The frame rule of MLOD proxies (`p3d::Proxy`) comes from [py3d-dayz](https://github.com/willy92wins/py3d-dayz)
+The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (`p3d::check`) come from [py3d-dayz](https://github.com/willy92wins/py3d-dayz)
 (MIT licence, Copyright (c) 2017 Felix Wiegand). The file `src/p3d/LICENSE-py3d` holds the licence text.
 
 ## Changes
@@ -110,6 +110,7 @@ The frame rule of MLOD proxies (`p3d::Proxy`) comes from [py3d-dayz](https://git
   `total_mass`, `sharp_edges`, `uv_sets`). `p3d::P3D::lod` finds a LOD by its kind, and
   `p3d::P3D::memory_points` gives the memory points of an MLOD model.
 - New: `p3d::LOD::proxies` and `p3d::LOD::proxy` read the proxies of MLOD models as `p3d::Proxy`, with their frames.
+- New: `p3d::P3D::check` (module `p3d::check`) finds faults in the structure and the names of MLOD models.
 
 ### 0.7.1
 
