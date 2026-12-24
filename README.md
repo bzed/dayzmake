@@ -27,7 +27,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
-### Unreleased
+### 3.4.0
+
+With dayzmake-core 0.7.2.
 
 - New commands `model export` and `model import` (MCP tools `model_export` and `model_import`): they write an MLOD
   model as JSON and make a model from the JSON again, for scripts in any language. An unchanged JSON file gives the
@@ -459,7 +461,7 @@ gh release download -R bzed/dayzmake -p '*debian-trixie*' -p 'SHA*' -p 'dayzmake
 ```
 
 On Linux or macOS, run these commands in the folder with the downloaded files. The Linux archive has a name like
-`dayzmake-v3.3.1-debian-trixie-x86_64.tar.gz`:
+`dayzmake-v3.4.0-debian-trixie-x86_64.tar.gz`:
 
 ```
 gpg --import dayzmake-release-key.asc
@@ -496,7 +498,7 @@ $s = @(gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS 2>$null)
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] GOODSIG DF753D99D064EB7E ') -and
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] VALIDSIG 662441B36A5785AD18FB8667DF753D99D064EB7E ') -and
   -not ($s | Select-String -Quiet -Pattern '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ')
-$file = 'dayzmake-v3.3.1-windows-x86_64.zip'
+$file = 'dayzmake-v3.4.0-windows-x86_64.zip'
 $expected = ((Select-String -SimpleMatch $file SHA256SUMS).Line -split '\s+')[0]
 (Get-FileHash -Algorithm SHA256 $file).Hash -eq $expected.ToUpper()
 ```

@@ -118,7 +118,7 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ## Changes
 
-### Unreleased
+### 0.7.2
 
 - New feature `p3d-json` (off by default; it adds the dependencies `serde` and `serde_json`): `p3d::json::to_json`
   and `p3d::json::from_json` convert an MLOD model to JSON and back. `write` gives the same bytes before and after.
