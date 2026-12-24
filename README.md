@@ -48,6 +48,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - `model info` (and the MCP tool `model_info`) shows the heights under `To place:` also for MLOD models (#191). The
   JSON has the new field `binarized_center`, the centre that `binarize.exe` computes. The next run reads the models
   again.
+- Bug fix: without `-f`, `extract` and `unpack` also keep what another process made at their target during the
+  run (#196). `extract` moved such a folder away and deleted it.
 
 ### 3.4.0
 

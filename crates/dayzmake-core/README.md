@@ -148,6 +148,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   An index whose build gave an unknown name is not stored.
 - New: `measure::ModelShape::binarized_center`, the bounding centre of an MLOD model as `binarize.exe` computes it
   (#191). `measure::placement_height` now answers for MLOD models. `index::catalogue::SHAPES_FORMAT` is 6.
+- Bug fix: without `force`, `extract::extract` does not replace a target folder that another process made during
+  the run, and `pbo::unpack` does not replace such a file. Each gives an error (#196).
 
 ### 0.7.2
 
