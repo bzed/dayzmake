@@ -17,7 +17,7 @@ use dayzmake_core::measure::{
     measure_whole, placement_height,
 };
 use dayzmake_core::odol::{MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_MEMORY, ReadOptions};
-use dayzmake_core::p3d::{P3D, Tagg};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 use odol_builder::{HideAnimation, Knobs, Mesh, build_lods, build_lods_with};
 
 const LAND_CONTACT: f32 = 2.0e15;
@@ -742,7 +742,11 @@ fn no_height_without_a_centre_a_box_or_a_good_scale() {
     ];
     let gate = checked_gate();
     let measurement = measured(&gate, 0.0);
-    let mlod = shape(&small_mlod());
+    // an MLOD model without LODs has no centre
+    let mut empty = P3D::read(&mut Cursor::new(small_mlod())).unwrap();
+    empty.lods.clear();
+    let empty = ModelShape::of_mlod(&empty);
+    assert_eq!(empty.binarized_center, None);
     let geometry = corners([0.0; 3], [1.0; 3]);
     let invisible = shape(&build_lods(&[(RESOLUTION_GEOMETRY, points(&geometry))]));
     for method in methods {
@@ -750,7 +754,7 @@ fn no_height_without_a_centre_a_box_or_a_good_scale() {
             let height = |shape: &ModelShape, scale: f32| {
                 placement_height(shape, &measured(shape, 0.0), method, anchor, scale)
             };
-            assert_eq!(height(&mlod, 1.0), None);
+            assert_eq!(height(&empty, 1.0), None);
             for scale in [0.0, -1.0, f32::NAN, f32::INFINITY] {
                 assert_eq!(
                     placement_height(&gate, &measurement, method, anchor, scale),
@@ -885,4 +889,258 @@ fn a_model_that_cannot_sink_can_follow_the_slope() {
     assert_eq!(shape.placement(), Some("slope"));
     let ignored = gate(1.99, &[("placement", "slopelandcontact")], &[]);
     assert!(!ignored.follows_slope());
+}
+
+/// The box of the visual LOD of the models below. Its middle is at (5, 3, -6).
+const LOW: [f32; 3] = [4.0, 2.0, -7.0];
+const HIGH: [f32; 3] = [6.0, 4.0, -5.0];
+const MIDDLE: [f32; 3] = [5.0, 3.0, -6.0];
+/// The middle of the box when the point (25, 3, -6) counts too.
+const WIDE: [f32; 3] = [14.5, 3.0, -6.0];
+const FAR: [f32; 3] = [25.0, 3.0, -6.0];
+
+fn point(coords: [f32; 3]) -> Point {
+    let mut point = Point::new();
+    point.coords = coords.into();
+    point
+}
+
+/// An MLOD LOD with the points `positions`.
+fn lod_of(resolution: f32, positions: &[[f32; 3]]) -> LOD {
+    let mut lod = LOD::new(resolution);
+    lod.points = positions.iter().copied().map(point).collect();
+    lod
+}
+
+/// The visual LOD: one face with the corners of the box from `low` to `high`.
+fn box_lod(low: [f32; 3], high: [f32; 3]) -> LOD {
+    let mut lod = lod_of(1.0, &[low, high, [low[0], high[1], low[2]]]);
+    let mut face = Face::new();
+    for index in 0..3 {
+        let mut vertex = Vertex::new();
+        vertex.point_index = index;
+        face.vertices.push(vertex);
+    }
+    lod.faces.push(face);
+    lod.face_normals.push((0.0, 1.0, 0.0));
+    lod
+}
+
+fn visual_box() -> LOD {
+    box_lod(LOW, HIGH)
+}
+
+fn property(name: &str, value: &str) -> Tagg {
+    let mut data = name.as_bytes().to_vec();
+    data.resize(64, 0);
+    data.extend_from_slice(value.as_bytes());
+    data.resize(128, 0);
+    Tagg::new(1, "#Property#", data)
+}
+
+/// The visual box and a Geometry LOD of the same size with these tags.
+fn with_geometry(taggs: Vec<Tagg>) -> Vec<LOD> {
+    let mut geometry = lod_of(RESOLUTION_GEOMETRY, &[LOW, HIGH]);
+    geometry.taggs = taggs;
+    vec![visual_box(), geometry]
+}
+
+fn mlod(lods: Vec<LOD>) -> ModelShape {
+    let mut model = P3D::read(&mut Cursor::new(small_mlod())).unwrap();
+    model.lods = lods;
+    ModelShape::of_mlod(&model)
+}
+
+fn centre_of(lods: Vec<LOD>) -> Option<[f32; 3]> {
+    let shape = mlod(lods);
+    assert_eq!(shape.center, None);
+    shape.binarized_center
+}
+
+#[test]
+fn every_point_of_every_lod_counts_for_the_binarized_centre() {
+    assert_eq!(centre_of(vec![visual_box()]), Some(MIDDLE));
+    // a point without a face
+    let mut loose = visual_box();
+    loose.points.push(point(FAR));
+    assert_eq!(centre_of(vec![loose]), Some(WIDE));
+    // a proxy triangle
+    let mut proxy = visual_box();
+    proxy.points.extend([FAR; 3].map(point));
+    let mut face = Face::new();
+    for index in 3..6 {
+        let mut vertex = Vertex::new();
+        vertex.point_index = index;
+        face.vertices.push(vertex);
+    }
+    proxy.faces.push(face);
+    proxy
+        .taggs
+        .push(Tagg::new(1, "proxy:\\a.001", vec![0, 0, 0, 1, 1, 1, 0, 1]));
+    assert_eq!(centre_of(vec![proxy]), Some(WIDE));
+    // each other kind: memory, geometry, shadow, shadow buffer, the other geometries and special LODs
+    for resolution in [
+        2.0, 900.0, 1000.0, 1100.0, 1200.0, 10000.0, 10010.0, 11000.0, 19999.0, 30000.0, 1e13,
+        2e13, 4e13, 1e14, 1e15, 2e15, 3e15, 4e15, 5e15, 6e15, 7e15, 8e15, 1.3e16, 1.8e16, 2.1e16,
+    ] {
+        let lods = vec![visual_box(), lod_of(resolution, &[FAR])];
+        assert_eq!(centre_of(lods), Some(WIDE), "{resolution}");
+    }
+}
+
+#[test]
+fn an_edit_lod_does_not_count_for_the_binarized_centre() {
+    for resolution in [20000.0, 20001.0, 21000.0, 25000.0, 29999.0] {
+        for points in [&[FAR][..], &[]] {
+            let lods = vec![visual_box(), lod_of(resolution, points)];
+            assert_eq!(centre_of(lods), Some(MIDDLE), "{resolution} {points:?}");
+        }
+    }
+}
+
+#[test]
+fn a_lod_without_points_counts_as_the_zero_for_the_binarized_centre() {
+    for resolution in [2.0, 10000.0, RESOLUTION_GEOMETRY, RESOLUTION_MEMORY] {
+        let lods = vec![visual_box(), lod_of(resolution, &[])];
+        assert_eq!(centre_of(lods), Some([3.0, 2.0, -3.5]), "{resolution}");
+    }
+}
+
+#[test]
+fn animation_points_do_not_count_for_the_binarized_centre() {
+    let mut animated = visual_box();
+    let data: Vec<u8> = std::iter::once(0.0_f32)
+        .chain([25.0, 3.0, -6.0].repeat(3))
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    animated.taggs.push(Tagg::new(1, "#Animation#", data));
+    assert_eq!(centre_of(vec![animated]), Some(MIDDLE));
+}
+
+#[test]
+fn autocenter_in_the_geometry_lod_decides_about_the_binarized_centre() {
+    let zero = [
+        "0", "00", " 0", "0 ", "0.0", "0.5", "-0.5", "0x1", "false", "no", "true", "yes", "abc",
+    ];
+    for value in zero {
+        for name in ["autocenter", "AutoCenter"] {
+            let lods = with_geometry(vec![property(name, value)]);
+            assert_eq!(centre_of(lods), Some([0.0; 3]), "{name}={value:?}");
+        }
+    }
+    for value in [
+        "1",
+        "2",
+        "-1",
+        "+1",
+        " 1",
+        "1abc",
+        "",
+        "99999999999999999999",
+    ] {
+        let lods = with_geometry(vec![property("autocenter", value)]);
+        assert_eq!(centre_of(lods), Some(MIDDLE), "{value:?}");
+    }
+    let mut inactive = property("autocenter", "0");
+    inactive.active = 0;
+    for taggs in [vec![inactive], vec![property("autocenter ", "0")]] {
+        assert_eq!(centre_of(with_geometry(taggs)), Some(MIDDLE));
+    }
+    // the first of two decides
+    for (first, second, want) in [("1", "0", MIDDLE), ("0", "1", [0.0; 3])] {
+        let taggs = vec![
+            property("autocenter", first),
+            property("autocenter", second),
+        ];
+        assert_eq!(centre_of(with_geometry(taggs)), Some(want), "{first}");
+    }
+    // the property of another LOD has no effect
+    for resolution in [1.0, RESOLUTION_MEMORY, 6e15, 7e15] {
+        let mut other = lod_of(resolution, &[LOW, HIGH]);
+        other.taggs.push(property("autocenter", "0"));
+        let mut lods = with_geometry(Vec::new());
+        lods.push(other);
+        assert_eq!(centre_of(lods), Some(MIDDLE), "{resolution}");
+    }
+}
+
+#[test]
+fn the_binarized_centre_is_rounded_as_binarize_does() {
+    // one step, (smallest + largest) / 2, gives x = 500.19998
+    let lods = vec![box_lod([0.1, 0.7, -3.3], [1000.3, 0.9, 17.7])];
+    assert_eq!(centre_of(lods), Some([500.2, 0.799_999_95, 7.200_000_3]));
+}
+
+#[test]
+fn a_binarized_centre_uses_finite_points_only() {
+    let mut broken = visual_box();
+    broken.points.push(point([f32::NAN, 100.0, 0.0]));
+    broken.points.push(point([0.0, f32::INFINITY, 0.0]));
+    assert_eq!(centre_of(vec![broken]), Some(MIDDLE));
+    assert_eq!(centre_of(vec![lod_of(1.0, &[[f32::NAN; 3]])]), None);
+    // the sum of the ends is not finite
+    assert_eq!(centre_of(vec![lod_of(1.0, &[[f32::MAX; 3]])]), None);
+    assert_eq!(centre_of(Vec::new()), None);
+}
+
+/// Compares the heights of the MLOD shape with those of the shape of its binarized model.
+#[track_caller]
+fn same_heights(mlod: &ModelShape, odol: &ModelShape) {
+    let (from_mlod, from_odol) = (measured(mlod, 0.0), measured(odol, 0.0));
+    for method in [
+        Placement::WorldFile,
+        Placement::ClassName,
+        Placement::ModelPath,
+    ] {
+        for anchor in [Anchor::AuthorZero, Anchor::LowestPoint] {
+            for scale in [0.5, 1.0, 2.0, 3.7] {
+                let got = placement_height(mlod, &from_mlod, method, anchor, scale);
+                let want = placement_height(odol, &from_odol, method, anchor, scale);
+                let (Some(got), Some(want)) = (got, want) else {
+                    panic!("{method:?} {anchor:?} {scale}: {got:?} for {want:?}");
+                };
+                assert!(
+                    (got - want).abs() < 1e-5,
+                    "{method:?} {anchor:?} {scale}: {got}, not {want}"
+                );
+            }
+        }
+    }
+}
+
+/// The pairs of an MLOD model and the ODOL that `binarize.exe` made from it.
+#[test]
+fn an_mlod_has_the_centre_and_the_heights_of_the_binarized_model() {
+    let pairs: [(&[u8], &[u8]); 2] = [
+        (
+            include_bytes!("../../../tests/fixtures/bi/binarize/t21/model.p3d"),
+            include_bytes!("../../../tests/fixtures/bi/binarize/model.expected.p3d"),
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/bi/binarize/proxy/t22/model.p3d"),
+            include_bytes!("../../../tests/fixtures/bi/binarize/proxy/model.expected.p3d"),
+        ),
+    ];
+    for (mlod, odol) in pairs {
+        let (mlod, odol) = (shape(mlod), shape(odol));
+        assert_eq!(mlod.binarized_center, odol.center);
+        assert_eq!(odol.binarized_center, None);
+        same_heights(&mlod, &odol);
+    }
+}
+
+/// An MLOD model and an ODOL model with the same geometry around the centre.
+#[test]
+fn the_heights_of_an_mlod_are_from_the_coordinates_of_the_author() {
+    // the lowest point is at y 2 and the centre at y 3
+    let model = mlod(vec![visual_box()]);
+    let knobs = Knobs {
+        centre: Some(MIDDLE),
+        ..Knobs::default()
+    };
+    let positions = [[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]];
+    let odol = shape(&build_lods_with(knobs, &[(1.0, points(&positions))]));
+    same_heights(&model, &odol);
+    heights(&model, Placement::WorldFile, [(3.0, 1.0), (6.0, 2.0)]);
+    heights(&model, Placement::ModelPath, [(0.0, -2.0), (3.0, -1.0)]);
 }

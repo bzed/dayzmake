@@ -618,7 +618,43 @@ fn an_mlod_model_has_no_placement_line() {
         "{out}"
     );
     assert!(out.contains("Ground:     none\n"), "{out}");
-    assert!(!out.contains("To place:"), "{out}");
+    // the box goes from y 0 to 1, so binarize.exe puts the centre at y 0.5
+    assert!(
+        out.contains("To place:   world file or class name (SetPosition, spawner, .dze):\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("y = ground + 0.50 puts the author's zero on the ground"),
+        "{out}"
+    );
+    assert!(!out.contains("follows the slope"), "{out}");
+    let entry = &world.json("info", &["small.p3d"])["entries"][0];
+    assert_eq!(entry["center"], serde_json::Value::Null);
+    assert_eq!(
+        entry["binarized_center"],
+        serde_json::json!({"x": 0.5, "y": 0.5, "z": 0.0})
+    );
+}
+
+/// The note about the slope belongs to the heights, so an MLOD model has it too.
+#[test]
+fn an_mlod_model_that_follows_the_slope_says_that_the_heights_are_not_exact() {
+    let world = World::new();
+    let mlod = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mlod/small.p3d");
+    let bytes = fs::read(mlod).expect("read");
+    let mut model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    model.lods[0]
+        .set_property("placement", "slope")
+        .expect("property");
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("slope.p3d"), &bytes);
+    let (code, out, err) = world.run(&["model", "info", "slope.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("The model follows the slope, so these heights are accurate"),
+        "{out}"
+    );
 }
 
 #[test]

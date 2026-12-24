@@ -112,3 +112,11 @@ Generated 2026-10-31 with DayZ Tools (Steam app 830640) under Proton Hotfix.
   mean of alpha. `GALF` is 1, or 2 for DXT1, and is absent for an opaque image. The values are in
   `crates/dayzmake-core/tests/paa_api.rs`. For soft alpha, the tool can write a darker colour than this rule gives
   (one image: 181, 92, 46 and not 181, 94, 66 as R, G, B).
+- Bounding centre of an MLOD model (#191), no files committed: `binarize.exe` 1.30.164484 converted 85 of our own
+  synthetic MLOD boxes on 2026-12-24, and the centres were read from the ODOL files. The centre is the middle of the
+  box around the points of all LODs, also points without a face. An Edit LOD (20000 to below 30000) does not count;
+  another LOD without points counts as (0, 0, 0). `autocenter` counts only in the Geometry LOD (any case, the first
+  one, active): `atoi` of the value 0 gives the centre (0, 0, 0), an empty value has no effect. `#Animation#` tags and
+  animations of `model.cfg` have no effect. The box from (0.1, 0.7, -3.3) to (1000.3, 0.9, 17.7) gives
+  (500.2, 0.79999995, 7.2000003), and its ODOL box is ±500.09998: the tool centres, then centres the moved points
+  again (one step gives x = 500.19998). The cases are in `crates/dayzmake-core/tests/measure.rs`.

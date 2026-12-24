@@ -159,6 +159,10 @@ struct ClassUse {
 
 /// What `info` knows about one class or model.
 #[derive(Serialize, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of the answer, not states"
+)]
 struct Info {
     class: Option<String>,
     display_name: String,
@@ -177,6 +181,8 @@ struct Info {
     bounds: Option<Box3>,
     collision_box: Option<Box3>,
     center: Option<Xyz>,
+    /// The centre that `binarize.exe` computes for an MLOD model.
+    binarized_center: Option<Xyz>,
     parts_can_be_hidden: bool,
     /// The start state of the class hides all parts, so the sizes are those of all of them.
     all_parts_hidden: bool,
@@ -195,6 +201,9 @@ struct Info {
     /// The number of items of each list before the cut.
     #[serde(skip)]
     totals: Totals,
+    /// [`ModelShape::follows_slope`]; an MLOD model has it without a `ground`.
+    #[serde(skip)]
+    follows_slope: bool,
 }
 
 #[derive(Default)]
@@ -292,6 +301,8 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
     info.bounds = mesh.visual.map(Box3::from);
     info.collision_box = mesh.collision.map(Box3::from);
     info.center = shape.center.map(|center| at(center).into());
+    info.binarized_center = shape.binarized_center.map(|center| at(center).into());
+    info.follows_slope = shape.follows_slope();
     info.ground = offset(whole).map(|(value, can_sink)| GroundInfo {
         offset: value,
         mesh_offset: offset(mesh).map(|(value, _)| value),
@@ -851,7 +862,7 @@ fn render_placement(info: &Info, lines: &mut Vec<String>) {
             ));
         }
     }
-    if !info.placement.is_empty() && info.ground.as_ref().is_some_and(|g| g.follows_slope) {
+    if !info.placement.is_empty() && info.follows_slope {
         lines.push(format!(
             "{INDENT}The model follows the slope, so these heights are accurate to some centimetres."
         ));

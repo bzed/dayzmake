@@ -8,7 +8,8 @@
 //!
 //! All coordinates are in metres, in the model space of the file: x, y (up) and z. In an ODOL model they are
 //! relative to the bounding centre, so the zero of the author is at `-center`. An MLOD model holds the
-//! coordinates of the author and no centre.
+//! coordinates of the author and no centre. [`ModelShape::binarized_center`] gives the centre that
+//! `binarize.exe` computes for it.
 //!
 //! - The visual parts come from the first visual LOD: the LOD with the lowest resolution below 1000. The
 //!   collision parts come from the Geometry LOD.
@@ -71,6 +72,8 @@ const MAX_ROADWAY_HEIGHTS: usize = 32;
 const SINK_THRESHOLD: f32 = 0.001;
 /// Resolutions below this value are visual LODs.
 const VISUAL_RESOLUTIONS: f32 = 1000.0;
+/// Resolutions of the Edit LODs, which `binarize.exe` leaves out of the bounding centre.
+const EDIT_RESOLUTIONS: std::ops::Range<f32> = 20000.0..30000.0;
 
 /// Deepest proxy that the walk over the proxies of a model follows.
 #[cfg(any(feature = "index", feature = "render"))]
@@ -323,6 +326,28 @@ pub struct ModelShape {
     /// The bounding centre; [`None`] for MLOD, which stores none. Code that places an MLOD model as a proxy takes
     /// zero: its coordinates are those of the author.
     pub center: Option<[f32; 3]>,
+    /// The bounding centre that `binarize.exe` computes for this MLOD model, in the coordinates of the author;
+    /// [`None`] for ODOL, which stores its centre in [`ModelShape::center`].
+    ///
+    /// It is the middle of the box around the points of all LODs, in x, y and z. As `binarize.exe` does, the
+    /// middle is computed in two steps: the middle of the box, plus the middle of the box of the points after
+    /// they move by it. The second step corrects the rounding of the first one.
+    ///
+    /// - A point counts also when no face has it, such as a memory point. The points of proxy triangles count.
+    /// - A LOD with a resolution from 20000 to below 30000 (Edit) does not count.
+    /// - Another LOD without points counts as one point at (0, 0, 0).
+    /// - A point that is not finite does not count.
+    ///
+    /// The property `autocenter` of the Geometry LOD can set the centre to (0, 0, 0). The case of the letters of
+    /// its name is not important, and the first such property of the LOD decides. An inactive tag, an empty
+    /// value and the property in another LOD have no effect. `binarize.exe` reads the value as the C function
+    /// `atoi` does: a value that gives 0, such as `0`, `0.5`, `false` or `yes`, sets the centre to (0, 0, 0).
+    ///
+    /// Animations, also those of a `model.cfg` file, do not change the centre. This was measured with
+    /// `binarize.exe` 1.30.164484.
+    ///
+    /// The result is [`None`] also for a model without a point that counts, and when the middle is not finite.
+    pub binarized_center: Option<[f32; 3]>,
     /// The hide animations.
     pub hides: Vec<ShapeHide>,
     /// Whether the model has a Land Contact LOD.
@@ -378,16 +403,21 @@ pub struct Measurement {
 /// The engine moves a model that follows the slope (see [`Ground::CanSink`]) a little; [`placement_height`] has
 /// the numbers.
 ///
-/// In x and z, too, the position is not the same point for all methods. With `v` a point of the model space, `c`
-/// the [`ModelShape::center`], `s` the scale and `turn` the rotation of the object:
+/// In x and z, too, the position is not the same point for all methods. With `v` a point of the model space of
+/// the ODOL model, `c` the [`ModelShape::center`], `s` the scale and `turn` the rotation of the object:
 ///
 /// | Method | The point `v` is at |
 /// |---|---|
 /// | [`Placement::WorldFile`], [`Placement::ClassName`] | `position + s * turn(v)` |
 /// | [`Placement::ModelPath`] | `position + c + s * turn(v)`: `c` is not turned and not scaled |
 ///
-/// The zero of the author is at `v = -c`. The orientation argument of `CreateStaticObjectUsingP3D` is in radians,
-/// and `SetOrientation` takes degrees.
+/// The zero of the author is at `v = -c`.
+///
+/// An MLOD model holds the coordinates of the author, not the coordinates relative to the centre. So for a point
+/// `a` of an MLOD model, take `c` from [`ModelShape::binarized_center`] and `v = a - c`, in x, y and z. This is
+/// for the model after `binarize.exe`.
+///
+/// The orientation argument of `CreateStaticObjectUsingP3D` is in radians, and `SetOrientation` takes degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -420,8 +450,8 @@ pub enum Anchor {
 /// The y to write for `method`, minus the height of the ground, so that `anchor` stands on the ground. It gives
 /// no x and z; see [`Placement`] for these.
 ///
-/// With `c` the y of the bounding centre, `low` the lowest y of the visual box in `measurement` and `s` the
-/// scale:
+/// With `c` the y of the bounding centre, `low` the lowest y of the visual box in `measurement`, relative to
+/// the centre, and `s` the scale:
 ///
 /// | Method | [`Anchor::AuthorZero`] | [`Anchor::LowestPoint`] |
 /// |---|---|---|
@@ -432,8 +462,12 @@ pub enum Anchor {
 /// engine moves a model that follows the slope (see [`Ground::CanSink`]): by up to about 1 cm for each unit of
 /// scale on flat ground, and by up to about 3 cm on a slope of 20 %.
 ///
-/// The result is [`None`] for a model without a centre (MLOD), for [`Anchor::LowestPoint`] without a visual
-/// box, for a scale that is not finite or not larger than 0, and for a result that is not finite.
+/// For an MLOD model, `c` is from [`ModelShape::binarized_center`]. Its box is in the coordinates of the
+/// author, so `low` is the lowest y of the box minus `c`. The result is for the model after `binarize.exe`.
+///
+/// The result is [`None`] for a model without a centre (an MLOD model without a
+/// [`ModelShape::binarized_center`]), for [`Anchor::LowestPoint`] without a visual box, for a scale that is not
+/// finite or not larger than 0, and for a result that is not finite.
 #[must_use]
 pub fn placement_height(
     shape: &ModelShape,
@@ -442,7 +476,12 @@ pub fn placement_height(
     anchor: Anchor,
     scale: f32,
 ) -> Option<f32> {
-    let [_, center, _] = shape.center?;
+    // `origin` is the y of the centre in the coordinates of the box
+    let (center, origin) = match (shape.center, shape.binarized_center) {
+        (Some([_, center, _]), _) => (center, 0.0),
+        (None, Some([_, center, _])) => (center, center),
+        (None, None) => return None,
+    };
     if !(scale.is_finite() && scale > 0.0) {
         return None;
     }
@@ -451,7 +490,7 @@ pub fn placement_height(
         Anchor::AuthorZero => center,
         Anchor::LowestPoint => {
             let [_, lowest, _] = measurement.visual?.min;
-            -lowest
+            origin - lowest
         }
     };
     let added_by_the_engine = match method {
@@ -699,16 +738,17 @@ impl ModelShape {
         Ok(shape)
     }
 
-    /// The shape of an MLOD model. MLOD stores no centre and no animations, so the shape has none. The matrix of a
-    /// proxy comes from its triangle (see [`Proxy`](crate::p3d::Proxy)). A box holds the points of the faces that
-    /// no `proxy:` selection has. A `proxy:` selection counts only if its data has one byte for each point and
-    /// each face.
+    /// The shape of an MLOD model. MLOD stores no centre and no animations, so the shape has none; it has the
+    /// [`ModelShape::binarized_center`]. The matrix of a proxy comes from its triangle (see
+    /// [`Proxy`](crate::p3d::Proxy)). A box holds the points of the faces that no `proxy:` selection has. A
+    /// `proxy:` selection counts only if its data has one byte for each point and each face.
     #[must_use]
     pub fn of_mlod(model: &P3D) -> Self {
         let needed = Needed::of(model.lods.iter().map(|lod| lod.resolution));
         let lod = |index: Option<usize>| index.and_then(|index| model.lods.get(index));
         let mut shape = Self::empty(ModelFormat::Mlod);
         shape.land_contact = needed.land_contact;
+        shape.binarized_center = binarized_center(model, lod(needed.geometry));
         shape.properties = properties(
             model
                 .lods
@@ -758,6 +798,7 @@ impl ModelShape {
             visual: Vec::new(),
             collision: Vec::new(),
             center: None,
+            binarized_center: None,
             hides: Vec::new(),
             land_contact: false,
             roadway_heights: Vec::new(),
@@ -767,6 +808,60 @@ impl ModelShape {
             properties: Vec::new(),
         }
     }
+}
+
+/// The centre of [`ModelShape::binarized_center`]; `geometry` is the Geometry LOD of `model`.
+fn binarized_center(model: &P3D, geometry: Option<&LOD>) -> Option<[f32; 3]> {
+    // only the first property with this name counts, whatever its value
+    let autocenter = geometry.and_then(|lod| {
+        lod.taggs
+            .iter()
+            .filter(|tagg| tagg.active != 0)
+            .filter_map(Tagg::property)
+            .find(|(name, _)| name.eq_ignore_ascii_case("autocenter"))
+    });
+    if autocenter.is_some_and(|(_, value)| !value.is_empty() && atoi_is_zero(&value)) {
+        return Some([0.0; 3]);
+    }
+    let bounds = model
+        .lods
+        .iter()
+        .filter(|lod| !EDIT_RESOLUTIONS.contains(&lod.resolution))
+        .flat_map(|lod| {
+            // a LOD without points counts as one point at the zero
+            let empty = lod.points.is_empty().then_some([0.0; 3]);
+            lod.points.iter().map(position).chain(empty)
+        })
+        .filter(|point| point.iter().all(|value| value.is_finite()))
+        .map(|point| Bounds::new(point, point))
+        .reduce(Bounds::union)?;
+    let [x0, y0, z0] = bounds.min;
+    let [x1, y1, z1] = bounds.max;
+    // binarize.exe centres, then centres the moved points again; one step differs in the last bit for some boxes
+    #[expect(
+        clippy::manual_midpoint,
+        reason = "f32::midpoint cannot overflow; a middle that is not finite must give no centre"
+    )]
+    let middle = |low: f32, high: f32| {
+        let first = (low + high) * 0.5;
+        first + ((low - first) + (high - first)) * 0.5
+    };
+    let center = [middle(x0, x1), middle(y0, y1), middle(z0, z1)];
+    center
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(center)
+}
+
+/// Whether the C function `atoi` reads `value` as 0: after white space and a sign, the digits have no digit
+/// from 1 to 9.
+fn atoi_is_zero(value: &str) -> bool {
+    let value = value.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .all(|digit| digit == b'0')
 }
 
 /// The LODs of a model that a shape reads, as indices.

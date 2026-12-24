@@ -127,6 +127,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   `{"warnings": [...], "index": {...}}`, and an old file is built again one time.
 - New: `CacheOptions::warning_names` and `CacheOptions::with_warning_names` for the warning names of your program.
   An index whose build gave an unknown name is not stored.
+- New: `measure::ModelShape::binarized_center`, the bounding centre of an MLOD model as `binarize.exe` computes it
+  (#191). `measure::placement_height` now answers for MLOD models. `index::catalogue::SHAPES_FORMAT` is 6.
 
 ### 0.7.2
 

@@ -34,6 +34,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   (#193).
 - Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them
   only on the run that built the index. dayzmake builds each old cache file again one time.
+- `model info` (and the MCP tool `model_info`) shows the heights under `To place:` also for MLOD models (#191). The
+  JSON has the new field `binarized_center`, the centre that `binarize.exe` computes. The next run reads the models
+  again.
 
 ### 3.4.0
 

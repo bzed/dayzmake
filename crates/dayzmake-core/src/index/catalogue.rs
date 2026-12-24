@@ -124,7 +124,7 @@ use crate::warning::{Warning, WarningSink, Warnings};
 
 /// Version of the shape index layout. Bump it on every change of the model or of what a shape holds; the cache
 /// treats other values as stale.
-pub const SHAPES_FORMAT: u32 = 5;
+pub const SHAPES_FORMAT: u32 = 6;
 
 /// Models that one worker takes at a time.
 const BATCH: usize = 40;
