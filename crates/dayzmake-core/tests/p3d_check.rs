@@ -980,8 +980,9 @@ fn the_normals_of_a_proxy_triangle_do_not_count() {
 }
 
 #[test]
-fn one_turned_face_gives_an_edge_direction_warning() {
-    for resolution in [1.0, GEOMETRY] {
+fn one_turned_face_gives_an_edge_direction_finding() {
+    // Sheets of a visual LOD often share points, so only a collision LOD gets a warning.
+    for (resolution, severity) in [(1.0, Severity::Note), (GEOMETRY, Severity::Warning)] {
         let mut lod = boxed(resolution);
         lod.faces[5].vertices.reverse();
         select_all(&mut lod, "Component01");
@@ -989,7 +990,7 @@ fn one_turned_face_gives_an_edge_direction_warning() {
             .into_iter()
             .find(|f| f.code == "model-edge-direction")
             .unwrap();
-        assert_eq!(finding.severity, Severity::Warning);
+        assert_eq!(finding.severity, severity);
         assert_eq!(
             finding.message,
             "4 edges run the same way in both of their faces; the first is at face 0"
@@ -1002,6 +1003,22 @@ fn one_turned_face_gives_an_edge_direction_warning() {
     }
     add_face(&mut lod, &[3, 4, 5]);
     assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn one_shared_edge_is_named_in_the_singular() {
+    let mut lod = triangles(1, 0);
+    lod.points.push(point([0.0, 0.0, 1.0]));
+    // Runs the edge from point 0 to point 1 the same way as the first face.
+    add_face(&mut lod, &[0, 1, 3]);
+    let finding = check(lod)
+        .into_iter()
+        .find(|f| f.code == "model-edge-direction")
+        .unwrap();
+    assert_eq!(
+        finding.message,
+        "1 edge runs the same way in both of its faces; the first is at face 0"
+    );
 }
 
 const MEMORY: f32 = 1.0e15;

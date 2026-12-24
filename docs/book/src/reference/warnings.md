@@ -530,15 +530,19 @@ box.p3d: warning: LOD 1 (Geometry): 1 face has no area; the first is face 6 [mod
 
 Raised by: `model check`, `build --check-models`.
 
-Severity: warning. In a visual or collision LOD, two faces that share two points run that edge the same way. Only
-edges that exactly two faces use count. The triangle of a proxy does not count.
+Severity: warning or note. In a visual or collision LOD, two faces that share two points run that edge the same way.
+Only edges that exactly two faces use count. The triangle of a proxy does not count.
 
-One of the two faces is usually turned the wrong way.
+In a collision LOD, the finding is a warning. One of the two faces is usually turned the wrong way.
+
+In a visual LOD, the finding is a note. Sheets that share points often do this, and it is then no fault: both faces
+agree with their normals. Because it is a note, `model check` shows it only with `-v`, and `build --check-models`
+never raises it.
 
 To correct it, turn the face that points to the wrong side. In Object Builder, select it and reverse it.
 
 ```text
-box.p3d: warning: LOD 0 (Resolution 1): 4 edges run the same way in both of their faces; the first is at face 0 [model-edge-direction]
+box.p3d: warning: LOD 1 (Geometry): 4 edges run the same way in both of their faces; the first is at face 0 [model-edge-direction]
 ```
 
 ## model-face-without-component

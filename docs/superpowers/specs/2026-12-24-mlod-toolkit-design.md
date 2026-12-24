@@ -88,6 +88,9 @@ More results, from the review of the plans on all 296 files:
   when each edge is used equally often in both directions.
 - `model-edge-direction` fires on 49 files by position and on 38 by point index. Sheets that only touch have no common
   direction, so the rule uses point indices.
+- A second calibration on 296 different models: `model-edge-direction` fires on 14 % of them. In visual LODs, 92 % of
+  these edges join two faces that both agree with their normals (sheets that share points), so they are no fault. The
+  finding is a note in a visual LOD.
 - An inside-out visual LOD (all closed parts positive) occurs in 2 files. It is the usual fault of a Blender export, so it is
   a warning.
 
@@ -140,7 +143,7 @@ message. The codes are the names of the warnings that `build --check-models` rai
 | `model-thin-face` | warning | collision LOD: a triangle whose area is not zero, but below 1e-4 times the square of its longest edge. One report on DayZ 1.29 says that ray casts miss a component with such a face; not measured by us. |
 | `model-normals-against-winding` | error | visual LOD: below 10 % of the faces agree with their normals |
 | `model-normals-mixed` | warning | visual LOD: 10 to 90 % agree |
-| `model-edge-direction` | warning | two faces that share two points run that edge the same way |
+| `model-edge-direction` | warning / note | two faces that share two points run that edge the same way. Collision LOD: warning. Visual LOD: note, because sheets that share points do this without a fault. |
 | `model-no-pos-center` | note | Memory without `pos center` |
 | `model-box-placing` | warning | only one of `box_placing_min` and `box_placing_max` |
 | `model-axis-points` | error | `flag_mast_axis` does not have two points |

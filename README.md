@@ -786,8 +786,8 @@ of the user who runs the server. They can read and create any file that this use
 overwrite it. Register the server only with a client that you trust to do this.
 
 The output is limited to 200 000 bytes. To get the rest, `api_source` (with `cat`), `pbo_cat` and `model_check` take
-`offset` and `length` (bytes). `api_source` also takes `target` to write the files instead. Warnings come first in the result, so
-a cut never removes them. A failure is a result with `isError: true`.
+`offset` and `length` (bytes). `api_source` also takes `target` to write the files instead. Warnings come first in the
+result, so a cut never removes them. A failure is a result with `isError: true`.
 
 ## Inspecting models and checking their textures
 

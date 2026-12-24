@@ -20,7 +20,13 @@ pub(super) fn check(lod: &LOD, proxies: &[bool], report: &mut Report<'_>) {
     if kind == LodKind::Visual {
         normals(&mesh, report);
     }
-    edge_direction(&mesh, report);
+    // Sheets of a visual LOD often share points and run an edge the same way without a fault.
+    let severity = if kind == LodKind::Visual {
+        Severity::Note
+    } else {
+        Severity::Warning
+    };
+    edge_direction(&mesh, severity, report);
 }
 
 /// The set of the corner positions of a face, sorted.
@@ -95,7 +101,7 @@ fn normals(mesh: &Mesh<'_>, report: &mut Report<'_>) {
 }
 
 /// Edges count by point index: sheets that only touch have no common direction.
-fn edge_direction(mesh: &Mesh<'_>, report: &mut Report<'_>) {
+fn edge_direction(mesh: &Mesh<'_>, severity: Severity, report: &mut Report<'_>) {
     let edges = parts::edges(mesh.lod, &mesh.faces, |vertex| Some(vertex.point_index));
     let mut same = 0usize;
     let mut first = None;
@@ -108,11 +114,12 @@ fn edge_direction(mesh: &Mesh<'_>, report: &mut Report<'_>) {
         first = Some(first.map_or(uses.face, |face: usize| face.min(uses.face)));
     }
     if let Some(face) = first {
+        let whose = if same == 1 { "its" } else { "their" };
         report.add(
-            Severity::Warning,
+            severity,
             "model-edge-direction",
             format!(
-                "{} the same way in both of their faces; the first is at face {face}",
+                "{} the same way in both of {whose} faces; the first is at face {face}",
                 count(same, "edge runs", "edges run")
             ),
         );

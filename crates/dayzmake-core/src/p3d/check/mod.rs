@@ -8,6 +8,9 @@
 //! a face. A *part* is the faces that share corner positions, and a *component* is a selection
 //! `Component` and a number.
 //!
+//! Two faces that run a shared edge the same way are a warning in a collision LOD. In a visual LOD
+//! they are only a note, because sheets that share points do this without a fault.
+//!
 //! In a collision LOD, each closed part of a component must be convex: no point of the part is
 //! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. The rounding of the
 //! coordinates adds to this distance for a narrow triangle, more for a part far from the origin.
