@@ -2698,6 +2698,20 @@ mod from_pbo {
 
     #[cfg(unix)]
     #[test]
+    fn a_link_loop_in_addons_does_not_hide_the_mod() {
+        let w = World::new();
+        let dir = w.cf_mod();
+        std::os::unix::fs::symlink("loop.pbo", dir.join("addons/loop.pbo")).expect("link");
+        let game = w.root.join("steamapps/common/DayZ");
+        std::os::unix::fs::symlink(&dir, game.join("@CF")).expect("link");
+        let (code, out, err) = w.run(&["api", "class", "CFBase", "-m", "all", "-v"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.contains("CFBase"), "{out}");
+        assert!(!err.contains("api-bad-mod"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_mod_that_cannot_be_read_is_skipped_or_is_an_error() {
         let w = World::new();
         let ws = w.root.join("steamapps/workshop/content/221100");

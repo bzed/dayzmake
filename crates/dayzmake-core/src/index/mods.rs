@@ -150,8 +150,24 @@ fn metadata_of(path: &Path) -> Result<Option<fs::Metadata>, Error> {
     }
 }
 
+/// The metadata of an entry of `addons`, `None` when the entry leads to nothing: a dangling link, or a link that
+/// cannot be resolved (a link loop). A link to what the process has no permission for is an error.
+fn entry_metadata(path: &Path) -> Result<Option<fs::Metadata>, Error> {
+    // `ErrorKind::FilesystemLoop` is not stable, and the number of the error differs between systems
+    match fs::metadata(path) {
+        Err(e)
+            if e.kind() != ErrorKind::PermissionDenied
+                && fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) =>
+        {
+            Ok(None)
+        }
+        _ => metadata_of(path),
+    }
+}
+
 /// The `addons/*.pbo` entries of a mod directory, sorted, each with whether it is a file. The `addons` folder is
-/// found case-insensitively; a mod without one has no entries.
+/// found case-insensitively; a mod without one has no entries. A link that cannot be resolved (a link loop) is
+/// not a file.
 ///
 /// # Errors
 ///
@@ -170,7 +186,7 @@ fn addon_pbos(dir: &Path) -> Result<Vec<(PathBuf, bool)>, Error> {
             .extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("pbo"))
         {
-            let is_file = metadata_of(&path)?.is_some_and(|m| m.is_file());
+            let is_file = entry_metadata(&path)?.is_some_and(|m| m.is_file());
             pbos.push((path, is_file));
         }
     }

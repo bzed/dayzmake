@@ -235,3 +235,57 @@ fn a_workshop_mod_that_cannot_be_read_is_not_called_not_installed() {
         assert!(!text.contains("not installed"), "{text}");
     }
 }
+
+// ---- a link loop in `addons` (#193) ----
+
+/// `<root>/<name>/addons` with a PBO, two links that form a loop, and one link to itself.
+fn mod_with_loops(root: &Path, name: &str) -> PathBuf {
+    let dir = mod_dir(root, name);
+    let addons = dir.join("addons");
+    for (link, target) in [
+        ("self.pbo", "self.pbo"),
+        ("one.pbo", "two.pbo"),
+        ("two.pbo", "one.pbo"),
+    ] {
+        std::os::unix::fs::symlink(target, addons.join(link)).expect("the link is made");
+    }
+    dir
+}
+
+#[test]
+fn a_link_loop_in_addons_leaves_the_other_pbos() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let dir = mod_with_loops(tmp.path(), "@loop");
+    assert_eq!(resolve(&dir), Ok(1));
+
+    let mut warnings = Warnings::new();
+    let mods = installed_mods(Branch::Stable, &[], Some(tmp.path()), &mut warnings);
+    assert_eq!(mods.len(), 1);
+    assert!(
+        warnings
+            .warnings()
+            .iter()
+            .all(|w| w.name != Some("api-bad-mod")),
+        "{:?}",
+        warnings.warnings()
+    );
+}
+
+#[test]
+fn a_link_in_addons_to_a_file_that_cannot_be_read_is_an_error() {
+    let tmp = tempfile::tempdir().expect("a temporary directory");
+    let dir = mod_dir(tmp.path(), "@far");
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("the folder is created");
+    fs::write(elsewhere.join("b.pbo"), b"x").expect("the file is written");
+    std::os::unix::fs::symlink(elsewhere.join("b.pbo"), dir.join("addons/b.pbo"))
+        .expect("the link is made");
+    let Some(_lock) = Locked::new(&elsewhere, 0o000) else {
+        return;
+    };
+    let err = resolve(&dir).expect_err("unreadable");
+    assert!(
+        err.contains("b.pbo") && err.contains("Permission denied"),
+        "{err}"
+    );
+}
