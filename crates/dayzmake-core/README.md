@@ -135,6 +135,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   proxy, as its documentation says. The size with the parts and the pictures of turned proxies change. If your code
   transposed this transform to correct it, remove that step.
 - New: `render::model_scene` and the size with the parts (`index::catalogue`) use the proxies of MLOD models (#183).
+- Bug fix: `paa::Paa::from_dynamic_image` writes the tags `CGVA`, `CXAM` and `GALF` (average colour, maximum colour,
+  kind of alpha) as `ImageToPAA.exe` does (#184).
 - `index::catalogue::SHAPES_FORMAT` is 5, and the names of the pictures in `render::PictureCache` change.
 - New: `p3d::TagData` decodes and encodes the data of the tags of MLOD models, with `p3d::LodCounts`,
   `p3d::Weights` and `p3d::LOD::decode`.

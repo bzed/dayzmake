@@ -12,19 +12,19 @@ $ dayzmake img2paa tex.png t21/data/a_co.paa
 $ dayzmake img2paa -t dxt1 tex.png t21/data/b_co.paa
 $ dayzmake img2paa -t rgba tex.png t21/data/c.paa
 $ ls -l t21/data
--rw-r--r-- 1 me me  5577 a_co.paa
--rw-r--r-- 1 me me  2849 b_co.paa
--rw-r--r-- 1 me me 21945 c.paa
+-rw-r--r-- 1 me me  5609 a_co.paa
+-rw-r--r-- 1 me me  2881 b_co.paa
+-rw-r--r-- 1 me me 21977 c.paa
 ```
 
 The `-t` option selects the pixel format:
 
 | Type | Use it for | Size of 64 by 64 |
 |---|---|---|
-| `dxt1` | no alpha or 1-bit alpha; the smallest | 2849 bytes |
+| `dxt1` | no alpha or 1-bit alpha; the smallest | 2881 bytes |
 | `dxt3` | explicit 4-bit alpha | not measured here |
-| `dxt5` (default) | interpolated alpha | 5577 bytes |
-| `rgba` | uncompressed 8-bit RGBA, no loss | 21945 bytes |
+| `dxt5` (default) | interpolated alpha | 5609 bytes |
+| `rgba` | uncompressed 8-bit RGBA, no loss | 21977 bytes |
 
 dayzmake makes the mipmap chain itself (down to 4 pixels on a side). It does not change the size of your image.
 Make the image size a power of two before you convert it. For the DXT types, dayzmake compresses mipmaps that are

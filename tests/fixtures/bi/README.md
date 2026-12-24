@@ -106,3 +106,9 @@ Generated 2026-10-31 with DayZ Tools (Steam app 830640) under Proton Hotfix.
   tool writes the magics `0x4444`, `0x1555` and `0x8080`, so `0x4444` is ARGB4444: bits 12 to 15 alpha, then 4 bits
   each of R, G and B (the red quadrant is the word `0xFF00`). `crates/dayzmake-core/tests/bi_paa_golden.rs` decodes
   the three files and checks the colours. Only the `.paa` files and `rgbq.png` are committed.
+- Colour tags of a PAA (#184), no files committed: `ImageToPAA.exe` under Proton Hotfix converted our own 16 × 16
+  images on 2026-12-24. The tags come in the order `CGVA`, `CXAM`, `GALF`, `SFFO`, with colours as B, G, R, A. `CXAM`
+  is always `ff ff ff ff`. `CGVA` is the mean colour in linear light (sRGB curve), weighted by alpha, with the plain
+  mean of alpha. `GALF` is 1, or 2 for DXT1, and is absent for an opaque image. The values are in
+  `crates/dayzmake-core/tests/paa_api.rs`. For soft alpha, the tool can write a darker colour than this rule gives
+  (one image: 181, 92, 46 and not 181, 94, 66 as R, G, B).

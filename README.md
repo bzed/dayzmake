@@ -60,6 +60,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   labels, for objects with white parts (#177). The default stays light.
 - `model render` draws the fixed proxies of MLOD models, and the `With parts:` size of `model info` and the sizes of
   `model find` have them (#183). The next run reads the models and draws the pictures again.
+- Bug fix: `img2paa` writes the colour tags that `ImageToPAA.exe` writes: the average colour, the maximum colour and
+  the kind of alpha (#184). Before, the files had no such tags.
 - Documentation: the guide *Placing objects* names `g_Game.SurfaceY(x, z)` for the height of the ground (#175). Before,
   it named a function that DayZ does not have.
 
