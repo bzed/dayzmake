@@ -378,6 +378,7 @@ fn memory_points_have_their_coordinates() {
         Tagg::new(1, "Zeta_axis", vec![1, 0, 255]),
         Tagg::new(1, "empty", vec![0, 0, 0]),
         Tagg::new(1, "alpha", vec![0, 1, 0]),
+        Tagg::new(1, "Zeta_axis", vec![0, 1, 0]),
     ];
     model.lods.push(memory);
     assert_eq!(
@@ -388,6 +389,7 @@ fn memory_points_have_their_coordinates() {
                 vec![[1.0, 2.0, 3.0], [3.0, 6.0, 9.0]]
             ),
             ("alpha".to_string(), vec![[2.0, 4.0, 6.0]]),
+            ("Zeta_axis".to_string(), vec![[2.0, 4.0, 6.0]]),
         ]
     );
 

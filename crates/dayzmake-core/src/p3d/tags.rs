@@ -456,7 +456,8 @@ impl P3D {
     ///
     /// The list is empty without a Memory LOD. A selection without points and an inactive tag are
     /// not in it. Two selections with the same name are both in the list, so a search by name finds
-    /// the first one.
+    /// the first one that has points. The coordinates are not checked: they can be NaN or
+    /// infinite.
     ///
     /// [`Odol::memory_points`]: crate::odol::Odol::memory_points
     ///
