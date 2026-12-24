@@ -573,6 +573,8 @@ impl LOD {
     /// A twin has the corners in reverse order and the normals negated. It has the flags,
     /// texture, material, UVs and weights of its face. The twins go after all faces.
     ///
+    /// A second call adds twins again, also for the twins of the first call.
+    ///
     /// # Errors
     ///
     /// Returns an error of kind `InvalidInput` if the LOD is not a visual LOD. Returns an error

@@ -570,13 +570,14 @@ fn triangulate_without_a_quad_reads_no_tag() {
 #[test]
 fn make_double_sided_adds_a_twin_for_each_face() {
     let mut l = lod();
-    l.face_normals = vec![(0.0, -0.0, 1.0), (-0.0, 0.0, -1.0), (1.0, 0.0, 0.0)];
+    // The negation of the first normal is (-0.0, -0.0, -1.0), which is equal to the second.
+    l.face_normals = vec![(0.0, 0.0, 1.0), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0)];
     assert_eq!(l.make_double_sided().unwrap(), 2);
     healthy(&l);
     assert_eq!(l.faces.len(), 5);
     assert_eq!(points_of(&l.faces[3]), [4, 1, 0]);
     assert_eq!(points_of(&l.faces[4]), [3, 2, 1, 0]);
-    // The negated normal is in the list, with 0.0 for -0.0.
+    // The negated normal is in the list already, although -0.0 has other bits than 0.0.
     assert_eq!(l.face_normals.len(), 3);
     assert!(l.faces[3].vertices.iter().all(|v| v.normal_index == 1));
     for (twin, original) in [(3, 0), (4, 1)] {
@@ -601,6 +602,52 @@ fn make_double_sided_adds_a_missing_normal_once() {
     assert_eq!(l.face_normals.len(), 4);
     assert!(l.faces[3].vertices.iter().all(|v| v.normal_index == 3));
     assert!(l.faces[4].vertices.iter().all(|v| v.normal_index == 3));
+}
+
+/// The normal of each corner of the face, as (point index, normal), sorted by point index.
+fn corner_normals(lod: &LOD, face: usize) -> Vec<(u32, (f32, f32, f32))> {
+    let mut out: Vec<_> = lod.faces[face]
+        .vertices
+        .iter()
+        .map(|v| (v.point_index, lod.face_normals[v.normal_index as usize]))
+        .collect();
+    out.sort_by_key(|&(point, _)| point);
+    out
+}
+
+#[test]
+fn each_corner_keeps_its_own_normal() {
+    let mut start = lod();
+    start.face_normals = vec![
+        (0.0, 0.0, 1.0),
+        (1.0, 0.0, 0.0),
+        (0.0, 1.0, 0.0),
+        (0.6, 0.8, 0.0),
+        (0.0, 0.6, 0.8),
+    ];
+    for (normal, vertex) in (1..).zip(&mut start.faces[1].vertices) {
+        vertex.normal_index = normal;
+    }
+    let quad = corner_normals(&start, 1);
+
+    let mut l = start.clone();
+    l.triangulate().unwrap();
+    healthy(&l);
+    for half in [1, 2] {
+        let got = corner_normals(&l, half);
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().all(|corner| quad.contains(corner)), "{got:?}");
+    }
+
+    let mut l = start;
+    l.make_double_sided().unwrap();
+    healthy(&l);
+    assert_eq!(corner_normals(&l, 1), quad);
+    let negated: Vec<_> = quad
+        .iter()
+        .map(|&(point, (x, y, z))| (point, (-x, -y, -z)))
+        .collect();
+    assert_eq!(corner_normals(&l, 4), negated);
 }
 
 #[test]
