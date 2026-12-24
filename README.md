@@ -44,6 +44,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - Bug fix: `api config` no longer fails for a map folder with a list but no access to its entries (#197). It gives
   the warning `api-config-limit` and reads the other PBOs. The warnings about folders name the folder, and one
   unreadable addons folder gives one warning.
+- Bug fix: `model` gives the warning `api-files-capped` when it cannot read an entry of a folder (#195). Before, such an
+  entry was missing without a warning.
 - Bug fix: a cached index gives the warnings of its build again (#192). Before, `api`, `model` and `mcp` gave them
   only on the run that built the index. dayzmake builds each old cache file again one time.
 - Bug fix: `model` does not keep the warnings about folders that it cannot read in its cache (#192). Each run gives

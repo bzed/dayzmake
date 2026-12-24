@@ -168,7 +168,8 @@ Raised by: `model`, `mcp`, and programs that use the `index` feature of `dayzmak
 dayzmake does not list every file. The index stops in these cases: the number of files reaches `max_entries` of the
 options (2 000 000 with the default options), the walk reaches 100 000 folders or 100 000 PBOs, or dayzmake cannot
 list a folder. The index does not have the files past the limit, and it does not have the files in a folder that
-dayzmake cannot list.
+dayzmake cannot list. If dayzmake cannot read an entry of a folder, it keeps the other entries, and files of this folder
+can be missing.
 
 ```text
 warning: the file index stops at 2 files of 3; the rest is not listed [api-files-capped]   (the message format; no synthetic file in this manual triggers it)
