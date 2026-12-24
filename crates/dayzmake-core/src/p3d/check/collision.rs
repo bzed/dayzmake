@@ -6,7 +6,7 @@ use crate::error::printable;
 use crate::p3d::{LOD, LodKind};
 
 /// A face whose area is below this value, in square metres, has no area.
-const NO_AREA: f64 = 5e-9;
+pub(super) const NO_AREA: f64 = 5e-9;
 
 /// The rules from `model-no-component` to `model-part-inside-out`, in the order of the codes of
 /// the design. A visual LOD gets the last one only.
@@ -35,7 +35,7 @@ fn after_component(name: &str) -> Option<&str> {
     prefix.eq_ignore_ascii_case("component").then_some(rest)
 }
 
-fn is_component(name: &str) -> bool {
+pub(super) fn is_component(name: &str) -> bool {
     after_component(name)
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()))
 }

@@ -36,6 +36,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   `(inactive)`. A selection or a mass that `inspect` cannot decode shows `(unreadable)`.
 - `dayzmake-core` can check the structure, the names and the collision geometry of MLOD models (`p3d::P3D::check`).
   No command uses the check yet. The check also reads the normals, the direction of the edges and the Memory LOD.
+  It finds collision components that are not convex (#181) or have more than one part, and very thin triangles.
 
 ### 3.3.1
 

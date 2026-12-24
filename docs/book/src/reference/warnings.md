@@ -495,6 +495,21 @@ Object Builder, "Find components" makes these selections.
 box.p3d: warning: LOD 2 (View Geometry): no selection is "Component" and a number; 1 name starts with "component", the first is "Component_01" [model-component-name]
 ```
 
+## model-component-parts
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A component of a collision LOD has more than one part. A part is the faces that share corner
+positions. Only the faces of the component count, and not the triangle of a proxy.
+
+The game treats a component as one convex body. It can compute a wrong collision for separate parts.
+
+To correct it, give each part its own component. In Object Builder, run "Find components" again.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 component has more than one part; the first is "Component01" [model-component-parts]
+```
+
 ## model-degenerate-face
 
 Raised by: `model check`, `build --check-models`.
@@ -732,6 +747,29 @@ whole model comes from Blender, check the settings of the export.
 box.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
 ```
 
+## model-part-not-convex
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning or note. A closed part of a component of a collision LOD is not convex: one of its points is in
+front of one of its triangles. The distance must be more than 1 mm plus 0.1 % of the diagonal of the box of the part.
+A face with four corners counts as two triangles. Triangles below 5e-9 square metres do not count. An open part is not
+tested. Each component that is not convex has one finding, with the largest distance.
+
+The game needs convex components. It can compute a wrong collision for a bent part.
+
+To correct it, split the part into convex parts, each in its own component, or move the points so that the part is
+convex.
+
+The work of the test has a limit for each LOD: the points times the triangles of the parts, at most 200000000. The
+components together can use each face of the LOD four times, or 100000 faces in a small LOD. A note says how many
+parts or components were not tested.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): Component01 is not convex: a point is 1.000 m in front of face 6 [model-part-not-convex]
+box.p3d: note: LOD 1 (Geometry): 1 closed part is too large to test [model-part-not-convex]
+```
+
 ## model-part-without-component
 
 Raised by: `model check`, `build --check-models`.
@@ -745,6 +783,22 @@ again.
 
 ```text
 box.p3d: error: LOD 1 (Geometry): 1 closed part is in no component; the first has face 6 [model-part-without-component]
+```
+
+## model-thin-face
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning. A face of a collision LOD has a very thin triangle: its area is below 1e-4 times the square of its
+longest edge. A face with four corners counts as two triangles. A triangle below 5e-9 square metres does not count,
+and a face that `model-degenerate-face` reports does not count.
+
+One report on DayZ 1.29 says that ray casts miss a component with such a face. We did not measure this.
+
+To correct it, move the points apart, or merge the two points that are near each other.
+
+```text
+box.p3d: warning: LOD 1 (Geometry): 1 face has a very thin triangle; the first is face 0 [model-thin-face]
 ```
 
 ## model-unknown-lod

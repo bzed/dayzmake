@@ -329,7 +329,7 @@ fn text_from_the_file_is_safe_to_print() {
 }
 
 #[test]
-fn the_codes_are_sorted() {
+fn codes_are_the_ones_of_the_spec() {
     assert_eq!(
         codes(),
         [
@@ -341,6 +341,7 @@ fn the_codes_are_sorted() {
             "model-bad-tag",
             "model-box-placing",
             "model-component-name",
+            "model-component-parts",
             "model-degenerate-face",
             "model-edge-direction",
             "model-face-without-component",
@@ -356,10 +357,13 @@ fn the_codes_are_sorted() {
             "model-normals-mixed",
             "model-open-edges",
             "model-part-inside-out",
+            "model-part-not-convex",
             "model-part-without-component",
+            "model-thin-face",
             "model-unknown-lod",
         ]
     );
+    assert_eq!(codes().len(), 28);
 }
 
 const VIEW_GEOMETRY: f32 = 6.0e15;
@@ -606,7 +610,9 @@ fn an_inside_out_box_is_an_error_and_one_of_two_is_a_warning() {
     let mut lod = boxed(GEOMETRY);
     add_box(&mut lod, [3.0; 3], [4.0; 3]);
     turn(&mut lod, 6);
-    select_all(&mut lod, "Component01");
+    let points: Vec<usize> = (0..16).collect();
+    select(&mut lod, "Component01", &points[..8], &[0, 1, 2, 3, 4, 5]);
+    select(&mut lod, "Component02", &points[8..], &[6, 7, 8, 9, 10, 11]);
     let finding = one(lod);
     assert_eq!(finding.severity, Severity::Warning);
     assert_eq!(
@@ -650,7 +656,9 @@ fn a_small_box_far_from_the_origin_has_a_volume() {
 fn two_boxes_that_share_an_edge_are_closed() {
     let mut lod = boxed(GEOMETRY);
     add_box(&mut lod, [1.0, 1.0, 0.0], [2.0, 2.0, 1.0]);
-    select_all(&mut lod, "Component01");
+    let points: Vec<usize> = (0..16).collect();
+    select(&mut lod, "Component01", &points[..8], &[0, 1, 2, 3, 4, 5]);
+    select(&mut lod, "Component02", &points[8..], &[6, 7, 8, 9, 10, 11]);
     assert_eq!(found(copy(&lod)), NONE);
     // The part is closed, so the sign of its volume counts.
     turn(&mut lod, 0);
@@ -800,7 +808,7 @@ fn many_faces_are_checked_in_a_short_time() {
         add_box(&mut lod, [x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]);
     }
     select_all(&mut lod, "Component01");
-    assert_eq!(found(lod), NONE);
+    assert_eq!(found(lod), ["model-component-parts"]);
 }
 
 #[test]
@@ -1222,4 +1230,311 @@ fn an_edge_of_three_faces_has_no_edge_direction_finding() {
         add_face(&mut lod, &third);
         assert_eq!(found(lod), NONE, "{third:?}");
     }
+}
+
+/// Adds the prism over a polygon in x and y, from z = 0 to z = 1, with faces that point in. The
+/// polygon runs counterclockwise. `caps` are its quads.
+fn add_prism(lod: &mut LOD, polygon: &[[f32; 2]], caps: &[[usize; 4]]) {
+    let first = lod.points.len();
+    let count = polygon.len();
+    for z in [0.0, 1.0] {
+        lod.points
+            .extend(polygon.iter().map(|&[x, y]| point([x, y, z])));
+    }
+    for cap in caps {
+        add_face(lod, &cap.map(|at| first + at));
+        add_face(lod, &[3, 2, 1, 0].map(|corner| first + count + cap[corner]));
+    }
+    for at in 0..count {
+        let next = (at + 1) % count;
+        add_face(
+            lod,
+            &[at, count + at, count + next, next].map(|corner| first + corner),
+        );
+    }
+}
+
+/// A prism with the form of an L: not convex.
+fn add_l_shape(lod: &mut LOD) {
+    let polygon = [
+        [0.0, 0.0],
+        [2.0, 0.0],
+        [2.0, 1.0],
+        [1.0, 1.0],
+        [1.0, 2.0],
+        [0.0, 2.0],
+    ];
+    add_prism(lod, &polygon, &[[0, 1, 2, 3], [0, 3, 4, 5]]);
+}
+
+/// Adds a closed convex hull of `rings * segments` points on a sphere, with flat ends and faces
+/// that point in.
+fn add_sphere(lod: &mut LOD, center: [f32; 3], rings: u16, segments: u16) {
+    let first = lod.points.len();
+    for ring in 0..rings {
+        let polar = std::f32::consts::PI * (f32::from(ring) + 1.0) / (f32::from(rings) + 1.0);
+        for segment in 0..segments {
+            let around = std::f32::consts::TAU * f32::from(segment) / f32::from(segments);
+            lod.points.push(point([
+                center[0] + polar.sin() * around.cos(),
+                center[1] + polar.cos(),
+                center[2] + polar.sin() * around.sin(),
+            ]));
+        }
+    }
+    let (rings, segments) = (usize::from(rings), usize::from(segments));
+    let at = |ring: usize, segment: usize| first + ring * segments + segment % segments;
+    for ring in 1..rings {
+        for segment in 0..segments {
+            add_face(
+                lod,
+                &[
+                    at(ring - 1, segment),
+                    at(ring, segment),
+                    at(ring, segment + 1),
+                    at(ring - 1, segment + 1),
+                ],
+            );
+        }
+    }
+    for segment in 1..segments - 1 {
+        add_face(lod, &[at(0, 0), at(0, segment), at(0, segment + 1)]);
+        let end = rings - 1;
+        add_face(lod, &[at(end, 0), at(end, segment + 1), at(end, segment)]);
+    }
+}
+
+/// A Geometry LOD that `build` fills, with all of it in `Component01`.
+fn component(build: impl FnOnce(&mut LOD)) -> LOD {
+    let mut lod = solid(GEOMETRY);
+    build(&mut lod);
+    select_all(&mut lod, "Component01");
+    lod
+}
+
+#[test]
+fn a_box_and_a_round_hull_are_convex() {
+    assert_eq!(found(component_box()), NONE);
+    let hull = component(|lod| add_sphere(lod, [0.0; 3], 8, 8));
+    assert_eq!(hull.points.len(), 64);
+    assert_eq!(found(hull), NONE);
+}
+
+#[test]
+fn an_l_shape_is_not_convex() {
+    let finding = one(component(add_l_shape));
+    assert_eq!(finding.code, "model-part-not-convex");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "Component01 is not convex: a point is 1.000 m in front of face 6"
+    );
+}
+
+#[test]
+fn a_box_with_a_corner_pushed_in_is_not_convex() {
+    let mut lod = component_box();
+    lod.points[7].coords = (0.5, 0.5, 0.5);
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-part-not-convex");
+}
+
+/// A box of 1 m whose corner (1, 1, 1) is moved in y. The tolerance is 2.7 mm.
+fn folded(y: f32) -> LOD {
+    let mut lod = component_box();
+    lod.points[7].coords = (1.0, y, 1.0);
+    lod
+}
+
+#[test]
+fn a_quad_folded_more_than_the_tolerance_is_not_convex() {
+    let finding = one(folded(1.004));
+    assert_eq!(finding.code, "model-part-not-convex");
+    assert!(finding.message.contains("0.004 m"), "{}", finding.message);
+}
+
+#[test]
+fn a_fold_below_the_tolerance_passes() {
+    assert_eq!(found(folded(1.002)), NONE);
+    // A fold along the diagonal to the outside is convex at each size.
+    assert_eq!(found(folded(0.5)), NONE);
+}
+
+#[test]
+fn an_inside_out_box_has_only_the_inside_out_finding() {
+    let mut lod = component_box();
+    turn(&mut lod, 0);
+    assert_eq!(found(lod), ["model-part-inside-out"]);
+}
+
+#[test]
+fn an_open_part_is_left_out() {
+    let mut lod = solid(GEOMETRY);
+    add_l_shape(&mut lod);
+    lod.faces.pop();
+    select_all(&mut lod, "Component01");
+    assert_eq!(found(lod), ["model-open-edges"]);
+}
+
+#[test]
+fn two_parts_in_one_component_are_reported_and_each_is_tested_alone() {
+    let two = component(|lod| {
+        add_box(lod, [0.0; 3], [1.0; 3]);
+        add_box(lod, [5.0, 5.0, 0.0], [6.0, 6.0, 1.0]);
+    });
+    let finding = one(two);
+    assert_eq!(finding.code, "model-component-parts");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "1 component has more than one part; the first is \"Component01\""
+    );
+    let bent = component(|lod| {
+        add_box(lod, [5.0, 5.0, 0.0], [6.0, 6.0, 1.0]);
+        add_l_shape(lod);
+    });
+    assert_eq!(
+        found(bent),
+        ["model-part-not-convex", "model-component-parts"]
+    );
+}
+
+#[test]
+fn each_component_that_is_not_convex_has_a_finding() {
+    let mut lod = solid(GEOMETRY);
+    add_l_shape(&mut lod);
+    let (points, faces) = (lod.points.len(), lod.faces.len());
+    add_l_shape(&mut lod);
+    for point in &mut lod.points[points..] {
+        point.coords.0 += 10.0;
+    }
+    let first: Vec<usize> = (0..points).collect();
+    let second: Vec<usize> = (points..2 * points).collect();
+    select(
+        &mut lod,
+        "Component01",
+        &first,
+        &(0..faces).collect::<Vec<_>>(),
+    );
+    select(
+        &mut lod,
+        "component02",
+        &second,
+        &(faces..2 * faces).collect::<Vec<_>>(),
+    );
+    let findings = check(lod);
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings[1].message.starts_with("component02 is not convex"));
+}
+
+#[test]
+fn a_part_far_from_the_origin_is_convex() {
+    let far = 10_000.0;
+    let lod = component(|lod| add_box(lod, [far; 3], [far + 1.0; 3]));
+    assert_eq!(found(lod), NONE);
+    let hull = component(|lod| add_sphere(lod, [far; 3], 8, 8));
+    assert_eq!(found(hull), NONE);
+}
+
+#[test]
+fn a_part_that_is_too_large_gives_a_note_in_a_short_time() {
+    // 22500 points and 45000 triangles.
+    let lod = component(|lod| add_sphere(lod, [0.0; 3], 150, 150));
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-part-not-convex");
+    assert_eq!(finding.severity, Severity::Note);
+    assert_eq!(finding.message, "1 closed part is too large to test");
+}
+
+#[test]
+fn the_work_limit_is_the_sum_of_the_parts_of_a_lod() {
+    // Each hull has 8100 points and 16196 triangles: 131 million, so only the first one fits.
+    let mut lod = solid(GEOMETRY);
+    add_sphere(&mut lod, [0.0; 3], 90, 90);
+    let (points, faces) = (lod.points.len(), lod.faces.len());
+    add_sphere(&mut lod, [5.0, 0.0, 0.0], 90, 90);
+    let first: Vec<usize> = (0..points).collect();
+    let second: Vec<usize> = (points..2 * points).collect();
+    select(
+        &mut lod,
+        "Component01",
+        &first,
+        &(0..faces).collect::<Vec<_>>(),
+    );
+    select(
+        &mut lod,
+        "Component02",
+        &second,
+        &(faces..2 * faces).collect::<Vec<_>>(),
+    );
+    let finding = one(lod);
+    assert_eq!(finding.severity, Severity::Note);
+    assert_eq!(finding.message, "1 closed part is too large to test");
+}
+
+#[test]
+fn many_components_with_the_same_faces_are_tested_to_a_limit() {
+    let mut lod = solid(GEOMETRY);
+    for index in 0..1000_u16 {
+        let x = f32::from(index) * 2.0;
+        add_box(&mut lod, [x, 0.0, 0.0], [x + 1.0, 1.0, 1.0]);
+    }
+    // 6000 faces: the limit is 100000 faces, so 16 of the components.
+    for index in 0..2000 {
+        select_all(&mut lod, &format!("Component{index:04}"));
+    }
+    let findings = check(lod);
+    let messages: Vec<_> = findings.iter().map(|f| f.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "1984 components are not tested: the components use too many faces more than once",
+            "16 components have more than one part; the first is \"Component0000\"",
+        ]
+    );
+    assert_eq!(findings[0].severity, Severity::Note);
+}
+
+/// A Geometry LOD with one triangle of a base of 1 m and this height, in no closed part.
+fn sliver(height: f32) -> LOD {
+    let mut lod = solid(GEOMETRY);
+    lod.points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, height, 0.0]]
+        .map(point)
+        .into();
+    add_face(&mut lod, &[0, 1, 2]);
+    select_all(&mut lod, "Component01");
+    lod
+}
+
+#[test]
+fn a_thin_triangle_warns_and_a_face_without_area_does_not() {
+    // The area is 9e-5 and 1.1e-4 times the square of the longest edge.
+    let findings = check(sliver(1.8e-4));
+    let codes: Vec<_> = findings.iter().map(|f| f.code).collect();
+    assert_eq!(codes, ["model-open-edges", "model-thin-face"]);
+    assert_eq!(findings[1].severity, Severity::Warning);
+    assert_eq!(
+        findings[1].message,
+        "1 face has a very thin triangle; the first is face 0"
+    );
+    assert_eq!(found(sliver(2.2e-4)), ["model-open-edges"]);
+    assert_eq!(
+        found(sliver(0.0)),
+        ["model-open-edges", "model-degenerate-face"]
+    );
+    // A visual LOD has no such rule.
+    let mut visual = sliver(1.8e-4);
+    visual.resolution = 1.0;
+    assert_eq!(found(visual), NONE);
+}
+
+#[test]
+fn a_thin_half_of_a_quad_warns() {
+    let mut lod = sliver(1.8e-4);
+    lod.taggs.pop();
+    lod.points.push(point([0.0, 1.0, 0.0]));
+    lod.faces.clear();
+    add_face(&mut lod, &[0, 1, 2, 3]);
+    select_all(&mut lod, "Component01");
+    assert_eq!(found(lod), ["model-open-edges", "model-thin-face"]);
 }

@@ -117,6 +117,8 @@ The frame rule of MLOD proxies (`p3d::Proxy`) and the rules of the model check (
   that are inside out.
 - New: `p3d::P3D::check` also checks the normals of the visual LODs, the direction of the edges and the points and
   axes of the Memory LOD.
+- New: `p3d::P3D::check` finds collision components that are not convex (#181) or have more than one part, and very
+  thin triangles.
 
 ### 0.7.1
 

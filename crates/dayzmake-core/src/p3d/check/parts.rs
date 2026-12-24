@@ -231,7 +231,7 @@ fn solid(lod: &LOD, faces: Vec<usize>) -> Part {
     }
 }
 
-fn position(lod: &LOD, point: u32) -> Option<[f64; 3]> {
+pub(crate) fn position(lod: &LOD, point: u32) -> Option<[f64; 3]> {
     let point = lod.points.get(usize::try_from(point).ok()?)?;
     let (x, y, z) = point.coords;
     Some([x, y, z].map(f64::from))
@@ -268,15 +268,15 @@ pub(crate) fn length(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }
 
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],

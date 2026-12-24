@@ -8,6 +8,11 @@
 //! a face. A *part* is the faces that share corner positions, and a *component* is a selection
 //! `Component` and a number.
 //!
+//! In a collision LOD, each closed part of a component must be convex: no point of the part is
+//! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. A component must have
+//! one part, and no face can have a very thin triangle. The test for convex parts has a limit of
+//! work for each LOD; a note tells about the parts and components that it did not test.
+//!
 //! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
 //! the licence text.
@@ -18,6 +23,7 @@ use super::{LOD, P3D};
 use crate::error::printable;
 
 mod collision;
+mod convex;
 mod memory;
 mod names;
 mod normals;
@@ -33,6 +39,7 @@ const CODES: &[&str] = &[
     "model-bad-tag",
     "model-box-placing",
     "model-component-name",
+    "model-component-parts",
     "model-degenerate-face",
     "model-edge-direction",
     "model-face-without-component",
@@ -48,7 +55,9 @@ const CODES: &[&str] = &[
     "model-normals-mixed",
     "model-open-edges",
     "model-part-inside-out",
+    "model-part-not-convex",
     "model-part-without-component",
+    "model-thin-face",
     "model-unknown-lod",
 ];
 
@@ -175,8 +184,9 @@ impl P3D {
     /// The faults of the model, in the order of the LODs in the file.
     ///
     /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
-    /// a LOD. The exceptions are `model-bad-tag` and `model-long-property`: they give one finding
-    /// for each tag. A LOD that [`P3D::write`] would refuse gets only `model-inconsistent`.
+    /// a LOD. The exceptions are `model-bad-tag` and `model-long-property`, which give one finding
+    /// for each tag, and `model-part-not-convex`, which gives one for each component that is not
+    /// convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets only `model-inconsistent`.
     #[must_use]
     pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {
         let mut findings = Vec::new();
@@ -210,6 +220,7 @@ fn check_lod(
     let proxies = parts::proxy_faces(lod);
     names::check(lod, &proxies, options, report);
     collision::check(lod, &proxies, report);
+    convex::check(lod, &proxies, report);
     normals::check(lod, &proxies, report);
     memory::check(lod, &proxies, visuals, report);
 }
