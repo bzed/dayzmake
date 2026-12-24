@@ -16,6 +16,10 @@ use crate::error::printable;
 use crate::measure::{proxy_path, without_number};
 
 /// A proxy of a LOD: the place where the game puts another model.
+///
+/// In the file, a proxy is a triangle. The corner with the largest angle is the anchor: it is
+/// [`Proxy::position`]. The corner with the middle angle lies in the local +y direction of the
+/// proxy. The corner with the smallest angle lies in the local +z direction.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Proxy {
@@ -35,6 +39,9 @@ pub struct Proxy {
     pub size: f32,
     /// The two smaller angles of the triangle differ by less than 1 degree. Then the y and z axis
     /// depend on the order of the corners, or on rounding.
+    ///
+    /// The flag does not cover two equal largest angles. Then [`Proxy::position`] depends on the
+    /// order of the corners.
     pub ambiguous: bool,
 }
 
@@ -175,7 +182,11 @@ fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, 
     let (Some(&position), Some(&to_y)) = (triangle.get(anchor), triangle.get(to_y)) else {
         return Err(no_area());
     };
-    let size = length(sub(to_y.map(f64::from), position.map(f64::from)));
+    let size = narrow_value(length(sub(to_y.map(f64::from), position.map(f64::from))));
+    // Finite corners can be farther apart than the largest `f32`.
+    if !size.is_finite() {
+        return Err("the triangle is too large".to_string());
+    }
     let model = without_number(path);
     let index = path
         .strip_prefix(model)
@@ -188,7 +199,7 @@ fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, 
         index,
         position,
         frame: frame.map(narrow),
-        size: narrow_value(size),
+        size,
         ambiguous,
     })
 }
@@ -216,7 +227,7 @@ impl LOD {
     ///
     /// A well-formed proxy is a selection `proxy:<path>` with exactly one face. The face is a
     /// triangle with an area above zero and finite coordinates. The points of the selection are
-    /// the three points of that face.
+    /// the three points of that face. [`Proxy::size`] is finite as an `f32`.
     ///
     /// # Errors
     ///

@@ -259,3 +259,16 @@ fn the_first_selection_of_a_proxy_name_counts() {
     // Each selection is a proxy of its own.
     assert_eq!(lod.proxies().len(), 2);
 }
+
+#[test]
+fn a_size_that_does_not_fit_in_f32_is_an_error() {
+    // Every coordinate is finite, but the legs are 6e38 long.
+    let lod = lod_with(
+        &[[-3e38, -3e38, 0.0], [3e38, -3e38, 0.0], [-3e38, 3e38, 0.0]],
+        &[&[0, 1, 2]],
+    );
+    let error = lod.proxy("proxy:a.001").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    assert!(error.to_string().contains("too large"), "{error}");
+    assert_eq!(lod.proxies(), []);
+}
