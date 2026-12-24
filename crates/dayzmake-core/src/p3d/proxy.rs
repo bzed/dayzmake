@@ -220,6 +220,113 @@ fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, 
     })
 }
 
+/// The place, the direction and the size of a proxy, for [`LOD::add_proxy`] and
+/// [`LOD::align_proxy`].
+///
+/// The proxy gets a triangle of three points: `position`, `position + size * y` and
+/// `position + 2 * size * z`, where `y` and `z` are rows of the raw frame.
+///
+/// The coordinates of a file are `f32`, so far from the origin the step of `f32` limits a small
+/// triangle. With the size 0.001 at 50 m from the origin, the error is up to 0.4 % of the size.
+/// Use [`ProxyPlacement::with_size`] with a larger size if the direction must be more exact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ProxyPlacement {
+    /// The anchor of the proxy.
+    pub position: [f32; 3],
+    /// The raw frame: the rows are the x, y and z axis in the coordinates of the MLOD file, see
+    /// [`Proxy::frame`].
+    pub frame: [[f32; 3]; 3],
+    /// The distance from the anchor to the point in the +y direction of the raw frame.
+    pub size: f32,
+}
+
+/// The largest difference of a frame from a rotation, for each dot product of two rows.
+const FRAME_TOLERANCE: f64 = 1e-4;
+
+/// The corners of the triangle of a proxy and its normal, as a file holds them.
+pub(super) struct ProxyTriangle {
+    /// The anchor, the point in the +y direction and the point in the +z direction.
+    pub corners: [(f32, f32, f32); 3],
+    /// The x axis of the raw frame.
+    pub normal: (f32, f32, f32),
+}
+
+impl ProxyPlacement {
+    /// A placement with a raw frame, see [`Proxy::frame`]. The size is 0.001.
+    #[must_use]
+    pub fn raw(position: [f32; 3], frame: [[f32; 3]; 3]) -> Self {
+        ProxyPlacement {
+            position,
+            frame,
+            size: 0.001,
+        }
+    }
+
+    /// A placement with a frame as the engine uses it, see [`Proxy::engine_frame`]. The size is
+    /// 0.001.
+    #[must_use]
+    pub fn engine(position: [f32; 3], frame: [[f32; 3]; 3]) -> Self {
+        let raw = engine_from_raw(frame.map(|row| row.map(f64::from))).map(narrow);
+        ProxyPlacement::raw(position, raw)
+    }
+
+    /// A placement at `position` with the identity as engine frame: the axes of the proxy are the
+    /// axes of the model. The size is 0.001.
+    #[must_use]
+    pub fn at(position: [f32; 3]) -> Self {
+        ProxyPlacement::engine(
+            position,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        )
+    }
+
+    /// The same placement with this size.
+    #[must_use]
+    pub fn with_size(self, size: f32) -> Self {
+        ProxyPlacement { size, ..self }
+    }
+
+    /// The triangle of the placement, or the reason why there is none.
+    pub(super) fn triangle(&self) -> Result<ProxyTriangle, &'static str> {
+        let frame = self.frame.map(|row| row.map(f64::from));
+        let [x, y, z] = frame;
+        // The comparisons are false for NaN.
+        let orthonormal = frame.iter().enumerate().all(|(i, &a)| {
+            frame.iter().enumerate().all(|(j, &b)| {
+                let want = if i == j { 1.0 } else { 0.0 };
+                (dot(a, b) - want).abs() <= FRAME_TOLERANCE
+            })
+        });
+        if !(orthonormal && dot(cross(x, y), z) > 0.0) {
+            return Err("the frame is not a rotation");
+        }
+        let position = self.position.map(f64::from);
+        let size = f64::from(self.size);
+        if !(size.is_finite() && size > 0.0) {
+            return Err("the size must be a finite number above 0");
+        }
+        let at = |axis: [f64; 3], length: f64| {
+            [0, 1, 2].map(|i| {
+                let value = position.get(i).copied().unwrap_or_default();
+                narrow_value(value + length * axis.get(i).copied().unwrap_or_default())
+            })
+        };
+        let corners = [self.position, at(y, size), at(z, 2.0 * size)];
+        if !corners.iter().flatten().all(|value| value.is_finite()) {
+            return Err("the coordinates of the triangle are not finite");
+        }
+        // The reader must find the same anchor and the same axes in the rounded corners.
+        match frame_of(corners.map(|corner| corner.map(f64::from))) {
+            Some(([0, 1, 2], ..)) => Ok(ProxyTriangle {
+                corners: corners.map(Into::into),
+                normal: self.frame[0].into(),
+            }),
+            _ => Err("the triangle has no area as f32 numbers; use a larger size"),
+        }
+    }
+}
+
 impl LOD {
     /// The proxies of this LOD, in file order.
     ///

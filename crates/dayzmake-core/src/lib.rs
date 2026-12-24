@@ -14,7 +14,8 @@
 //! - [`p3d`]: MLOD models, read and written, with the data of their tags: selections, masses, UV sets, memory points
 //!   and proxies (ODOL is only detected there). [`p3d::check`] finds the faults of an MLOD model, also while a PBO
 //!   is built ([`pbo::PackOptions::check_models`]). [`p3d::diff`] compares two MLOD models. Methods of
-//!   [`p3d::LOD`] edit them.
+//!   [`p3d::LOD`] edit them and their proxies. [`p3d::P3D`] transforms them and converts them from the axes of
+//!   Blender.
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how

@@ -9,8 +9,10 @@
 //! [`crate::p3d::check`] finds the faults of a model that DayZ does not report.
 //! [`crate::p3d::diff`] lists what is different between two models.
 //!
-//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points and faces.
-//! An edit that fails changes nothing.
+//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces and
+//! proxies (with a [`crate::p3d::ProxyPlacement`]). [`crate::p3d::P3D::transform`] turns, mirrors
+//! and scales a model, and [`crate::p3d::P3D::convert_from_blender`] converts its axes. An edit
+//! that fails changes nothing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -31,7 +33,7 @@ mod proxy;
 mod tags;
 
 pub use kind::LodKind;
-pub use proxy::Proxy;
+pub use proxy::{Proxy, ProxyPlacement};
 pub use tags::{LodCounts, TagData, Weights};
 
 fn invalid<S: Into<String>>(msg: S) -> Error {

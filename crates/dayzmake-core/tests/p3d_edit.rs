@@ -7,8 +7,9 @@
 
 use std::io::{Cursor, ErrorKind};
 
+use dayzmake_core::p3d::check::CheckOptions;
 use dayzmake_core::p3d::diff::{DiffOptions, diff};
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
 
 const GEOMETRY: f32 = 1.0e13;
 
@@ -824,4 +825,522 @@ fn duplicate_names_become_one() {
     l.set_memory_point("free", [0.0; 3]).unwrap();
     healthy(&l);
     assert_eq!(names(&l).iter().filter(|&&n| n == "free").count(), 1);
+}
+
+const PROXY: &str = "proxy:dz\\x.001";
+
+type Frame = [[f32; 3]; 3];
+
+const IDENTITY: Frame = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+/// Rotations: a quarter turn around y, and two turns around tilted axes.
+const FRAMES: [Frame; 3] = [
+    [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+    [[0.6, 0.8, 0.0], [-0.8, 0.6, 0.0], [0.0, 0.0, 1.0]],
+    [[0.36, 0.48, -0.8], [-0.8, 0.6, 0.0], [0.48, 0.64, 0.6]],
+];
+
+#[track_caller]
+fn close(got: [f32; 3], want: [f32; 3]) {
+    assert!(
+        got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+        "{got:?} {want:?}"
+    );
+}
+
+#[track_caller]
+fn close_frames(got: Frame, want: Frame) {
+    for (got, want) in got.into_iter().zip(want) {
+        close(got, want);
+    }
+}
+
+#[test]
+fn add_then_read_gives_the_placement() {
+    let position = [1.0, -2.0, 3.0];
+    for frame in FRAMES {
+        for engine in [false, true] {
+            let placement = if engine {
+                ProxyPlacement::engine(position, frame)
+            } else {
+                ProxyPlacement::raw(position, frame)
+            };
+            let mut l = lod();
+            let name = l.add_proxy("dz\\y", 7, &placement.with_size(0.5)).unwrap();
+            assert_eq!(name, "proxy:dz\\y.007");
+            healthy(&l);
+            let proxy = l.proxy(&name).unwrap();
+            assert_eq!((proxy.model.as_str(), proxy.index), ("dz\\y", Some(7)));
+            close(proxy.position, position);
+            assert!((proxy.size - 0.5).abs() < 1e-5);
+            let got = if engine {
+                proxy.engine_frame()
+            } else {
+                proxy.frame
+            };
+            close_frames(got, frame);
+            assert!(!proxy.ambiguous);
+
+            // One face of three new points, with its own normal and nothing else.
+            assert_eq!((l.points.len(), l.faces.len()), (12, 4));
+            let face = &l.faces[3];
+            assert_eq!(points_of(face), [9, 10, 11]);
+            assert!(face.texture.is_empty() && face.material.is_empty());
+            assert!(face.vertices.iter().all(|v| v.normal_index == 3));
+            assert_eq!(l.face_normals.len(), 4);
+            let (x, y, z) = l.face_normals[3];
+            close([x, y, z], proxy.frame[0]);
+            let selection = l.selection(&name).unwrap().unwrap();
+            assert_eq!(selection.points, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1]);
+            assert_eq!(selection.faces, [0, 0, 0, 1]);
+            assert_eq!(l.selection("one").unwrap().unwrap().faces, [200, 0, 0, 0]);
+            assert_eq!(l.masses().unwrap().unwrap()[9..], [0.0; 3]);
+            assert_eq!(l.uv_sets().unwrap()[0].1[10..], [(0.0, 0.0); 3]);
+            assert_eq!(frame_of(&l)[9], coords(&l, 9));
+        }
+    }
+}
+
+#[test]
+fn a_placement_at_a_position_has_the_identity_as_engine_frame() {
+    let mut l = LOD::new(1.0);
+    let name = l
+        .add_proxy("a", 1, &ProxyPlacement::at([0.0, 1.0, 0.0]))
+        .unwrap();
+    healthy(&l);
+    let proxy = l.proxy(&name).unwrap();
+    close_frames(proxy.engine_frame(), IDENTITY);
+    assert!((proxy.size - 0.001).abs() < 1e-7);
+    assert_eq!(
+        ProxyPlacement::at([0.0; 3]),
+        ProxyPlacement::engine([0.0; 3], IDENTITY)
+    );
+}
+
+#[test]
+fn add_matches_the_fixture_of_binarize() {
+    let fixture = P3D::read(&mut Cursor::new(include_bytes!(
+        "../../../tests/fixtures/bi/binarize/proxy/t22/model.p3d"
+    )))
+    .unwrap();
+    let want = &fixture.lods[0];
+    assert_eq!(want.proxies().len(), 3);
+    for proxy in want.proxies() {
+        let mut l = LOD::new(1.0);
+        let placement = ProxyPlacement::raw(proxy.position, proxy.frame).with_size(proxy.size);
+        let name = l.add_proxy(&proxy.model, 1, &placement).unwrap();
+        assert_eq!(name, proxy.selection);
+        // The corners of the fixture, in the order of its face.
+        let selection = want.selection(&name).unwrap().unwrap();
+        let face = selection.faces.iter().position(|&byte| byte != 0).unwrap();
+        for (vertex, got) in want.faces[face].vertices.iter().zip(&l.points) {
+            let (x, y, z) = coords(want, vertex.point_index);
+            close([got.coords.0, got.coords.1, got.coords.2], [x, y, z]);
+        }
+    }
+}
+
+#[test]
+fn add_proxy_refuses_bad_arguments() {
+    let good = ProxyPlacement::at([0.0; 3]);
+    let raw = |frame| ProxyPlacement::raw([0.0; 3], frame);
+    let mut l = lod();
+    let original = l.clone();
+    let mut reflection = IDENTITY;
+    reflection[0][0] = -1.0;
+    let mut scaled = IDENTITY;
+    scaled[1][1] = 1.001;
+    let mut sheared = IDENTITY;
+    sheared[0][1] = 0.001;
+    let mut unknown = IDENTITY;
+    unknown[2][2] = f32::NAN;
+    let cases = [
+        ("", 1, good),
+        ("a\nb", 1, good),
+        ("a\0b", 1, good),
+        ("a.p3d", 1, good),
+        ("a.P3D", 1, good),
+        ("a", 0, good),
+        ("dz\\x", 1, good),
+        ("DZ\\X", 1, good),
+        ("a", 1, raw(reflection)),
+        ("a", 1, raw(scaled)),
+        ("a", 1, raw(sheared)),
+        ("a", 1, raw(unknown)),
+        ("a", 1, ProxyPlacement::engine([0.0; 3], reflection)),
+        ("a", 1, good.with_size(f32::NAN)),
+        ("a", 1, good.with_size(f32::INFINITY)),
+        ("a", 1, good.with_size(0.0)),
+        ("a", 1, good.with_size(-1.0)),
+        ("a", 1, ProxyPlacement::at([f32::NAN, 0.0, 0.0])),
+        ("a", 1, ProxyPlacement::at([0.0, f32::INFINITY, 0.0])),
+        // The f32 step at 1e6 is larger than the triangle.
+        ("a", 1, ProxyPlacement::at([1.0e6; 3])),
+        ("a", 1, ProxyPlacement::at([3.0e38; 3]).with_size(3.0e38)),
+    ];
+    for (model, index, placement) in cases {
+        let error = l.add_proxy(model, index, &placement).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+        assert!(error.to_string().contains("Resolution 1"), "{error}");
+        assert!(!error.to_string().contains('\n'), "{error}");
+        assert_eq!(l, original, "{model} {index} {placement:?}");
+    }
+    // A frame with the rounding of a file is a rotation.
+    let mut near = IDENTITY;
+    near[0][0] = 1.000_01;
+    l.add_proxy("a", 1, &raw(near)).unwrap();
+
+    let mut l = lod();
+    l.taggs.push(Tagg::new(1, "#New#", vec![1]));
+    let original = l.clone();
+    let error = l.add_proxy("a", 1, &good).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    assert_eq!(l, original);
+}
+
+#[test]
+fn align_moves_the_triangle() {
+    let placement = ProxyPlacement::raw([4.0, 5.0, 6.0], FRAMES[2]).with_size(0.25);
+    let mut l = lod();
+    // "#Selected#" does not use a point.
+    l.taggs.retain(|t| t.name != "#Selected#");
+    l.taggs
+        .push(Tagg::new(1, "#Selected#", weights(&[(5, 1)], &[])));
+    l.align_proxy(PROXY, &placement).unwrap();
+    healthy(&l);
+    let proxy = l.proxy(PROXY).unwrap();
+    close(proxy.position, [4.0, 5.0, 6.0]);
+    close_frames(proxy.frame, FRAMES[2]);
+    assert!((proxy.size - 0.25).abs() < 1e-5);
+    // Only this face used the normal, so the edit overwrites it.
+    assert_eq!(l.face_normals.len(), 3);
+    let (x, y, z) = l.face_normals[2];
+    close([x, y, z], FRAMES[2][0]);
+    assert!(l.faces[2].vertices.iter().all(|v| v.normal_index == 2));
+    for point in 0..9 {
+        if (5..8).contains(&point) {
+            assert_eq!(frame_of(&l)[point], l.points[point].coords);
+        } else {
+            assert_eq!(l.points[point], lod().points[point]);
+            assert_eq!(frame_of(&l)[point], frame_of(&lod())[point]);
+        }
+    }
+
+    // Another face uses the normal, so the edit adds one.
+    let mut l = lod();
+    for vertex in &mut l.faces[2].vertices {
+        vertex.normal_index = 0;
+    }
+    l.align_proxy(PROXY, &placement).unwrap();
+    healthy(&l);
+    assert_eq!(l.face_normals.len(), 4);
+    assert_eq!(l.face_normals[..3], lod().face_normals);
+    assert!(l.faces[2].vertices.iter().all(|v| v.normal_index == 3));
+}
+
+#[test]
+fn remove_renumbers() {
+    let mut l = lod();
+    // A second proxy after the first one, and a sharp edge to a point after them.
+    let second = l
+        .add_proxy("b", 1, &ProxyPlacement::at([5.0, 0.0, 0.0]))
+        .unwrap();
+    l.taggs.retain(|t| t.name != "#SharpEdges#");
+    l.taggs
+        .push(Tagg::new(1, "#SharpEdges#", indices(&[0, 1, 8, 4, 9, 10])));
+    let before = l.clone();
+    l.remove_proxy(PROXY).unwrap();
+    healthy(&l);
+    assert_eq!((l.points.len(), l.faces.len()), (9, 3));
+    let faces: Vec<Vec<u32>> = l.faces.iter().map(points_of).collect();
+    assert_eq!(faces, [vec![0, 1, 4], vec![0, 1, 2, 3], vec![6, 7, 8]]);
+    assert_eq!(l.sharp_edges().unwrap(), [[0, 1], [5, 4], [6, 7]]);
+    assert_eq!(
+        l.masses().unwrap().unwrap(),
+        [1.0, 2.0, 3.0, 4.0, 5.0, 9.0, 0.0, 0.0, 0.0]
+    );
+    assert_eq!(frame_of(&l)[5], frame_of(&before)[8]);
+    assert_eq!(coords(&l, 5), coords(&before, 8));
+    assert!(l.selection(PROXY).unwrap().is_none());
+    assert_eq!(
+        l.selection("free").unwrap().unwrap().points,
+        [0, 0, 0, 0, 0, 1, 0, 0, 0]
+    );
+    assert_eq!(l.proxy(&second).unwrap(), before.proxy(&second).unwrap());
+    // The normals stay.
+    assert_eq!(l.face_normals, before.face_normals);
+    let mut kept = corner_uvs(&before);
+    kept.drain(7..10);
+    let uvs = |corners: Vec<(u32, Vec<(f32, f32)>)>| -> Vec<Vec<(f32, f32)>> {
+        corners.into_iter().map(|(_, uvs)| uvs).collect()
+    };
+    assert_eq!(uvs(corner_uvs(&l)), uvs(kept));
+}
+
+#[test]
+fn a_proxy_edit_refuses_shared_points_and_bad_selections() {
+    let shared = [
+        ("selection", {
+            let mut l = lod();
+            l.set_selection("door", &[5], &[], 1.0).unwrap();
+            l
+        }),
+        ("face", {
+            let mut l = lod();
+            l.faces[0].vertices[0].point_index = 6;
+            l
+        }),
+        ("sharp edge", {
+            let mut l = lod();
+            l.taggs.push(Tagg::new(1, "#SharpEdges#", indices(&[7, 0])));
+            l
+        }),
+        ("second selection of the name", {
+            let mut l = lod();
+            l.taggs.push(Tagg::new(1, PROXY, weights(&[(5, 1)], &[])));
+            l
+        }),
+        ("bad selection", {
+            let mut l = lod();
+            l.taggs.push(Tagg::new(1, "bad", vec![1]));
+            l
+        }),
+    ];
+    let placement = ProxyPlacement::at([0.0; 3]);
+    for (what, start) in shared {
+        let mut l = start.clone();
+        for error in [
+            l.align_proxy(PROXY, &placement).unwrap_err(),
+            l.remove_proxy(PROXY).unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), ErrorKind::InvalidData, "{what}: {error}");
+            assert!(error.to_string().contains("Resolution 1"), "{error}");
+        }
+        assert_eq!(l, start, "{what}");
+    }
+
+    let mut l = lod();
+    let original = l.clone();
+    for name in ["one", "proxy:none.001"] {
+        let error = l.remove_proxy(name).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+        let error = l.align_proxy(name, &placement).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    }
+    let error = l.align_proxy(PROXY, &placement.with_size(0.0)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert_eq!(l, original);
+    l.faces[2].vertices.pop();
+    let original = l.clone();
+    let error = l.remove_proxy(PROXY).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    assert_eq!(l, original);
+}
+
+/// A unit box as a component. Its faces and normals point into it, or out of it.
+fn solid_box(resolution: f32, outward: bool) -> LOD {
+    const QUADS: [([u32; 4], [f32; 3]); 6] = [
+        ([2, 3, 1, 0], [1.0, 0.0, 0.0]),
+        ([5, 7, 6, 4], [-1.0, 0.0, 0.0]),
+        ([1, 5, 4, 0], [0.0, 1.0, 0.0]),
+        ([6, 7, 3, 2], [0.0, -1.0, 0.0]),
+        ([4, 6, 2, 0], [0.0, 0.0, 1.0]),
+        ([3, 7, 5, 1], [0.0, 0.0, -1.0]),
+    ];
+    let mut lod = LOD::new(resolution);
+    for index in 0..8u8 {
+        let mut point = Point::new();
+        point.coords = (
+            f32::from(index >> 2 & 1),
+            f32::from(index >> 1 & 1),
+            f32::from(index & 1),
+        );
+        lod.points.push(point);
+    }
+    for (normal_index, (mut corners, [x, y, z])) in (0..).zip(QUADS) {
+        let mut normal = (x, y, z);
+        if outward {
+            corners.reverse();
+            normal = (-x, -y, -z);
+        }
+        lod.face_normals.push(normal);
+        let mut face = Face::new();
+        for point in corners {
+            let mut vertex = Vertex::new();
+            vertex.point_index = point;
+            vertex.normal_index = normal_index;
+            face.vertices.push(vertex);
+        }
+        lod.faces.push(face);
+    }
+    lod.set_selection(
+        "Component01",
+        &[0, 1, 2, 3, 4, 5, 6, 7],
+        &[0, 1, 2, 3, 4, 5],
+        1.0,
+    )
+    .unwrap();
+    lod
+}
+
+/// A visual LOD and a Geometry LOD with a box.
+fn boxes(outward: bool) -> P3D {
+    let mut p3d = model(solid_box(1.0, outward));
+    p3d.lods.push(solid_box(GEOMETRY, outward));
+    p3d
+}
+
+/// The findings about the winding and the normals.
+fn facing_findings(p3d: &P3D) -> Vec<&'static str> {
+    p3d.check(&CheckOptions::new())
+        .iter()
+        .map(|finding| finding.code)
+        .filter(|code| {
+            code.starts_with("model-normals")
+                || matches!(*code, "model-part-inside-out" | "model-edge-direction")
+        })
+        .collect()
+}
+
+#[test]
+fn a_reflection_keeps_parts_facing_in() {
+    let mirror = [[-2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]];
+    let mut p3d = boxes(false);
+    assert_eq!(facing_findings(&p3d), [""; 0]);
+    p3d.transform(&mirror).unwrap();
+    assert_eq!(facing_findings(&p3d), [""; 0]);
+    for lod in &p3d.lods {
+        healthy(lod);
+        assert_eq!(coords(lod, 4), (-2.0, 0.0, 0.0));
+        assert_eq!(points_of(&lod.faces[0]), [0, 1, 3, 2]);
+        assert_eq!(lod.face_normals[0], (-1.0, 0.0, 0.0));
+    }
+}
+
+#[test]
+fn a_blender_box_is_healthy_after_the_conversion() {
+    let mut p3d = boxes(true);
+    assert!(facing_findings(&p3d).contains(&"model-part-inside-out"));
+    let before = p3d.clone();
+    p3d.convert_from_blender().unwrap();
+    assert_eq!(facing_findings(&p3d), [""; 0]);
+    for (lod, old) in p3d.lods.iter().zip(&before.lods) {
+        healthy(lod);
+        assert_eq!(lod.faces, old.faces);
+        assert_eq!(coords(lod, 1), (0.0, 1.0, 0.0));
+        assert_eq!(coords(lod, 2), (0.0, 0.0, 1.0));
+        // The outward normal (0, -1, 0) of Blender points to +z in DayZ, into the box.
+        assert_eq!(lod.face_normals[2], (0.0, 0.0, 1.0));
+    }
+}
+
+#[test]
+fn convert_maps_frames_and_keeps_the_length_of_normals() {
+    let mut l = lod();
+    l.face_normals[0] = (1.0, 2.0, 3.0);
+    let mut p3d = model(l);
+    p3d.convert_from_blender().unwrap();
+    let l = &p3d.lods[0];
+    healthy(l);
+    assert_eq!(l.face_normals[0], (-1.0, -3.0, -2.0));
+    assert_eq!(coords(l, 4), (0.5, 1.0, 0.5));
+    assert_eq!(frame_of(l)[4], (10.5, 1.0, 0.5));
+    assert_eq!(l.faces, lod().faces);
+}
+
+#[test]
+fn transform_maps_points_frames_and_normals() {
+    // A quarter turn around z and the scale 2, with column vectors.
+    let turn = [[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]];
+    let mut l = lod();
+    l.face_normals = vec![(3.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.6, 0.8)];
+    let mut p3d = model(l);
+    p3d.transform(&turn).unwrap();
+    let l = &p3d.lods[0];
+    healthy(l);
+    assert_eq!(coords(l, 4), (-1.0, 1.0, 2.0));
+    assert_eq!(frame_of(l)[1], (0.0, 22.0, 0.0));
+    assert_eq!(
+        l.face_normals,
+        [(0.0, 1.0, 0.0), (0.0, 0.0, 0.0), (-0.6, 0.0, 0.8)]
+    );
+    assert_eq!(l.faces, lod().faces);
+    assert_eq!(l.masses().unwrap(), lod().masses().unwrap());
+}
+
+#[test]
+fn every_corner_keeps_its_uv_in_a_reflection() {
+    let mut p3d = model(lod());
+    p3d.transform(&[[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]])
+        .unwrap();
+    let l = &p3d.lods[0];
+    healthy(l);
+    let mut uvs = corner_uvs(l).into_iter();
+    for (face, points) in FACES.iter().enumerate() {
+        let reversed: Vec<u32> = points.iter().rev().copied().collect();
+        assert_eq!(points_of(&l.faces[face]), reversed);
+        for _ in *points {
+            let (point, got) = uvs.next().unwrap();
+            assert_eq!(got, original_uvs(face, point), "face {face}");
+        }
+    }
+    assert_eq!(l.selection("one").unwrap().unwrap().faces, [200, 0, 0]);
+    assert_eq!(l.proxies().len(), 1);
+}
+
+#[test]
+fn transform_rejects_shear_nan_and_zero() {
+    let diagonal = |a: f64, b: f64, c: f64| [[a, 0.0, 0.0], [0.0, b, 0.0], [0.0, 0.0, c]];
+    let mut shear = diagonal(1.0, 1.0, 1.0);
+    shear[0][1] = 0.001;
+    let cases = [
+        shear,
+        diagonal(1.0, 1.0, 1.001),
+        diagonal(1.0, 1.0, 0.0),
+        diagonal(0.0, 0.0, 0.0),
+        diagonal(f64::NAN, 1.0, 1.0),
+        diagonal(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+        // A finite point gets a result that is not finite in f32.
+        diagonal(1.0e39, 1.0e39, 1.0e39),
+        diagonal(1.0e300, 1.0e300, 1.0e300),
+    ];
+    let mut p3d = model(lod());
+    for matrix in cases {
+        let error = p3d.transform(&matrix).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{matrix:?}: {error}");
+        assert_eq!(p3d, model(lod()), "{matrix:?}");
+    }
+    // A point that is not finite already is not an error.
+    p3d.lods[0].points[0].coords.0 = f32::INFINITY;
+    p3d.transform(&diagonal(2.0, 2.0, 2.0)).unwrap();
+}
+
+#[test]
+fn a_reflection_with_a_bad_uv_set_fails_and_changes_nothing() {
+    let mut bad = lod();
+    bad.taggs.push(Tagg::new(1, "#UVSet#", uv_set(2, 3)));
+    let mirror = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut p3d = model(lod());
+    p3d.lods.push(bad);
+    let original = p3d.clone();
+    let error = p3d.transform(&mirror).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    assert!(error.to_string().contains("#UVSet#"), "{error}");
+    assert_eq!(p3d, original);
+    // A rotation keeps the order of the corners, so it does not read the UV sets.
+    p3d.transform(&[[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+        .unwrap();
+
+    let mut p3d = original;
+    p3d.lods[1]
+        .taggs
+        .push(Tagg::new(1, "#Animation#", vec![0; 5]));
+    let original = p3d.clone();
+    for error in [
+        p3d.transform(&[[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]]),
+        p3d.convert_from_blender(),
+    ] {
+        let error = error.unwrap_err();
+        assert!(error.to_string().contains("#Animation#"), "{error}");
+    }
+    assert_eq!(p3d, original);
 }
