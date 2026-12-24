@@ -12,6 +12,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,6 +20,7 @@ use dayzmake::api::ApiContext;
 use dayzmake::api::models::load_catalogue;
 use dayzmake::api::steam::Branch;
 use dayzmake::commands::model::render;
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
@@ -1960,4 +1962,257 @@ fn the_seats_are_empty_and_not_called_attachments() {
         world.render("rack.p3d", &front),
         world.render("Land_Sign", &front)
     );
+}
+
+/// An MLOD model with one Geometry LOD: a box of 1 m. A healthy one has `component` and `autocenter`.
+fn mlod_box(component: bool, autocenter: bool) -> Vec<u8> {
+    // the corners of the sides, for faces that point in; bit 0 of a corner is x, bit 1 y, bit 2 z
+    const SIDES: [[u16; 4]; 6] = [
+        [2, 6, 4, 0],
+        [5, 7, 3, 1],
+        [4, 5, 1, 0],
+        [3, 7, 6, 2],
+        [1, 3, 2, 0],
+        [6, 7, 5, 4],
+    ];
+    let mut lod = LOD::new(GEOMETRY);
+    lod.points = (0..8u8)
+        .map(|corner| {
+            let mut point = Point::new();
+            point.coords = (
+                f32::from(corner & 1),
+                f32::from((corner >> 1) & 1),
+                f32::from((corner >> 2) & 1),
+            );
+            point
+        })
+        .collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    for side in SIDES {
+        let mut face = Face::new();
+        face.vertices = side
+            .iter()
+            .map(|&index| {
+                let mut vertex = Vertex::new();
+                vertex.point_index = index.into();
+                vertex
+            })
+            .collect();
+        lod.faces.push(face);
+    }
+    if component {
+        lod.taggs.push(Tagg::new(1, "Component01", vec![1; 14]));
+    }
+    if autocenter {
+        let mut data = b"autocenter".to_vec();
+        data.resize(64, 0);
+        data.push(b'0');
+        data.resize(128, 0);
+        lod.taggs.push(Tagg::new(1, "#Property#", data));
+    }
+    let mut model = P3D::new(0x101);
+    model.lods.push(lod);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+const NO_COMPONENT: &str = "error: LOD 0 (Geometry): 6 faces and no selection \"Component01\", \
+                            \"Component02\" and so on [model-no-component]";
+const NO_AUTOCENTER: &str =
+    "note: LOD 0 (Geometry): the LOD has no property \"autocenter\" [model-no-autocenter]";
+
+#[test]
+fn check_prints_findings_and_ends_with_1() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(false, true));
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        format!("box.p3d: {NO_COMPONENT}\nchecked 1 model: 1 error, 0 warnings, 0 notes\n")
+    );
+    assert!(err.contains("the check found 1 error"), "{err}");
+}
+
+#[test]
+fn check_of_a_healthy_model_ends_with_0() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(true, true));
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 0 notes\n");
+    assert!(!world.cache.exists(), "a check builds no index");
+}
+
+#[test]
+fn check_searches_a_folder_in_order() {
+    let world = World::new();
+    let folder = world.home.join("mod");
+    let faulty = mlod_box(false, true);
+    for name in ["b.p3d", "A.P3D", "sub/c.p3d", "d.p3d/e.p3d", "z\u{1b}.p3d"] {
+        write(&folder.join(name), &faulty);
+    }
+    write(&folder.join("notes.txt"), b"not a model");
+    write(&folder.join("sub/odol.p3d"), &gate());
+    write(&world.home.join("elsewhere/linked.p3d"), &faulty);
+    symlink(world.home.join("elsewhere"), folder.join("folder_link")).expect("link");
+    symlink(world.home.join("elsewhere"), folder.join("folder_link.p3d")).expect("link");
+    symlink(
+        world.home.join("elsewhere/linked.p3d"),
+        folder.join("f.p3d"),
+    )
+    .expect("link");
+    let (code, out, err) = world.run(&["model", "check", "mod"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let names = [
+        "mod/A.P3D",
+        "mod/b.p3d",
+        "mod/d.p3d/e.p3d",
+        "mod/f.p3d",
+        "mod/sub/c.p3d",
+        "mod/z\\u{1b}.p3d",
+    ];
+    let mut expected = String::new();
+    for name in names {
+        writeln!(expected, "{name}: {NO_COMPONENT}").expect("string");
+    }
+    expected
+        .push_str("checked 6 models: 6 errors, 0 warnings, 0 notes (1 binarized model left out)\n");
+    assert_eq!(out, expected);
+}
+
+#[test]
+fn check_follows_a_named_link_to_a_folder() {
+    let world = World::new();
+    write(&world.home.join("real/box.p3d"), &mlod_box(true, true));
+    symlink("real", world.home.join("link")).expect("link");
+    let (code, out, err) = world.run(&["model", "check", "link"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 0 notes\n");
+}
+
+#[test]
+fn check_of_an_empty_folder_fails() {
+    let world = World::new();
+    write(&world.home.join("empty/readme.txt"), b"");
+    let (code, out, err) = world.run(&["model", "check", "empty"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(out, "checked 0 models: 0 errors, 0 warnings, 0 notes\n");
+    assert!(err.contains("no models to check"), "{err}");
+    // only binarized models: nothing is checked
+    write(&world.home.join("built/a.p3d"), &gate());
+    write(&world.home.join("built/b.p3d"), b"BMTR\0\0\0\0");
+    let (code, out, err) = world.run(&["model", "check", "built"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "checked 0 models: 0 errors, 0 warnings, 0 notes (2 binarized models left out)\n"
+    );
+    assert!(err.contains("no models to check"), "{err}");
+}
+
+#[test]
+fn check_of_a_named_odol_fails() {
+    let world = World::new();
+    write(&world.home.join("gate.p3d"), &gate());
+    let (code, out, err) = world.run(&["model", "check", "gate.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "gate.p3d: error: this is a binarized ODOL model; only MLOD models can be read\n\
+         checked 0 models: 1 error, 0 warnings, 0 notes\n"
+    );
+}
+
+#[test]
+fn check_goes_on_after_an_unreadable_file() {
+    let world = World::new();
+    let folder = world.home.join("mod");
+    let mut damaged = mlod_box(true, true);
+    damaged.truncate(40);
+    write(&folder.join("a.p3d"), &damaged);
+    symlink("nowhere", folder.join("b.p3d")).expect("link");
+    // not a regular file: a read of a device or a pipe could have no end
+    symlink("/dev/null", folder.join("c.p3d")).expect("link");
+    write(&folder.join("d.p3d"), &mlod_box(true, true));
+    let locked = folder.join("locked");
+    write(&locked.join("e.p3d"), &mlod_box(true, true));
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
+    // root reads the folder all the same
+    let denied = fs::read_dir(&locked).is_err();
+    let (code, out, err) = world.run(&["model", "check", "mod"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert_eq!(code, 1, "{out}{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("mod/a.p3d: error: "), "{out}");
+    assert!(lines[1].starts_with("mod/b.p3d: error: "), "{out}");
+    assert_eq!(lines[2], "mod/c.p3d: error: not a regular file");
+    if denied {
+        assert!(lines[3].starts_with("mod/locked: error: "), "{out}");
+        assert_eq!(lines[4], "checked 1 model: 4 errors, 0 warnings, 0 notes");
+    }
+}
+
+#[test]
+fn check_goes_on_after_a_missing_file() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(false, true));
+    let (code, out, err) = world.run(&["model", "check", "gone.p3d", "box.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("gone.p3d: error: "), "{out}");
+    assert_eq!(lines[1], format!("box.p3d: {NO_COMPONENT}"));
+    assert_eq!(lines[2], "checked 1 model: 2 errors, 0 warnings, 0 notes");
+    assert!(err.contains("the check found 2 errors"), "{err}");
+}
+
+#[test]
+fn check_json_has_the_schema() {
+    let world = World::new();
+    write(&world.home.join("mod/box.p3d"), &mlod_box(false, false));
+    write(&world.home.join("mod/odol.p3d"), &gate());
+    let (code, out, err) = world.run(&["model", "check", "--json", "mod", "gone.p3d"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let mut json: Value = serde_json::from_str(&out).expect("JSON");
+    let why = json["models"][1]["error"].take();
+    assert!(why.as_str().is_some_and(|why| !why.is_empty()), "{out}");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "schema": 1,
+            "models": [
+                {"path": "mod/box.p3d", "error": null, "findings": [
+                    {"severity": "note", "code": "model-no-autocenter", "lod": 0, "lod_name": "Geometry",
+                     "message": "the LOD has no property \"autocenter\""},
+                    {"severity": "error", "code": "model-no-component", "lod": 0, "lod_name": "Geometry",
+                     "message": "6 faces and no selection \"Component01\", \"Component02\" and so on"},
+                ]},
+                {"path": "gone.p3d", "error": null, "findings": []},
+            ],
+            "skipped_binarized": 1,
+            "errors": 2,
+            "warnings": 0,
+            "notes": 1,
+        })
+    );
+    let empty = world.home.join("empty");
+    fs::create_dir_all(&empty).expect("mkdir");
+    let (code, out, err) = world.run(&["model", "check", "--json", "empty"]);
+    assert_eq!(code, 1, "{out}{err}");
+    let json: Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(json["models"], serde_json::json!([]));
+}
+
+#[test]
+fn notes_print_with_verbose_only() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(true, false));
+    let summary = "checked 1 model: 0 errors, 0 warnings, 1 note\n";
+    let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, summary);
+    let (code, out, err) = world.run(&["model", "check", "-v", "box.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, format!("box.p3d: {NO_AUTOCENTER}\n{summary}"));
 }

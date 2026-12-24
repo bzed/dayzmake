@@ -1,13 +1,15 @@
 # Models: model
 
 `dayzmake model` tells you the size of an object, how it stands on the ground and at which height you place it.
-It also draws a picture of the object. It reads the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
-shows how to use the answers.
+It also draws a picture of the object. `info`, `render` and `find` read the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
+shows how to use the answers. [`check`](#dayzmake-model-check) finds the faults of your own editable models.
 
 All lengths are in metres. The axes are x (width), y (height, up) and z (length). The zero of the author is the
 point that the maker of the model used as zero.
 
 ## What the commands read
+
+This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check) reads only the files that you name.
 
 - The commands read every `.p3d` entry of the game and of each mod, also in the `addons` folders of the maps,
   such as `sakhal/addons`. They read the merged config and the stringtables. In-game names and descriptions are
@@ -24,6 +26,83 @@ point that the maker of the model used as zero.
 - A mod that replaces a game model wins, as in the game. The `Model:` line then names the mod.
 - The commands read the config, so they can give the `api-config-*` [warnings](warnings.md).
 - Warnings about single rows of a stringtable (`api-stringtable-row`) appear only with `-v`.
+
+## dayzmake model check
+
+Find the faults of editable (MLOD) models that DayZ does not report. The command needs no DayZ install.
+
+<div class="synopsis">
+
+```text
+dayzmake model check [-v] [--json] <model>...
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `<model>` | | A model file, or a folder. |
+| `-v`, `--verbose` | off | Also print the findings of the severity `note`. |
+| `--json` | off | Print JSON. |
+
+The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
+any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
+a folder. It does follow a link to a file, and a link that you name.
+
+Each finding is one line: the file, the severity, the LOD, the text and the name of the rule. [Warnings](warnings.md)
+describes each rule. A summary is the last line.
+
+```text
+$ dayzmake model check mod
+mod/barrel.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag (tag 1), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
+mod/data/crate.p3d: warning: LOD 1 (Geometry): property "class": the value has 63 bytes; other tools cut it there [model-long-property]
+checked 3 models: 1 error, 1 warning, 1 note (1 binarized model left out)
+error: the check found 1 error
+```
+
+The notes are always in the summary. `-v` prints them too:
+
+```text
+mod/lamp.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-autocenter]
+```
+
+A file that you name can be missing, unreadable or binarized. It then has an error line without a LOD and a name of
+a rule, and the check goes on with the other files:
+
+```text
+$ dayzmake model check mod/data/old.p3d
+mod/data/old.p3d: error: this is a binarized ODOL model; only MLOD models can be read
+checked 0 models: 1 error, 0 warnings, 0 notes
+error: the check found 1 error
+```
+
+In a folder, the command leaves out binarized models and counts them in the summary. A file or a folder below it
+that the command cannot read has an error line.
+
+The exit status is 1 in these cases, and 0 in all other cases:
+
+- A model has a finding of the severity `error`.
+- A file or a folder cannot be read, or a named file is binarized.
+- There was no model to check (`no models to check`).
+
+A warning does not change the status.
+
+### JSON of check
+
+`--json` prints one line. It has all findings, also the notes.
+
+```text
+$ dayzmake model check --json mod/lamp.p3d
+{"schema":1,"models":[{"path":"mod/lamp.p3d","error":null,"findings":[{"severity":"note","code":"model-no-autocenter","lod":1,"lod_name":"Geometry","message":"the LOD has no property \"autocenter\""}]}],"skipped_binarized":0,"errors":0,"warnings":0,"notes":1}
+```
+
+| Field | Meaning |
+|---|---|
+| `models` | A list of `{path, error, findings}`, one for each file that was checked or has an error. |
+| `error` | Why the file was not checked, else `null`. |
+| `findings` | A list of `{severity, code, lod, lod_name, message}`. `lod` is the index of the LOD in the file, from 0. |
+| `skipped_binarized` | The number of binarized models in folders that were left out. |
+| `errors`, `warnings`, `notes` | The numbers of the summary. `errors` also counts the files with an error. |
 
 ## dayzmake model info
 

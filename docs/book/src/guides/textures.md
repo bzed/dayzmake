@@ -106,4 +106,24 @@ A file with the `.p3d` extension that is not a model is not fatal. dayzmake repo
 In file data/broken.p3d: warning: Cannot check textures and materials: not an MLOD model [model-unreadable]
 ```
 
-For every message, see [Warnings](../reference/warnings.md). For the options, see [Textures](../reference/paa.md).
+## Checking your models for faults
+
+DayZ does not tell you about many faults of a model. For example, a collision component that is not convex gives a
+wrong collision. `model check` finds such faults in your editable (MLOD) models. It needs no DayZ install.
+
+1. Run the check on the folder of your addon.
+2. Correct the errors first, then the warnings. [Warnings](../reference/warnings.md) tells how, for each name.
+3. Run the check again.
+
+```text
+$ dayzmake model check mod
+mod/barrel.p3d: error: LOD 2 (View Geometry): 1 #Mass# tag (tag 1), but only the Geometry LOD can have a mass [model-mass-outside-geometry]
+mod/data/crate.p3d: warning: LOD 1 (Geometry): property "class": the value has 63 bytes; other tools cut it there [model-long-property]
+checked 3 models: 1 error, 1 warning, 1 note (1 binarized model left out)
+error: the check found 1 error
+```
+
+The status is 1 when a model has an error, so you can use the command in a script. Use `-v` to see the notes. For the
+options, see [`model check`](../reference/model.md#dayzmake-model-check).
+
+For every message, see [Warnings](../reference/warnings.md). For the options of the images, see [Textures](../reference/paa.md).

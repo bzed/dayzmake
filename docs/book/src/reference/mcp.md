@@ -281,6 +281,20 @@ When the drawing gives warnings, the text starts with `warnings:`, one line for 
 [Results and errors](#results-and-errors)). [`model render`](model.md#dayzmake-model-render) says what the picture
 shows and how to read it.
 
+### model_check
+
+Find the faults of editable (MLOD) models. It needs no DayZ install.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `paths` | array of strings | yes | Model files or folders on disk. |
+| `json` | boolean | no | Return JSON instead of text. |
+| `notes` | boolean | no | Also show the findings of the severity `note`. The summary and the JSON always have them. |
+
+Result: The text of [`dayzmake model check`](model.md#dayzmake-model-check). Faults in the models do not make the call
+fail. When the command line would end with status 1, the last line of the text gives the reason, for example
+`the check found 1 error` or `no models to check`. With `json`, the result is the JSON only.
+
 ### model_find
 
 Search all objects by words and size. Use it when you do not know the object.

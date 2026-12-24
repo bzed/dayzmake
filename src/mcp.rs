@@ -21,7 +21,7 @@ use crate::api::steam::Branch;
 use crate::api::{self, ApiContext};
 use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
-use crate::commands::{binarize, config, extract, model, p3d, paa, pbo, sign};
+use crate::commands::{binarize, config, extract, model, model_check, p3d, paa, pbo, sign};
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::extract::ExtractOptions;
@@ -614,6 +614,20 @@ fn tools() -> Value {
             ],
             &["name"],
             (false, false)
+        ),
+        tool(
+            "model_check",
+            "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
+            &[
+                ("paths", 'a', "Model files or folders on disk."),
+                JSON_ARG,
+                (
+                    "notes",
+                    'b',
+                    "Also show the notes. The summary and the JSON always have them."
+                ),
+            ],
+            &["paths"],
         ),
         api_tool(
             "model_find",
@@ -1287,6 +1301,10 @@ fn model_tool_call(
     args: &Args,
     warnings: &mut dyn WarningSink,
 ) -> Result<String, Error> {
+    // a check needs no DayZ install
+    if name == "model_check" {
+        return model_check_call(args);
+    }
     let ctx = api_context(args, false)?;
     let output = model::Output {
         max: max_arg(args)?,
@@ -1309,6 +1327,25 @@ fn model_tool_call(
         model::search(&ctx, &query, output, warnings)?
     };
     Ok(lines.join("\n"))
+}
+
+/// `model_check`: the faults are the answer of the tool, so they are not a tool error.
+fn model_check_call(args: &Args) -> Result<String, Error> {
+    if matches!(args.get("paths"), None | Some(Value::Null)) {
+        return Err(error!("missing required argument \"paths\""));
+    }
+    let paths: Vec<PathBuf> = strs_arg(args, "paths")?
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    let json = bool_arg(args, "json")?;
+    let report = model_check::cmd_check(&paths, json, bool_arg(args, "notes")?)?;
+    let mut text = report.text;
+    if let Some(why) = report.failed.filter(|_| !json) {
+        text.push('\n');
+        text.push_str(&why);
+    }
+    Ok(text)
 }
 
 fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {

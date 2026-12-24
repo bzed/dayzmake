@@ -464,6 +464,33 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_render"
   },
   {
+    "description": "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
+    "inputSchema": {
+      "properties": {
+        "json": {
+          "description": "Return JSON instead of text.",
+          "type": "boolean"
+        },
+        "notes": {
+          "description": "Also show the notes. The summary and the JSON always have them.",
+          "type": "boolean"
+        },
+        "paths": {
+          "description": "Model files or folders on disk.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "type": "object"
+    },
+    "name": "model_check"
+  },
+  {
     "description": "Search all objects of DayZ and the selected mods by words (class name, file and folder names, in-game name, description) and by size in metres, for example the fences up to 1.5 m high. Each result has the class, name, width x height x length of the whole object (the mesh with its fixed parts), how far it reaches below the zero of its author, model path and source. Use it when you do not know the object; use model_info for its placement.",
     "inputSchema": {
       "properties": {

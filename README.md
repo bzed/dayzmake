@@ -34,8 +34,10 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - `inspect` and `pbo_inspect` show more of MLOD models: the total mass of each LOD, the proxies with their
   positions, the memory points, and the numbers of points and faces of each selection. An inactive selection shows
   `(inactive)`. A selection or a mass that `inspect` cannot decode shows `(unreadable)`.
+- New command `model check` (MCP tool `model_check`): it finds the faults of MLOD models that DayZ does not report.
+  It reads files and folders, and it needs no DayZ install. The status is 1 when a model has an error.
 - `dayzmake-core` can check the structure, the names and the collision geometry of MLOD models (`p3d::P3D::check`).
-  No command uses the check yet. The check also reads the normals, the direction of the edges and the Memory LOD.
+  The check also reads the normals, the direction of the edges and the Memory LOD.
   It finds collision components that are not convex (#181) or have more than one part, and very thin triangles.
 
 ### 3.3.1
@@ -526,6 +528,7 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
+    dayzmake model check [-v] [--json] <model>...
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -563,7 +566,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
-                of the mods.
+                of the mods. check finds the faults of MLOD models (files or folders); it needs no
+                DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -721,8 +725,10 @@ dayzmake api update                           # rebuild the cache now
 
 ## Sizes and placement of objects
 
-`dayzmake model` answers three questions about objects: how large is it, how does it look, and at which height do
-I place it? It reads the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
+`dayzmake model check <file or folder>` finds the faults of your editable models (see
+[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find` and `render` of
+`dayzmake model` answer three questions about objects: how large is it, how does it look, and at which height do
+I place it? They read the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
 quick.
 
 ```
@@ -765,6 +771,7 @@ Tools:
   `api_update` with `mods=all` warms the script indexes.
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
+- `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json` and `notes`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
@@ -799,6 +806,12 @@ textures and materials that are not in the addon (`missing-texture`, `missing-ma
 It checks other references (vanilla `dz\...`, other mods) only if they exist below an `-i` folder or the current
 directory. If they do not exist, `build` does not report them, because it cannot know if they are wrong. `build`
 skips procedural textures (`#(argb,...)`).
+
+`dayzmake model check <model>...` finds faults of MLOD models that DayZ does not report: in the structure, the names,
+the collision components, the normals and the Memory LOD. A `<model>` is a file, or a folder that it searches for
+`.p3d` files. It prints a line for each error and warning, and `-v` also prints the notes. The status is 1 when a
+model has an error, when a file cannot be read, and when there is no model to check. `--json` gives all findings.
+The book describes each rule.
 
 ## Navigation meshes
 

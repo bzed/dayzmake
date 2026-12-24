@@ -6,7 +6,9 @@ use crate::api::query::Query;
 use crate::api::steam::Branch;
 use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
-use crate::commands::{binarize, config, extract, model, navmesh, p3d, paa, pbo, sign};
+use crate::commands::{
+    binarize, config, extract, model, model_check, navmesh, p3d, paa, pbo, sign,
+};
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
 use dayzmake_core::extract::ExtractOptions;
@@ -49,6 +51,7 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
+    dayzmake model check [-v] [--json] <model>...
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--size <px>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -86,7 +89,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height and the pictures of models: info and render
                 for one class, model path or .p3d file, find to search all models of the game and
-                of the mods.
+                of the mods. check finds the faults of MLOD models (files or folders); it needs no
+                DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -192,6 +196,7 @@ pub struct Args {
     cmd_navmesh: bool,
     cmd_model: bool,
     cmd_render: bool,
+    cmd_check: bool,
     cmd_probe: bool,
     cmd_generate: bool,
     cmd_info: bool,
@@ -222,6 +227,7 @@ pub struct Args {
     flag_size: Option<String>,
     flag_source: Option<String>,
     arg_word: Vec<String>,
+    arg_model: Vec<String>,
     flag_cat: bool,
     flag_ignore_case: bool,
     flag_context: Option<String>,
@@ -647,12 +653,25 @@ fn run_api(args: &Args, out: &mut dyn Write, warnings: &mut dyn WarningSink) -> 
     Ok(())
 }
 
-/// `dayzmake model info` and `dayzmake model find`.
+/// `dayzmake model check`: the report goes to the output, then the reason of status 1 is the error.
+fn run_check(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
+    let models: Vec<PathBuf> = args.arg_model.iter().map(PathBuf::from).collect();
+    let report = model_check::cmd_check(&models, args.flag_json, args.flag_verbose)?;
+    writeln!(out, "{}", report.text)?;
+    out.flush()?;
+    report.failed.map_or(Ok(()), |why| Err(error!("{why}")))
+}
+
+/// `dayzmake model ...`.
 fn run_model(
     args: &Args,
     out: &mut dyn Write,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
+    // a check needs no DayZ install
+    if args.cmd_check {
+        return run_check(args, out);
+    }
     let ctx = api_context(args);
     if args.cmd_render {
         return run_render(args, &ctx, out, warnings);

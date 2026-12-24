@@ -9,6 +9,8 @@ pub mod config;
 pub mod extract;
 /// `model`: the size, ground and placement of models.
 pub mod model;
+/// `model check`: the faults of MLOD models.
+pub mod model_check;
 /// `dayzmake navmesh`.
 pub mod navmesh;
 /// `dayzmake inspect` for models.

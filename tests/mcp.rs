@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Vertex};
 use dayzmake_core::pbo::{PBO, PackOptions};
 use dayzmake_core::warning::Warnings;
 use serde_json::{Value, json};
@@ -161,10 +162,11 @@ fn mcp_initialize_and_list_tools() {
         "model_info",
         "model_find",
         "model_render",
+        "model_check",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 32);
+    assert_eq!(names.len(), 33);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -2129,4 +2131,87 @@ fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
         "{answer}"
     );
     assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
+}
+
+/// An MLOD model with one Geometry LOD: a triangle without a component.
+fn model_without_component() -> Vec<u8> {
+    let mut lod = LOD::new(1.0e13);
+    lod.points = (0..3).map(|_| Point::new()).collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    let mut face = Face::new();
+    face.vertices = (0..3)
+        .map(|index| {
+            let mut vertex = Vertex::new();
+            vertex.point_index = index;
+            vertex
+        })
+        .collect();
+    lod.faces.push(face);
+    let mut model = P3D::new(0x101);
+    model.lods.push(lod);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+#[test]
+fn mcp_model_check_returns_findings() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(1, "model_check", &json!({"paths":["a.p3d"]})),
+            call(2, "model_check", &json!({"paths":["a.p3d"],"notes":true})),
+            call(3, "model_check", &json!({"paths":["a.p3d"],"json":true})),
+            call(4, "model_check", &json!({"paths":"a.p3d"})),
+            call(5, "model_check", &json!({})),
+        ],
+        tmp.path(),
+    );
+    let plain = text(&r.replies[0]);
+    assert!(!is_error(&r.replies[0]), "{plain}");
+    let lines: Vec<&str> = plain.lines().collect();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("a.p3d: error: LOD 0 (Geometry): ")
+                && l.ends_with("[model-no-component]")),
+        "{plain}"
+    );
+    assert!(!plain.contains("note: "), "{plain}");
+    assert!(plain.contains("\nchecked 1 model: "), "{plain}");
+    assert!(
+        lines
+            .last()
+            .is_some_and(|l| l.starts_with("the check found ")),
+        "{plain}"
+    );
+    assert!(
+        text(&r.replies[1]).contains("a.p3d: note: "),
+        "{}",
+        r.stdout
+    );
+    let answer: Value = serde_json::from_str(text(&r.replies[2])).expect("JSON");
+    assert_eq!(answer["models"][0]["path"], "a.p3d");
+    assert!(!is_error(&r.replies[2]));
+    for reply in &r.replies[3..] {
+        assert!(is_error(reply), "{}", r.stdout);
+    }
+}
+
+#[test]
+fn mcp_model_check_needs_no_install() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::create_dir(tmp.path().join("empty")).expect("mkdir");
+    let none = tmp.path().join("none");
+    let r = run_raw(
+        lines(&[call(1, "model_check", &json!({"paths":["empty"]}))]),
+        &[("STEAM_ROOT", &none), ("HOME", tmp.path())],
+        tmp.path(),
+    );
+    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    assert_eq!(
+        text(&r.replies[0]),
+        "checked 0 models: 0 errors, 0 warnings, 0 notes\nno models to check"
+    );
 }

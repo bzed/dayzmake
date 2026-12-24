@@ -30,7 +30,7 @@ JSON cache. The `render` feature is off by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
-the Memory LOD of such a model.
+the Memory LOD of such a model. The command `dayzmake model check` uses it.
 
 ## Pictures of models
 
