@@ -983,6 +983,8 @@ fn prerapified_warnings(extra: &[&str]) -> usize {
     text(&r.replies[0]).matches("[prerapified-file]").count()
 }
 
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
 #[test]
 fn mcp_pbo_build_checks_models_only_with_check_models() {
     let tmp = tempfile::tempdir().unwrap();

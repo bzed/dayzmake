@@ -582,8 +582,11 @@ fn faulty_addon() -> tempfile::TempDir {
     dir
 }
 
+#[cfg(unix)]
 const NO_COMPONENT: &str = "In file model.p3d: warning: LOD 0 (Geometry): ";
 
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
 #[test]
 fn build_check_models_warns_and_still_builds() {
     let dir = faulty_addon();
@@ -598,6 +601,8 @@ fn build_check_models_warns_and_still_builds() {
     assert!(!err.contains("model-no-autocenter"), "{err}");
 }
 
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
 #[test]
 fn build_without_the_option_does_not_check() {
     let dir = faulty_addon();
@@ -607,6 +612,8 @@ fn build_without_the_option_does_not_check() {
     assert!(!err.contains("model-absolute-path"), "{err}");
 }
 
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
 #[test]
 fn the_code_mutes_the_warning() {
     let dir = faulty_addon();
@@ -626,6 +633,8 @@ fn the_code_mutes_the_warning() {
     assert!(err.contains("model-absolute-path"), "{err}");
 }
 
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
 #[test]
 fn the_option_does_not_change_the_pbo() {
     let dir = faulty_addon();
@@ -663,6 +672,8 @@ fn check_models_works_with_nobin() {
     assert!(!err.contains("textures and materials"), "{err}");
 }
 
+// on Windows the build of a model needs the real binarize.exe
+#[cfg(unix)]
 #[test]
 fn check_models_keeps_the_check_of_the_textures() {
     let dir = faulty_addon();
