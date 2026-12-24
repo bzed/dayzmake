@@ -10,6 +10,9 @@ use crate::p3d::{LOD, LodKind, P3D, Tagg};
 /// The smallest height of `flag_mast_axis`, in metres.
 const SHORT_AXIS: f64 = 0.1;
 
+/// The rounding of the file, in metres: the heights 2.0 and 2.1 are 0.0999999 m apart.
+const ROUNDING: f64 = 1e-5;
+
 /// The selections of all visual LODs.
 pub(super) struct Visuals {
     /// The model has a visual LOD.
@@ -66,16 +69,16 @@ pub(super) fn check(lod: &LOD, proxies: &[bool], visuals: &Visuals, report: &mut
     if lod.kind() != Some(LodKind::Memory) {
         return;
     }
-    // The first selection of each name.
+    let filled = |tagg: &Tagg| point_bytes(lod, tagg).any(|byte| byte != 0);
+    // For each name the first selection with a point, else the first selection.
     let mut named: BTreeMap<String, &Tagg> = BTreeMap::new();
     for tagg in selections(lod) {
-        named.entry(tagg.name.to_ascii_lowercase()).or_insert(tagg);
+        let first = named.entry(tagg.name.to_ascii_lowercase()).or_insert(tagg);
+        if !filled(first) && filled(tagg) {
+            *first = tagg;
+        }
     }
-    let has_point = |name: &str| {
-        named
-            .get(name)
-            .is_some_and(|tagg| point_bytes(lod, tagg).any(|byte| byte != 0))
-    };
+    let has_point = |name: &str| named.get(name).is_some_and(|tagg| filled(tagg));
 
     if !has_point("pos center") {
         report.add(
@@ -130,7 +133,13 @@ fn flag_mast_axis(lod: &LOD, tagg: &Tagg, report: &mut Report<'_>) {
         return;
     };
     let height = (f64::from(a) - f64::from(b)).abs();
-    if height < SHORT_AXIS {
+    if !height.is_finite() {
+        report.add(
+            Severity::Warning,
+            "model-axis-short",
+            "the coordinates of the points of \"flag_mast_axis\" are not finite",
+        );
+    } else if height < SHORT_AXIS - ROUNDING {
         report.add(
             Severity::Warning,
             "model-axis-short",

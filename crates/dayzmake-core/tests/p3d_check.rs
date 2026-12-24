@@ -1160,3 +1160,66 @@ fn many_axes_and_selections_are_checked_in_a_short_time() {
     }
     assert_eq!(model(vec![first, second]).check(&CheckOptions::new()), []);
 }
+
+#[test]
+fn a_filled_selection_wins_over_an_empty_one_of_the_same_name() {
+    for name in ["pos center", "box_placing_min", "flag_mast_axis"] {
+        let heights: &[f32] = if name == "flag_mast_axis" {
+            &[0.0, 1.0]
+        } else {
+            &[0.0]
+        };
+        let mut selections = vec![(name, &[][..]), (name, heights)];
+        if name != "pos center" {
+            selections.push(CENTER);
+        }
+        if name == "box_placing_min" {
+            selections.push(("box_placing_max", &[1.0]));
+        }
+        assert_eq!(found(memory(&selections)), NONE, "{name}");
+    }
+}
+
+#[test]
+fn a_flag_mast_axis_of_the_smallest_height_passes() {
+    // The f32 heights 2.0 and 2.1 are 0.0999999 m apart.
+    let pass = memory(&[CENTER, ("flag_mast_axis", &[2.0, 2.1])]);
+    assert_eq!(found(pass), NONE);
+    let short = memory(&[CENTER, ("flag_mast_axis", &[2.0, 2.099])]);
+    assert_eq!(found(short), ["model-axis-short"]);
+}
+
+#[test]
+fn a_flag_mast_axis_with_a_height_that_is_not_finite_warns() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for heights in [[0.0, bad], [bad, bad]] {
+            let finding = one(memory(&[CENTER, ("flag_mast_axis", &heights)]));
+            assert_eq!(finding.code, "model-axis-short", "{heights:?}");
+            assert_eq!(
+                finding.message,
+                "the coordinates of the points of \"flag_mast_axis\" are not finite"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_edge_of_three_faces_has_no_edge_direction_finding() {
+    for third in [[0, 1, 4], [1, 0, 4]] {
+        let mut lod = LOD::new(1.0);
+        lod.face_normals.push((0.0, 0.0, 0.0));
+        lod.points = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+        ]
+        .map(point)
+        .into();
+        add_face(&mut lod, &[0, 1, 2]);
+        add_face(&mut lod, &[0, 1, 3]);
+        add_face(&mut lod, &third);
+        assert_eq!(found(lod), NONE, "{third:?}");
+    }
+}

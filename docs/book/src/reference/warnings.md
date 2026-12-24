@@ -421,7 +421,8 @@ box.p3d: error: LOD 1 (Memory): "flag_mast_axis" has 1 point, not 2 [model-axis-
 
 Raised by: `model check`, `build --check-models`.
 
-Severity: warning. The two points of `flag_mast_axis` are less than 0.1 m apart in height (y).
+Severity: warning. The two points of `flag_mast_axis` are less than 0.1 m apart in height (y). A
+height that is not a finite number also raises it.
 
 The flag can move only along that height.
 
@@ -650,8 +651,9 @@ box.p3d: note: LOD 1 (Memory): the LOD has no point "pos center" [model-no-pos-c
 Raised by: `model check`, `build --check-models`.
 
 Severity: error. In a visual LOD, fewer than 10 % of the faces agree with their normals. A face agrees when its
-corner normals point to the same side as the order of its corners. A face does not count when its normals or its area
-are zero, when another face is on the same corners, or when it is the triangle of a proxy.
+corner normals point to the same side as the order of its corners. A face does not count in these cases: its normals or
+its area are zero, its normals are at a right angle to the face, or a value is not finite. A face also does not count
+when another face is on the same corners, or when it is the triangle of a proxy.
 
 The game can light the surface from the wrong side. The finding does not tell if the normals or the order of the
 corners are wrong. Look at `model-part-inside-out`, which tells about the order of the corners.
