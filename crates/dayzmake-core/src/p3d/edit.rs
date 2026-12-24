@@ -7,6 +7,11 @@
 //! animation frames follow the points, faces and corners. An edit that fails changes nothing: it
 //! does all that can fail before it changes the LOD. A tag that an edit does not change keeps its
 //! bytes.
+//!
+//! The ideas for the edits (double-sided faces, memory points and the conversion from Blender)
+//! come from [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c)
+//! 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds the
+//! licence text.
 
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind};
@@ -774,7 +779,7 @@ impl LOD {
     ///
     /// Returns an error of kind `InvalidInput` in these cases:
     ///
-    /// - `model` is empty, has a control character or ends in `.p3d`.
+    /// - `model` is empty, has a control character, starts with `proxy:` or ends in `.p3d`.
     /// - `index` is 0.
     /// - The LOD has an active tag with the new name, without regard to case.
     /// - The frame is not a rotation (within 1e-4).
@@ -795,6 +800,12 @@ impl LOD {
         let fault = |reason: &str| refused(format!("{}: {reason}", context()));
         if model.is_empty() || model.chars().any(char::is_control) {
             return Err(fault("the model is empty or has a control character"));
+        }
+        if model
+            .get(..6)
+            .is_some_and(|start| start.eq_ignore_ascii_case("proxy:"))
+        {
+            return Err(fault("give the model without \"proxy:\""));
         }
         if model.to_ascii_lowercase().ends_with(".p3d") {
             return Err(fault("give the model without the ending .p3d"));

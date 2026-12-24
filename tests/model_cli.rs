@@ -2553,6 +2553,13 @@ fn edit_add_proxy_needs_a_visual_lod() {
 }
 
 #[test]
+fn edit_add_proxy_refuses_a_model_that_starts_with_proxy() {
+    let world = Edit::new();
+    let err = world.fail(&["--add-proxy", "Proxy:x=0,0,0"]);
+    assert!(err.contains("without \"proxy:\""), "{err}");
+}
+
+#[test]
 fn edit_makes_the_visual_lods_double_sided() {
     let world = Edit::new();
     let (out, model) = world.edit(&["--double-sided"]);

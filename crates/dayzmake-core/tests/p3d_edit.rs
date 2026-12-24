@@ -959,6 +959,8 @@ fn add_proxy_refuses_bad_arguments() {
         ("a\0b", 1, good),
         ("a.p3d", 1, good),
         ("a.P3D", 1, good),
+        ("proxy:a", 1, good),
+        ("PRoxy:a", 1, good),
         ("a", 0, good),
         ("dz\\x", 1, good),
         ("DZ\\X", 1, good),
