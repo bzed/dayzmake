@@ -1766,6 +1766,24 @@ fn a_skipped_triangle_does_not_hide_a_door() {
 }
 
 #[test]
+fn a_door_of_skipped_triangles_is_no_door() {
+    let mut model = house(&walls(false), &[], &[FLOOR]);
+    let shape = shape_of(&model).unwrap();
+    // each triangle names two corners of the first wall and one that is not there
+    let first = u32::try_from(model.collision.triangles.len()).unwrap();
+    model
+        .collision
+        .triangles
+        .extend((0..4).map(|i| [2 * i, 2 * i + 1, u32::MAX]));
+    model.collision.selections.push(Selection::new(
+        "doors1",
+        Vec::new(),
+        (first..first + 4).collect(),
+    ));
+    assert_eq!(shape_of(&model).unwrap(), shape);
+}
+
+#[test]
 fn a_part_named_very_often_is_given_up() {
     // 500 parts share the same 60,000 triangles: a small file, 30 million triangles
     let mut model = house(&walls(false), &[], &[FLOOR]);

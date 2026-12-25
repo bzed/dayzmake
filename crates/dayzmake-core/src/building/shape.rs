@@ -316,11 +316,16 @@ fn is_door_name(name: &str) -> bool {
         && name.chars().all(|c| c == '_' || c.is_ascii_lowercase())
 }
 
-/// The corners of the triangles with these indices.
+/// The corners of the triangles with these indices. A triangle with a corner that is not there is passed over.
 fn corners<'a>(mesh: &'a Mesh, triangles: &'a [u32]) -> impl Iterator<Item = [u32; 3]> + 'a {
     triangles
         .iter()
         .filter_map(|t| mesh.triangles.get(usize::try_from(*t).ok()?).copied())
+        .filter(|corners| {
+            corners
+                .iter()
+                .all(|i| usize::try_from(*i).is_ok_and(|i| i < mesh.positions.len()))
+        })
 }
 
 /// The vertices of each door selection, by its name in lower case.
@@ -416,14 +421,11 @@ fn parts(
         }
         // Before the copy: many parts can name the same triangles.
         budget.spend(s.triangles.len().saturating_mul(TRIANGLE_WORK))?;
-        // A triangle with a corner that is not there is passed over, with all its corners.
-        let point = |i: u32| points.get(usize::try_from(i).ok()?).copied();
-        let mut used = BTreeSet::new();
+        let used: BTreeSet<u32> = corners(mesh, &s.triangles).flatten().collect();
         let triangles: Vec<[[f64; 3]; 3]> = corners(mesh, &s.triangles)
             .filter_map(|[a, b, c]| {
-                let triangle = [point(a)?, point(b)?, point(c)?];
-                used.extend([a, b, c]);
-                Some(triangle)
+                let point = |i: u32| points.get(usize::try_from(i).ok()?).copied();
+                Some([point(a)?, point(b)?, point(c)?])
             })
             .collect();
         budget.spend(used.len().saturating_mul(doors.len()))?;
