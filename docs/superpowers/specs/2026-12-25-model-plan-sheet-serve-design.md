@@ -60,6 +60,8 @@ All three also take `-v`, `--experimental`, `--dayz <dir>`, `-m <mods>` and `--r
 - Without a `<name>`, `sheet` and `serve` take the buildings. With names, they take exactly these models. A name is a class
   name, a model path or a regular expression on the model path, tried in this sequence. A name without a match is an error.
   `--all` takes all models. `--all` together with a name is an error.
+- `plan` also takes a loose `.p3d` file, and it reads ODOL and MLOD models, as `model render` does. So a modder can check
+  a house before it is binarized.
 - `plan` writes SVG or PNG, by the extension of the target. `--size` is the width and height of a PNG, 1024 without it.
 - `--listen` is `127.0.0.1:8765` without it. An address that is not loopback gives one note on stderr: the page is
   visible for others and shows pictures of the models of the game and the mods.
@@ -103,6 +105,10 @@ Other models    |  dz\structures\residential\houses\house_1w10.p3d   (click copi
 - For a building also: outline, smallest rectangle, foundation depth, height of the floor, storeys, category, style.
 - The classes that use the model. A class that the game turns by 180 degrees is marked.
 
+There is one page for each model, not for each class. A class name selects its model. The pictures show all parts of the
+model in the axes of its file, so that they agree with the plan and the measurements. Their textures are those of the
+first placeable class that uses the model, because many objects have no textures without a class.
+
 The pages work from disk (`file://`) and below any URL path: all links are relative, and nothing loads from a network.
 Light and dark mode follow the browser.
 
@@ -121,8 +127,8 @@ The view from above, x to the right and z up, in the axes of the model file, cou
 | opening | broken bar, hollow arrow outwards, height of the sill |
 | inner door | a bar without an arrow |
 
-Doors, openings and inner doors differ in form and not only in colour. Marks have a drawing only when the cut goes through
-them; the table has all of them. A caller of core can switch each layer off and give its own marks.
+Doors, openings and inner doors differ in form and not only in colour. The plan has all outside doors and openings, at any
+height, as the Náves sheet has. It has an inner door only when the cut goes through its leaf. The table has all doors. A caller of core can switch each layer off and give its own marks.
 A model without a Geometry LOD has no plan. `model plan` then gives an error, and the page says "no collision mesh".
 
 ## Approaches
@@ -153,7 +159,8 @@ A model without a Geometry LOD has no plan. `model plan` then gives an error, an
 - The work budget of the finder stays, so that a hostile model has a bounded time.
 - Náves limits its buildings to `dz\structures` and `dz\structures_bliss`. The filter gets the roots as an option.
   The default of dayzmake is every `dz\structures*` folder. For a mod, a model is a candidate when a placeable class
-  that inherits from `House` uses it. In both cases the shape rules decide (at least 9 m² and 1.8 m high).
+  that inherits from `House` uses it. The words that exclude a path (`data`, `_wall`, `fence`, ...) count for a mod only in
+  the file name, because a mod can have its models in any folder. In both cases the shape rules decide (at least 9 m² and 1.8 m high).
 - `sheet` gives plain data through a callback for each finished model. It writes no HTML and knows no server. A caller
   can ask for any set of views and picture sizes, or for no pictures.
 - `index::load` takes folders. The search for the Steam install stays where it is; `index::steam` is already public.
@@ -257,6 +264,17 @@ Each step is one pull request that is useful alone:
 5. `model serve`.
 
 After step 3 Náves can drop its copies. That change is not part of this work.
+
+## Calls of the author
+
+The maintainer did not decide these; the design proposes them:
+
+- Names in `sheet` and `serve` select exactly these models. They do not add to the buildings.
+- The buildings of Sakhal and Nasdara are in the catalogue. Náves leaves them out.
+- A model has a page of its own for all pictures and tables; the list page has the plan and two pictures.
+- One page for each model with the look of its first placeable class; plans of MLOD models; all entrances on the
+  plan; the rule for the buildings of mods.
+- Port 8765, a check each 60 s, 4 threads.
 
 ## Left to the builder
 
