@@ -17,8 +17,12 @@
 //! With [`SheetOptions::pictures`], each record also has the pictures of its model ([`Shot::SIX`] without other
 //! shots), as lossless WebP files in [`PictureOptions::dir`]. A later run draws only the models whose inputs
 //! changed: see [`PictureOptions`]. With [`PictureOptions::draw`] off, a run draws nothing and gives only the
-//! stored pictures, for a first version of a catalogue. [`remove_unused_pictures`] removes the files that no
-//! model has any more.
+//! stored pictures, for a first version of a catalogue. One folder is for one selection, one set of mods and one
+//! set of options.
+//!
+//! [`remove_unused_pictures`] removes what a complete run does not need: the lists of other models and the pictures
+//! that no list names. Call it only after a complete run. Give it the pictures that you still use
+//! ([`UnusedOptions::keep`]). A picture that is younger than 10 minutes stays.
 //!
 //! # Example
 //!
@@ -31,7 +35,8 @@
 //! use dayzmake_core::p3d::{Face, LOD, P3D, Point, Vertex};
 //! use dayzmake_core::pbo::PBO;
 //! use dayzmake_core::sheet::{
-//!     PictureOptions, SelectOptions, Selection, SheetOptions, remove_unused_pictures, select, sheet,
+//!     PictureOptions, SelectOptions, Selection, SheetOptions, UnusedOptions, remove_unused_pictures,
+//!     select, sheet,
 //! };
 //! use dayzmake_core::warning::Warnings;
 //!
@@ -89,8 +94,8 @@
 //!     },
 //!     &mut warnings,
 //! )?;
-//! // the lists name all pictures, so nothing is removed
-//! assert_eq!(remove_unused_pictures(&pictures.dir)?, 0);
+//! // after a complete run; the lists name all pictures, so nothing is removed
+//! assert_eq!(remove_unused_pictures(&pictures.dir, &UnusedOptions::new(models))?, 0);
 //! # Ok(())
 //! # }
 //! ```
@@ -100,6 +105,6 @@ mod pool;
 mod record;
 mod select;
 
-pub use pictures::{Picture, PictureOptions, Shot, remove_unused_pictures};
+pub use pictures::{Picture, PictureOptions, Shot, UnusedOptions, remove_unused_pictures};
 pub use record::{Building, ClassUse, ModelRecord, Place, ProxyUse, SheetOptions, sheet};
 pub use select::{SelectOptions, Selection, select};

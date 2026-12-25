@@ -328,7 +328,14 @@ pub fn sheet(
                 && record.building.as_ref().is_some_and(|b| is_short(&b.shape));
             let drawn = pictures.map_or(Ok(()), |options| {
                 let class = textured.get(&model_key(&record.model)).copied();
-                pictures::make(loaded, &mut record, class, options, assets, &mut raised)
+                let (made, whole) =
+                    pictures::guarded(&mut record, &mut raised, |record, warnings| {
+                        pictures::make(loaded, record, class, options, assets, warnings)
+                    });
+                if !whole {
+                    *assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+                }
+                made
             });
             with_classes(model, (record, raised.into_warnings(), drawn))
         },

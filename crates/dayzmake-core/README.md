@@ -124,7 +124,10 @@ all parts in the axes of the model file, with the textures of the first placeabl
 - A later run draws only the models whose inputs changed. A list for each model has the files that the drawing
   asked for, with their PBOs. The names that it did not find are in the list too.
 - With `PictureOptions::draw` off, a run draws nothing and gives only the stored pictures.
-- `sheet::remove_unused_pictures` removes the pictures that no list names.
+- One folder is for one selection, one set of mods and one set of options.
+- Call `sheet::remove_unused_pictures` only after a complete run. It removes the lists of other models and the
+  pictures that no list names. Give it the SHA-1 of each picture that you still use (`UnusedOptions`). A picture
+  that is younger than 10 minutes stays.
 
 ## The index
 
@@ -198,7 +201,7 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   classes, building shape and floor plan.
 - `sheet::SheetOptions::pictures` and `sheet::ModelRecord::pictures` (#200): lossless WebP pictures of each model
   (`PictureOptions`, `Shot`, `Picture`), which are drawn again only when an input differs, and
-  `sheet::remove_unused_pictures`.
+  `sheet::remove_unused_pictures` (`UnusedOptions`).
 - New warning `sheet-model`: a part of the record of a model is missing.
 
 ### 0.7.3

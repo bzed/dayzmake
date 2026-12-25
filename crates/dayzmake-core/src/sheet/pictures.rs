@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Cursor, Error, ErrorKind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -24,7 +25,7 @@ use crate::index::headers::Located;
 use crate::index::load::Loaded;
 use crate::index::recorded::{Noted, Recorded};
 use crate::render::{
-    Assets, Budget, DRAWING_FORMAT, LookupAssets, RenderOptions, SceneOptions, Turn, View,
+    Assets, Budget, DRAWING_FORMAT, LookupAssets, RenderOptions, SceneOptions, Theme, Turn, View,
     WARNINGS, entry_scene_options, hex, model_scene, render,
 };
 use crate::warning::WarningSink;
@@ -35,6 +36,8 @@ const LIST_FORMAT: u32 = 1;
 const MAX_LIST: u64 = 4 * 1024 * 1024;
 /// A picture that no list names stays this long: another program can be about to name it.
 const UNUSED_AGE: Duration = Duration::from_mins(10);
+/// A picture that is used again and is older gets a new time, so that it stays for [`UNUSED_AGE`] more.
+const RENEW_AGE: Duration = Duration::from_mins(5);
 /// A temporary file of this age was left by a process that was stopped; a write takes much less.
 const OLD_TEMP: Duration = Duration::from_hours(1);
 /// The length of a name without its extension: a SHA-1 as hex digits.
@@ -83,13 +86,18 @@ impl Shot {
 /// materials of the class differ, or when an item of the list differs: a file that the drawing asked for is in
 /// another PBO, its PBO has another size or time, its place in the PBO moved, or a file that was not there is
 /// there now. Also when a proxy that was left out is no slot or seat any more, or a drawn proxy is one now. A
-/// model whose drawing could not read a file is drawn again each time [`PictureOptions::draw`] is on.
+/// model with a file that cannot be read has its pictures without that file; they are current as long as the PBO
+/// does not change. When the PBO cannot be found after the drawing, no picture is kept.
 ///
 /// A picture is not read when its length and time are those of the list. Else its SHA-1 is compared, and a
 /// picture that differs is drawn again. So damage that keeps the length and the time is not found;
 /// [`PictureOptions::refresh`] draws it again.
 ///
-/// Many programs can use one folder: each file is written as a temporary file and then renamed.
+/// # One folder
+///
+/// One folder is for one selection, one set of mods and one set of options. Several programs can use it at the
+/// same time for the same ones: each file is written as a temporary file and then renamed. A program with other
+/// ones replaces the lists, and [`remove_unused_pictures`] of one program then removes the pictures of the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PictureOptions {
@@ -193,25 +201,58 @@ impl Picture {
     }
 }
 
-/// Removes the pictures of `dir` that no list names, and old temporary files of pictures and lists. Returns the
-/// number of removed files.
+/// What [`remove_unused_pictures`] keeps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnusedOptions {
+    /// The models that stay, as [`ModelRecord::model`] has them, without regard to case. The list of each other
+    /// model is removed. Give all models of the selection.
+    pub models: Vec<String>,
+    /// The [`Picture::sha1`] of pictures that the caller still uses, for example those of the last version of a
+    /// catalogue. They stay also when no list names them.
+    pub keep: BTreeSet<String>,
+}
+
+impl UnusedOptions {
+    /// Keeps the lists of `models` and the pictures that they name.
+    #[must_use]
+    pub fn new(models: Vec<String>) -> Self {
+        Self {
+            models,
+            keep: BTreeSet::new(),
+        }
+    }
+
+    /// Adds these SHA-1s to [`UnusedOptions::keep`].
+    #[must_use]
+    pub fn with_keep(mut self, keep: impl IntoIterator<Item = String>) -> Self {
+        self.keep.extend(keep);
+        self
+    }
+}
+
+/// Removes from `dir` the lists of the models that are not in [`UnusedOptions::models`], the pictures that no
+/// list and not [`UnusedOptions::keep`] name, and old temporary files of pictures and lists. Returns the number of
+/// removed files.
 ///
-/// Only files with the names that [`sheet`](super::sheet) gives are removed. A picture that is younger than 10
-/// minutes stays, because another program can be about to name it. The lists stay, so the pictures of a model
-/// that is not in a later sheet stay too. A list that is damaged names no picture. A folder that is not there has
-/// nothing to remove.
+/// Call it only after a complete run of [`sheet`](super::sheet) over all the models, without an error: before
+/// that, the lists do not name all pictures of the run. Only files with the names that `sheet` gives are removed.
+/// A picture that is younger than 10 minutes stays, because another program can be about to name it. A list that
+/// is damaged names no picture and stays. A folder that is not there has nothing to remove.
 ///
 /// # Errors
 ///
 /// Returns an error when the folder or a list cannot be read. Then nothing is removed.
-pub fn remove_unused_pictures(dir: &Path) -> Result<usize, Error> {
+pub fn remove_unused_pictures(dir: &Path, options: &UnusedOptions) -> Result<usize, Error> {
     let failed = |why: Error| error!("{}: {why}", dir.display());
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(why) if why.kind() == ErrorKind::NotFound => return Ok(0),
         Err(why) => return Err(failed(why)),
     };
-    let mut named = BTreeSet::new();
+    let stay: BTreeSet<String> = options.models.iter().map(|m| list_name(m)).collect();
+    let mut named = options.keep.clone();
+    let mut lists = Vec::new();
     let mut pictures = Vec::new();
     let mut temporary = Vec::new();
     for entry in entries {
@@ -220,8 +261,13 @@ pub fn remove_unused_pictures(dir: &Path) -> Result<usize, Error> {
             continue;
         };
         if let Some(stem) = stem_of(&name, ".json") {
-            if let Some(list) = List::read(&dir.join(format!("{stem}.json"))).map_err(failed)? {
+            let Some(list) = List::read(&dir.join(format!("{stem}.json"))).map_err(failed)? else {
+                continue;
+            };
+            if stay.contains(&name) {
                 named.extend(list.pictures.into_iter().map(|picture| picture.sha1));
+            } else if list_name(&list.model) == name {
+                lists.push(entry.path());
             }
         } else if let Some(stem) = stem_of(&name, ".webp") {
             pictures.push((stem.to_string(), entry.path()));
@@ -232,21 +278,27 @@ pub fn remove_unused_pictures(dir: &Path) -> Result<usize, Error> {
     let unused = pictures
         .into_iter()
         .filter(|(name, _)| !named.contains(name))
-        .map(|(_, path)| (path, UNUSED_AGE))
-        .chain(temporary.into_iter().map(|path| (path, OLD_TEMP)));
+        .map(|(_, path)| (path, Some(UNUSED_AGE)))
+        .chain(temporary.into_iter().map(|path| (path, Some(OLD_TEMP))))
+        .chain(lists.into_iter().map(|path| (path, None)));
     let mut removed = 0_usize;
     for (path, age) in unused {
-        let old = fs::metadata(&path)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|time| time.elapsed().ok())
-            .is_some_and(|since| since > age);
+        let old = age.is_none_or(|age| older_than(&path, age));
         // another program can remove a file at any time
         if old && fs::remove_file(&path).is_ok() {
             removed = removed.saturating_add(1);
         }
     }
     Ok(removed)
+}
+
+/// Whether the file at `path` was written more than `age` ago.
+fn older_than(path: &Path, age: Duration) -> bool {
+    fs::symlink_metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.elapsed().ok())
+        .is_some_and(|since| since > age)
 }
 
 /// The name without `extension`, when it is a SHA-1 as this module writes it.
@@ -281,13 +333,14 @@ fn is_temporary(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Asked {
     NotFound,
-    /// The file is there and cannot be read.
-    Failed,
-    Found {
+    File {
         /// The source and the PBO of the file, as [`PboRef`](crate::index::config::PboRef) has them.
         source: String,
         pbo: String,
-        at: Located,
+        /// Where the file was; [`None`] when it could not be found in its PBO.
+        at: Option<Located>,
+        /// The file could not be read.
+        failed: bool,
     },
 }
 
@@ -333,11 +386,6 @@ impl List {
         }
     }
 
-    /// Whether the drawing could not read a file, so that another try can give other pictures.
-    fn incomplete(&self) -> bool {
-        self.files.values().any(|asked| *asked == Asked::Failed)
-    }
-
     /// Whether each file that the drawing asked for is the one that it would get now, and the same proxies are
     /// left out.
     fn inputs_current(&self, loaded: &Loaded, assets: &mut LookupAssets<'_>) -> bool {
@@ -355,46 +403,53 @@ impl List {
                 }
                 match asked {
                     Asked::NotFound => loaded.files.get(path).is_none(),
-                    Asked::Failed => loaded.files.get(path).is_some(),
-                    Asked::Found { source, pbo, at } => {
-                        assets.locate(path).is_some_and(|(entry, now)| {
-                            entry.pbo.source == *source && entry.pbo.pbo == *pbo && now == Some(*at)
-                        })
-                    }
+                    Asked::File {
+                        source, pbo, at, ..
+                    } => assets.locate(path).is_some_and(|(entry, now)| {
+                        entry.pbo.source == *source
+                            && entry.pbo.pbo == *pbo
+                            && at.is_some()
+                            && now == *at
+                    }),
                 }
             })
     }
 
     /// The pictures of the list in `dir`; [`None`] when one is missing or damaged, or they are not those of
-    /// `options`.
-    fn stored_pictures(&self, options: &PictureOptions) -> Option<Vec<Picture>> {
+    /// `options`. A picture with another time and the same bytes gets this time in the list, and the flag is true.
+    fn stored_pictures(&mut self, options: &PictureOptions) -> Option<(Vec<Picture>, bool)> {
         if self.failed.is_some() {
-            return Some(Vec::new());
+            return Some((Vec::new(), false));
         }
         if self.pictures.len() != options.shots.len() {
             return None;
         }
-        options
+        let mut retimed = false;
+        let pictures = options
             .shots
             .iter()
-            .zip(&self.pictures)
+            .zip(&mut self.pictures)
             .map(|(shot, stored)| {
                 if stored.shot != shot.name || !is_sha1(&stored.sha1) {
                     return None;
                 }
                 let file = options.dir.join(format!("{}.webp", stored.sha1));
-                let meta = fs::metadata(&file).ok()?;
+                let meta = fs::symlink_metadata(&file).ok()?;
                 if !meta.is_file() || meta.len() != stored.size {
                     return None;
                 }
-                if time_of(&meta) != stored.mtime_ns
-                    && hex(&Sha1::digest(fs::read(&file).ok()?)) != stored.sha1
-                {
-                    return None;
+                let time = time_of(&meta);
+                if time != stored.mtime_ns {
+                    if hex(&Sha1::digest(fs::read(&file).ok()?)) != stored.sha1 {
+                        return None;
+                    }
+                    stored.mtime_ns = time;
+                    retimed = true;
                 }
                 Some(Picture::new(shot.name, file, stored.sha1.clone()))
             })
-            .collect()
+            .collect::<Option<Vec<_>>>()?;
+        Some((pictures, retimed))
     }
 }
 
@@ -419,25 +474,25 @@ impl Assets for Recorder<'_, '_> {
             self.files.insert(path.to_string(), Asked::NotFound);
             return None;
         };
-        let (asked, read) = match read {
-            Ok((bytes, at)) => {
-                let found = Asked::Found {
-                    source: entry.pbo.source.clone(),
-                    pbo: entry.pbo.pbo.clone(),
-                    at,
-                };
-                (found, Ok(bytes))
-            }
+        let (source, pbo) = (entry.pbo.source.clone(), entry.pbo.pbo.clone());
+        let (at, read) = match read {
+            Ok((bytes, at)) => (Some(at), Ok(bytes)),
             Err(why) => {
                 self.failure = Some(why.to_string());
                 // the warnings of the drawing are stored in the list, which names no path of this machine
                 let why = error!(
                     "it cannot be read from the PBO {} of {}",
-                    printable(&entry.pbo.pbo),
-                    printable(&entry.pbo.source)
+                    printable(&pbo),
+                    printable(&source)
                 );
-                (Asked::Failed, Err(why))
+                (self.assets.locate(path).and_then(|(_, at)| at), Err(why))
             }
+        };
+        let asked = Asked::File {
+            source,
+            pbo,
+            at,
+            failed: read.is_err(),
         };
         self.files.insert(path.to_string(), asked);
         Some(read)
@@ -517,17 +572,22 @@ fn draw(
     }
 }
 
-/// Where the list of a model is.
-fn list_path(dir: &Path, model: &str) -> (PathBuf, String) {
-    let name = format!("{}.json", hex(&Sha1::digest(model_key(model))));
-    (dir.join(&name), name)
+/// The name of the list of a model.
+fn list_name(model: &str) -> String {
+    format!("{}.json", hex(&Sha1::digest(model_key(model))))
 }
 
-/// Writes the picture, unless it is there; gives its length and time.
+/// Writes the picture, unless it is there and young; gives its length and time.
 fn write_picture(dir: &Path, name: &str, bytes: &[u8]) -> Result<(u64, u128), Error> {
     let path = dir.join(name);
-    // another model or program can have written it; keeping it keeps the time that their lists have
-    if fs::read(&path).map_or(true, |there| there != bytes) {
+    // another model or program can have written it; keeping it keeps the time that their lists have. An old one
+    // is written again, so that a removal does not take it before its list is there.
+    let there = fs::symlink_metadata(&path).is_ok_and(|meta| {
+        meta.is_file() && u64::try_from(bytes.len()).is_ok_and(|length| meta.len() == length)
+    });
+    let kept =
+        there && !older_than(&path, RENEW_AGE) && fs::read(&path).is_ok_and(|there| there == bytes);
+    if !kept {
         write_unsynced(dir, name, bytes)?;
     }
     let meta = fs::metadata(&path).map_err(|why| error!("{}: {why}", path.display()))?;
@@ -555,26 +615,64 @@ fn finish(
     }
     let dir = &options.dir;
     let failed = |why: Error| error!("cannot store a picture in {}: {why}", dir.display());
-    for (shot, bytes) in options.shots.iter().zip(&images) {
-        let sha1 = hex(&Sha1::digest(bytes));
-        let name = format!("{sha1}.webp");
-        let (size, mtime_ns) = write_picture(dir, &name, bytes).map_err(failed)?;
-        record
-            .pictures
-            .push(Picture::new(shot.name, dir.join(&name), sha1.clone()));
-        list.pictures.push(Stored {
+    list.pictures = options
+        .shots
+        .iter()
+        .zip(&images)
+        .map(|(shot, bytes)| Stored {
             shot: shot.name.to_string(),
-            sha1,
-            size,
-            mtime_ns,
-        });
+            sha1: hex(&Sha1::digest(bytes)),
+            // the longest values, until the file is written
+            size: u64::MAX,
+            mtime_ns: u128::MAX,
+        })
+        .collect();
+    if json(&list)?.len() > usize::try_from(MAX_LIST).unwrap_or(usize::MAX) {
+        // only the model itself stays, so that a change of it draws again
+        let own = model_key(&list.model);
+        list.files.retain(|path, _| *path == own);
+        list.skipped.clear();
+        list.warnings.clear();
+        list.pictures.clear();
+        list.failed = Some("the drawing asks for too many files to list them".to_string());
     }
-    let bytes = serde_json::to_vec(&list).map_err(|why| error!("{why}"))?;
-    write_unsynced(dir, &list_path(dir, &list.model).1, &bytes).map_err(failed)?;
+    for (stored, bytes) in list.pictures.iter_mut().zip(&images) {
+        let name = format!("{}.webp", stored.sha1);
+        (stored.size, stored.mtime_ns) = write_picture(dir, &name, bytes).map_err(failed)?;
+    }
+    record.pictures = options
+        .shots
+        .iter()
+        .zip(&list.pictures)
+        .map(|(shot, stored)| {
+            let file = dir.join(format!("{}.webp", stored.sha1));
+            Picture::new(shot.name, file, stored.sha1.clone())
+        })
+        .collect();
+    write_unsynced(dir, &list_name(&list.model), &json(&list)?).map_err(failed)?;
     if let Some(why) = &list.failed {
         no_pictures(record, why, detail.as_deref(), warnings);
     }
     Ok(())
+}
+
+fn json(list: &List) -> Result<Vec<u8>, Error> {
+    serde_json::to_vec(list).map_err(|why| error!("{why}"))
+}
+
+/// Runs `make` for the record. A panic in it takes only the pictures of the record, which then says so; the
+/// flag is false, and what `make` used can be half done.
+pub(super) fn guarded(
+    record: &mut ModelRecord,
+    warnings: &mut dyn WarningSink,
+    make: impl FnOnce(&mut ModelRecord, &mut dyn WarningSink) -> Result<(), Error>,
+) -> (Result<(), Error>, bool) {
+    if let Ok(result) = catch_unwind(AssertUnwindSafe(|| make(record, warnings))) {
+        return (result, true);
+    }
+    record.pictures.clear();
+    problem(record, "no pictures: the drawing stopped", None, warnings);
+    (Ok(()), false)
 }
 
 /// The problem of a model that cannot be drawn. A reason that the record has already is not said twice.
@@ -606,6 +704,10 @@ fn key_of(options: &PictureOptions, scene: &SceneOptions) -> Result<String, Erro
         })
         .collect();
     let render = options.render;
+    let theme = match render.theme {
+        Theme::Light => 0_u8,
+        Theme::Dark => 1,
+    };
     let versions = (
         LIST_FORMAT,
         DRAWING_FORMAT,
@@ -616,7 +718,7 @@ fn key_of(options: &PictureOptions, scene: &SceneOptions) -> Result<String, Erro
         render.width,
         render.height,
         render.decorations,
-        render.theme == crate::render::Theme::Dark,
+        theme,
         render.background,
     );
     let class = (&scene.textures, &scene.materials);
@@ -652,21 +754,28 @@ pub(super) fn make(
     scene.model_path.clone_from(&record.model);
     let key = key_of(options, &scene)?;
     if !options.refresh {
-        let (path, _) = list_path(&options.dir, &record.model);
+        let name = list_name(&record.model);
         // a list that cannot be read is like none
-        let list = List::read(&path).ok().flatten().filter(|list| {
-            list.key == key
-                && !(options.draw && list.incomplete())
-                && list.inputs_current(loaded, assets)
-        });
-        if let Some(list) = list
-            && let Some(pictures) = list.stored_pictures(options)
+        let list = List::read(&options.dir.join(&name))
+            .ok()
+            .flatten()
+            .filter(|list| {
+                list.key == key
+                    && model_key(&list.model) == model_key(&record.model)
+                    && list.inputs_current(loaded, assets)
+            });
+        if let Some(mut list) = list
+            && let Some((pictures, retimed)) = list.stored_pictures(options)
             && let Some(noted) = list
                 .warnings
-                .into_iter()
-                .map(|noted| noted.warning(&WARNINGS))
+                .iter()
+                .map(|noted| noted.clone().warning(&WARNINGS))
                 .collect::<Option<Vec<_>>>()
         {
+            if retimed {
+                // a list that cannot be written only makes the next run read the picture again
+                let _ = write_unsynced(&options.dir, &name, &json(&list)?);
+            }
             for warning in noted {
                 warnings.warn(warning);
             }
@@ -695,6 +804,24 @@ mod tests {
     use crate::p3d::{Face, LOD, P3D, Point, Vertex};
     use crate::pbo::PBO;
     use crate::warning::Warnings;
+
+    #[test]
+    fn a_panic_of_the_drawing_takes_only_the_pictures() {
+        let mut record = ModelRecord::new("a.p3d");
+        record.source = "vanilla".to_string();
+        let mut warnings = Warnings::new();
+        let (result, whole) = guarded(&mut record, &mut warnings, |record, _| {
+            record
+                .pictures
+                .push(Picture::new("front", PathBuf::new(), "a"));
+            panic!("the drawing fails");
+        });
+        assert!(result.is_ok() && !whole);
+        assert_eq!(record.source, "vanilla");
+        assert_eq!(record.pictures, []);
+        assert_eq!(record.problems, ["no pictures: the drawing stopped"]);
+        assert_eq!(warnings.warnings().len(), 1);
+    }
 
     #[test]
     fn a_file_that_changes_while_drawing_is_not_kept() {

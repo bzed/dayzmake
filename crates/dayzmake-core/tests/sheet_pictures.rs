@@ -21,7 +21,7 @@ use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::sheet::{
-    ModelRecord, PictureOptions, SheetOptions, Shot, remove_unused_pictures, sheet,
+    ModelRecord, PictureOptions, SheetOptions, Shot, UnusedOptions, remove_unused_pictures, sheet,
 };
 use dayzmake_core::warning::{Warning, Warnings};
 use tempfile::TempDir;
@@ -490,8 +490,13 @@ fn a_damaged_list_or_picture_is_drawn_again() {
             "damage {number}"
         );
     }
-    // another time and the same bytes: nothing is drawn
+    // another time and the same bytes: nothing is drawn, and the list takes the new time, so that the next run
+    // does not read the picture again
     set_time(&file, old());
+    install.age_lists();
+    assert_eq!(run(&loaded, &[WALL], install.options()).0, first);
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), old());
+    assert_eq!(install.written(), 1);
     install.age_lists();
     assert_eq!(run(&loaded, &[WALL], install.options()).0, first);
     assert_eq!(install.written(), 0);
@@ -563,54 +568,6 @@ fn unusable_options_or_a_folder_that_cannot_be_made_end_the_run() {
 }
 
 #[test]
-fn unused_pictures_and_only_those_are_removed() {
-    let install = Install::new();
-    assert_eq!(remove_unused_pictures(&install.pictures).unwrap(), 0);
-    let loaded = install.load();
-    let (records, _) = run(&loaded, &[WALL, SKIN], install.options());
-    let used = install.files("webp");
-    let orphan = install.pictures.join(format!("{}.webp", "a".repeat(40)));
-    let young = install.pictures.join(format!("{}.webp", "b".repeat(40)));
-    let temporary = install
-        .pictures
-        .join(format!(".{}.webp.1.2.tmp", "c".repeat(40)));
-    let foreign = install.pictures.join("holiday.webp");
-    let notes = install.pictures.join("notes.json");
-    for file in [&orphan, &young, &temporary, &foreign, &notes] {
-        fs::write(file, b"x").unwrap();
-    }
-    for file in used.iter().chain([&orphan, &temporary, &foreign, &notes]) {
-        set_time(file, old());
-    }
-    assert_eq!(remove_unused_pictures(&install.pictures).unwrap(), 2);
-    assert!(!orphan.exists() && !temporary.exists());
-    assert!(young.exists() && foreign.exists() && notes.exists());
-    assert!(used.iter().all(|file| file.exists()));
-    assert!(records[WALL].pictures.iter().all(|p| p.file.exists()));
-}
-
-#[test]
-fn a_file_that_cannot_be_read_is_tried_again_and_its_list_has_no_local_path() {
-    let install = Install::new();
-    let loaded = install.load();
-    fs::remove_file(install.game.join("addons/data.pbo")).unwrap();
-    let first = run(&loaded, &[WALL], install.options());
-    assert_eq!(first.0[WALL].pictures.len(), 6);
-    let local = install.tmp.path().to_str().unwrap();
-    for list in install.files("json") {
-        let text = fs::read_to_string(list).unwrap();
-        assert!(text.contains("Failed"), "{text}");
-        assert!(!text.contains(local), "{text}");
-    }
-    install.age_lists();
-    let stored = run(&loaded, &[WALL], install.options().with_draw(false));
-    assert_eq!(stored, first);
-    assert_eq!(install.written(), 0);
-    run(&loaded, &[WALL], install.options());
-    assert_eq!(install.written(), 1);
-}
-
-#[test]
 fn one_and_four_threads_give_the_same_pictures() {
     let install = Install::new();
     let loaded = install.load();
@@ -636,4 +593,253 @@ fn one_and_four_threads_give_the_same_pictures() {
     });
     assert_eq!(one.len(), 18);
     assert_eq!(one, four);
+}
+
+fn models(list: &[&str]) -> UnusedOptions {
+    UnusedOptions::new(list.iter().map(ToString::to_string).collect())
+}
+
+fn age_pictures(install: &Install) {
+    for picture in install.files("webp") {
+        set_time(&picture, old());
+    }
+}
+
+#[test]
+fn unused_pictures_and_only_those_are_removed() {
+    let install = Install::new();
+    let gone = remove_unused_pictures(&install.pictures, &models(&[])).unwrap();
+    assert_eq!(gone, 0);
+    let loaded = install.load();
+    let (records, _) = run(&loaded, &[WALL, SKIN], install.options());
+    let used = install.files("webp");
+    let lists = install.files("json");
+    let orphan = install.pictures.join(format!("{}.webp", "a".repeat(40)));
+    let young = install.pictures.join(format!("{}.webp", "b".repeat(40)));
+    let temporary = install
+        .pictures
+        .join(format!(".{}.webp.1.2.tmp", "c".repeat(40)));
+    let foreign = install.pictures.join("holiday.webp");
+    let notes = install.pictures.join("notes.json");
+    let other_notes = install.pictures.join(format!("{}.json", "d".repeat(40)));
+    for file in [&orphan, &young, &temporary, &foreign, &notes, &other_notes] {
+        fs::write(file, b"{}").unwrap();
+    }
+    age_pictures(&install);
+    for file in [&temporary, &notes, &other_notes] {
+        set_time(file, old());
+    }
+    set_time(&young, SystemTime::now());
+    let gone = remove_unused_pictures(&install.pictures, &models(&[WALL, SKIN])).unwrap();
+    assert_eq!(gone, 2);
+    assert!(!orphan.exists() && !temporary.exists());
+    assert!(
+        [&young, &foreign, &notes, &other_notes]
+            .iter()
+            .all(|f| f.exists())
+    );
+    assert!(used.iter().chain(&lists).all(|file| file.exists()));
+    assert!(records[WALL].pictures.iter().all(|p| p.file.exists()));
+}
+
+#[test]
+fn the_lists_of_other_models_go_and_kept_pictures_stay() {
+    let install = Install::new();
+    let loaded = install.load();
+    let (records, _) = run(&loaded, &[WALL, SKIN], install.options());
+    age_pictures(&install);
+    let kept = &records[SKIN].pictures[0];
+    let options = models(&["DZ\\Walls\\Wall.p3d"]).with_keep([kept.sha1.clone()]);
+    assert!(remove_unused_pictures(&install.pictures, &options).unwrap() > 1);
+    assert_eq!(install.files("json").len(), 1);
+    assert!(kept.file.exists());
+    assert!(records[WALL].pictures.iter().all(|p| p.file.exists()));
+    assert!(!records[SKIN].pictures[4].file.exists());
+}
+
+#[test]
+fn a_picture_that_is_used_again_is_young_again() {
+    let install = Install::new();
+    let loaded = install.load();
+    run(&loaded, &[WALL], install.options());
+    for list in install.files("json") {
+        fs::remove_file(list).unwrap();
+    }
+    age_pictures(&install);
+    let (records, _) = run(&loaded, &[WALL], install.options());
+    for picture in &records[WALL].pictures {
+        let age = fs::metadata(&picture.file)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed();
+        assert!(age.unwrap() < Duration::from_secs(300), "{}", picture.shot);
+    }
+    // the list has the new times
+    install.age_lists();
+    run(&loaded, &[WALL], install.options());
+    assert_eq!(install.written(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_a_picture_is_drawn_again() {
+    let install = Install::new();
+    let loaded = install.load();
+    let (records, _) = run(&loaded, &[WALL], install.options());
+    let file = &records[WALL].pictures[0].file;
+    let good = fs::read(file).unwrap();
+    let other = install.tmp.path().join("other");
+    fs::write(&other, vec![0; good.len()]).unwrap();
+    fs::remove_file(file).unwrap();
+    std::os::unix::fs::symlink(&other, file).unwrap();
+    run(&loaded, &[WALL], install.options());
+    assert!(fs::symlink_metadata(file).unwrap().is_file());
+    assert_eq!(fs::read(file).unwrap(), good);
+}
+
+#[test]
+fn the_list_of_another_model_is_not_taken() {
+    let install = Install::new();
+    let loaded = install.load();
+    run(&loaded, &[OTHER], install.options());
+    let of_other = install.files("json").remove(0);
+    let other = run(&loaded, &[OTHER], install.options()).0;
+    run(&loaded, &[WALL], install.options());
+    let of_wall = install
+        .files("json")
+        .into_iter()
+        .find(|list| *list != of_other)
+        .unwrap();
+    fs::copy(of_wall, &of_other).unwrap();
+    assert_eq!(run(&loaded, &[OTHER], install.options()).0, other);
+}
+
+#[test]
+fn a_pbo_that_is_gone_while_drawing_gives_no_picture() {
+    let install = Install::new();
+    let loaded = install.load();
+    let data = install.game.join("addons/data.pbo");
+    let away = install.tmp.path().join("data.pbo");
+    fs::rename(&data, &away).unwrap();
+    let (records, _) = run(&loaded, &[WALL], install.options());
+    let record = &records[WALL];
+    assert_eq!(record.pictures, []);
+    assert_eq!(
+        record.problems,
+        ["no pictures: a file of the model changed while it was drawn"]
+    );
+    assert_eq!(install.files("json"), Vec::<PathBuf>::new());
+    fs::rename(&away, &data).unwrap();
+    let (records, warnings) = run(&loaded, &[WALL], install.options());
+    assert!(shows(&records[WALL], 0));
+    assert!(records[WALL].problems.is_empty(), "{:?}", records[WALL]);
+    assert!(
+        warnings
+            .iter()
+            .all(|w| w.name != Some("render-missing-texture"))
+    );
+}
+
+#[test]
+fn a_file_that_is_damaged_is_drawn_once_and_its_list_has_no_local_path() {
+    let install = Install::new();
+    let loaded = install.load();
+    // the data of the last entry, a texture, is cut
+    let data = install.game.join("addons/data.pbo");
+    let bytes = fs::read(&data).unwrap();
+    fs::write(&data, &bytes[..bytes.len() - 100]).unwrap();
+    let first = run(&loaded, &[WALL], install.options());
+    assert_eq!(first.0[WALL].pictures.len(), 6, "{first:?}");
+    assert!(
+        first
+            .1
+            .iter()
+            .any(|w| w.name == Some("render-missing-texture")),
+        "{first:?}"
+    );
+    let local = install.tmp.path().to_str().unwrap();
+    for list in install.files("json") {
+        let text = fs::read_to_string(list).unwrap();
+        assert!(text.contains("\"failed\":true"), "{text}");
+        assert!(!text.contains(local), "{text}");
+    }
+    install.age_lists();
+    let second = run(&loaded, &[WALL], install.options());
+    assert_eq!(second.0, first.0);
+    assert_eq!(install.written(), 0);
+}
+
+#[test]
+fn a_list_that_would_be_too_long_is_a_stored_failure() {
+    let install = Install::new();
+    let mut lod = LOD::new(1.0);
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    for number in 0..4095 {
+        let texture = format!("dz\\many\\{number:0>1010}.paa");
+        add_face(
+            &mut lod,
+            &[[0.0, 0.0, 0.0], [0.0, 2.0, 0.0], [2.0, 0.0, 0.0]],
+            &texture,
+        );
+    }
+    let mut p3d = P3D::new(257);
+    p3d.lods.push(lod);
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    write_pbo(
+        &install.game,
+        "many.pbo",
+        "dz\\many",
+        &[("many.p3d", &bytes)],
+    );
+    let loaded = install.load();
+    let many = "dz\\many\\many.p3d";
+    let first = run(&loaded, &[many], install.options()).0;
+    assert_eq!(first[many].pictures, []);
+    assert_eq!(
+        first[many].problems.last().unwrap(),
+        "no pictures: the drawing asks for too many files to list them"
+    );
+    install.age_lists();
+    assert_eq!(run(&loaded, &[many], install.options()).0, first);
+    assert_eq!(install.written(), 0);
+}
+
+/// Two faces in planes of constant x: red at x = -1 m, green at x = 1 m.
+fn sides() -> Vec<u8> {
+    let mut lod = LOD::new(1.0);
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    for (x, texture) in [
+        (-1.0, "dz\\data\\red_co.paa"),
+        (1.0, "dz\\data\\green_co.paa"),
+    ] {
+        add_face(
+            &mut lod,
+            &[[x, 0.0, -1.0], [x, 2.0, -1.0], [x, 2.0, 1.0], [x, 0.0, 1.0]],
+            texture,
+        );
+    }
+    let mut p3d = P3D::new(257);
+    p3d.lods.push(lod);
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn right_shows_the_side_at_minus_x_and_left_that_at_plus_x() {
+    let install = Install::new();
+    write_pbo(
+        &install.game,
+        "sides.pbo",
+        "dz\\sides",
+        &[("sides.p3d", &sides())],
+    );
+    let model = "dz\\sides\\sides.p3d";
+    let (records, _) = run(&install.load(), &[model], install.options());
+    let record = &records[model];
+    let seen = |shot, channel| columns(record, shot, channel).len() > 500;
+    assert!(seen("right", 0) && !seen("right", 1));
+    assert!(seen("left", 1) && !seen("left", 0));
 }
