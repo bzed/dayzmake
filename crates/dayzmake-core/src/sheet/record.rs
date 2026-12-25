@@ -1,26 +1,19 @@
-//! The record of one model and the threads that make the records.
+//! The record of one model.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::io::{Cursor, Error};
-use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::thread;
+use std::collections::BTreeMap;
+use std::io::Error;
+use std::sync::atomic::AtomicBool;
 
-use crate::building::{BuildingShape, Kind, KindOptions, Meshes, kind};
+use super::pool;
+use super::select::{Candidates, is_short};
+use crate::building::{BuildingFilter, BuildingShape, Kind, KindOptions, Meshes, kind};
 use crate::error::printable;
 use crate::index::catalogue::{Whole, model_key};
 use crate::index::load::Loaded;
 use crate::measure::{Anchor, Measurement, ModelShape, Placement, placement_height};
-use crate::odol::{
-    MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_ROADWAY, ReadOptions, same_resolution,
-};
-use crate::p3d::P3D;
 use crate::plan::{Plan, PlanOptions};
 use crate::render::{Assets, LookupAssets};
 use crate::warning::{Warning, WarningSink, Warnings};
-
-/// Threads of [`SheetOptions::default`], when the machine has as many.
-const DEFAULT_THREADS: usize = 4;
 
 /// A class that uses a model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,23 +29,61 @@ pub struct ClassUse {
     /// [`CatalogueEntry::reversed`](crate::index::catalogue::CatalogueEntry::reversed). The record stays in the
     /// axes of the file.
     pub reversed: bool,
+    /// The name of the class in the game; empty without one.
+    pub display_name: String,
+    /// The short description of the class; empty without one.
+    pub description: String,
+    /// The start state of the class hides all parts, as
+    /// [`CatalogueEntry::all_parts_hidden`](crate::index::catalogue::CatalogueEntry::all_parts_hidden).
+    pub all_parts_hidden: bool,
 }
 
 impl ClassUse {
-    /// The use of a model by `class` of `source`.
+    /// The use of a model by `class` of `source`: not placeable, not turned and without texts.
     #[must_use]
-    pub fn new(
-        class: impl Into<String>,
-        source: impl Into<String>,
-        placeable: bool,
-        reversed: bool,
-    ) -> Self {
+    pub fn new(class: impl Into<String>, source: impl Into<String>) -> Self {
         Self {
             class: class.into(),
             source: source.into(),
-            placeable,
-            reversed,
+            placeable: false,
+            reversed: false,
+            display_name: String::new(),
+            description: String::new(),
+            all_parts_hidden: false,
         }
+    }
+
+    /// Sets [`ClassUse::placeable`].
+    #[must_use]
+    pub fn with_placeable(mut self, placeable: bool) -> Self {
+        self.placeable = placeable;
+        self
+    }
+
+    /// Sets [`ClassUse::reversed`].
+    #[must_use]
+    pub fn with_reversed(mut self, reversed: bool) -> Self {
+        self.reversed = reversed;
+        self
+    }
+
+    /// Sets [`ClassUse::display_name`] and [`ClassUse::description`].
+    #[must_use]
+    pub fn with_texts(
+        mut self,
+        display_name: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        self.display_name = display_name.into();
+        self.description = description.into();
+        self
+    }
+
+    /// Sets [`ClassUse::all_parts_hidden`].
+    #[must_use]
+    pub fn with_all_parts_hidden(mut self, all_parts_hidden: bool) -> Self {
+        self.all_parts_hidden = all_parts_hidden;
+        self
     }
 }
 
@@ -150,6 +181,10 @@ pub struct ModelRecord {
     /// The building shape and its kind; [`None`] when [`building_shape`](crate::building::building_shape) finds
     /// no building, whatever the path says.
     pub building: Option<Building>,
+    /// The model is one of the buildings: a candidate of
+    /// [`Selection::Buildings`](super::Selection::Buildings) with the filter of [`SheetOptions::buildings`], with a
+    /// [`ModelRecord::building`] that is not longer than 150 m.
+    pub is_building: bool,
     /// The floor plan; [`None`] without a Geometry LOD, or with a problem.
     pub plan: Option<Plan>,
     /// Why parts of the record are missing. The texts name paths in the game only.
@@ -170,6 +205,7 @@ impl ModelRecord {
             places: Vec::new(),
             proxies: Vec::new(),
             building: None,
+            is_building: false,
             plan: None,
             problems: Vec::new(),
         }
@@ -180,18 +216,20 @@ impl ModelRecord {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SheetOptions {
-    /// Most threads that read models; 0 counts as 1.
+    /// Most threads that read models; 0 counts as 1, and more than 64 as 64.
     pub threads: usize,
+    /// The filter of [`ModelRecord::is_building`].
+    pub buildings: BuildingFilter,
     /// What the floor plans show.
     pub plan: PlanOptions,
 }
 
 impl Default for SheetOptions {
-    /// 4 threads, or the number of processors when that is smaller, and the default plan.
+    /// 4 threads, or the number of processors when that is smaller, the default plan and the default filter.
     fn default() -> Self {
-        let processors = thread::available_parallelism().map_or(1, usize::from);
         Self {
-            threads: processors.min(DEFAULT_THREADS),
+            threads: pool::default_threads(),
+            buildings: BuildingFilter::default(),
             plan: PlanOptions::default(),
         }
     }
@@ -205,6 +243,13 @@ impl SheetOptions {
         self
     }
 
+    /// Marks the buildings by this filter.
+    #[must_use]
+    pub fn with_buildings(mut self, buildings: BuildingFilter) -> Self {
+        self.buildings = buildings;
+        self
+    }
+
     /// Draws the floor plans with these options.
     #[must_use]
     pub fn with_plan(mut self, plan: PlanOptions) -> Self {
@@ -215,8 +260,6 @@ impl SheetOptions {
 
 /// What a thread gives for one model.
 type Done = (ModelRecord, Vec<Warning>);
-/// A model to read, and where its record goes.
-type Job<'a> = (&'a str, SyncSender<Done>);
 
 /// Makes the record of each model of `models`, which are paths as [`select`](super::select) gives them, and gives
 /// it to `each`.
@@ -228,7 +271,8 @@ type Job<'a> = (&'a str, SyncSender<Done>);
 ///
 /// # Errors
 ///
-/// Returns the first error of `each`, and an error when a thread stops.
+/// Returns the first error of `each`, and an error when the system refuses a thread. A thread that fails for a model
+/// gives that model a problem; it does not end the run.
 pub fn sheet(
     loaded: &Loaded,
     models: &[String],
@@ -237,64 +281,42 @@ pub fn sheet(
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
     let classes = classes(loaded);
-    let threads = options.threads.clamp(1, models.len().max(1));
-    let ahead = threads.saturating_mul(2);
-    thread::scope(|scope| {
-        // in the closure, so that the threads end when it returns
-        let (jobs, queue) = sync_channel::<Job<'_>>(ahead);
-        let queue = std::sync::Arc::new(Mutex::new(queue));
-        for _ in 0..threads {
-            let queue = std::sync::Arc::clone(&queue);
-            let classes = &classes;
-            scope.spawn(move || work(loaded, classes, options, &queue));
-        }
-        let mut next = models.iter();
-        let mut waiting: VecDeque<Receiver<Done>> = VecDeque::new();
-        loop {
-            while waiting.len() < ahead
-                && let Some(model) = next.next()
-            {
-                let (done, record) = sync_channel(1);
-                jobs.send((model, done)).map_err(|_| stopped())?;
-                waiting.push_back(record);
-            }
-            let Some(record) = waiting.pop_front() else {
-                return Ok(());
-            };
-            let (record, raised) = record.recv().map_err(|_| stopped())?;
+    let candidates = Candidates::new(loaded, &options.buildings);
+    let with_classes = |model: &str, mut done: Done| {
+        done.0.classes = classes.get(&model_key(model)).cloned().unwrap_or_default();
+        done
+    };
+    pool::run(
+        models,
+        options.threads,
+        &AtomicBool::new(false),
+        || LookupAssets::new(&loaded.files, loaded.roots.clone()),
+        |assets, model| {
+            let mut raised = Warnings::new();
+            raised.unlimited(); // the sink of the caller has the quota
+            let mut record = record_of(loaded, model, options, assets, &mut raised);
+            record.is_building = candidates.contains(&record.model, &record.source)
+                && record.building.as_ref().is_some_and(|b| is_short(&b.shape));
+            with_classes(model, (record, raised.into_warnings()))
+        },
+        |model| {
+            let mut raised = Warnings::new();
+            let mut record = ModelRecord::new(model.as_str());
+            problem(
+                &mut record,
+                "the reader of the model stopped",
+                None,
+                &mut raised,
+            );
+            with_classes(model, (record, raised.into_warnings()))
+        },
+        &mut |(record, raised)| {
             for warning in raised {
                 warnings.warn(warning);
             }
-            each(record)?;
-        }
-    })
-}
-
-fn stopped() -> Error {
-    error!("a reader of the models stopped")
-}
-
-/// Makes the records of the jobs of `queue` until it closes.
-fn work(
-    loaded: &Loaded,
-    classes: &BTreeMap<String, Vec<ClassUse>>,
-    options: &SheetOptions,
-    queue: &Mutex<Receiver<Job<'_>>>,
-) {
-    let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
-    loop {
-        // the lock is free again before the model is read
-        let job = queue.lock().ok().and_then(|queue| queue.recv().ok());
-        let Some((model, done)) = job else {
-            return;
-        };
-        let mut warnings = Warnings::new();
-        warnings.unlimited(); // the sink of the caller has the quota
-        let mut record = record_of(loaded, model, options, &mut assets, &mut warnings);
-        record.classes = classes.get(&model_key(model)).cloned().unwrap_or_default();
-        // nobody waits for it after an error of the callback
-        let _ = done.send((record, warnings.into_warnings()));
-    }
+            each(record)
+        },
+    )
 }
 
 /// The classes that use each model, by the key of the model, in the order of the catalogue.
@@ -303,12 +325,12 @@ fn classes(loaded: &Loaded) -> BTreeMap<String, Vec<ClassUse>> {
     for entry in loaded.catalogue.entries() {
         if let Some(class) = &entry.class {
             let of_model = classes.entry(model_key(&entry.model)).or_default();
-            of_model.push(ClassUse::new(
-                class,
-                &entry.source,
-                entry.placeable,
-                entry.reversed,
-            ));
+            let class = ClassUse::new(class, &entry.source)
+                .with_placeable(entry.placeable)
+                .with_reversed(entry.reversed)
+                .with_texts(&entry.display_name, &entry.description)
+                .with_all_parts_hidden(entry.all_parts_hidden);
+            of_model.push(class);
         }
     }
     classes
@@ -384,47 +406,23 @@ fn record_of(
     record
 }
 
-/// The plan and the building of the model in `bytes`.
+/// The plan and the building of the model in `bytes`. The property `map` is that of the shape of the record.
 fn draw(record: &mut ModelRecord, bytes: &[u8], options: &PlanOptions) -> Result<(), Error> {
-    let Some((meshes, map)) = meshes(bytes)? else {
+    let Some(meshes) = Meshes::read(bytes)? else {
         return Ok(());
     };
     let (plan, shape) = Plan::of_building(&meshes, options)?;
     record.plan = Some(plan);
     record.building = shape.map(|shape| {
         let mut known = KindOptions::default();
-        if let Some(map) = map {
-            known = known.with_map(map);
+        let map = record.shape.as_ref().map(|model| model.property("map"));
+        if let Some(map) = map.filter(|map| !map.is_empty()) {
+            known = known.with_map(map.to_string());
         }
         let kind = kind(&record.model, &shape, &known);
         Building::new(shape, kind)
     });
     Ok(())
-}
-
-/// The meshes of a model and its property `map`; [`None`] without a Geometry LOD.
-fn meshes(bytes: &[u8]) -> Result<Option<(Meshes, Option<String>)>, Error> {
-    let is_map = |name: &str| name.eq_ignore_ascii_case("map");
-    if bytes.starts_with(b"MLOD") {
-        let model = P3D::read(&mut Cursor::new(bytes))?;
-        let map = model
-            .lods
-            .iter()
-            .filter(|lod| same_resolution(lod.resolution, RESOLUTION_GEOMETRY))
-            .flat_map(|lod| &lod.taggs)
-            .filter(|tagg| tagg.active != 0)
-            .filter_map(crate::p3d::Tagg::property)
-            .find_map(|(name, value)| is_map(&name).then_some(value));
-        return Ok(Meshes::of_mlod(&model)?.map(|meshes| (meshes, map)));
-    }
-    let wanted = MeshLods::Resolutions(vec![RESOLUTION_GEOMETRY, RESOLUTION_ROADWAY]);
-    let options = ReadOptions::new().meshes(wanted);
-    let model = Odol::read_with(&mut Cursor::new(bytes), &options)?;
-    let map = model
-        .geometry_properties()
-        .into_iter()
-        .find_map(|(name, value)| is_map(&name).then_some(value));
-    Ok(Meshes::of_odol(&model)?.map(|meshes| (meshes, map)))
 }
 
 /// The placement heights of the whole object at scale 1.

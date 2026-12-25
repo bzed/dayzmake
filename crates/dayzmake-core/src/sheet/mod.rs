@@ -7,9 +7,10 @@
 //!
 //! A record describes the whole model in the axes of its file, as `dayzmake model info` does for a model path: no
 //! part is hidden and nothing is turned. So [`ModelRecord::plan`] agrees with the measurements.
+//! [`ModelRecord::is_building`] says whether the model is one of the buildings, also in a sheet of all models.
 //!
-//! [`sheet`] reads the models with several threads and calls the callback on the thread of the caller, in the order
-//! of the models. The records and the warnings are the same for each number of threads.
+//! [`select`] and [`sheet`] read the models with several threads. [`sheet`] calls the callback on the thread of
+//! the caller, in the order of the models. The records and the warnings are the same for each number of threads.
 //!
 //! # Example
 //!
@@ -20,7 +21,7 @@
 //! use dayzmake_core::index::load::{LoadOptions, load};
 //! use dayzmake_core::index::steam::Branch;
 //! use dayzmake_core::pbo::PBO;
-//! use dayzmake_core::sheet::{Selection, SheetOptions, select, sheet};
+//! use dayzmake_core::sheet::{SelectOptions, Selection, SheetOptions, select, sheet};
 //! use dayzmake_core::warning::Warnings;
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,7 +38,8 @@
 //! let mut warnings = Warnings::new();
 //! let loaded = load(&game, &[], &LoadOptions::new(cache, Branch::Stable, "1"), &mut warnings)?;
 //!
-//! let models = select(&loaded, &Selection::Buildings(BuildingFilter::default()))?;
+//! let buildings = Selection::Buildings(BuildingFilter::default());
+//! let models = select(&loaded, &buildings, &SelectOptions::default())?;
 //! sheet(
 //!     &loaded,
 //!     &models,
@@ -53,8 +55,9 @@
 //! # }
 //! ```
 
+mod pool;
 mod record;
 mod select;
 
 pub use record::{Building, ClassUse, ModelRecord, Place, ProxyUse, SheetOptions, sheet};
-pub use select::{Selection, select};
+pub use select::{SelectOptions, Selection, select};

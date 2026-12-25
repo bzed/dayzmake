@@ -109,10 +109,11 @@ turn is an error.
 The `sheet` module needs the features `index` and `render`. It gives the data of a catalogue of models.
 
 - `sheet::select` gives the model paths of a selection: the buildings, all models, or named models. A name is a
-  class, a model path or a regular expression on the model path.
+  class, a model path or a regular expression on the model path. `SelectOptions` has the number of threads.
 - `sheet::sheet` reads each model and gives one `ModelRecord` to a callback, in the order of the paths. The record
   has the classes that use the model, the measurements, the placement heights, the proxies, the building shape and
-  kind, and the floor plan. `SheetOptions` has the number of threads and the options of the plan.
+  kind, and the floor plan. `ModelRecord::is_building` says whether the model is one of the buildings.
+  `SheetOptions` has the number of threads, the options of the plan and the filter of the buildings.
 
 A model that cannot be read has a record that says why, and the warning `sheet-model`.
 

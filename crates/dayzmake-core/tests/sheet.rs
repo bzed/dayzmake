@@ -19,13 +19,13 @@ use std::path::{Path, PathBuf};
 use dayzmake_core::building::{BuildingFilter, Category, Meshes};
 use dayzmake_core::index::cache::CacheOptions;
 use dayzmake_core::index::load::{LoadOptions, Loaded, load};
-use dayzmake_core::index::mods::{ModSpec, resolve_mod};
+use dayzmake_core::index::mods::{ModSource, ModSpec, resolve_mod};
 use dayzmake_core::index::steam::Branch;
 use dayzmake_core::measure::{Anchor, Placement, placement_height};
 use dayzmake_core::odol::RESOLUTION_GEOMETRY;
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
-use dayzmake_core::sheet::{ModelRecord, Selection, SheetOptions, select, sheet};
+use dayzmake_core::sheet::{ModelRecord, SelectOptions, Selection, SheetOptions, select, sheet};
 use dayzmake_core::warning::{Warning, Warnings};
 use house::{Block, model, wall};
 use tempfile::TempDir;
@@ -92,6 +92,13 @@ class CfgVehicles {
     class Land_House_Old : Land_House { scope = 0; };
     class Land_Hall : HouseNoDestruct { scope = 2; model = "\dz\structures\hall.p3d"; };
     class Land_Gone : HouseNoDestruct { scope = 2; model = "\dz\structures\gone.p3d"; };
+    class Land_Gone_Too : HouseNoDestruct { scope = 2; model = "\DZ\Structures\Gone.p3d"; };
+    class Land_Hall_Too : Land_Hall {
+        scope = 1;
+        displayName = "Hall";
+        descriptionShort = "A hall.";
+        model = "\DZ\Structures\HALL.p3d";
+    };
 };
 "#;
 
@@ -153,17 +160,40 @@ impl Install {
         Install { tmp, game }
     }
 
+    /// With a second mod that replaces a building of the game by a PBO with the prefix of the game's, and adds
+    /// a model at a new path there.
+    fn load_replaced(&self) -> Loaded {
+        let dir = self.tmp.path().join("@replace");
+        let room = p3d(&room(), None);
+        write_pbo(
+            &dir,
+            "replace.pbo",
+            "dz\\structures",
+            &[("house.p3d", &room), ("new.p3d", &room)],
+        );
+        self.load_mods(&["@mod", "@replace"])
+    }
+
     fn load(&self) -> Loaded {
+        self.load_mods(&["@mod"])
+    }
+
+    fn load_mods(&self, mods: &[&str]) -> Loaded {
         let cache = CacheOptions::new(self.tmp.path().join("cache"), "test");
         let options = LoadOptions::new(cache, Branch::Stable, "test build");
-        let m = resolve_mod(
-            &ModSpec::Dir(self.tmp.path().join("@mod")),
-            Branch::Stable,
-            &[],
-        )
-        .unwrap();
-        load(&self.game, &[m], &options, &mut Warnings::new()).unwrap()
+        let mods: Vec<ModSource> = mods
+            .iter()
+            .map(|name| {
+                let spec = ModSpec::Dir(self.tmp.path().join(name));
+                resolve_mod(&spec, Branch::Stable, &[]).unwrap()
+            })
+            .collect();
+        load(&self.game, &mods, &options, &mut Warnings::new()).unwrap()
     }
+}
+
+fn pick(loaded: &Loaded, selection: &Selection) -> Result<Vec<String>, Error> {
+    select(loaded, selection, &SelectOptions::default())
 }
 
 fn names(list: &[&str]) -> Selection {
@@ -192,14 +222,14 @@ fn records(
 }
 
 fn one(loaded: &Loaded, name: &str) -> ModelRecord {
-    let models = select(loaded, &names(&[name])).unwrap();
+    let models = pick(loaded, &names(&[name])).unwrap();
     let (mut list, _) = records(loaded, &models, &SheetOptions::default());
     assert_eq!(list.len(), 1, "{models:?}");
     list.remove(0)
 }
 
 fn buildings(loaded: &Loaded) -> Vec<String> {
-    select(loaded, &Selection::Buildings(BuildingFilter::default())).unwrap()
+    pick(loaded, &Selection::Buildings(BuildingFilter::default())).unwrap()
 }
 
 #[test]
@@ -216,7 +246,7 @@ fn the_default_selection_is_the_buildings() {
             r"my\mod\cabin.p3d",
         ]
     );
-    let all = select(&loaded, &Selection::All).unwrap();
+    let all = pick(&loaded, &Selection::All).unwrap();
     assert!(all.contains(&r"dz\gear\shed.p3d".to_string()));
     assert!(all.contains(&r"dz\structures\walls\room.p3d".to_string()));
     let mut sorted = all.clone();
@@ -234,7 +264,7 @@ fn a_small_or_flat_model_is_no_building() {
         let path = format!(r"dz\structures\{name}.p3d");
         assert!(!selected.contains(&path), "{name}");
         // by name it is selected
-        assert_eq!(select(&loaded, &names(&[&path])).unwrap(), [path]);
+        assert_eq!(pick(&loaded, &names(&[&path])).unwrap(), [path]);
     }
     assert!(one(&loaded, r"dz\structures\tiny.p3d").building.is_none());
     assert!(one(&loaded, r"dz\structures\long.p3d").building.is_some());
@@ -256,12 +286,12 @@ fn a_name_is_a_class_then_a_path_then_a_regex() {
     let loaded = install.load();
     let house = [r"dz\structures\house.p3d".to_string()];
     for name in ["land_house", "dz/structures/house", r"structures\\HOUSE\.p"] {
-        assert_eq!(select(&loaded, &names(&[name])).unwrap(), house, "{name}");
+        assert_eq!(pick(&loaded, &names(&[name])).unwrap(), house, "{name}");
     }
     // each model once, sorted
     let both = names(&[r"structures\\h", "Land_House"]);
     assert_eq!(
-        select(&loaded, &both).unwrap(),
+        pick(&loaded, &both).unwrap(),
         [r"dz\structures\hall.p3d", r"dz\structures\house.p3d"]
     );
 }
@@ -271,7 +301,7 @@ fn a_name_without_a_match_is_an_error_that_names_it() {
     let install = Install::new();
     let loaded = install.load();
     for name in ["no_such_thing", "a(b", ""] {
-        let error = select(&loaded, &names(&["Land_House", name])).unwrap_err();
+        let error = pick(&loaded, &names(&["Land_House", name])).unwrap_err();
         assert!(
             error.to_string().contains(&format!("\"{name}\"")),
             "{error}"
@@ -339,7 +369,7 @@ fn the_placement_heights_are_those_of_placement_height() {
 fn a_damaged_model_has_a_problem_and_the_rest_goes_on() {
     let install = Install::new();
     let loaded = install.load();
-    let models = select(&loaded, &names(&["broken", "Land_Gone", "Land_House"])).unwrap();
+    let models = pick(&loaded, &names(&["broken", "Land_Gone", "Land_House"])).unwrap();
     let (list, warnings) = records(&loaded, &models, &SheetOptions::default());
     assert_eq!(list.len(), 3);
     assert!(!list[0].problems.is_empty() && list[0].shape.is_none() && list[0].plan.is_none());
@@ -361,7 +391,7 @@ fn a_damaged_model_has_a_problem_and_the_rest_goes_on() {
 fn one_and_four_threads_give_the_same_records_and_warnings() {
     let install = Install::new();
     let loaded = install.load();
-    let all = select(&loaded, &Selection::All).unwrap();
+    let all = pick(&loaded, &Selection::All).unwrap();
     // more models than the queue holds
     let models: Vec<String> = all.iter().cycle().take(60).cloned().collect();
     let single = records(&loaded, &models, &SheetOptions::default().with_threads(1));
@@ -375,7 +405,7 @@ fn one_and_four_threads_give_the_same_records_and_warnings() {
 fn an_error_of_the_callback_ends_the_run() {
     let install = Install::new();
     let loaded = install.load();
-    let models: Vec<String> = select(&loaded, &Selection::All)
+    let models: Vec<String> = pick(&loaded, &Selection::All)
         .unwrap()
         .iter()
         .cycle()
@@ -414,4 +444,103 @@ fn problems_have_no_local_path() {
         warnings[0].message.contains("structures.pbo"),
         "{warnings:?}"
     );
+}
+
+#[test]
+fn a_pattern_that_does_not_compile_has_its_reason_in_the_error() {
+    let install = Install::new();
+    let loaded = install.load();
+    let error = pick(&loaded, &names(&["a(b"])).unwrap_err().to_string();
+    assert!(error.contains("unclosed group"), "{error}");
+}
+
+#[test]
+fn a_mod_that_replaces_a_building_of_the_game_is_its_source() {
+    let install = Install::new();
+    let loaded = install.load_replaced();
+    let selected = buildings(&loaded);
+    let house = r"dz\structures\house.p3d".to_string();
+    assert!(selected.contains(&house), "{selected:?}");
+    // a new path below the roots is selected by its path, without a class
+    assert!(selected.contains(&r"dz\structures\new.p3d".to_string()));
+    let (list, _) = records(&loaded, &[house], &SheetOptions::default());
+    assert_eq!(list[0].source, "_replace");
+    assert!(list[0].is_building);
+}
+
+#[test]
+fn a_model_has_one_spelling() {
+    let install = Install::new();
+    let loaded = install.load();
+    // two classes write the path in two cases, and one of the models is not there
+    let both = names(&["Land_Hall", "Land_Hall_Too", r"DZ\STRUCTURES\HALL.P3D"]);
+    assert_eq!(pick(&loaded, &both).unwrap(), [r"dz\structures\hall.p3d"]);
+    let gone = pick(&loaded, &names(&["Land_Gone", "Land_Gone_Too"])).unwrap();
+    assert_eq!(gone.len(), 1);
+    assert!(
+        gone[0].to_lowercase() == r"dz\structures\gone.p3d",
+        "{gone:?}"
+    );
+    let (list, _) = records(&loaded, &gone, &SheetOptions::default());
+    assert_eq!(list[0].classes.len(), 2);
+}
+
+#[test]
+fn a_class_use_has_the_texts_of_the_class() {
+    let install = Install::new();
+    let record = one(&install.load(), "Land_Hall_Too");
+    let class = &record.classes[1];
+    assert_eq!(class.class, "CfgVehicles/Land_Hall_Too");
+    assert_eq!(class.display_name, "Hall");
+    assert_eq!(class.description, "A hall.");
+    assert!(!class.all_parts_hidden);
+}
+
+#[test]
+fn is_building_is_the_rule_of_the_selection() {
+    let install = Install::new();
+    let loaded = install.load();
+    let all = pick(&loaded, &Selection::All).unwrap();
+    let (list, _) = records(&loaded, &all, &SheetOptions::default());
+    let marked: Vec<_> = list
+        .iter()
+        .filter(|record| record.is_building)
+        .map(|record| record.model.as_str())
+        .collect();
+    // the selection has the broken model too, which has no shape
+    assert_eq!(
+        marked,
+        [
+            r"dz\structures\hall.p3d",
+            r"dz\structures\house.p3d",
+            r"my\mod\cabin.p3d"
+        ]
+    );
+    // a room outside the roots has a shape and is none
+    let shed = one(&loaded, r"dz\gear\shed.p3d");
+    assert!(shed.building.is_some() && !shed.is_building);
+    let roots = BuildingFilter::default().with_roots(vec![r"dz\gear".to_string()]);
+    let options = SheetOptions::default().with_buildings(roots);
+    let (list, _) = records(&loaded, &[shed.model], &options);
+    assert!(list[0].is_building);
+}
+
+#[test]
+fn one_and_four_threads_select_the_same() {
+    let install = Install::new();
+    let loaded = install.load();
+    let selection = Selection::Buildings(BuildingFilter::default());
+    let one = select(
+        &loaded,
+        &selection,
+        &SelectOptions::default().with_threads(1),
+    )
+    .unwrap();
+    let four = select(
+        &loaded,
+        &selection,
+        &SelectOptions::default().with_threads(4),
+    )
+    .unwrap();
+    assert_eq!(one, four);
 }
