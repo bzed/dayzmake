@@ -222,11 +222,9 @@ fn probe_returns_world_params() {
 
 #[test]
 fn probe_against_a_closed_port_retries_and_names_the_attempts() {
-    // A port that nobody listens on: every connect is refused.
-    let port = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        l.local_addr().expect("addr").port()
-    };
+    // Port 1: no test listens there, so every connect is refused. A port that was bound and freed can go to a
+    // parallel test.
+    let port = 1;
     let host = Host::parse(&format!("127.0.0.1:{port}")).expect("host");
     let mut policy = quick_retry();
     policy.delay_unit = Duration::from_millis(1);

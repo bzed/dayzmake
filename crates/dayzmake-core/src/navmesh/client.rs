@@ -502,18 +502,17 @@ mod tests {
 
     #[test]
     fn lazy_client_retries_the_first_connect() {
-        // A closed port: every connect is refused. With attempts 3 the client sleeps
+        // Port 1: no test listens there, so every connect is refused. A port that was bound and freed can go to a
+        // parallel test. With attempts 3 the client sleeps
         // `delay_unit * 1` and `delay_unit * 2` between them, a lower bound on the time taken.
-        let port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-            l.local_addr().expect("addr").port()
-        };
         let policy = RetryPolicy {
             attempts: 3,
             delay_unit: Duration::from_millis(30),
+            // Windows answers with "refused" only after about 2 s; a timeout is not retried.
+            connect_timeout: Duration::from_secs(10),
             ..RetryPolicy::default()
         };
-        let host = Host::parse(&format!("127.0.0.1:{port}")).expect("host");
+        let host = Host::parse("127.0.0.1:1").expect("host");
         let mut client = Client::lazy(&host, &policy);
         let world = WorldParams::default();
         let started = Instant::now();

@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, Cursor};
 use std::path::Path;
 
+use dayzmake_core::building::{Meshes, building_shape};
 use dayzmake_core::config::Config;
 use dayzmake_core::measure::{ModelShape, measure};
 #[cfg(feature = "navmesh")]
@@ -204,6 +205,34 @@ fn odol_read_seeds() -> io::Result<()> {
     for data in seeds("odol_read")? {
         let _ = Odol::read(&mut Cursor::new(&data));
         let _ = Odol::read_with(&mut Cursor::new(&data), &meshes);
+    }
+    Ok(())
+}
+
+#[test]
+fn building_shape_seeds() -> io::Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/building_shape");
+    // these seeds have a known outcome: whether they read, and then give a shape
+    let named = [
+        ("cut_short", false),
+        ("door_valid", true),
+        ("far_out", false),
+        ("mlod_valid", true),
+        ("shed_valid", true),
+    ];
+    for (name, good) in named {
+        let result = Meshes::read(&fs::read(dir.join(name))?);
+        assert_eq!(result.is_ok(), good, "seed {name}");
+        if let Ok(meshes) = result {
+            let meshes = meshes.ok_or_else(|| io::Error::other(format!("{name}: no meshes")))?;
+            assert!(building_shape(&meshes)?.is_some(), "seed {name}");
+        }
+    }
+    // all others: an error or a shape, never a panic
+    for data in seeds("building_shape")? {
+        if let Ok(Some(meshes)) = Meshes::read(&data) {
+            let _ = building_shape(&meshes);
+        }
     }
     Ok(())
 }

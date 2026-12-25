@@ -18,6 +18,8 @@
 //!   Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again.
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
+//! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the
+//!   inner doors of a building model (MLOD or ODOL), and its category, style and number of storeys.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, drawn on the processor (feature `render`). With `index`,
@@ -67,7 +69,7 @@
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with
 //!   their sizes (`index::catalogue`) and its search (`index::find`), the stringtables (`index::stringtable`),
 //!   mod discovery and the Steam lookup, with the JSON cache of the indexes. It adds the `serde`, `serde_json` and
-//!   `csv` dependencies.
+//!   `csv` dependencies. The types of [`building`] then have the `serde` traits, but not its meshes.
 //!
 //! # Licence
 //!
@@ -119,6 +121,7 @@
 pub use image;
 
 pub mod binarize;
+pub mod building;
 pub mod config;
 pub mod error;
 /// Evaluator for config `__EVAL` / `__EXEC` expressions.

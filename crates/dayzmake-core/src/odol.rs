@@ -676,8 +676,11 @@ fn skip_condensed<R: Read + Seek>(rd: &mut Rd<'_, R>, size: usize) -> Result<(),
 }
 
 /// Whether two LOD resolutions name the same LOD. The files store 10¹³ as 9.99…·10¹², so they are
-/// compared with a relative tolerance and never with `==`.
-fn same_resolution(a: f32, b: f32) -> bool {
+/// compared with a relative tolerance and never with `==`. An infinite or missing number names no LOD.
+pub(crate) fn same_resolution(a: f32, b: f32) -> bool {
+    if !(a.is_finite() && b.is_finite()) {
+        return false;
+    }
     let scale = a.abs().max(b.abs());
     (a - b).abs() <= scale * RESOLUTION_TOLERANCE
 }
