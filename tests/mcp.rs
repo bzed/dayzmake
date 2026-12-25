@@ -2363,7 +2363,10 @@ fn model_plan_keeps_the_svg_when_the_picture_cannot_be_drawn() {
             && answer.contains("too much to draw"),
         "{answer}"
     );
-    assert!(answer.contains("\nNo doors:   no building"), "{answer}");
+    assert!(
+        answer.contains("\nNo doors:   the Geometry LOD has no selections Component01"),
+        "{answer}"
+    );
     assert_eq!(
         replies[0]["result"]["content"].as_array().map(Vec::len),
         Some(1)

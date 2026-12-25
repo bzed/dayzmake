@@ -156,9 +156,25 @@ impl Mesh {
             selections,
         }
     }
+
+    /// Whether a selection `Component…` has a triangle of the mesh. [`building_shape`](super::building_shape)
+    /// reads the collision mesh by these selections only, so without one a model is no building.
+    #[must_use]
+    pub fn has_components(&self) -> bool {
+        self.selections
+            .iter()
+            .any(|s| s.is_component() && corners(self, &s.triangles).next().is_some())
+    }
 }
 
 impl Selection {
+    /// Whether it is one of the convex parts of a collision mesh, by its name.
+    pub(super) fn is_component(&self) -> bool {
+        self.name
+            .get(..9)
+            .is_some_and(|start| start.eq_ignore_ascii_case("component"))
+    }
+
     /// A selection of this name with these vertices and triangles.
     #[must_use]
     pub fn new(name: impl Into<String>, vertices: Vec<u32>, triangles: Vec<u32>) -> Self {
@@ -168,6 +184,21 @@ impl Selection {
             triangles,
         }
     }
+}
+
+/// The corners of the triangles with these indices. A triangle with a corner that is not there is passed over.
+pub(super) fn corners<'a>(
+    mesh: &'a Mesh,
+    triangles: &'a [u32],
+) -> impl Iterator<Item = [u32; 3]> + 'a {
+    triangles
+        .iter()
+        .filter_map(|t| mesh.triangles.get(usize::try_from(*t).ok()?).copied())
+        .filter(|corners| {
+            corners
+                .iter()
+                .all(|i| usize::try_from(*i).is_ok_and(|i| i < mesh.positions.len()))
+        })
 }
 
 /// Whether every coordinate is a number within [`MAX_COORDINATE_M`] of the origin.

@@ -22,6 +22,12 @@ use dayzmake_core::warning::WarningSink;
 /// A cut farther from the zero than this is a mistake, in metres.
 const MAX_CUT_M: f64 = 1000.0;
 
+/// The notes of a plan without doors. The numbers are those of `building_shape`.
+const NO_COMPONENTS: &str = "No doors:   the Geometry LOD has no selections Component01, Component02, ... with \
+     faces, so doors are not searched.";
+const NO_BUILDING: &str = "No doors:   no building, so doors are not searched. A building has a body of at least \
+     9 m2 between 0.3 and 2.5 m over the zero, reaches 1.8 m over the zero and is at most 300 m long, wide and high.";
+
 /// The options of a plan as the user gives them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlanArgs<'a> {
@@ -102,8 +108,8 @@ pub struct Drawn {
     pub header: Vec<String>,
     /// The game turns the named class by 180 degrees.
     reversed: bool,
-    /// The model is a building, so the plan has its doors and rectangle.
-    building: bool,
+    /// Why the plan has no doors and no rectangle; None for a building.
+    no_doors: Option<&'static str>,
 }
 
 impl Drawn {
@@ -159,12 +165,7 @@ impl Drawn {
                     .to_string(),
             ]);
         }
-        if !self.building {
-            notes.push(
-                "No doors:   no building (body under 9 m2 or 1.8 m high, or too large), so doors are not searched."
-                    .to_string(),
-            );
-        }
+        notes.extend(self.no_doors.map(ToString::to_string));
         notes
     }
 }
@@ -182,16 +183,27 @@ fn model_of(loaded: &Loaded, name: &str) -> Result<(String, bool), Error> {
     Ok((first.model.clone(), turned))
 }
 
-/// The plan of the model in `bytes`, with the entrances and the rectangle when it is a building, and whether it
-/// is one.
-fn plan_of(bytes: &[u8], model: &str, options: &PlanOptions) -> Result<(Plan, bool), Error> {
+/// The plan of the model in `bytes`, with the entrances and the rectangle when it is a building, else with why it
+/// has none.
+fn plan_of(
+    bytes: &[u8],
+    model: &str,
+    options: &PlanOptions,
+) -> Result<(Plan, Option<&'static str>), Error> {
     let shown = printable(model);
     let failed = |why: Error| error!("cannot draw the plan of {shown}: {why}");
     let meshes = Meshes::read(bytes)
         .map_err(failed)?
         .ok_or_else(|| error!("{shown} has no Geometry LOD, so it has no plan"))?;
     let (plan, shape) = Plan::of_building(&meshes, options).map_err(failed)?;
-    Ok((plan, shape.is_some()))
+    let no_doors = if shape.is_some() {
+        None
+    } else if meshes.collision.has_components() {
+        Some(NO_BUILDING)
+    } else {
+        Some(NO_COMPONENTS)
+    };
+    Ok((plan, no_doors))
 }
 
 /// `dayzmake model plan`: the plan of a class, a model path or a loose `.p3d` file. A loose file needs no
@@ -222,10 +234,10 @@ pub fn plan(
             .map_err(|why| error!("cannot draw the plan of {}: {why}", printable(&model)))?;
         (model, bytes, reversed)
     };
-    let (plan, building) = plan_of(&bytes, &model, &request.plan)?;
+    let (plan, no_doors) = plan_of(&bytes, &model, &request.plan)?;
     Ok(Drawn {
         plan,
-        building,
+        no_doors,
         request: request.clone(),
         model,
         header,

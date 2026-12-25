@@ -3123,7 +3123,37 @@ impl World {
     }
 }
 
-const NO_BUILDING: &str = "No doors:   no building (body under 9 m2 or 1.8 m high, or too large), so doors are not searched.\n";
+const NO_BUILDING: &str = "No doors:   no building, so doors are not searched. A building has a body of at least 9 m2 \
+     between 0.3 and 2.5 m over the zero, reaches 1.8 m over the zero and is at most 300 m long, wide and high.\n";
+
+const NO_COMPONENTS: &str = "No doors:   the Geometry LOD has no selections Component01, Component02, ... with faces, so \
+     doors are not searched.\n";
+
+#[test]
+fn plan_of_a_low_model_says_what_a_building_is() {
+    let world = World::new();
+    let low = house::model(
+        &[house::Block([-5.0, 0.0, -3.0], [5.0, 1.0, 3.0])],
+        &[],
+        &[],
+    );
+    write(&world.home.join("low.p3d"), &house_mlod::mlod(&low));
+    let (code, out, err) = world.run(&["model", "plan", "low.p3d", "low.svg"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, NO_BUILDING);
+}
+
+#[test]
+fn plan_of_a_model_without_components_says_what_is_missing() {
+    let world = World::new();
+    let mut meshes = house::house();
+    let selections = &mut meshes.collision.selections;
+    selections.retain(|selection| !selection.name.starts_with("Component"));
+    write(&world.home.join("raw.p3d"), &house_mlod::mlod(&meshes));
+    let (code, out, err) = world.run(&["model", "plan", "raw.p3d", "raw.svg"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(out, NO_COMPONENTS);
+}
 
 fn svg(bytes: Vec<u8>) -> String {
     let text = String::from_utf8(bytes).expect("UTF-8");
@@ -3197,7 +3227,7 @@ fn an_mlod_file_has_a_plan() {
 fn a_model_that_is_no_building_has_a_plan_without_rectangle() {
     let world = World::new();
     let (plan, out) = world.plan("Land_Gate", "gate.svg", &[]);
-    assert_eq!(out, NO_BUILDING);
+    assert_eq!(out, NO_COMPONENTS);
     let plan = svg(plan);
     assert!(plan.contains("class=\"zero\""));
     for class in ["rect", "door", "opening"] {

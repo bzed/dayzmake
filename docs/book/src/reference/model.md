@@ -810,14 +810,14 @@ Without `-v`, the command prints only two kinds of lines:
 
 - the `Turned:` lines of a [turned class](#turned-classes), because the plan of such a class has the axes of the model
   file, not those of the game,
-- a `No doors:` line for a model that is [no building](#how-to-read-a-plan).
+- a `No doors:` line for a model [without doors](#models-without-doors).
 
 ```text
 $ dayzmake model plan Land_House_2W03 house.svg
 $ dayzmake model plan OffroadHatchback car.png
 Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1).
             The plan has the axes of the model file, not those of the game.
-No doors:   no building (body under 9 m2 or 1.8 m high, or too large), so doors are not searched.
+No doors:   no building, so doors are not searched. A building has a body of at least 9 m2 between 0.3 and 2.5 m over the zero, reaches 1.8 m over the zero and is at most 300 m long, wide and high.
 ```
 
 ### How to read a plan
@@ -840,9 +840,26 @@ The number at an arrow is the height of the sill in metres over the zero of the 
 doors and openings, at any height. It has an inner door only when the cut goes through its leaf. A PNG plan also has
 a bar of 10 m.
 
-A building here is a model with a body of at least 9 m<sup>2</sup> and 1.8 m height. A model that is no building, or
-is longer, wider or higher than 300 m, has a plan without doors, openings and rectangle. The command says so in a
-`No doors:` line. Rules compute the doors and openings from the collision mesh, so they can
+#### Models without doors
+
+The command searches doors and openings only in a building. A building here meets all of these conditions:
+
+- Its Geometry LOD has selections `Component01`, `Component02`, and so on, with faces.
+- Its body is what these components have between 0.3 and 2.5 m over the zero of the author, without the doors. The
+  body covers at least 9 m<sup>2</sup>.
+- The model reaches at least 1.8 m over the zero.
+- The model is not longer, wider or higher than 300 m.
+
+A plan of another model has no doors, openings and rectangle, and the command says why in a `No doors:` line. A model
+without the selections gets this line:
+
+```text
+No doors:   the Geometry LOD has no selections Component01, Component02, ... with faces, so doors are not searched.
+```
+
+Make the selections with Find Components in Object Builder before you use the plan to check a model.
+
+Rules compute the doors and openings from the collision mesh, so they can
 be wrong.
 
 ## dayzmake model find

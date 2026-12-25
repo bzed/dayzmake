@@ -162,6 +162,7 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - New module `plan` (no feature, #200): `Plan` is the floor plan of a model, with `to_svg`. `marks_of` gives the
   marks of the doors and openings of a building shape. `Plan::of_building` makes the plan of a model with the marks
   and the rectangle of its building shape.
+- New: `building::Mesh::has_components`, whether a collision mesh has the parts that `building_shape` reads.
 - New in `render`: `render_plan` draws a `plan::Plan` into an image, with the layers, forms and colours of the SVG (#200).
 
 ### 0.7.3
