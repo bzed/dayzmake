@@ -26,9 +26,10 @@ limits recursion.
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
-models (the `measure` module). The `index` feature is off by
-default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
-JSON cache. The `render` and `p3d-json` features are off by default too.
+models (the `measure` module). You can also get the outline, the entrances and the kind of building models (the
+`building` module). The `index` feature is off by default. It adds the config index, the file index, the
+stringtables, mod discovery and the Steam lookup, with their JSON cache. The `render` and `p3d-json` features are off
+by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
@@ -78,13 +79,15 @@ The `building` module needs no feature. It tells which models are buildings and 
 - `building::BuildingFilter` selects models by their path. `accepts` is for the models of the game. Its roots are
   `dz\structures` by default, which also has `dz\structures_sakhal` and the other maps. `accepts_name` is for the
   models of mods. It looks only at the file name. A word of the name such as `wall`, `ruins` or `data` also leaves
-  a model out.
+  a model out. A name with the word `station` can have the word `rail`.
 - `building::Meshes` reads the collision mesh and the floors of an MLOD or binarized model.
 - `building::building_shape` gets the outline near the ground, the height, the foundation, the floor, the entrances
   and the inner doors. It gives no shape for a model under 9 m2 or 1.8 m high.
-- `building::kind` gives the category, the style and the number of storeys by rules. You can give a number of storeys
-  that you know.
-- The `map` argument of `kind` is the property `map` of the model. `odol::Odol::geometry_properties` gives it.
+- `building::kind` gives the category, the style and the number of storeys by rules. `building::KindOptions` has what
+  you know besides the path and the shape, for example a number of storeys.
+- The `map` of `KindOptions` is the property `map` of the model. For a binarized model,
+  `odol::Odol::geometry_properties` gives it. For an MLOD model, it is in a `#Property#` tag of the Geometry LOD, which
+  `p3d::Tagg::property` reads.
 - A model does not contain the loot usages. Without them, the style comes from the path only.
 
 With the `index` feature, these types have the `serde` traits, but not the meshes (`Meshes`, `Mesh` and `Selection`).

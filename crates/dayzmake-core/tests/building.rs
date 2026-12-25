@@ -1864,7 +1864,7 @@ fn an_index_past_the_mesh_is_an_error() {
 /// Category, style, storeys and the path filter of buildings.
 mod kinds {
     use dayzmake_core::building::{
-        BuildingFilter, BuildingShape, Category, Kind, Rect, Style, kind,
+        BuildingFilter, BuildingShape, Category, Kind, KindOptions, Rect, Style, kind,
     };
 
     /// A shape whose outline is a square of `side`, `height` high.
@@ -1879,12 +1879,58 @@ mod kinds {
     }
 
     /// The kind of a model of 80 m2 and one storey.
+    /// [`kind`] with these options.
+    fn by(
+        path: &str,
+        map: Option<&str>,
+        shape: &BuildingShape,
+        usage: &[String],
+        storeys: Option<u8>,
+    ) -> Kind {
+        let mut options = KindOptions::default().with_usage(usage.to_vec());
+        if let Some(map) = map {
+            options = options.with_map(map.to_string());
+        }
+        if let Some(storeys) = storeys {
+            options = options.with_storeys(storeys);
+        }
+        kind(path, shape, &options)
+    }
+
+    #[test]
+    fn the_options_are_empty_by_default() {
+        let none = KindOptions::default();
+        assert_eq!(
+            (&none.map, &none.usage[..], none.storeys),
+            (&None, &[][..], None)
+        );
+    }
+
+    #[test]
+    fn the_styles_have_keys() {
+        let styles = [Style::City, Style::Village, Style::Rural, Style::Any];
+        assert_eq!(styles.map(Style::key), ["city", "village", "rural", "any"]);
+    }
+
+    #[cfg(feature = "index")]
+    #[test]
+    fn the_serialized_form_is_the_key() {
+        for category in Category::ALL {
+            let json = serde_json::to_string(category).unwrap();
+            assert_eq!(json, format!("\"{}\"", category.key()));
+        }
+        for style in [Style::City, Style::Village, Style::Rural, Style::Any] {
+            let json = serde_json::to_string(&style).unwrap();
+            assert_eq!(json, format!("\"{}\"", style.key()));
+        }
+    }
+
     fn of(path: &str) -> Kind {
-        kind(path, None, &square(80f64.sqrt(), 3.0), &[], None)
+        by(path, None, &square(80f64.sqrt(), 3.0), &[], None)
     }
 
     fn category(path: &str, map: Option<&str>, side: f64, storeys: u8) -> Category {
-        kind(path, map, &square(side, 3.0), &[], Some(storeys)).category
+        by(path, map, &square(side, 3.0), &[], Some(storeys)).category
     }
 
     fn usage(names: &[&str]) -> Vec<String> {
@@ -1962,7 +2008,7 @@ mod kinds {
     #[test]
     fn the_case_and_the_separators_do_not_count() {
         let shape = square(9.0, 3.0);
-        let found = kind(
+        let found = by(
             "A/City/Residential/Houses/House_2W01.P3D",
             None,
             &shape,
@@ -1971,7 +2017,7 @@ mod kinds {
         );
         assert_eq!(
             found,
-            kind(
+            by(
                 r"a\city\residential\houses\house_2w01.p3d",
                 None,
                 &shape,
@@ -2022,7 +2068,7 @@ mod kinds {
             ("houseblock_3f_corner2", Category::Special),
         ] {
             let path = format!(r"{folder}\{file}.p3d");
-            let found = kind(&path, Some("house"), &square(18.0, 12.0), &[], None);
+            let found = by(&path, Some("house"), &square(18.0, 12.0), &[], None);
             assert_eq!(
                 (found.category, found.style),
                 (expected, Style::City),
@@ -2036,7 +2082,7 @@ mod kinds {
         let path = r"a\residential\houses\house_1.p3d";
         // 250 m2, and a little more
         assert_eq!(
-            kind(path, None, &square(250f64.sqrt() - 1e-9, 3.0), &[], Some(3)).category,
+            by(path, None, &square(250f64.sqrt() - 1e-9, 3.0), &[], Some(3)).category,
             Category::House
         );
         assert_eq!(category(path, None, 251f64.sqrt(), 1), Category::Apartment);
@@ -2047,19 +2093,19 @@ mod kinds {
     fn known_storeys_decide_about_apartments() {
         let path = r"a\residential\houses\house_a.p3d";
         let high = square(9.0, 13.1);
-        let by_rule = kind(path, None, &high, &[], None);
+        let by_rule = by(path, None, &high, &[], None);
         assert_eq!(
             (by_rule.category, by_rule.storeys),
             (Category::Apartment, 4)
         );
-        let known = kind(path, None, &high, &[], Some(2));
+        let known = by(path, None, &high, &[], Some(2));
         assert_eq!((known.category, known.storeys), (Category::House, 2));
     }
 
     #[test]
     fn storeys_are_rounded_and_at_least_one() {
         for (height, expected) in [(2.0, 1), (5.8, 1), (5.9, 2), (10.2, 3), (1e9, 255)] {
-            let found = kind(r"a\office.p3d", None, &square(9.0, height), &[], None);
+            let found = by(r"a\office.p3d", None, &square(9.0, height), &[], None);
             assert_eq!(found.storeys, expected, "{height}");
         }
     }
@@ -2080,17 +2126,17 @@ mod kinds {
             "shed",
             "hut",
         ] {
-            let found = kind(&format!(r"a\{name}.p3d"), None, &high, &[], None);
+            let found = by(&format!(r"a\{name}.p3d"), None, &high, &[], None);
             assert_eq!(found.storeys, 1, "{name}");
             assert_eq!(
-                kind(&format!(r"a\{name}.p3d"), None, &high, &[], Some(2)).storeys,
+                by(&format!(r"a\{name}.p3d"), None, &high, &[], Some(2)).storeys,
                 2,
                 "{name}"
             );
         }
         for name in ["office", "house", "thing"] {
             assert_eq!(
-                kind(&format!(r"a\{name}.p3d"), None, &high, &[], None).storeys,
+                by(&format!(r"a\{name}.p3d"), None, &high, &[], None).storeys,
                 3,
                 "{name}"
             );
@@ -2112,7 +2158,7 @@ mod kinds {
             ("greenhouse_2w", 1),
             ("office_2w", 3),
         ] {
-            let found = kind(
+            let found = by(
                 &format!(r"a\{stem}.p3d"),
                 None,
                 &square(9.0, 10.2),
@@ -2125,14 +2171,14 @@ mod kinds {
 
     #[test]
     fn known_storeys_are_at_least_one() {
-        let found = kind(r"a\office.p3d", None, &square(9.0, 10.2), &[], Some(0));
+        let found = by(r"a\office.p3d", None, &square(9.0, 10.2), &[], Some(0));
         assert_eq!(found, Kind::new(Category::Office, Style::Any, 1));
     }
 
     #[test]
     fn the_style_follows_the_name_then_the_usage() {
         let style =
-            |path, names: &[&str]| kind(path, None, &square(9.0, 3.0), &usage(names), None).style;
+            |path, names: &[&str]| by(path, None, &square(9.0, 3.0), &usage(names), None).style;
         assert_eq!(style(r"a\city_hall.p3d", &["Village"]), Style::City);
         assert_eq!(style(r"a\x.p3d", &["Village"]), Style::Village);
         assert_eq!(style(r"a\x.p3d", &["Farm"]), Style::Rural);
@@ -2245,6 +2291,21 @@ mod kinds {
             "X/MyMod/Walls_Fence/HOUSE.P3D"
         ));
         assert!(!BuildingFilter::default().accepts(r"x\mymod\data\house.p3d"));
+    }
+
+    #[test]
+    fn a_station_of_a_mod_can_be_at_a_rail() {
+        for path in [r"x\rail_station_big.p3d", r"x\station2_rail.p3d"] {
+            assert!(BuildingFilter::accepts_name(path), "{path}");
+        }
+        // only the word rail is exempt
+        for path in [
+            r"x\rail_1.p3d",
+            r"x\station_ruins.p3d",
+            r"x\station_wall.p3d",
+        ] {
+            assert!(!BuildingFilter::accepts_name(path), "{path}");
+        }
     }
 
     #[test]

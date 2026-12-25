@@ -67,7 +67,7 @@ pub enum Category {
 
 impl Category {
     /// All categories, in their order.
-    pub const ALL: [Category; 23] = [
+    pub const ALL: &'static [Category] = &[
         Category::House,
         Category::RowHouse,
         Category::Apartment,
@@ -158,6 +158,19 @@ pub enum Style {
     Any,
 }
 
+impl Style {
+    /// The name in files and on command lines, as `city`. The serialized form (feature `index`) is the same.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Style::City => "city",
+            Style::Village => "village",
+            Style::Rural => "rural",
+            Style::Any => "any",
+        }
+    }
+}
+
 /// What [`kind`] says about a building model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
@@ -183,10 +196,45 @@ impl Kind {
     }
 }
 
+/// What [`kind`] knows about a model besides its path and shape. All values are optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct KindOptions {
+    /// The property `map` of the Geometry LOD of the model. For a binarized model,
+    /// [`Odol::geometry_properties`](crate::odol::Odol::geometry_properties) gives it. For an MLOD model, it is in a
+    /// `#Property#` tag of the Geometry LOD, which [`Tagg::property`](crate::p3d::Tagg::property) reads.
+    pub map: Option<String>,
+    /// The loot usages of the class of the model (as `Town`). A model does not contain them.
+    pub usage: Vec<String>,
+    /// A number of storeys that you know (0 counts as 1); [`None`] gets it by rule.
+    pub storeys: Option<u8>,
+}
+
+impl KindOptions {
+    /// The same options with this property `map`.
+    #[must_use]
+    pub fn with_map(mut self, map: String) -> Self {
+        self.map = Some(map);
+        self
+    }
+
+    /// The same options with these loot usages.
+    #[must_use]
+    pub fn with_usage(mut self, usage: Vec<String>) -> Self {
+        self.usage = usage;
+        self
+    }
+
+    /// The same options with this number of storeys.
+    #[must_use]
+    pub fn with_storeys(mut self, storeys: u8) -> Self {
+        self.storeys = Some(storeys);
+        self
+    }
+}
+
 /// Category, style and storeys of the building model at `path` (any case, `/` or `\`) with this `shape`.
-///
-/// `map` is the property `map` of the Geometry LOD of the model. `usage` are the loot usages of its class (as `Town`);
-/// pass none if you do not have them. `storeys` is a number that you know (0 counts as 1); [`None`] gets it by rule.
 ///
 /// - Category, by the first of these rules that fits:
 ///   1. The value `church`, `chapel` or `hospital` of `map`. The value `busstop` gives [`Category::Special`].
@@ -200,22 +248,21 @@ impl Kind {
 /// - Storeys: the number in the name of a house (`house_2w03`), else from the height. A building that is one high
 ///   room (a church, a barn, a shed, ...) has 1.
 #[must_use]
-pub fn kind(
-    path: &str,
-    map: Option<&str>,
-    shape: &BuildingShape,
-    usage: &[String],
-    storeys: Option<u8>,
-) -> Kind {
+pub fn kind(path: &str, shape: &BuildingShape, options: &KindOptions) -> Kind {
     let path = normalized(path);
     let file = path.rsplit('\\').next().unwrap_or(&path);
     let stem = file.strip_suffix(".p3d").unwrap_or(file);
-    let known = storeys.map(|storeys| storeys.max(1));
+    let known = options.storeys.map(|storeys| storeys.max(1));
     let by_rule = storeys_of(stem, shape.height);
-    let category = category(&path, map, area(&shape.outline), known.unwrap_or(by_rule));
+    let category = category(
+        &path,
+        options.map.as_deref(),
+        area(&shape.outline),
+        known.unwrap_or(by_rule),
+    );
     Kind {
         category,
-        style: style(&path, usage),
+        style: style(&path, &options.usage),
         storeys: known.unwrap_or(if category.is_hall() { 1 } else { by_rule }),
     }
 }

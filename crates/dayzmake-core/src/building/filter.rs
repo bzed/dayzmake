@@ -129,12 +129,17 @@ impl BuildingFilter {
 
     /// Whether the model of a mod with this path can be a building. Only the file name counts, because a mod can have
     /// its models in any folder. A word of the name between `_` that names a folder without buildings (`walls`,
-    /// `ruins`, `data`, ...), or `wall`, also leaves the model out.
+    /// `ruins`, `data`, ...), or `wall`, also leaves the model out. A name with the word `station` can have the word
+    /// `rail`.
     #[must_use]
     pub fn accepts_name(path: &str) -> bool {
         let path = normalized(path);
         let (_, file) = split(&path);
+        // a station can be at a rail
+        let station = words(file).any(|word| word == "station");
         says_building(file, file)
-            && !words(file).any(|word| word == "wall" || FOLDERS.contains(&word))
+            && !words(file).any(|word| {
+                word == "wall" || FOLDERS.contains(&word) && !(station && word == "rail")
+            })
     }
 }
