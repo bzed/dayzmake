@@ -453,3 +453,57 @@ fn the_snapshot_of_the_carport() {
         include_str!("fixtures/plan/carport.svg")
     );
 }
+
+/// The style of the SVG, which the PNG uses too.
+#[test]
+fn the_style_of_the_svg() {
+    let svg = one_of(MarkKind::Door);
+    let style = svg.split_once("<style>\n").unwrap().1;
+    let style = style.split_once("</style>").unwrap().0;
+    assert_eq!(
+        style,
+        "\
+.plan path { fill: none; vector-effect: non-scaling-stroke; }
+.plan .ground { fill: #fbfdfd; }
+.plan .floor.l0 { fill: #eff3f4; }
+.plan .floor.l1 { fill: #e5ecee; }
+.plan .floor.l2 { fill: #dbe4e7; }
+.plan .floor.l3 { fill: #d1dce0; }
+.plan .floor.l4 { fill: #c7d4d9; }
+.plan .edges { stroke: #c3ced3; stroke-width: .6px; }
+.plan .walls { stroke: #14232b; stroke-width: 1.3px; }
+.plan .rect { stroke: #52656f; stroke-width: 1px; stroke-dasharray: 5 4; }
+.plan .zero { stroke: #14232b; stroke-width: 1.6px; }
+.plan .bar { stroke-width: 5px; }
+.plan .arrow { stroke-width: 2px; }
+.plan .opening .bar { stroke-dasharray: 3 2; }
+.plan .inner .bar { stroke-width: 3px; }
+.plan .inner .tick { stroke-width: 1.5px; }
+.plan .door .bar, .plan .door .arrow { stroke: #005fb8; }
+.plan .door .arrow { fill: #005fb8; }
+.plan .opening .bar, .plan .opening .arrow { stroke: #b84a00; }
+.plan .opening .arrow { fill: #fbfdfd; }
+.plan .inner .bar, .plan .inner .tick { stroke: #14232b; }
+.plan text { font: 600 96px sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fbfdfd; stroke-width: 25px; }
+.plan .door text { fill: #005fb8; }
+.plan .opening text { fill: #b84a00; }
+@media (prefers-color-scheme: dark) {
+.plan .ground { fill: #263237; }
+.plan .floor.l0 { fill: #212b30; }
+.plan .floor.l1 { fill: #1c2529; }
+.plan .floor.l2 { fill: #171f23; }
+.plan .floor.l3 { fill: #12191c; }
+.plan .floor.l4 { fill: #0d1316; }
+.plan .edges { stroke: #46575f; }
+.plan .walls, .plan .zero, .plan .inner .bar, .plan .inner .tick { stroke: #e4ecef; }
+.plan .rect { stroke: #a3b4bc; }
+.plan .door .bar, .plan .door .arrow { stroke: #6cb8ff; }
+.plan .door .arrow, .plan .door text { fill: #6cb8ff; }
+.plan .opening .bar, .plan .opening .arrow { stroke: #ffa04d; }
+.plan .opening .arrow { fill: #263237; }
+.plan text { stroke: #263237; }
+.plan .opening text { fill: #ffa04d; }
+}
+"
+    );
+}

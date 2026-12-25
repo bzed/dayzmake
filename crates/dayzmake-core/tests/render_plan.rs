@@ -9,14 +9,14 @@
 
 use std::path::Path;
 
-use dayzmake_core::building::{Mesh, Meshes, building_shape};
+use dayzmake_core::building::{Mesh, Meshes, Rect, building_shape};
 use dayzmake_core::image::{self, RgbaImage};
 use dayzmake_core::plan::{Mark, MarkKind, Plan, PlanOptions, marks_of};
 use dayzmake_core::render::{RenderOptions, Theme, Turn, View, render_plan};
 
 #[path = "support/house.rs"]
 mod support;
-use support::{collision, house, wall};
+use support::{Block, collision, house, model, wall};
 
 const LIGHT: [u8; 4] = [0xfb, 0xfd, 0xfd, 255];
 const DARK: [u8; 4] = [0x26, 0x32, 0x37, 255];
@@ -53,23 +53,27 @@ fn draw(plan: &Plan, options: &RenderOptions) -> RgbaImage {
     render_plan(plan, options).expect("the plan draws")
 }
 
-/// The colour that the SVG of the plan gives a property of this selector, in the light theme.
-fn svg_colour(selector: &str, property: &str) -> [u8; 4] {
+/// The colour that the SVG of the plan gives a property of this selector.
+fn themed_colour(theme: Theme, selector: &str, property: &str) -> [u8; 4] {
     let svg = marks_plan(&[]).to_svg();
-    let rules = svg.lines().filter(|line| {
-        line.split('{')
-            .next()
-            .unwrap()
-            .split(", ")
-            .any(|s| s.trim() == selector)
-    });
-    let value = rules
+    let (light, dark) = svg.split_once("@media").unwrap();
+    let style = if theme == Theme::Dark { dark } else { light };
+    let value = style
+        .lines()
+        .filter(|line| {
+            let selectors = line.split('{').next().unwrap();
+            selectors.split(", ").any(|s| s.trim() == selector)
+        })
         .filter_map(|rule| rule.split_once(&format!(" {property}: #")))
         .map(|(_, after)| u32::from_str_radix(&after[..6], 16).unwrap())
         .next()
         .expect("the property is in the style");
     let [_, r, g, b] = value.to_be_bytes();
     [r, g, b, 255]
+}
+
+fn svg_colour(selector: &str, property: &str) -> [u8; 4] {
+    themed_colour(Theme::Light, selector, property)
 }
 
 /// The box `[x0, y0, x1, y1]` (inclusive) of the pixels that pass the test.
@@ -280,6 +284,84 @@ fn a_plan_with_too_much_to_draw_is_an_error() {
     let plan = Plan::new(&meshes, None, &[], &PlanOptions::default()).unwrap();
     let error = render_plan(&plan, &options(4096)).unwrap_err();
     assert!(error.to_string().contains("too much"), "{error}");
+}
+
+#[test]
+fn a_dashed_rectangle_at_any_angle_ends() {
+    let draw_rect = |angle: f64, half: (f64, f64), side: u32| {
+        let rect = Rect::new((0.3, 0.7), (angle.cos(), angle.sin()), half);
+        let plan = Plan::new(&empty(), Some(&rect), &[], &PlanOptions::default()).unwrap();
+        render_plan(&plan, &RenderOptions::new(side, side, None)).unwrap();
+    };
+    // a case that did not end
+    draw_rect(0.121, (5.17, 2.05), 400);
+    for side in [64, 400, 1024] {
+        for step in 0..200_u16 {
+            let step = f64::from(step);
+            draw_rect(step * 0.0157, (5.17 + step * 0.013, 2.05), side);
+        }
+    }
+}
+
+#[test]
+fn every_colour_is_that_of_the_svg() {
+    // five floors of different heights beside each other, and a triangle for the edges
+    let road: Vec<[f32; 5]> = (0..5_u8)
+        .map(|level| {
+            let x = f32::from(level) * 2.0;
+            [x, 2.0, x + 1.5, 4.0, f32::from(level) * 0.4]
+        })
+        .collect();
+    let block = Block([0.0, 0.0, 6.0], [4.0, 3.0, 8.0]);
+    let meshes = model(&[block], &[], &road);
+    let rect = Rect::new((5.0, 3.0), (1.0, 0.0), (6.0, 6.0));
+    let marks = [
+        mark((0.0, 12.0), (0.0, 1.0), MarkKind::Door),
+        mark((6.0, 12.0), (0.0, 1.0), MarkKind::Opening),
+        mark((9.0, 7.0), (1.0, 0.0), MarkKind::InnerDoor),
+    ];
+    let plan = Plan::new(&meshes, Some(&rect), &marks, &PlanOptions::default()).unwrap();
+    let wanted = [
+        (".plan .ground", "fill"),
+        (".plan .floor.l0", "fill"),
+        (".plan .floor.l1", "fill"),
+        (".plan .floor.l2", "fill"),
+        (".plan .floor.l3", "fill"),
+        (".plan .floor.l4", "fill"),
+        (".plan .edges", "stroke"),
+        (".plan .walls", "stroke"),
+        (".plan .rect", "stroke"),
+        (".plan .zero", "stroke"),
+        (".plan .door .bar", "stroke"),
+        (".plan .opening .bar", "stroke"),
+        (".plan .inner .bar", "stroke"),
+    ];
+    for theme in [Theme::Light, Theme::Dark] {
+        let picture = draw(&plan, &options(1024).with_theme(theme));
+        for (selector, property) in wanted {
+            let colour = themed_colour(theme, selector, property);
+            assert!(count(&picture, colour) > 0, "{theme:?} {selector}");
+        }
+    }
+}
+
+#[test]
+fn thin_edges_of_a_small_picture_are_faint() {
+    // no floor and no wall: only the sides of one level triangle
+    let corners = vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+    let meshes = Meshes::new(Mesh::new(corners, vec![[0, 1, 2]], Vec::new()), None, 0.0);
+    let options_edges = PlanOptions::default().without_zero();
+    let plan = Plan::new(&meshes, None, &[], &options_edges).unwrap();
+    let full = svg_colour(".plan .edges", "stroke");
+
+    // 0.6 of the edge colour and 0.4 of the ground, for a line of 0.6 px that is drawn 1 px wide
+    let small = draw(&plan, &options(256));
+    assert!(count(&small, [217, 225, 228, 255]) > 100);
+    assert_eq!(count(&small, full), 0);
+    assert!(count(&draw(&plan, &options(1024)), full) > 100);
+    // on a clear page the edges are faint by their alpha
+    let clear = draw(&plan, &options(256).with_background([0, 0, 0, 0]));
+    assert!(count(&clear, [full[0], full[1], full[2], 153]) > 100);
 }
 
 /// The house with its porch, its floor upstairs, a window and an inner door.

@@ -33,6 +33,8 @@
 //!
 //! For the marks of a building, use [`marks_of`] on its [shape](crate::building::building_shape).
 
+pub(crate) mod style;
+
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::io::Error;
@@ -398,12 +400,13 @@ impl Plan {
             &mut out,
             format_args!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"plan\" viewBox=\"{west} {north} {} {}\" \
-                 width=\"{:.2}\" height=\"{:.2}\" role=\"img\" aria-label=\"Plan from above\">\n<style>\n{STYLE}\
+                 width=\"{:.2}\" height=\"{:.2}\" role=\"img\" aria-label=\"Plan from above\">\n<style>\n{}\
                  </style>\n<rect class=\"ground\" x=\"{west}\" y=\"{north}\" width=\"{0}\" height=\"{1}\"/>\n",
                 cm(width),
                 cm(depth),
                 width * 12.0,
                 depth * 12.0,
+                style::css(),
             ),
         );
         for level in self.floors.chunk_by(|a, b| a.level == b.level) {
@@ -452,51 +455,6 @@ impl Plan {
         out
     }
 }
-
-/// The colours are those of the contact sheet of Náves; the floors have their own.
-const STYLE: &str = "\
-.plan path { fill: none; vector-effect: non-scaling-stroke; }
-.plan .ground { fill: #fbfdfd; }
-.plan .floor.l0 { fill: #eff3f4; }
-.plan .floor.l1 { fill: #e5ecee; }
-.plan .floor.l2 { fill: #dbe4e7; }
-.plan .floor.l3 { fill: #d1dce0; }
-.plan .floor.l4 { fill: #c7d4d9; }
-.plan .edges { stroke: #c3ced3; stroke-width: .6px; }
-.plan .walls { stroke: #14232b; stroke-width: 1.3px; }
-.plan .rect { stroke: #52656f; stroke-width: 1px; stroke-dasharray: 5 4; }
-.plan .zero { stroke: #14232b; stroke-width: 1.6px; }
-.plan .bar { stroke-width: 5px; }
-.plan .arrow { stroke-width: 2px; }
-.plan .opening .bar { stroke-dasharray: 3 2; }
-.plan .inner .bar { stroke-width: 3px; }
-.plan .inner .tick { stroke-width: 1.5px; }
-.plan .door .bar, .plan .door .arrow { stroke: #005fb8; }
-.plan .door .arrow { fill: #005fb8; }
-.plan .opening .bar, .plan .opening .arrow { stroke: #b84a00; }
-.plan .opening .arrow { fill: #fbfdfd; }
-.plan .inner .bar, .plan .inner .tick { stroke: #14232b; }
-.plan text { font: 600 96px sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fbfdfd; stroke-width: 25px; }
-.plan .door text { fill: #005fb8; }
-.plan .opening text { fill: #b84a00; }
-@media (prefers-color-scheme: dark) {
-.plan .ground { fill: #263237; }
-.plan .floor.l0 { fill: #212b30; }
-.plan .floor.l1 { fill: #1c2529; }
-.plan .floor.l2 { fill: #171f23; }
-.plan .floor.l3 { fill: #12191c; }
-.plan .floor.l4 { fill: #0d1316; }
-.plan .edges { stroke: #46575f; }
-.plan .walls, .plan .zero, .plan .inner .bar, .plan .inner .tick { stroke: #e4ecef; }
-.plan .rect { stroke: #a3b4bc; }
-.plan .door .bar, .plan .door .arrow { stroke: #6cb8ff; }
-.plan .door .arrow, .plan .door text { fill: #6cb8ff; }
-.plan .opening .bar, .plan .opening .arrow { stroke: #ffa04d; }
-.plan .opening .arrow { fill: #263237; }
-.plan text { stroke: #263237; }
-.plan .opening text { fill: #ffa04d; }
-}
-";
 
 fn write_sign(out: &mut String, sign: &Sign) {
     let class = match sign.kind {
@@ -676,7 +634,8 @@ fn rect_corners(rect: &Rect) -> Result<[Point; 4], Error> {
 /// Whether a mark can be drawn: its values are numbers in range, its width is above zero and it has a direction.
 fn drawable(mark: &Mark) -> bool {
     let ((x, z), (dx, dz)) = (mark.at, mark.dir);
-    let length = dx.hypot(dz);
+    // not hypot, whose last bit can differ between platforms
+    let length = (dx * dx + dz * dz).sqrt();
     near(x)
         && near(z)
         && near(mark.sill)
@@ -694,7 +653,8 @@ fn sign(mark: &Mark) -> Result<Sign, Error> {
         ));
     }
     let ((x, z), (dx, dz)) = (mark.at, mark.dir);
-    let length = dx.hypot(dz);
+    // not hypot, whose last bit can differ between platforms
+    let length = (dx * dx + dz * dz).sqrt();
     let (dx, dz) = (dx / length, dz / length);
     let at = |out: f64, side: f64| (x + dx * out - dz * side, z + dz * out + dx * side);
     let half = mark.width / 2.0;

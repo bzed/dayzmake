@@ -427,6 +427,7 @@ pub struct RenderOptions {
     pub theme: Theme,
     /// The colour behind the model, as RGBA with straight alpha. The default is the page colour of
     /// [`Theme::Light`] (236, 238, 242), opaque.
+    /// [`render_plan`] draws the default colour of the theme as the ground colour of the plan.
     pub background: [u8; 4],
     /// The turn of the camera around the vertical axis. The default is 0. Only [`View::Angled`] can have a turn
     /// that is not a multiple of 90 degrees.
