@@ -32,7 +32,8 @@
 //! - [`navmesh`]: the navmesh data-server client, the tile builder, and the `.nm` reader and writer (feature
 //!   `navmesh`).
 //! - `index`: the config index with the class lookup, the file index, the catalogue of models and classes and its
-//!   search, the stringtables, mod discovery and the Steam lookup (feature `index`).
+//!   search, the stringtables, mod discovery and the Steam lookup (feature `index`). `index::load` gives the
+//!   catalogue, the files and the config of a game folder and of mod folders in one call.
 //! - `persist`: a rename that does not replace what is at the target (feature `no-replace`).
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton, with the files of the game that a model names.
@@ -71,7 +72,8 @@
 //! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with
 //!   their sizes (`index::catalogue`) and its search (`index::find`), the stringtables (`index::stringtable`),
-//!   mod discovery and the Steam lookup, with the JSON cache of the indexes. It adds the `serde`, `serde_json` and
+//!   mod discovery and the Steam lookup, with the JSON cache of the indexes, and `index::load`, which loads all of
+//!   it from folders. It adds the `serde`, `serde_json` and
 //!   `csv` dependencies. The types of [`building`] then have the `serde` traits, but not its meshes.
 //!
 //! # Licence

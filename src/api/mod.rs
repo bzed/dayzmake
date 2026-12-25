@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
 
-use cache::dir_hash;
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
+use dayzmake_core::index::load;
+use dayzmake_core::index::mods::unique_names;
 use dayzmake_core::pbo::{PBO, PboSelection, safe_relative_path};
 use dayzmake_core::warning::{Warning, WarningSink, Warnings};
 use model::ApiIndex;
@@ -282,28 +283,6 @@ fn skipped_mod(name: &str, dir: Option<&Path>, reason: &Error) -> Warning {
     }
 }
 
-/// Make the index names unique and different from `vanilla`: a clash gets `-<workshop id>`, else `-2`, `-3`, ...
-fn unique_names(mods: &mut [ModSource]) {
-    let mut used: Vec<String> = vec!["vanilla".to_string()];
-    for m in mods {
-        if used.contains(&m.name) {
-            let base = m.name.clone();
-            let mut candidate = m.workshop.map(|id| format!("{base}-{id}"));
-            let mut n = 2;
-            while candidate.as_ref().is_none_or(|c| used.contains(c)) {
-                candidate = Some(format!("{base}-{n}"));
-                n += 1;
-            }
-            m.name = candidate.unwrap_or(base);
-        }
-        used.push(m.name.clone());
-    }
-}
-
-fn mod_key(m: &ModSource, branch: Branch) -> String {
-    format!("mod-{}-{}-{}", m.name, branch.name(), dir_hash(&m.dir))
-}
-
 /// Most mod indexes built at once. Each worker holds the scripts of one mod in memory.
 const MAX_WORKERS: usize = 4;
 
@@ -339,7 +318,7 @@ fn load_mods(
                         let Some(m) = found.mods.get(i) else {
                             break;
                         };
-                        let key = mod_key(m, branch);
+                        let key = m.cache_key(branch);
                         let mut local = Warnings::new();
                         local.unlimited();
                         let index = match cache::cached(&key, &m.pbos, refresh, &mut local, |w| {
@@ -997,8 +976,7 @@ pub fn src_cat(
     }
 }
 
-/// The merged config index. The config PBOs of vanilla and of the selected mods are sorted together by
-/// `requiredAddons` (ties: vanilla, then the mods in order, then the path); each source is cached on its own.
+/// The merged config index of the game and of the selected mods, see [`load::load_config`].
 /// With `lines`, one `# config <source>: <n> classes, <build>` line per source is added for `-v`.
 ///
 /// # Errors
@@ -1011,72 +989,31 @@ pub fn load_config(
     warnings: &mut dyn WarningSink,
 ) -> Result<config_index::ConfigLayer, Error> {
     let found = locate_mods(ctx, true, warnings)?;
-    config_of(ctx, &found, lines, warnings)
+    let options = load_options(ctx, &found);
+    let (config, sources) = load::load_config(&found.game, &found.mods, &options, warnings)?;
+    lines.extend(config_lines(&sources));
+    Ok(config)
 }
 
-/// [`load_config`] of the located game and mods.
-fn config_of(
-    ctx: &ApiContext,
-    found: &Located,
-    lines: &mut Vec<String>,
-    warnings: &mut dyn WarningSink,
-) -> Result<config_index::ConfigLayer, Error> {
-    let pbos = config_index::vanilla_config_pbos_with_warnings(&found.game, warnings)?;
-    let inputs: Vec<PathBuf> = pbos.iter().map(|(p, _)| p.clone()).collect();
-    let key = format!("config-vanilla-{}", ctx.branch.name());
-    let vanilla = cache::cached(&key, &inputs, ctx.refresh, warnings, |w| {
-        config_index::build_source("vanilla", &found.build, true, &pbos, w)
-    })?;
-    lines.push(format!(
-        "# config vanilla: {} classes, {}",
-        vanilla.class_count(),
-        vanilla.build
-    ));
-    let mut sources = vec![vanilla];
-    for m in &found.mods {
-        let mod_pbos = relative_pbos(m);
-        let inputs: Vec<PathBuf> = mod_pbos.iter().map(|(p, _)| p.clone()).collect();
-        let key = format!("config-{}", mod_key(m, ctx.branch));
-        let source = cache::cached(&key, &inputs, ctx.refresh, warnings, |w| {
-            config_index::build_source(&m.name, ctx.branch.name(), false, &mod_pbos, w)
-        });
-        match source {
-            Ok(source) => {
-                lines.push(format!(
-                    "# config {}: {} classes",
-                    printable(&source.name),
-                    source.class_count()
-                ));
-                sources.push(source);
-            }
-            Err(e) => warnings.warn(
-                Warning::new(
-                    Some("api-bad-mod"),
-                    format!("skipping mod {}: {e}", printable(&m.name)),
-                )
-                .in_file(m.dir.display().to_string()),
-            ),
-        }
-    }
-    let build = found.build.clone();
-    Ok(config_index::merge_sources(sources, &build, warnings))
+/// How the catalogue and the config of the located game are loaded, with the cache of this program.
+fn load_options(ctx: &ApiContext, found: &Located) -> load::LoadOptions {
+    load::LoadOptions::new(cache::options(), ctx.branch, found.build.clone())
+        .with_refresh(ctx.refresh)
 }
 
-/// The PBOs of a mod, each with its `/`-separated name below the mod folder.
-fn relative_pbos(m: &ModSource) -> Vec<(PathBuf, String)> {
-    m.pbos
-        .iter()
-        .map(|p| {
-            let rel = p
-                .strip_prefix(&m.dir)
-                .unwrap_or(p)
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
-            (p.clone(), rel)
-        })
-        .collect()
+/// The `# config` line of each source whose config was read.
+fn config_lines(sources: &[load::SourceInfo]) -> impl Iterator<Item = String> {
+    sources.iter().filter_map(|source| {
+        let classes = source.classes?;
+        let build = source
+            .build
+            .as_ref()
+            .map_or_else(String::new, |build| format!(", {build}"));
+        Some(format!(
+            "# config {}: {classes} classes{build}",
+            printable(&source.name)
+        ))
+    })
 }
 
 /// `dayzmake api config`: the class at `path` with its inheritance chain, resolved properties, subclasses and

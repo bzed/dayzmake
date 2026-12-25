@@ -84,6 +84,8 @@ pub struct CacheOptions {
     pub tool_version: String,
     /// The names of the warnings that the program raises in a build, in addition to those of this library.
     pub warning_names: Vec<&'static str>,
+    /// Why there is no directory, see [`CacheOptions::without_dir`].
+    unavailable: Option<String>,
 }
 
 impl CacheOptions {
@@ -94,6 +96,17 @@ impl CacheOptions {
             dir,
             tool_version: tool_version.into(),
             warning_names: Vec::new(),
+            unavailable: None,
+        }
+    }
+
+    /// No cache, for a program that finds no directory for it. [`cached`] then builds each index again, and
+    /// gives the warning `api-cache` with `reason`. [`CacheOptions::dir`] is empty.
+    #[must_use]
+    pub fn without_dir(reason: impl Into<String>, tool_version: impl Into<String>) -> Self {
+        CacheOptions {
+            unavailable: Some(reason.into()),
+            ..CacheOptions::new(PathBuf::new(), tool_version)
         }
     }
 
@@ -336,6 +349,16 @@ pub fn cached<T: Cacheable>(
     build: impl FnOnce(&mut dyn WarningSink) -> Result<T, Error>,
 ) -> Result<T, Error> {
     check_key(key)?;
+    if let Some(reason) = &options.unavailable {
+        cache_warning(
+            warnings,
+            &format!("{reason}; the index is built without a cache"),
+        );
+        let want = stamps(inputs)?;
+        let mut index = build(warnings)?;
+        index.set_inputs(want);
+        return Ok(index);
+    }
     let want = stamps(inputs)?;
     let file = options.dir.join(format!("{key}.json"));
     if !refresh && let Some((index, stored)) = load(&file, &want, options) {

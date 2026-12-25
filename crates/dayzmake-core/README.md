@@ -22,7 +22,7 @@ limits recursion.
 | `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::render_plan` draws a floor plan of `plan`. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
-| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). It also gives the `serde` traits to the types of `building`, but not to the meshes |
+| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). `index::load::load` gives the catalogue, the files and the config of a game folder and of mod folders in one call. It also gives the `serde` traits to the types of `building`, but not to the meshes |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
@@ -154,6 +154,12 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- New module `index::load` (#200):
+  - `load` gives the catalogue of a game folder and of mod folders, with the files, the config, the folder of each
+    source and the stamps of the PBOs (`Inputs`). `LoadOptions` has the cache, the branch and the language.
+  - `load_config` gives only the merged config.
+- New: `index::mods::unique_names` and `index::mods::ModSource::cache_key`.
+- New: `index::cache::CacheOptions::without_dir`, for a program that finds no cache directory.
 - New module `building` (no feature; with `index`, its types but the meshes have the `serde` traits), for #200:
   - `Meshes` and `building_shape`: the outline, height, foundation, floor, entrances and inner doors of an MLOD or
     binarized building model.
