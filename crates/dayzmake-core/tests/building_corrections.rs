@@ -15,8 +15,9 @@ mod house_mlod;
 use std::io::Cursor;
 
 use dayzmake_core::building::{
-    Category, Corrections, EntranceKind, Fingerprint, Mesh, Meshes, Style, building_shape,
-    fingerprint,
+    BuildingShape, Category, Correction, CorrectionOptions, CorrectionState, Corrections, Entrance,
+    EntranceKind, Field, Fingerprint, KindOptions, MadeFor, Mesh, Meshes, Rect, Style,
+    apply_correction, building_shape, fingerprint,
 };
 use dayzmake_core::p3d::{P3D, Tagg};
 use house::house;
@@ -121,14 +122,12 @@ const PRINT: &str = "1:0123456789abcdef0123456789abcdef01234567";
 #[test]
 fn the_shipped_file_parses_and_each_entry_has_a_fingerprint() {
     let shipped = Corrections::shipped().unwrap();
-    assert_eq!(shipped.iter().count(), 102);
+    // a later `accept` adds versions and models: no count and no build is fixed here
+    assert!(shipped.iter().next().is_some());
     for (path, correction) in shipped.iter() {
         assert!(!correction.made_for.is_empty(), "{path}");
         assert!(
-            correction
-                .made_for
-                .iter()
-                .all(|m| m.build == "stable 27408730"),
+            correction.made_for.iter().all(|m| !m.build.is_empty()),
             "{path}"
         );
         assert_eq!(shipped.get(path), Some(correction));
@@ -268,6 +267,77 @@ fn errors_name_the_line() {
     // text of the file cannot drive a terminal
     let error = Corrections::parse("\"\\u001b\" = 1\n").unwrap_err();
     assert!(!error.to_string().contains('\u{1b}'), "{error}");
+}
+
+#[test]
+fn an_error_does_not_repeat_a_long_text_of_the_file() {
+    let long = "k".repeat(100_000);
+    for text in [
+        format!("\n{long} = 1\n"),
+        format!("\n[model.'{long}']\nexclude = true\n"),
+        format!("\n[model.'a.p3d']\ncategory = \"{long}\"\n"),
+    ] {
+        let error = Corrections::parse(&text).unwrap_err().to_string();
+        assert!(error.len() < 600, "{}", error.len());
+        assert!(error.contains("line "), "{error}");
+    }
+}
+
+/// A shape of 4 m x 4 m and 9 m high, with one way in.
+fn square() -> BuildingShape {
+    let rect = Rect::new((0.0, 0.0), (1.0, 0.0), (2.0, 2.0));
+    let outline = vec![(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)];
+    let mut shape = BuildingShape::new(rect, outline, 9.0);
+    shape.entrances = vec![Entrance::new(
+        (0.0, -2.0),
+        (0.0, -1.0),
+        1.0,
+        EntranceKind::Door,
+    )];
+    shape.enterable = true;
+    shape
+}
+
+#[test]
+fn apply_correction_gives_computed_and_corrected_values() {
+    let path = r"dz\structures\x\a.p3d";
+    let usage = KindOptions::default().with_usage(vec!["Farm".to_string()]);
+    let none = apply_correction(path, square(), &CorrectionOptions::new(usage.clone()));
+    assert_eq!(none.correction, CorrectionState::None);
+    // the loot usages of the caller reach the rules
+    assert_eq!(none.kind.style, Style::Rural);
+    assert_eq!(
+        (none.shape, none.kind),
+        (none.computed.shape, none.computed.kind)
+    );
+
+    let made = fingerprint(&house());
+    let correction = Correction::new(vec![MadeFor::new(made, "b")])
+        .with_category(Category::Shed)
+        .with_entrances(Vec::new());
+    let options = CorrectionOptions::new(usage).with_correction(&correction, made);
+    let current = apply_correction(path, square(), &options);
+    assert_eq!(current.correction, CorrectionState::Current);
+    assert_eq!(current.corrected, [Field::Category, Field::Entrances]);
+    assert!(!current.shape.enterable && current.computed.shape.enterable);
+    assert_eq!(
+        (current.kind.storeys, current.computed.kind.storeys),
+        (1, 3)
+    );
+    assert_eq!(current.kind.style, Style::Rural);
+
+    // another version: the hall of the category still has one storey, and the entrances stay
+    let other = fingerprint(&Meshes::new(Mesh::default(), None, 0.0));
+    let options =
+        CorrectionOptions::new(KindOptions::default()).with_correction(&correction, other);
+    let outdated = apply_correction(path, square(), &options);
+    assert_eq!(outdated.correction, CorrectionState::Outdated);
+    assert_eq!(outdated.corrected, [Field::Category]);
+    assert_eq!(
+        (outdated.kind.storeys, outdated.computed.kind.storeys),
+        (1, 3)
+    );
+    assert_eq!(outdated.shape, outdated.computed.shape);
 }
 
 #[test]
@@ -480,6 +550,18 @@ entrances = [{ at = [5.0, 0.0], dir = [1, 0], width = 2.0, sill = 0.3, kind = "o
         let corrections = made_for(&tower(), "category = \"warehouse\"\n");
         let building = record(&tower(), Some(corrections)).building.unwrap();
         assert_eq!(building.kind.storeys, 1);
+    }
+
+    #[test]
+    fn an_outdated_hall_has_one_storey() {
+        let corrections = made_for(&house(), "category = \"warehouse\"\n");
+        let building = record(&tower(), Some(corrections)).building.unwrap();
+        assert_eq!(building.correction, CorrectionState::Outdated);
+        assert_eq!(building.corrected, [Field::Category]);
+        assert_eq!(
+            (building.kind.storeys, building.computed.kind.storeys),
+            (1, 3)
+        );
     }
 
     #[test]

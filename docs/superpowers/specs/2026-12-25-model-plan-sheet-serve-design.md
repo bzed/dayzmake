@@ -268,7 +268,11 @@ only the lift differs.
 | matches | corrected value, marked "corrected" | corrected value, marked "corrected" |
 | differs | computed value, marked "outdated correction" | corrected value, marked "outdated correction" |
 
-Core gives the computed value, the corrected value and the state of the correction. Models of mods have no corrections, and
+A value that follows from a corrected one is not marked. A corrected category can change the storeys (a hall has 1), also
+for an entry with another fingerprint, and corrected storeys can change the category.
+
+Core gives the computed value, the corrected value and the state of the correction. The rule is public
+(`building::apply_correction`), so that a program with loot usages does not copy it. Models of mods have no corrections, and
 a mod that replaces a game model gets an outdated correction by the same rule. The first fingerprints are those of the install
 of 2026-12-25 (client build 27408730), against which the entries were made. The server of that day (build 27258642) gives
 the same ones.

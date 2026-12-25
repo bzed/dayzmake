@@ -13,8 +13,8 @@ use sha1::{Digest, Sha1};
 use toml::Spanned;
 
 use super::meshes::{MAX_COORDINATE_M, Mesh, Meshes};
-use super::rules::{Category, Style};
-use super::shape::{Entrance, EntranceKind};
+use super::rules::{Category, Kind, KindOptions, Style, kind_with};
+use super::shape::{BuildingShape, Entrance, EntranceKind};
 use crate::error;
 use crate::error::printable;
 use crate::measure::model_key;
@@ -27,6 +27,8 @@ const MAX_BYTES: usize = 1 << 20;
 const MAX_ENTRIES: usize = 10_000;
 /// Most entrances of one entry.
 const MAX_ENTRANCES: usize = 32;
+/// Most characters of a text of the file that an error repeats.
+const MAX_SHOWN: usize = 200;
 /// How far the length of a direction can be from 1.
 const UNIT_SLACK: f64 = 0.01;
 
@@ -162,7 +164,9 @@ pub enum CorrectionState {
     None,
     /// The correction was made for this version of the model: all of it counts.
     Current,
-    /// The model has changed since the correction was made: only its category, style and exclusion count.
+    /// The model has changed since the correction was made: only its category, style and exclusion count. The
+    /// category still decides about the storeys: a hall (a barn, a shed, ...) has 1, also when the computed
+    /// category has more.
     Outdated,
 }
 
@@ -180,6 +184,167 @@ pub enum Field {
     Entrances,
     /// The model is left out.
     Exclusion,
+}
+
+/// The building shape and kind that the finder and the rules give, without a correction.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Computed {
+    /// What [`building_shape`](super::building_shape) finds.
+    pub shape: BuildingShape,
+    /// What [`kind`](super::kind) says about it.
+    pub kind: Kind,
+}
+
+impl Computed {
+    /// The computed values of this shape and kind.
+    #[must_use]
+    pub fn new(shape: BuildingShape, kind: Kind) -> Self {
+        Self { shape, kind }
+    }
+}
+
+/// The building shape of a model and its kind, with and without its correction: see [`apply_correction`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Building {
+    /// The values without a correction.
+    pub computed: Computed,
+    /// The outline, the foundation, the floor and the doors. A current correction can give the entrances.
+    pub shape: BuildingShape,
+    /// The category, the style and the storeys, from the path, the shape, the [`KindOptions`] and the
+    /// correction.
+    pub kind: Kind,
+    /// Whether the model has a correction, and whether it fits this version of the model.
+    pub correction: CorrectionState,
+    /// The values that the correction gives, in the order of [`Field`]. A value that follows from one of them is
+    /// not in the list: a corrected category can change the storeys (a hall has 1), also for an outdated
+    /// correction, and corrected storeys can change the category. Compare [`Building::kind`] with
+    /// [`Computed::kind`] to see all differences.
+    pub corrected: Vec<Field>,
+    /// The correction leaves the model out. The shape and the kind are there all the same: a caller lists such a
+    /// model apart.
+    pub excluded: bool,
+}
+
+impl Building {
+    /// A building of this shape and kind, without a correction.
+    #[must_use]
+    pub fn new(shape: BuildingShape, kind: Kind) -> Self {
+        Self {
+            computed: Computed::new(shape.clone(), kind),
+            shape,
+            kind,
+            correction: CorrectionState::None,
+            corrected: Vec::new(),
+            excluded: false,
+        }
+    }
+}
+
+/// What [`apply_correction`] knows about a model besides its path and computed shape.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct CorrectionOptions<'a> {
+    /// What the rules of [`kind`](super::kind) know: the property `map`, the loot usages and the storeys.
+    pub kind: KindOptions,
+    /// The correction of the model, and the [`fingerprint`] of the version of the model that was read.
+    pub correction: Option<(&'a Correction, Fingerprint)>,
+}
+
+impl<'a> CorrectionOptions<'a> {
+    /// These options for the rules, and no correction.
+    #[must_use]
+    pub fn new(kind: KindOptions) -> Self {
+        Self {
+            kind,
+            correction: None,
+        }
+    }
+
+    /// The same options with the correction of the model, for the version with this fingerprint.
+    #[must_use]
+    pub fn with_correction(mut self, correction: &'a Correction, fingerprint: Fingerprint) -> Self {
+        self.correction = Some((correction, fingerprint));
+        self
+    }
+}
+
+/// The building of the model at `path` with the computed `shape`: the values by the rules, and over them those of
+/// its correction.
+///
+/// Category, style and exclusion of a correction always count. Its entrances and storeys count only for a version
+/// of the model that it was made for. A corrected list of entrances also says whether the building can be
+/// entered: an empty list says that it cannot.
+///
+/// # Example
+///
+/// ```no_run
+/// use dayzmake_core::building::{
+///     CorrectionOptions, Corrections, KindOptions, Meshes, apply_correction, building_shape, fingerprint,
+/// };
+///
+/// let path = r"dz\structures\residential\houses\house_1w01.p3d";
+/// let corrections = Corrections::shipped()?;
+/// if let Some(meshes) = Meshes::read(&std::fs::read("house_1w01.p3d")?)?
+///     && let Some(shape) = building_shape(&meshes)?
+/// {
+///     let usage = KindOptions::default().with_usage(vec!["Village".to_string()]);
+///     let mut options = CorrectionOptions::new(usage);
+///     if let Some(correction) = corrections.get(path) {
+///         options = options.with_correction(correction, fingerprint(&meshes));
+///     }
+///     let building = apply_correction(path, shape, &options);
+///     println!("{}, computed {}", building.kind.category.key(), building.computed.kind.category.key());
+/// }
+/// # Ok::<(), std::io::Error>(())
+/// ```
+#[must_use]
+pub fn apply_correction(
+    path: &str,
+    shape: BuildingShape,
+    options: &CorrectionOptions<'_>,
+) -> Building {
+    let computed = kind_with(path, &shape, &options.kind, None, None);
+    let mut building = Building::new(shape, computed);
+    let Some((correction, version)) = options.correction else {
+        return building;
+    };
+    let current = correction.is_made_for(version);
+    building.correction = if current {
+        CorrectionState::Current
+    } else {
+        CorrectionState::Outdated
+    };
+    let storeys = correction.storeys.filter(|_| current);
+    let entrances = correction.entrances.as_ref().filter(|_| current);
+    if let Some(entrances) = entrances {
+        building.shape.enterable = !entrances.is_empty();
+        building.shape.entrances.clone_from(entrances);
+    }
+    let mut known = options.kind.clone();
+    if let Some(storeys) = storeys {
+        known = known.with_storeys(storeys);
+    }
+    building.kind = kind_with(
+        path,
+        &building.shape,
+        &known,
+        correction.category,
+        correction.style,
+    );
+    building.excluded = correction.exclude;
+    building.corrected = [
+        (Field::Category, correction.category.is_some()),
+        (Field::Style, correction.style.is_some()),
+        (Field::Storeys, storeys.is_some()),
+        (Field::Entrances, entrances.is_some()),
+        (Field::Exclusion, correction.exclude),
+    ]
+    .into_iter()
+    .filter_map(|(field, given)| given.then_some(field))
+    .collect();
+    building
 }
 
 /// The corrections of a file. A model path is the key, without regard to case and to the kind of separator.
@@ -228,7 +393,7 @@ impl Corrections {
         }
         let file: File = toml::from_str(text).map_err(|e| {
             let at = e.span().map_or(0, |span| span.start);
-            wrong(text, at, &printable(e.message()))
+            wrong(text, at, &shown(e.message()))
         })?;
         if file.model.len().saturating_add(file.reviewed.len()) > MAX_ENTRIES {
             return Err(error!(
@@ -242,8 +407,7 @@ impl Corrections {
         for (path, entry) in models {
             let at = path.span().start;
             let path = path.into_inner();
-            let named =
-                |at: usize, why: &str| wrong(text, at, &format!("{}: {why}", printable(&path)));
+            let named = |at: usize, why: &str| wrong(text, at, &format!("{}: {why}", shown(&path)));
             let key = key(&path).ok_or_else(|| named(at, NO_PATH))?;
             let entry = entry
                 .correction()
@@ -257,8 +421,7 @@ impl Corrections {
         for (path, versions) in reviewed {
             let at = path.span().start;
             let path = path.into_inner();
-            let named =
-                |at: usize, why: &str| wrong(text, at, &format!("{}: {why}", printable(&path)));
+            let named = |at: usize, why: &str| wrong(text, at, &format!("{}: {why}", shown(&path)));
             let key = key(&path).ok_or_else(|| named(at, NO_PATH))?;
             let versions =
                 made_for(versions).map_err(|(value, why)| named(value.unwrap_or(at), &why))?;
@@ -309,6 +472,14 @@ fn key(path: &str) -> Option<String> {
         && key.strip_suffix(".p3d").is_some()
         && !path.chars().any(char::is_control))
     .then_some(key)
+}
+
+/// `text` of the file as an error repeats it: printable, and cut when it is long.
+fn shown(text: &str) -> String {
+    let mut chars = text.chars();
+    let start: String = chars.by_ref().take(MAX_SHOWN).collect();
+    let cut = if chars.next().is_some() { "..." } else { "" };
+    format!("{}{cut}", printable(&start))
 }
 
 /// The error of the line that holds the byte `at`.
@@ -478,7 +649,12 @@ impl Entry {
 ///
 /// The order of the triangles does not count, because the files of the client and of the server of the game differ
 /// in it. The path of the model, its visible meshes and its textures do not count. So the same model has the same
-/// fingerprint wherever it is.
+/// fingerprint at another path.
+///
+/// The lift counts. It is the bounding centre of a binarized model that is centred by itself, and it follows also
+/// from parts that the finder does not read. So two files of such a model can differ in the fingerprint when their
+/// meshes are equal. In the game of 2026-12-25, 7 models differ so between client and server; all have an empty
+/// collision mesh and are no buildings.
 #[must_use]
 pub fn fingerprint(meshes: &Meshes) -> Fingerprint {
     let mut hash = Sha1::new();

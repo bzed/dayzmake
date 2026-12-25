@@ -20,7 +20,8 @@
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the
 //!   inner doors of a building model (MLOD or ODOL), and its category, style and number of storeys. With `index`,
-//!   also the corrections of the game's building models and the fingerprint that ties them to a version of a model.
+//!   also the corrections of the game's building models, the rule that applies them and the fingerprint that ties
+//!   them to a version of a model.
 //! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
 //! - `sheet`: one record for each model of a selection (the buildings, all models or named models), with its
 //!   measurements, classes, building shape, floor plan and pictures (features `index` and `render`).
@@ -78,8 +79,9 @@
 //!   their sizes (`index::catalogue`) and its search (`index::find`), the stringtables (`index::stringtable`),
 //!   mod discovery and the Steam lookup, with the JSON cache of the indexes, and `index::load`, which loads all of
 //!   it from folders. It adds the `serde`, `serde_json` and
-//!   `csv` dependencies. The types of [`building`] then have the `serde` traits, but not its meshes. It also adds the
-//!   corrections of buildings (`toml` dependency).
+//!   `csv` dependencies. The types of the filter, the shape and the kind of [`building`] then have the `serde`
+//!   traits, but not its meshes. It also adds the corrections of buildings (`toml` dependency), whose types have
+//!   no `serde` traits.
 //!
 //! # Licence
 //!

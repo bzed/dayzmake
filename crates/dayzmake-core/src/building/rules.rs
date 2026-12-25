@@ -254,7 +254,7 @@ pub fn kind(path: &str, shape: &BuildingShape, options: &KindOptions) -> Kind {
 
 /// [`kind`] with a category and a style that a person knows. The storeys of a hall follow the category that is
 /// given.
-pub(crate) fn kind_with(
+pub(super) fn kind_with(
     path: &str,
     shape: &BuildingShape,
     options: &KindOptions,

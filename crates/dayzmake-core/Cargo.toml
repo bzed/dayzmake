@@ -37,7 +37,6 @@ index = ["dep:serde", "dep:serde_json", "dep:csv", "dep:toml"]
 # The JSON form of MLOD models (`p3d::json`). `raw_value` gives the text of a number, so that it becomes an `f32`
 # without a step through `f64`.
 p3d-json = ["dep:serde", "dep:serde_json", "serde_json/raw_value"]
-toml = ["dep:toml"]
 
 [dependencies]
 byteorder = "1.5"

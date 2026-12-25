@@ -22,7 +22,7 @@ limits recursion.
 | `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::render_plan` draws a floor plan of `plan`. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options`, `render::PictureCache` and the `sheet` module |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
-| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). It has the corrections of building models (`toml`). `index::load::load` gives the catalogue, the files and the config of a game folder and of mod folders in one call. It also gives the `serde` traits to the types of `building`, but not to the meshes |
+| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). It has the corrections of building models (`toml`). `index::load::load` gives the catalogue, the files and the config of a game folder and of mod folders in one call. It also gives the `serde` traits to the types of the filter, the shape and the kind of `building`, but not to the meshes and the corrections |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
@@ -91,6 +91,7 @@ The `building` module needs no feature. It tells which models are buildings and 
 - A model does not contain the loot usages. Without them, the style comes from the path only.
 
 With the `index` feature, these types have the `serde` traits, but not the meshes (`Meshes`, `Mesh` and `Selection`).
+The types of the corrections have no `serde` traits.
 
 The rules are not always right. With the `index` feature, `building::Corrections` has what a person corrects for a
 model: the category, the style, the storeys, the entrances, or that the model is left out.
@@ -100,6 +101,10 @@ model: the category, the style, the storeys, the entrances, or that the model is
 - `building::fingerprint` is a hash of what the finder reads of a model. A correction names the fingerprints of the
   versions that it was made for. The order of the triangles and the textures do not change a fingerprint.
 - For a changed model, only the category, the style and the exclusion of a correction count.
+- `building::apply_correction` is this rule. It takes the path, the computed shape and
+  `building::CorrectionOptions`: the `KindOptions`, for example with loot usages, and the correction with the
+  fingerprint. It gives a `building::Building` with the computed and the corrected values.
+
 The [API documentation](https://docs.rs/dayzmake-core) of the module has an example.
 
 The `plan` module draws the floor plan of a model as SVG, also without a feature. `plan::Plan` shows the floors, the
@@ -122,7 +127,8 @@ The `sheet` module needs the features `index` and `render`. It gives the data of
 - `sheet::sheet` reads each model and gives one `ModelRecord` to a callback, in the order of the paths. The record
   has the classes that use the model, the measurements, the placement heights, the proxies, the building shape and
   kind, and the floor plan. The building shape and kind have the shipped corrections
-  (`SheetOptions::corrections`), and `Building::computed` has the values without them. `ModelRecord::is_building` says whether the model is one of the buildings.
+  (`SheetOptions::corrections`), and `Building::computed` has the values without them.
+  `ModelRecord::is_building` says whether the model is one of the buildings.
   `SheetOptions` has the number of threads, the options of the plan and the filter of the buildings.
 
 A model that cannot be read has a record that says why, and the warning `sheet-model`.
@@ -215,8 +221,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - New warning `sheet-model`: a part of the record of a model is missing.
 - New in `building` (feature `index`, #200): `Corrections`, the corrections of building models, with the 102
   entries of `data/building-corrections.toml`, and `fingerprint`, which ties an entry to a version of its model.
-  `sheet` applies them (`SheetOptions::corrections`), and `sheet::Building` has the computed values, the corrected
-  values and the state of the correction.
+  `apply_correction` gives a `Building` with the computed values, the corrected values and the state of the
+  correction. `sheet` calls it (`SheetOptions::corrections`).
 
 ### 0.7.3
 

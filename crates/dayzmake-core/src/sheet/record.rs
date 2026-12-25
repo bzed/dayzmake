@@ -8,8 +8,8 @@ use super::pictures::{self, Picture, PictureOptions};
 use super::pool;
 use super::select::{Candidates, is_short};
 use crate::building::{
-    BuildingFilter, BuildingShape, CorrectionState, Corrections, Field, Kind, KindOptions, Meshes,
-    building_shape, fingerprint, kind_with,
+    Building, BuildingFilter, CorrectionOptions, Corrections, KindOptions, Meshes,
+    apply_correction, building_shape, fingerprint,
 };
 use crate::error::printable;
 use crate::index::catalogue::{CatalogueEntry, Whole, model_key};
@@ -88,60 +88,6 @@ impl ClassUse {
     pub fn with_all_parts_hidden(mut self, all_parts_hidden: bool) -> Self {
         self.all_parts_hidden = all_parts_hidden;
         self
-    }
-}
-
-/// The building shape of a model and its kind, with the correction of the model in
-/// [`SheetOptions::corrections`].
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct Building {
-    /// The values without a correction.
-    pub computed: Computed,
-    /// The outline, the foundation, the floor and the doors. A current correction can give the entrances.
-    pub shape: BuildingShape,
-    /// The category, the style and the storeys, from the path, the shape, the property `map` of the model and the
-    /// correction.
-    pub kind: Kind,
-    /// Whether the model has a correction, and whether it fits this version of the model.
-    pub correction: CorrectionState,
-    /// The values that the correction gives, in the order of [`Field`].
-    pub corrected: Vec<Field>,
-    /// The correction leaves the model out. The record is there all the same, and [`ModelRecord::is_building`]
-    /// does not change: a caller lists such a model apart.
-    pub excluded: bool,
-}
-
-/// The building shape and kind that the finder and the rules give, without a correction.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct Computed {
-    /// What [`building_shape`] finds.
-    pub shape: BuildingShape,
-    /// What [`kind`](crate::building::kind) says about it.
-    pub kind: Kind,
-}
-
-impl Computed {
-    /// The computed values of this shape and kind.
-    #[must_use]
-    pub fn new(shape: BuildingShape, kind: Kind) -> Self {
-        Self { shape, kind }
-    }
-}
-
-impl Building {
-    /// A building of this shape and kind, without a correction.
-    #[must_use]
-    pub fn new(shape: BuildingShape, kind: Kind) -> Self {
-        Self {
-            computed: Computed::new(shape.clone(), kind),
-            shape,
-            kind,
-            correction: CorrectionState::None,
-            corrected: Vec::new(),
-            excluded: false,
-        }
     }
 }
 
@@ -521,8 +467,12 @@ fn draw(record: &mut ModelRecord, bytes: &[u8], options: &SheetOptions) -> Resul
         if let Some(map) = map.filter(|map| !map.is_empty()) {
             known = known.with_map(map.to_string());
         }
+        let mut applied = CorrectionOptions::new(known);
         let corrections = options.corrections.as_ref();
-        corrected(&record.model, &meshes, shape, known, corrections)
+        if let Some(correction) = corrections.and_then(|all| all.get(&record.model)) {
+            applied = applied.with_correction(correction, fingerprint(&meshes));
+        }
+        apply_correction(&record.model, shape, &applied)
     });
     let shape = building.as_ref().map(|building| &building.shape);
     let marks = shape.map_or_else(Vec::new, |shape| marks_of(shape, options.plan.cut));
@@ -530,56 +480,6 @@ fn draw(record: &mut ModelRecord, bytes: &[u8], options: &SheetOptions) -> Resul
     record.plan = Some(Plan::new(&meshes, rect, &marks, &options.plan)?);
     record.building = building;
     Ok(())
-}
-
-/// The building of the model at `model` with these meshes: the computed values, and over them those of its
-/// correction. Entrances and storeys count only for the version of the model that they were made for.
-fn corrected(
-    model: &str,
-    meshes: &Meshes,
-    shape: BuildingShape,
-    mut known: KindOptions,
-    corrections: Option<&Corrections>,
-) -> Building {
-    let computed = kind_with(model, &shape, &known, None, None);
-    let mut building = Building::new(shape, computed);
-    let Some(correction) = corrections.and_then(|all| all.get(model)) else {
-        return building;
-    };
-    let current = correction.is_made_for(fingerprint(meshes));
-    building.correction = if current {
-        CorrectionState::Current
-    } else {
-        CorrectionState::Outdated
-    };
-    let storeys = correction.storeys.filter(|_| current);
-    let entrances = correction.entrances.as_ref().filter(|_| current);
-    if let Some(entrances) = entrances {
-        building.shape.enterable = !entrances.is_empty();
-        building.shape.entrances.clone_from(entrances);
-    }
-    if let Some(storeys) = storeys {
-        known = known.with_storeys(storeys);
-    }
-    building.kind = kind_with(
-        model,
-        &building.shape,
-        &known,
-        correction.category,
-        correction.style,
-    );
-    building.excluded = correction.exclude;
-    building.corrected = [
-        (Field::Category, correction.category.is_some()),
-        (Field::Style, correction.style.is_some()),
-        (Field::Storeys, storeys.is_some()),
-        (Field::Entrances, entrances.is_some()),
-        (Field::Exclusion, correction.exclude),
-    ]
-    .into_iter()
-    .filter_map(|(field, given)| given.then_some(field))
-    .collect();
-    building
 }
 
 /// The placement heights of the whole object at scale 1.

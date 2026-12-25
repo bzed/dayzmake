@@ -23,7 +23,8 @@
 //! The rules are not always right. With the feature `index`, `Corrections` has what a person corrects for a model:
 //! the category, the style, the storeys, the entrances, or that the model is left out. `Corrections::shipped` gives
 //! those of this crate for models of the game. `fingerprint` ties a correction to a version of its model: the
-//! entrances and the storeys of a correction count only for that version. `sheet` applies them.
+//! entrances and the storeys of a correction count only for that version. `apply_correction` is the rule; `sheet`
+//! calls it.
 //!
 //! # Example
 //!
@@ -54,13 +55,12 @@ mod shape;
 
 #[cfg(feature = "index")]
 pub use corrections::{
-    Correction, CorrectionState, Corrections, Field, Fingerprint, MadeFor, fingerprint,
+    Building, Computed, Correction, CorrectionOptions, CorrectionState, Corrections, Field,
+    Fingerprint, MadeFor, apply_correction, fingerprint,
 };
 pub use filter::BuildingFilter;
 pub(crate) use meshes::{MAX_COORDINATE_M, sane};
 pub use meshes::{Mesh, Meshes, Selection};
 pub use plane::{Point, Rect};
-#[cfg(all(feature = "index", feature = "render"))]
-pub(crate) use rules::kind_with;
 pub use rules::{Category, Kind, KindOptions, Style, kind};
 pub use shape::{BuildingShape, Entrance, EntranceKind, InnerDoor, building_shape};
