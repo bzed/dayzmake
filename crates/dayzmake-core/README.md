@@ -119,7 +119,7 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ## Changes
 
-### Unreleased
+### 0.7.3
 
 - New feature `no-replace` (the feature `navmesh` enables it; it adds the dependency `tempfile`): the module `persist`
   with `rename_new`, a rename that does not replace what is at the target.
@@ -147,6 +147,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - New: `index::catalogue::ShapeOptions::folder_warnings` and `without_folder_warnings` leave out the warnings about
   folders that cannot be read. Use it if your program stores the index and gets these warnings from
   `index::files::files`.
+- `measure::ModelShape::of_mlod` takes no properties from a LOD that has an inactive tag, because `binarize.exe` loses
+  them.
 - New: `CacheOptions::warning_names` and `CacheOptions::with_warning_names` for the warning names of your program.
   An index whose build gave an unknown name is not stored.
 - New: `measure::ModelShape::binarized_center`, the bounding centre of an MLOD model as `binarize.exe` computes it
