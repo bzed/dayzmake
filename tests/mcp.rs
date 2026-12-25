@@ -2,6 +2,10 @@
 #![expect(clippy::expect_used, reason = "a failing expect is a failing test")]
 #![expect(clippy::indexing_slicing, reason = "a failing index is a failing test")]
 #[cfg(test)]
+#[path = "../crates/dayzmake-core/tests/support/house.rs"]
+mod house;
+#[path = "../crates/dayzmake-core/tests/support/house_mlod.rs"]
+mod house_mlod;
 #[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
 mod odol_builder;
 #[path = "../crates/dayzmake-core/tests/support/mod.rs"]
@@ -162,6 +166,7 @@ fn mcp_initialize_and_list_tools() {
         "model_info",
         "model_find",
         "model_render",
+        "model_plan",
         "model_check",
         "model_diff",
         "model_edit",
@@ -170,7 +175,7 @@ fn mcp_initialize_and_list_tools() {
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert_eq!(names.len(), 37);
+    assert_eq!(names.len(), 38);
     for t in tools {
         assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         assert!(t["description"].is_string());
@@ -2182,6 +2187,121 @@ fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
         "{answer}"
     );
     assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
+}
+
+#[test]
+fn model_plan_gives_a_png() {
+    use base64::Engine as _;
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    let cache = tmp.path().join("cache");
+    fs::write(
+        tmp.path().join("house.p3d"),
+        house_mlod::mlod(&house::house()),
+    )
+    .expect("write");
+    let replies = run_with(
+        &[],
+        lines(&[
+            call(1, "model_plan", &json!({"name": "house.p3d"})),
+            call(
+                2,
+                "model_plan",
+                &json!({"name": "house.p3d", "size": 128, "cut": 2.5, "background": "dark"}),
+            ),
+            call(
+                3,
+                "model_plan",
+                &json!({"name": "Land_Box", "dayz": s(&game)}),
+            ),
+            call(4, "model_plan", &json!({"name": "house.p3d", "cut": "abc"})),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    for (reply, side) in replies.iter().zip([1024, 128]) {
+        assert!(!is_error(reply), "{}", text(reply));
+        assert_eq!(
+            text(reply),
+            format!("plan of house.p3d ({side} x {side} px)")
+        );
+        let content = &reply["result"]["content"][1];
+        assert_eq!(content["type"], "image", "{reply}");
+        assert_eq!(content["mimeType"], "image/png");
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(content["data"].as_str().expect("data"))
+            .expect("base64");
+        let picture = image::load_from_memory(&png).expect("PNG");
+        assert_eq!(picture.to_rgb8().dimensions(), (side, side));
+    }
+    for (reply, message) in replies[2..].iter().zip([
+        "dz\\x\\box.p3d has no Geometry LOD, so it has no plan",
+        "the cut must be a number of metres",
+    ]) {
+        assert!(is_error(reply), "{}", text(reply));
+        assert!(text(reply).contains(message), "{}", text(reply));
+        assert_eq!(reply["result"]["content"].as_array().map(Vec::len), Some(1));
+    }
+}
+
+#[test]
+fn model_plan_writes_a_target() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(
+        tmp.path().join("house.p3d"),
+        house_mlod::mlod(&house::house()),
+    )
+    .expect("write");
+    let cache = tmp.path().join("cache");
+    let (svg, png) = (tmp.path().join("plan.svg"), tmp.path().join("plan.png"));
+    let plan = |id, target: &Path| {
+        call(
+            id,
+            "model_plan",
+            &json!({"name": "house.p3d", "target": s(target)}),
+        )
+    };
+    let replies = run_with(
+        &[],
+        lines(&[
+            plan(1, &svg),
+            plan(2, &png),
+            plan(3, &png),
+            plan(4, &tmp.path().join("plan.txt")),
+            call(
+                5,
+                "model_plan",
+                &json!({"name": "house.p3d", "target": s(&svg), "force": true, "size": 128}),
+            ),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    assert!(!is_error(&replies[0]), "{}", text(&replies[0]));
+    assert_eq!(text(&replies[0]), format!("wrote {}", s(&svg)));
+    assert!(
+        fs::read_to_string(&svg)
+            .expect("the plan")
+            .starts_with("<svg ")
+    );
+    // the answer has the picture also for an SVG target
+    assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
+    assert_eq!(
+        text(&replies[1]),
+        format!("wrote {} (1024 x 1024 px)", s(&png))
+    );
+    assert!(fs::read(&png).expect("the plan").starts_with(b"\x89PNG"));
+    for (reply, message) in replies[2..].iter().zip([
+        "already exists",
+        "the target must end in .svg or .png",
+        "the size and the background are for a .png target only",
+    ]) {
+        assert!(is_error(reply), "{}", text(reply));
+        assert!(text(reply).contains(message), "{}", text(reply));
+    }
 }
 
 /// An MLOD model with one Geometry LOD: a triangle without a component.

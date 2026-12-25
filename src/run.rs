@@ -7,8 +7,8 @@ use crate::api::steam::Branch;
 use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
 use crate::commands::{
-    binarize, config, extract, model, model_check, model_diff, model_edit, model_json, navmesh,
-    p3d, paa, pbo, sign,
+    binarize, config, extract, model, model_check, model_diff, model_edit, model_json, model_plan,
+    navmesh, p3d, paa, pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
@@ -59,6 +59,7 @@ Usage:
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
+    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -92,11 +93,11 @@ Commands:
                 with -m, from mods: class, find, sub, enum, chain, src, grep, defines, update;
                 config looks up a config class (inheritance chain, resolved properties);
                 mods lists the installed mods.
-    model       The size, the ground, the placement height and the pictures of models: info and render
-                for one class, model path or .p3d file, find to search all models of the game and
-                of the mods. check finds the faults of MLOD models (files or folders) and diff
-                lists what is different between two of them. edit changes one of them: its proxies, faces,
-                mass and memory points. export writes one as JSON and import makes a model from JSON.
+    model       The size, the ground, the placement height, the pictures and the floor plans of
+                models: info, render and plan for one class, model path or .p3d file, find to
+                search all models of the game and of the mods. check finds the faults of MLOD
+                models (files or folders) and diff lists what is different between two of them.
+                edit changes one of them: its proxies, faces, mass and memory points. export writes one as JSON and import makes a model from JSON.
                 check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
@@ -160,10 +161,13 @@ Options:
     --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
                                       from above. 180 shows the back. Only the angled view takes an
                                       angle that is not a multiple of 90.
-    --background <colour>       model render: light or dark. dark gives a black page with white labels,
-                                      for an object with white parts; light without it.
-    --size <px>                 model render: the width and height of the picture, 64 to 4096;
-                                      1024 without it.
+    --cut <m>                   model plan: the height over the zero of the model at which the walls
+                                      are cut, -1000 to 1000 m; 1.2 without it.
+    --background <colour>       model render, model plan (.png only): light or dark. dark gives a black
+                                      page with white labels, for an object with white parts;
+                                      light without it.
+    --size <px>                 model render, model plan (.png only): the width and height of the
+                                      picture, 64 to 4096; 1024 without it.
     --ignore-case               api grep: match case-insensitively.
     --cat                       api src: print the full source files.
     --context <n>               api src: print n lines around each declaration, with line numbers.
@@ -220,6 +224,8 @@ pub struct Args {
     cmd_navmesh: bool,
     cmd_model: bool,
     cmd_render: bool,
+    cmd_plan: bool,
+    flag_cut: Option<String>,
     cmd_check: bool,
     cmd_diff: bool,
     cmd_edit: bool,
@@ -779,6 +785,9 @@ fn run_model(
     if args.cmd_render {
         return run_render(args, &ctx, out, warnings);
     }
+    if args.cmd_plan {
+        return run_plan(args, &ctx, out, warnings);
+    }
     let output = model::Output {
         max: args
             .flag_max
@@ -802,6 +811,40 @@ fn run_model(
         model::search(&ctx, &query, output, warnings)?
     };
     for line in lines {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `dayzmake model plan`: the plan goes to the target; with `-v` the sources are printed.
+fn run_plan(
+    args: &Args,
+    ctx: &api::ApiContext,
+    out: &mut dyn Write,
+    warnings: &mut dyn WarningSink,
+) -> Result<(), Error> {
+    let path = required_target(args)?;
+    let request = model_plan::Request::new(
+        Some(&path),
+        model_plan::PlanArgs {
+            cut: args.flag_cut.as_deref(),
+            size: args.flag_size.as_deref(),
+            background: args.flag_background.as_deref(),
+        },
+    )?;
+    // the target is checked first, and a failure leaves the old file whole
+    let mut target = AtomicTarget::create(&path, args.flag_force)?;
+    let drawn = model_plan::plan(ctx, &args.arg_name, &request, args.flag_verbose, warnings)?;
+    target
+        .write_all(&drawn.file()?)
+        .prepend_error("Failed to write output:")?;
+    target.commit()?;
+    let header = if args.flag_verbose {
+        drawn.header.as_slice()
+    } else {
+        &[]
+    };
+    for line in header.iter().chain(&drawn.notes()) {
         writeln!(out, "{line}")?;
     }
     Ok(())

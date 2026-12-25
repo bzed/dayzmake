@@ -22,8 +22,8 @@ use crate::api::{self, ApiContext};
 use crate::cli_io::AtomicTarget;
 use crate::commands::navmesh::{self, GenerateArgs, NoProgress};
 use crate::commands::{
-    binarize, config, extract, model, model_check, model_diff, model_edit, model_json, p3d, paa,
-    pbo, sign,
+    binarize, config, extract, model, model_check, model_diff, model_edit, model_json, model_plan,
+    p3d, paa, pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
@@ -637,6 +637,40 @@ fn tools() -> Value {
             &["name"],
             (false, false)
         ),
+        api_tool(
+            "model_plan",
+            "The floor plan of one model of DayZ, so you can see where its doors are: give a class name, a model path or a .p3d file (also MLOD, before binarize). The plan is the view from above, x to the right and z up, in the axes of the model file, with the floors, the walls cut at 1.2 m, the zero of the author (a cross) and the smallest rectangle around the body (dashed). An outside door is a solid bar with a filled arrow outwards, an opening without a door a broken bar with a hollow arrow, both with the height of the sill in metres; an inner door is a bar with a tick at each end. A model that is no building has no doors and no rectangle. The answer is the PNG picture; a target writes it to a file, as SVG when the target ends in .svg.",
+            &[
+                (
+                    "name",
+                    's',
+                    "Class name, Root/Class, model path, or a .p3d file on disk."
+                ),
+                (
+                    "target",
+                    's',
+                    "Write the plan to this file too. It must end in .svg or .png."
+                ),
+                (
+                    "cut",
+                    'n',
+                    "Height over the zero of the model at which the walls are cut, in metres, -1000 to 1000; 1.2 without it. Use it to see another storey or a window."
+                ),
+                (
+                    "background",
+                    's',
+                    "light or dark; light without it. Not with an SVG target."
+                ),
+                (
+                    "size",
+                    'i',
+                    "Width and height of the picture in pixels, 64 to 4096; 1024 without it. Not with an SVG target."
+                ),
+                FORCE_ARG,
+            ],
+            &["name"],
+            (false, false)
+        ),
         tool(
             "model_check",
             "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
@@ -1192,6 +1226,9 @@ fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<
     if name == "model_render" {
         return model_render_call(args, warnings);
     }
+    if name == "model_plan" {
+        return model_plan_call(args, warnings);
+    }
     text_tool_call(name, args, warnings).map(ToolOutput::from)
 }
 
@@ -1573,6 +1610,60 @@ fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<Tool
     Ok(ToolOutput {
         text,
         image: Some(picture.png),
+    })
+}
+
+fn model_plan_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {
+    let ctx = api_context(args, false)?;
+    let name = str_arg(args, "name")?;
+    let path = opt_path(args, "target")?;
+    let (cut, size) = (num_or_str_arg(args, "cut")?, num_or_str_arg(args, "size")?);
+    let background = opt_str(args, "background")?;
+    let request = model_plan::Request::new(
+        path.as_deref(),
+        model_plan::PlanArgs {
+            cut: cut.as_deref(),
+            size: size.as_deref(),
+            background: background.as_deref(),
+        },
+    )?;
+    // the target is checked first, and a failure leaves the old file whole
+    let target = match &path {
+        Some(path) => Some(AtomicTarget::create(path, bool_arg(args, "force")?)?),
+        None => None,
+    };
+    let drawn = model_plan::plan(&ctx, &name, &request, false, warnings)?;
+    let picture = drawn.png()?;
+    let pixels = format!("({side} x {side} px)", side = drawn.side());
+    let mut text = match (target, path) {
+        (Some(mut target), Some(path)) => {
+            let svg;
+            let bytes = if drawn.is_svg() {
+                svg = drawn.file()?;
+                &svg
+            } else {
+                &picture
+            };
+            target
+                .write_all(bytes)
+                .prepend_error("Failed to write output:")?;
+            target.commit()?;
+            let wrote = format!("wrote {}", printable(&path.display().to_string()));
+            if drawn.is_svg() {
+                wrote
+            } else {
+                format!("{wrote} {pixels}")
+            }
+        }
+        _ => format!("plan of {} {pixels}", printable(&drawn.model)),
+    };
+    for line in drawn.notes() {
+        text.push('\n');
+        text.push_str(&line);
+    }
+    Ok(ToolOutput {
+        text,
+        image: Some(picture),
     })
 }
 

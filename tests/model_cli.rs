@@ -26,6 +26,11 @@ use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
 use serde_json::Value;
 
+#[path = "../crates/dayzmake-core/tests/support/house.rs"]
+#[expect(clippy::unwrap_used, reason = "helpers of the tests")]
+mod house;
+#[path = "../crates/dayzmake-core/tests/support/house_mlod.rs"]
+mod house_mlod;
 #[path = "../crates/dayzmake-core/tests/support/odol_builder.rs"]
 mod odol_builder;
 #[path = "../crates/dayzmake-core/tests/support/mod.rs"]
@@ -3063,4 +3068,251 @@ fn many_unreadable_pbos_and_folders_are_each_named_once() {
             assert!(!err.contains("some models are missing"), "{err}");
         }
     }
+}
+
+/// The synthetic house of the tests of core, as an MLOD file.
+fn house_file() -> Vec<u8> {
+    house_mlod::mlod(&house::house())
+}
+
+const HOUSES: &str = r#"
+class CfgVehicles {
+    class Land_House { scope = 2; model = "\dz\h\house.p3d"; };
+    class Land_House_Turned: Land_House { reversed = 1; };
+};
+class CfgWeapons { class Twin { scope = 2; model = "\dz\h\house.p3d"; }; };
+class CfgMagazines { class Twin { scope = 2; model = "\dz\x\gate.p3d"; }; };
+"#;
+
+impl World {
+    fn houses() -> World {
+        let world = World::new();
+        write(
+            &world.game.join("Addons/houses.pbo"),
+            &support::raw_pbo(
+                &[
+                    ("config.cpp", HOUSES.as_bytes()),
+                    ("house.p3d", &house_file()),
+                ],
+                &[("prefix", "dz\\h")],
+            ),
+        );
+        world
+    }
+
+    /// `model plan` of `name` into a new `file`; the call must succeed. Returns the bytes of the target and the
+    /// output.
+    fn plan(&self, name: &str, file: &str, args: &[&str]) -> (Vec<u8>, String) {
+        let target = self.home.join(file);
+        let mut all = vec!["-f"];
+        all.extend_from_slice(args);
+        all.push(name);
+        all.push(target.to_str().expect("utf-8"));
+        let out = self.model("plan", &all);
+        (fs::read(target).expect("a plan"), out)
+    }
+
+    /// `model plan` that fails. Returns the message.
+    fn plan_error(&self, args: &[&str]) -> String {
+        let game = self.game.to_str().expect("utf-8");
+        let mut all = vec!["model", "plan", "--dayz", game];
+        all.extend_from_slice(args);
+        let (code, out, err) = self.run(&all);
+        assert_ne!(code, 0, "{out}{err}");
+        err
+    }
+}
+
+fn svg(bytes: Vec<u8>) -> String {
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert!(text.starts_with("<svg "), "{text}");
+    text
+}
+
+fn side_and_corner(png: &[u8]) -> ((u32, u32), [u8; 4]) {
+    let picture = image::load_from_memory(png).expect("PNG").to_rgba8();
+    (picture.dimensions(), picture.get_pixel(0, 0).0)
+}
+
+#[test]
+fn plan_writes_svg_and_png_by_extension() {
+    let world = World::houses();
+    let (plan, out) = world.plan("Land_House", "house.svg", &[]);
+    assert_eq!(out, "");
+    let plan = svg(plan);
+    for class in ["walls", "rect", "floor l0", "door", "opening"] {
+        assert!(plan.contains(&format!("class=\"{class}\"")), "{class}");
+    }
+    // the inner door is at the cut of 1.2 m, and not at a cut over its leaf
+    assert!(plan.contains("class=\"inner\""));
+    let high = svg(world.plan("Land_House", "high.SVG", &["--cut", "2.5"]).0);
+    assert!(!high.contains("class=\"inner\""));
+    let low = world.plan("Land_House", "low.svg", &["--cut", "-0.5"]).0;
+    assert_ne!(svg(low), plan);
+
+    let png = world.plan("Land_House", "house.png", &[]).0;
+    assert_eq!(
+        side_and_corner(&png),
+        ((1024, 1024), [0xfb, 0xfd, 0xfd, 255])
+    );
+    let small = world
+        .plan(
+            "Land_House",
+            "small.PNG",
+            &["--size", "200", "--background", "dark"],
+        )
+        .0;
+    assert_eq!(
+        side_and_corner(&small),
+        ((200, 200), [0x26, 0x32, 0x37, 255])
+    );
+}
+
+#[test]
+fn plan_of_a_class_a_path_and_a_loose_file() {
+    let world = World::houses();
+    let class = world.plan("Land_House", "class.svg", &[]).0;
+    let path = world.plan("dz/h/house.p3d", "path.svg", &[]).0;
+    write(&world.home.join("loose.p3d"), &house_file());
+    let loose = world.plan("loose.p3d", "loose.svg", &[]).0;
+    assert_eq!(class, path);
+    assert_eq!(class, loose);
+}
+
+#[test]
+fn an_mlod_file_has_a_plan() {
+    let world = World::new();
+    write(&world.home.join("sub/house.p3d"), &house_file());
+    // no --dayz, and no Steam install
+    let (code, out, err) = world.run(&["model", "plan", "sub/house.p3d", "house.svg"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let plan = svg(fs::read(world.home.join("house.svg")).expect("the plan"));
+    assert!(plan.contains("class=\"door\""));
+    assert!(!world.cache.exists(), "a loose file builds no index");
+}
+
+#[test]
+fn a_model_that_is_no_building_has_a_plan_without_rectangle() {
+    let world = World::new();
+    let plan = svg(world.plan("Land_Gate", "gate.svg", &[]).0);
+    assert!(plan.contains("class=\"zero\""));
+    for class in ["rect", "door", "opening"] {
+        assert!(!plan.contains(&format!("class=\"{class}\"")), "{class}");
+    }
+}
+
+#[test]
+fn the_plan_of_a_turned_class_has_the_axes_of_the_file() {
+    let world = World::houses();
+    let (turned, out) = world.plan("Land_House_Turned", "turned.svg", &[]);
+    assert_eq!(turned, world.plan("Land_House", "house.svg", &[]).0);
+    assert_eq!(
+        out,
+        "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1).\n            \
+         The plan has the axes of the model file, not those of the game.\n"
+    );
+}
+
+#[test]
+fn no_geometry_lod_is_an_error() {
+    let world = World::new();
+    let target = world.home.join("chair.svg");
+    let path = target.to_str().expect("utf-8");
+    let err = world.plan_error(&["dz/x/chair.p3d", path]);
+    assert!(
+        err.contains("dz\\x\\chair.p3d has no Geometry LOD, so it has no plan"),
+        "{err}"
+    );
+    assert!(!target.exists());
+}
+
+#[test]
+fn an_unknown_name_and_a_name_of_two_models_are_errors() {
+    let world = World::houses();
+    let target = world.home.join("out.svg");
+    let path = target.to_str().expect("utf-8");
+    for (name, reason) in [
+        ("Land_Nothing", "dayzmake model find"),
+        (
+            "Twin",
+            "names several classes; give one of CfgWeapons/Twin, CfgMagazines/Twin",
+        ),
+        ("Land_Broken", "dz\\x\\broken.p3d: "),
+    ] {
+        let err = world.plan_error(&[name, path]);
+        assert!(err.contains(reason), "{name}: {err}");
+        assert!(!target.exists());
+    }
+    // one of the two classes of the name
+    world.plan("CfgWeapons/Twin", "twin.svg", &[]);
+}
+
+#[test]
+fn another_extension_is_an_error() {
+    let world = World::new();
+    for name in ["plan.jpg", "plan", "plan.svg.bak"] {
+        // checked before anything is read
+        let (code, _, err) = world.run(&["model", "plan", "Land_Gate", name]);
+        assert_ne!(code, 0, "{name}");
+        assert!(err.contains("the target must end in .svg or .png"), "{err}");
+        assert!(!world.home.join(name).exists());
+    }
+    assert!(!world.cache.exists());
+}
+
+#[test]
+fn size_with_svg_is_an_error() {
+    let world = World::new();
+    for option in [["--size", "200"], ["--background", "dark"]] {
+        let err = world.plan_error(&[option[0], option[1], "Land_Gate", "plan.svg"]);
+        assert!(
+            err.contains("the size and the background are for a .png target only"),
+            "{err}"
+        );
+        assert!(!world.home.join("plan.svg").exists());
+    }
+    for (option, value, message) in [
+        (
+            "--size",
+            "10",
+            "the size must be 64 to 4096 pixels, not \"10\"",
+        ),
+        (
+            "--background",
+            "red",
+            "the background must be light or dark, not \"red\"",
+        ),
+    ] {
+        let err = world.plan_error(&[option, value, "Land_Gate", "plan.png"]);
+        assert!(err.contains(message), "{err}");
+    }
+    assert!(!world.cache.exists());
+}
+
+#[test]
+fn a_bad_cut_is_an_error() {
+    let world = World::new();
+    for cut in ["abc", "NaN", "inf", "1000.5", "-1001"] {
+        let err = world.plan_error(&["--cut", cut, "Land_Gate", "plan.svg"]);
+        let message =
+            format!("the cut must be a number of metres from -1000 to 1000, not \"{cut}\"");
+        assert!(err.contains(&message), "{err}");
+    }
+    assert!(!world.cache.exists());
+    world.plan("Land_Gate", "plan.svg", &["--cut", "1000"]);
+}
+
+#[test]
+fn an_existing_plan_needs_force() {
+    let world = World::houses();
+    let target = world.home.join("old.svg");
+    fs::write(&target, b"old").expect("write");
+    let path = target.to_str().expect("utf-8");
+    let err = world.plan_error(&["Land_House", path]);
+    assert!(err.contains("already exists. Use --force"), "{err}");
+    // an error leaves the old file whole
+    world.plan_error(&["-f", "dz/x/chair.p3d", path]);
+    assert_eq!(fs::read(&target).expect("read"), b"old");
+    world.model("plan", &["-f", "Land_House", path]);
+    svg(fs::read(&target).expect("read"));
 }

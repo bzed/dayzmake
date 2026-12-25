@@ -26,7 +26,7 @@ use dayzmake_core::render::{
 use dayzmake_core::warning::{Warning, WarningSink};
 
 /// The language of the in-game names and descriptions.
-const LANGUAGE: &str = "english";
+pub(super) const LANGUAGE: &str = "english";
 /// A length below this is not shown: it rounds to 0.00.
 const SHOWN: f32 = 0.005;
 /// The version of the JSON output.
@@ -452,7 +452,7 @@ fn classes(entries: &[&CatalogueEntry]) -> Vec<ClassUse> {
 }
 
 /// True when `name` names the class of `entry`, not its model.
-fn names_class(name: &str, entry: &CatalogueEntry) -> bool {
+pub(super) fn names_class(name: &str, entry: &CatalogueEntry) -> bool {
     let name = name.trim();
     entry.class.as_deref().is_some_and(|class| {
         class.eq_ignore_ascii_case(name)
@@ -463,10 +463,18 @@ fn names_class(name: &str, entry: &CatalogueEntry) -> bool {
     })
 }
 
-fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
-    let found = loaded.catalogue.resolve(name).map_err(|why| {
+/// The entries that `name` names, a class or a model path.
+pub(super) fn resolve<'a>(
+    loaded: &'a Loaded,
+    name: &str,
+) -> Result<Vec<&'a CatalogueEntry>, Error> {
+    loaded.catalogue.resolve(name).map_err(|why| {
         error!("{why}; search with \"dayzmake model find <word>\" (MCP tool model_find)")
-    })?;
+    })
+}
+
+fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
+    let found = resolve(loaded, name)?;
     if found.iter().all(|entry| names_class(name, entry)) {
         return Ok(found.iter().map(|entry| of_entry(loaded, entry)).collect());
     }
@@ -488,7 +496,7 @@ fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
 }
 
 /// True if `name` is a `.p3d` file on disk, which is read directly.
-fn is_loose(name: &str) -> bool {
+pub(super) fn is_loose(name: &str) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("p3d"))
@@ -596,6 +604,34 @@ pub struct PictureArgs<'a> {
     pub size: Option<&'a str>,
 }
 
+/// The theme of `--background`; light without it.
+pub(super) fn background_theme(background: Option<&str>) -> Result<Theme, Error> {
+    match background {
+        None | Some("light") => Ok(Theme::Light),
+        Some("dark") => Ok(Theme::Dark),
+        Some(other) => Err(error!(
+            "the background must be light or dark, not \"{}\"",
+            printable(other)
+        )),
+    }
+}
+
+/// The side of `--size` in pixels; [`PICTURE_SIDE`] without it.
+pub(super) fn picture_side(size: Option<&str>) -> Result<u32, Error> {
+    let Some(size) = size else {
+        return Ok(PICTURE_SIDE);
+    };
+    size.parse()
+        .ok()
+        .filter(|side| (MIN_SIDE..=MAX_SIDE).contains(side))
+        .ok_or_else(|| {
+            error!(
+                "the size must be {MIN_SIDE} to {MAX_SIDE} pixels, not \"{}\"",
+                printable(size)
+            )
+        })
+}
+
 /// The checked options of a picture.
 fn render_options(args: PictureArgs<'_>) -> Result<RenderOptions, Error> {
     let view = match args.view {
@@ -624,29 +660,8 @@ fn render_options(args: PictureArgs<'_>) -> Result<RenderOptions, Error> {
                 )
             })?,
     };
-    let theme = match args.background {
-        None | Some("light") => Theme::Light,
-        Some("dark") => Theme::Dark,
-        Some(other) => {
-            return Err(error!(
-                "the background must be light or dark, not \"{}\"",
-                printable(other)
-            ));
-        }
-    };
-    let pixels = match args.size {
-        None => PICTURE_SIDE,
-        Some(size) => size
-            .parse()
-            .ok()
-            .filter(|side| (MIN_SIDE..=MAX_SIDE).contains(side))
-            .ok_or_else(|| {
-                error!(
-                    "the size must be {MIN_SIDE} to {MAX_SIDE} pixels, not \"{}\"",
-                    printable(size)
-                )
-            })?,
-    };
+    let theme = background_theme(args.background)?;
+    let pixels = picture_side(args.size)?;
     let options = RenderOptions::new(pixels, pixels, view)
         .with_turn(turn)
         .with_theme(theme);
@@ -658,9 +673,7 @@ fn render_options(args: PictureArgs<'_>) -> Result<RenderOptions, Error> {
 ///
 /// A class is drawn as it is in a new object; a model path is drawn whole, as `info` measures it.
 fn object(loaded: &Loaded, name: &str) -> Result<(Option<String>, SceneOptions), Error> {
-    let found = loaded.catalogue.resolve(name).map_err(|why| {
-        error!("{why}; search with \"dayzmake model find <word>\" (MCP tool model_find)")
-    })?;
+    let found = resolve(loaded, name)?;
     let first = found.first().ok_or_else(|| error!("nothing found"))?;
     let by_class = found.iter().all(|entry| names_class(name, entry));
     let whole = if by_class {

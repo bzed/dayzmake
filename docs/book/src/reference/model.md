@@ -1,7 +1,7 @@
 # Models: model
 
 `dayzmake model` tells you the size of an object, how it stands on the ground and at which height you place it.
-It also draws a picture of the object. `info`, `render` and `find` read the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
+It also draws a picture and a floor plan of the object. `info`, `render`, `plan` and `find` read the models of the game and of the selected mods. The guide [Placing objects](../guides/place-objects.md)
 shows how to use the answers. [`check`](#dayzmake-model-check) finds the faults of your own editable models.
 [`diff`](#dayzmake-model-diff) lists what is different between two of them.
 [`edit`](#dayzmake-model-edit) changes one of them. [`export`](#dayzmake-model-export) writes one as JSON, and
@@ -13,7 +13,7 @@ point that the maker of the model used as zero.
 
 ## What the commands read
 
-This section is about `info`, `render` and `find`. [`check`](#dayzmake-model-check),
+This section is about `info`, `render`, `plan` and `find`. `plan` of a `.p3d` file reads only that file. [`check`](#dayzmake-model-check),
 [`diff`](#dayzmake-model-diff), [`edit`](#dayzmake-model-edit), [`export`](#dayzmake-model-export) and
 [`import`](#dayzmake-model-import) read only the files that you name.
 
@@ -766,6 +766,79 @@ If dayzmake cannot create the cache folder, it draws the picture without a cache
 [`api-cache`](warnings.md#api-cache).
 
 Like `model info`, each call reads the catalogue first. For a small model this takes most of the time.
+
+## dayzmake model plan
+
+Draw the floor plan of one model into an SVG or PNG file. Use it to find the doors of a building.
+
+<div class="synopsis">
+
+```text
+dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-v`, `--verbose` | off | Print one line for each source that was read. |
+| `-f`, `--force` | off | Replace an existing target. |
+| `--experimental` | off | Use the experimental branch. |
+| `--dayz <dir>` | the Steam install | A DayZ client or server folder. |
+| `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
+| `--refresh` | off | Read all models and configs again. |
+| `--cut <m>` | 1.2 | The height at which the walls are cut, -1000 to 1000 m over the zero of the author. |
+| `--size <px>` | 1024 | PNG only: the width and height, 64 to 4096 pixels. |
+| `--background <colour>` | `light` | PNG only: `light` or `dark`. |
+
+`<name>` is a class name, a model path or a `.p3d` file on disk, as for [`model info`](#dayzmake-model-info). A file
+can be editable (MLOD) or binarized, and it needs no DayZ install. So you can check a house before you binarize it.
+A class name that names classes with different models is an error.
+
+The extension of `<target>` selects the format: `.svg` or `.png`. `--size` and `--background` with an `.svg` target
+are errors. An SVG plan has 12 px for 1 m, and it has light and dark colours of its own. The command keeps an
+existing target when you do not give `-f`, and also when the command fails.
+
+A model without a Geometry LOD has no plan:
+
+```text
+$ dayzmake model plan barrel.p3d barrel.svg
+error: barrel.p3d has no Geometry LOD, so it has no plan
+```
+
+Without `-v`, the command prints only the `Turned:` lines of a [turned class](#turned-classes). The plan of a turned
+class has the axes of the model file, not those of the game.
+
+```text
+$ dayzmake model plan Land_House_2W03 house.svg
+$ dayzmake model plan OffroadHatchback car.png
+Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1).
+            The plan has the axes of the model file, not those of the game.
+```
+
+### How to read a plan
+
+The plan is the view from above, with x to the right and z up. The axes are those of the model file, and they start
+at the zero of the author.
+
+| Drawing | Meaning |
+|---|---|
+| Filled areas, darker when higher | The floors (Roadway LOD) up to 2 m over the zero. |
+| Thin lines | All sides of the triangles of the collision mesh. |
+| Thick lines | The walls: the collision mesh cut at `--cut`. |
+| Dashed rectangle | The smallest rectangle around the body of a building. |
+| Cross | The zero of the author. |
+| Solid bar with a filled arrow | An outside door. The arrow points outwards. |
+| Broken bar with a hollow arrow | An opening without a door. |
+| Bar with a tick across each end | An inner door. |
+
+The number at an arrow is the height of the sill in metres over the zero of the author. The plan has all outside
+doors and openings, at any height. It has an inner door only when the cut goes through its leaf. A PNG plan also has
+a bar of 10 m.
+
+A building here is a model with a body of at least 9 m<sup>2</sup> and 1.8 m height. A model that is no building has a
+plan without doors, openings and rectangle. Rules compute the doors and openings from the collision mesh, so they can
+be wrong.
 
 ## dayzmake model find
 
