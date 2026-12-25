@@ -2194,6 +2194,51 @@ mod kinds {
     }
 
     #[test]
+    fn a_leading_separator_does_not_count() {
+        let path = r"dz\structures\residential\houses\house_1w01.p3d";
+        for path in [format!(r"\{path}"), format!("/{}", path.replace('\\', "/"))] {
+            assert!(BuildingFilter::default().accepts(&path), "{path}");
+            assert_eq!(of(&path), of(&path[1..]), "{path}");
+        }
+        for root in [r"\dz\structures", "/dz/structures", r"\dz\structures\"] {
+            let filter = BuildingFilter::default().with_roots(vec![root.to_string()]);
+            assert!(filter.accepts(path), "{root}");
+            assert!(filter.accepts(&format!(r"\{path}")), "{root}");
+        }
+        // the trailing separator of a root still counts
+        let filter = BuildingFilter::default().with_roots(vec![r"\dz\structure\".to_string()]);
+        assert!(!filter.accepts(path));
+    }
+
+    #[test]
+    fn the_words_of_folders_count_in_the_name_of_a_mod_model() {
+        for name in [
+            "wall_1",
+            "walls",
+            "ruins_1",
+            "data",
+            "house_data2",
+            "Wreck_house_signs",
+            "furniture_a",
+        ] {
+            let path = format!(r"x\{name}.p3d");
+            assert!(!BuildingFilter::accepts_name(&path), "{path}");
+        }
+        // whole words only
+        for name in [
+            "wallmart_shop",
+            "database",
+            "railway_house",
+            "house_roadside",
+        ] {
+            let path = format!(r"x\{name}.p3d");
+            assert!(BuildingFilter::accepts_name(&path), "{path}");
+        }
+        // the game is filtered by its folders
+        assert!(BuildingFilter::default().accepts(r"dz\structures\houses\wall_1.p3d"));
+    }
+
+    #[test]
     fn a_mod_house_below_a_data_folder_is_accepted_by_name() {
         assert!(BuildingFilter::accepts_name(r"x\mymod\data\house.p3d"));
         assert!(BuildingFilter::accepts_name(

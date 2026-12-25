@@ -753,7 +753,7 @@ an error that names the file.
 The code for the file formats is in the [`dayzmake-core`](https://crates.io/crates/dayzmake-core) crate
 (`crates/dayzmake-core`). It handles PBO, configs, P3D models (MLOD and ODOL), PAA, `.rvmat` materials, BI keys and
 signatures, and navigation meshes (`.nm`, with their generator). The module `building` gets the outline, the
-entrances and the kind of building models. It has no CLI dependencies. It never prints.
+entrances and the kind of building models. The crate has no CLI dependencies. It never prints.
 Warnings go to a `WarningSink` that you provide, so you can safely use it from many threads.
 
 ```

@@ -10,8 +10,12 @@
 //! Lengths are metres; x and z are the plane, y is up, and zero is the zero of the author of the model. A [`Point`]
 //! is (x, z). The same input gives the same result. A limit on the work stops a model that would take too long.
 //!
-//! The rules for the kind do not use loot usages that you do not give. With the feature `index`, the types also have
-//! the `serde` traits.
+//! The `map` argument of [`kind`] is the property `map` of the model;
+//! [`Odol::geometry_properties`](crate::odol::Odol::geometry_properties) gives it. A model does not contain the loot
+//! usages. Without them, the style comes from the path only.
+//!
+//! With the feature `index`, the types of this module have the `serde` traits, but not the meshes ([`Meshes`],
+//! [`Mesh`] and [`Selection`]).
 //!
 //! # Example
 //!

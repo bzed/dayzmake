@@ -119,13 +119,15 @@ pub(crate) fn compose(outer: &Affine, inner: &Affine, centre: [f32; 3]) -> Affin
     })
 }
 
+/// A game path in lower case, with `\`: two spellings of one path give the same text.
+pub(crate) fn fold_path(path: &str) -> String {
+    path.to_lowercase().replace('/', "\\")
+}
+
 /// The key of a game path: see `index::files::lookup_key`.
 #[cfg(any(feature = "index", feature = "render"))]
 pub(crate) fn path_key(path: &str) -> String {
-    path.to_lowercase()
-        .replace('/', "\\")
-        .trim_matches('\\')
-        .to_string()
+    fold_path(path).trim_matches('\\').to_string()
 }
 
 /// The key of a model path: [`path_key`], with `.p3d` added when the file name has no extension.

@@ -188,9 +188,14 @@ impl Kind {
 /// `map` is the property `map` of the Geometry LOD of the model. `usage` are the loot usages of its class (as `Town`);
 /// pass none if you do not have them. `storeys` is a number that you know (0 counts as 1); [`None`] gets it by rule.
 ///
-/// - Category: the values `church`, `chapel`, `hospital` and `busstop` of `map` come first. Then the words of the file
-///   name, then those of the folders. A military model or a part of a plant is [`Category::Special`]. A house of
-///   `residential\houses` over 250 m2, or with 4 storeys or more, is an [`Category::Apartment`].
+/// - Category, by the first of these rules that fits:
+///   1. The value `church`, `chapel` or `hospital` of `map`. The value `busstop` gives [`Category::Special`].
+///   2. A military model, a model of a dam and a part of a plant are [`Category::Special`].
+///   3. A `houseblock` is a [`Category::RowHouse`], and one for a corner is [`Category::Special`].
+///   4. The words of the file name, then those of the folders.
+///   5. A house of `residential\houses` over 250 m2, or with 4 storeys or more, is an [`Category::Apartment`]. Another
+///      one is a [`Category::House`].
+///   6. Else it is [`Category::Special`].
 /// - Style: the words of the path (`city`, `town`, `village`, `farm`, ...), else the loot usages.
 /// - Storeys: the number in the name of a house (`house_2w03`), else from the height. A building that is one high
 ///   room (a church, a barn, a shed, ...) has 1.

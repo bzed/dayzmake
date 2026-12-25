@@ -69,7 +69,7 @@
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with
 //!   their sizes (`index::catalogue`) and its search (`index::find`), the stringtables (`index::stringtable`),
 //!   mod discovery and the Steam lookup, with the JSON cache of the indexes. It adds the `serde`, `serde_json` and
-//!   `csv` dependencies.
+//!   `csv` dependencies. The types of [`building`] then have the `serde` traits, but not its meshes.
 //!
 //! # Licence
 //!

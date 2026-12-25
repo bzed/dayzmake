@@ -1,5 +1,7 @@
 //! Which models are buildings, by their path alone.
 
+use crate::measure::fold_path;
+
 /// The default root: the folders of the buildings of the base game and of the maps (`structures`, `structures_bliss`,
 /// `structures_sakhal`, ...).
 const ROOT: &str = r"dz\structures";
@@ -54,9 +56,9 @@ pub(super) fn words(path: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-/// `path` in lower case, with `\`.
+/// `path` in lower case, with `\` and without a separator at the start.
 pub(super) fn normalized(path: &str) -> String {
-    path.to_ascii_lowercase().replace('/', r"\")
+    fold_path(path).trim_start_matches('\\').to_string()
 }
 
 /// The folders of a normalized path, each with its `\`, and the file name.
@@ -79,8 +81,8 @@ fn says_building(text: &str, file: &str) -> bool {
         && !words(text).any(|word| WORDS.contains(&word))
 }
 
-/// Which models are taken for buildings, by their path alone. A path can have any case, and `/` or `\`. Only `.p3d`
-/// files are models.
+/// Which models are taken for buildings, by their path alone. A path can have any case, `/` or `\`, and a separator
+/// at the start. The same is true for a root. Only `.p3d` files are models.
 ///
 /// A model is left out when its path has a part that no building has (walls, fences, pipes, bridges, containers,
 /// ...), or when it is the damaged (`_dam`) or snow (`_snow`) variant of a model. [`BuildingFilter::accepts`] is for
@@ -126,11 +128,13 @@ impl BuildingFilter {
     }
 
     /// Whether the model of a mod with this path can be a building. Only the file name counts, because a mod can have
-    /// its models in any folder.
+    /// its models in any folder. A word of the name between `_` that names a folder without buildings (`walls`,
+    /// `ruins`, `data`, ...), or `wall`, also leaves the model out.
     #[must_use]
     pub fn accepts_name(path: &str) -> bool {
         let path = normalized(path);
         let (_, file) = split(&path);
         says_building(file, file)
+            && !words(file).any(|word| word == "wall" || FOLDERS.contains(&word))
     }
 }

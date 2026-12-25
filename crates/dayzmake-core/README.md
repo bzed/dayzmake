@@ -22,7 +22,7 @@ limits recursion.
 | `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
-| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
+| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). It also gives the `serde` traits to the types of `building`, but not to the meshes |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
@@ -77,15 +77,18 @@ The `building` module needs no feature. It tells which models are buildings and 
 
 - `building::BuildingFilter` selects models by their path. `accepts` is for the models of the game. Its roots are
   `dz\structures` by default, which also has `dz\structures_sakhal` and the other maps. `accepts_name` is for the
-  models of mods. It looks only at the file name.
+  models of mods. It looks only at the file name. A word of the name such as `wall`, `ruins` or `data` also leaves
+  a model out.
 - `building::Meshes` reads the collision mesh and the floors of an MLOD or binarized model.
 - `building::building_shape` gets the outline near the ground, the height, the foundation, the floor, the entrances
   and the inner doors. It gives no shape for a model under 9 m2 or 1.8 m high.
-- `building::kind` gives the category, the style and the number of storeys by rules. You can give the loot usages of
-  the class and a number of storeys that you know. dayzmake does not have the loot usages from the models.
+- `building::kind` gives the category, the style and the number of storeys by rules. You can give a number of storeys
+  that you know.
+- The `map` argument of `kind` is the property `map` of the model. `odol::Odol::geometry_properties` gives it.
+- A model does not contain the loot usages. Without them, the style comes from the path only.
 
-With the `index` feature, these types also have the `serde` traits. The [API documentation](https://docs.rs/dayzmake-core)
-of the module has an example.
+With the `index` feature, these types have the `serde` traits, but not the meshes (`Meshes`, `Mesh` and `Selection`).
+The [API documentation](https://docs.rs/dayzmake-core) of the module has an example.
 
 ## The index
 
@@ -137,7 +140,7 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
-- New module `building` (no feature; the `serde` traits with `index`), for #200:
+- New module `building` (no feature; with `index`, its types but the meshes have the `serde` traits), for #200:
   - `Meshes` and `building_shape`: the outline, height, foundation, floor, entrances and inner doors of an MLOD or
     binarized building model.
   - `BuildingFilter`: which models are buildings, by their path.
