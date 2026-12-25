@@ -10,7 +10,7 @@ use crate::odol::{
 use crate::p3d::{LOD, P3D};
 
 /// A model coordinate further than this from the origin, in metres, is not read.
-pub(super) const MAX_COORDINATE_M: f64 = 1000.0;
+pub(crate) const MAX_COORDINATE_M: f64 = 1000.0;
 
 /// The meshes of a model that its shape is read from.
 #[derive(Debug, Clone, PartialEq)]
@@ -171,7 +171,7 @@ impl Selection {
 }
 
 /// Whether every coordinate is a number within [`MAX_COORDINATE_M`] of the origin.
-pub(super) fn sane(points: &[[f32; 3]]) -> bool {
+pub(crate) fn sane(points: &[[f32; 3]]) -> bool {
     points
         .iter()
         .flatten()

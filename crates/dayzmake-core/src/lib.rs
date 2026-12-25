@@ -20,6 +20,7 @@
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the
 //!   inner doors of a building model (MLOD or ODOL), and its category, style and number of storeys.
+//! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, drawn on the processor (feature `render`). With `index`,
@@ -153,6 +154,7 @@ pub mod pbo;
 #[cfg(feature = "no-replace")]
 #[cfg_attr(docsrs, doc(cfg(feature = "no-replace")))]
 pub mod persist;
+pub mod plan;
 pub mod preprocess;
 #[cfg(feature = "render")]
 #[cfg_attr(docsrs, doc(cfg(feature = "render")))]

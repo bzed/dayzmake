@@ -93,6 +93,10 @@ The `building` module needs no feature. It tells which models are buildings and 
 With the `index` feature, these types have the `serde` traits, but not the meshes (`Meshes`, `Mesh` and `Selection`).
 The [API documentation](https://docs.rs/dayzmake-core) of the module has an example.
 
+The `plan` module draws the floor plan of a model as SVG, also without a feature. `plan::Plan` shows the floors, the
+edges and the cut walls of the collision mesh, the rectangle, the zero and your marks of doors and openings.
+`plan::marks_of` gives the marks of a building shape.
+
 ## The index
 
 The `index` feature gives a program the indexes of an install and of the mods a user selected. The file index
@@ -148,6 +152,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
     binarized building model.
   - `BuildingFilter`: which models are buildings, by their path.
   - `kind`: the category, style and number of storeys of a building, by rules.
+- New module `plan` (no feature, #200): `Plan` is the floor plan of a model, with `to_svg`. `marks_of` gives the
+  marks of the doors and openings of a building shape.
 
 ### 0.7.3
 

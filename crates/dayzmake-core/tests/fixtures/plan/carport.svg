@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="plan" viewBox="-675 -605 1350 1210" width="162.00" height="145.20" role="img" aria-label="Plan from above">
+<style>
+.plan path { fill: none; vector-effect: non-scaling-stroke; }
+.plan .ground { fill: #fbfdfd; }
+.plan .floor.l0 { fill: #eff3f4; }
+.plan .floor.l1 { fill: #e5ecee; }
+.plan .floor.l2 { fill: #dbe4e7; }
+.plan .floor.l3 { fill: #d1dce0; }
+.plan .floor.l4 { fill: #c7d4d9; }
+.plan .edges { stroke: #c3ced3; stroke-width: .6px; }
+.plan .walls { stroke: #14232b; stroke-width: 1.3px; }
+.plan .rect { stroke: #52656f; stroke-width: 1px; stroke-dasharray: 5 4; }
+.plan .zero { stroke: #14232b; stroke-width: 1.6px; }
+.plan .bar { stroke-width: 5px; }
+.plan .arrow { stroke-width: 2px; }
+.plan .opening .bar { stroke-dasharray: 3 2; }
+.plan .inner .bar { stroke-width: 3px; }
+.plan .door .bar, .plan .door .arrow { stroke: #005fb8; }
+.plan .door .arrow { fill: #005fb8; }
+.plan .opening .bar, .plan .opening .arrow { stroke: #b84a00; }
+.plan .opening .arrow { fill: #fbfdfd; }
+.plan .inner .bar { stroke: #14232b; }
+.plan text { font: 600 96px sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fbfdfd; stroke-width: 25px; }
+.plan .door text { fill: #005fb8; }
+.plan .opening text { fill: #b84a00; }
+@media (prefers-color-scheme: dark) {
+.plan .ground { fill: #263237; }
+.plan .floor.l0 { fill: #212b30; }
+.plan .floor.l1 { fill: #1c2529; }
+.plan .floor.l2 { fill: #171f23; }
+.plan .floor.l3 { fill: #12191c; }
+.plan .floor.l4 { fill: #0d1316; }
+.plan .edges { stroke: #46575f; }
+.plan .walls, .plan .zero, .plan .inner .bar { stroke: #e4ecef; }
+.plan .rect { stroke: #a3b4bc; }
+.plan .door .bar, .plan .door .arrow { stroke: #6cb8ff; }
+.plan .door .arrow, .plan .door text { fill: #6cb8ff; }
+.plan .opening .bar, .plan .opening .arrow { stroke: #ffa04d; }
+.plan .opening .arrow { fill: #263237; }
+.plan text { stroke: #263237; }
+.plan .opening text { fill: #ffa04d; }
+}
+</style>
+<rect class="ground" x="-675" y="-605" width="1350" height="1210"/>
+<path class="floor l0" d="M-260 310L260 310L260 -310ZM-260 310L260 -310L-260 -310Z"/>
+<path class="edges" d="M-280 330L-280 -330M-280 330L280 330M-280 330L280 -330M-280 -330L280 -330M-260 310L-260 290M-260 310L-240 310M-260 310L-240 290M-260 290L-240 290M-260 -290L-260 -310M-260 -290L-240 -290M-260 -290L-240 -310M-260 -310L-240 -310M-240 310L-240 290M-240 -290L-240 -310M240 310L240 290M240 310L260 310M240 310L260 290M240 290L260 290M240 -290L240 -310M240 -290L260 -290M240 -290L260 -310M240 -310L260 -310M260 310L260 290M260 -290L260 -310M280 330L280 -330"/>
+<path class="walls" d="M-260 310L-260 298M-260 310L-248 310M-260 298L-260 290M-260 290L-248 290M-260 -290L-260 -302M-260 -290L-248 -290M-260 -302L-260 -310M-260 -310L-248 -310M-248 310L-240 310M-248 290L-240 290M-248 -290L-240 -290M-248 -310L-240 -310M-240 310L-240 298M-240 298L-240 290M-240 -290L-240 -302M-240 -302L-240 -310M240 310L240 298M240 310L252 310M240 298L240 290M240 290L252 290M240 -290L240 -302M240 -290L252 -290M240 -302L240 -310M240 -310L252 -310M252 310L260 310M252 290L260 290M252 -290L260 -290M252 -310L260 -310M260 310L260 298M260 298L260 290M260 -290L260 -302M260 -302L260 -310"/>
+<path class="rect" d="M280 330L280 -330L-280 -330L-280 330Z"/>
+<path class="zero" d="M-50 0H50M0 -50V50"/>
+<g class="opening"><path class="bar" d="M255 290L255 -290"/><path class="arrow" d="M255 0L335 0M415 0L335 -45L335 45Z"/><text x="555" y="0" dy=".35em">0.05</text></g>
+<g class="opening"><path class="bar" d="M-255 -290L-255 290"/><path class="arrow" d="M-255 0L-335 0M-415 0L-335 45L-335 -45Z"/><text x="-555" y="0" dy=".35em">0.05</text></g>
+<g class="opening"><path class="bar" d="M240 -315L-240 -315"/><path class="arrow" d="M0 -315L0 -395M0 -475L-45 -395L45 -395Z"/><text x="0" y="-545" dy=".35em">0.05</text></g>
+<g class="opening"><path class="bar" d="M-240 315L240 315"/><path class="arrow" d="M0 315L0 395M0 475L45 395L-45 395Z"/><text x="0" y="545" dy=".35em">0.05</text></g>
+</svg>
