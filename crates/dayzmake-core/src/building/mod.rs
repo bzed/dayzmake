@@ -2,8 +2,8 @@
 //!
 //! [`Meshes`] reads the collision mesh and the floors of a model, MLOD or binarized. [`building_shape`] gets from
 //! them the outline of the body near the ground, the height, the depth of the foundation, the floor, the ways in
-//! (doors and openings without a door) and the doors between two rooms. Lengths are metres; x and z are the plane, y is up, and zero is the zero
-//! of the author of the model. A [`Point`] is (x, z).
+//! (doors and openings without a door) and the doors between two rooms. Lengths are metres; x and z are the plane, y is up,
+//! and zero is the zero of the author of the model. A [`Point`] is (x, z).
 //!
 //! The same input gives the same result. A limit on the work stops a model that would take too long.
 //!

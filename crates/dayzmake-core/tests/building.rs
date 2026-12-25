@@ -475,6 +475,28 @@ fn a_door_in_no_wall_upstairs_is_listed_with_its_sill() {
 }
 
 #[test]
+fn a_leaf_with_walls_on_both_sides_is_no_inner_door() {
+    // solid blocks on both sides: nothing tells where the two sides of the leaf are
+    let mut walls = two_rooms((0.5, 1.5));
+    walls.extend([
+        Block([-2.0, -1.0, 0.0], [-0.2, 3.0, 2.0]),
+        Block([0.2, -1.0, 0.0], [2.0, 3.0, 2.0]),
+    ]);
+    let inner = Block([-0.05, 0.1, 0.5], [0.05, 2.1, 1.5]);
+    let both = shape(&walls, &[("doors1", inner)], &[FLOOR]);
+    assert_eq!(
+        (&both.entrances[..], &both.inner_doors[..]),
+        (&[][..], &[][..])
+    );
+
+    // one free side still tells of a door between two places
+    walls.pop();
+    let one = shape(&walls, &[("doors1", inner)], &[FLOOR]);
+    assert_eq!(one.entrances, []);
+    assert_eq!(one.inner_doors.len(), 1, "{:?}", one.inner_doors);
+}
+
+#[test]
 fn a_gate_that_is_outside_on_both_sides_is_no_inner_door() {
     let fence = [
         wall(-5.0, -3.0, -0.6, -3.0),

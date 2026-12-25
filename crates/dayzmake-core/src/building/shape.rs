@@ -124,7 +124,8 @@ pub struct BuildingShape {
     pub entrances: Vec<Entrance>,
     /// Whether an entrance leads to a floor.
     pub enterable: bool,
-    /// The doors that lead outside on no side, the leaves of one door together.
+    /// The doors that lead outside on no side, the leaves of one door together. A leaf with walls on both sides is
+    /// not in the list.
     pub inner_doors: Vec<InnerDoor>,
 }
 

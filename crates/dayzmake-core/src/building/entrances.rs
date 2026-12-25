@@ -389,15 +389,18 @@ impl Model<'_> {
                     .filter(|p| !self.is_in(&level.walls, *p))
                     .collect();
                 let outside = free.iter().filter(|p| self.is_in(&level.outside, **p));
-                free.len() >= MIN_FREE_PLACES
-                    && count(outside.count()) > OUTSIDE_SHARE * count(free.len())
+                (free.len() >= MIN_FREE_PLACES)
+                    .then(|| count(outside.count()) > OUTSIDE_SHARE * count(free.len()))
             };
-            let side = match (is_outside(1.0), is_outside(-1.0)) {
+            let (front, back) = (is_outside(1.0), is_outside(-1.0));
+            let side = match (front == Some(true), back == Some(true)) {
                 (true, false) => 1.0,
                 (false, true) => -1.0,
-                // a door between two rooms
                 (false, false) => {
-                    inner.push((order, leaf.entrance(1.0), leaf.top));
+                    // A door between two rooms. With walls on both sides nothing is known about the leaf.
+                    if front.is_some() || back.is_some() {
+                        inner.push((order, leaf.entrance(1.0), leaf.top));
+                    }
                     continue;
                 }
                 // a gate
