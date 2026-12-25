@@ -15,11 +15,12 @@
 .plan .arrow { stroke-width: 2px; }
 .plan .opening .bar { stroke-dasharray: 3 2; }
 .plan .inner .bar { stroke-width: 3px; }
+.plan .inner .tick { stroke-width: 1.5px; }
 .plan .door .bar, .plan .door .arrow { stroke: #005fb8; }
 .plan .door .arrow { fill: #005fb8; }
 .plan .opening .bar, .plan .opening .arrow { stroke: #b84a00; }
 .plan .opening .arrow { fill: #fbfdfd; }
-.plan .inner .bar { stroke: #14232b; }
+.plan .inner .bar, .plan .inner .tick { stroke: #14232b; }
 .plan text { font: 600 96px sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fbfdfd; stroke-width: 25px; }
 .plan .door text { fill: #005fb8; }
 .plan .opening text { fill: #b84a00; }
@@ -31,7 +32,7 @@
 .plan .floor.l3 { fill: #12191c; }
 .plan .floor.l4 { fill: #0d1316; }
 .plan .edges { stroke: #46575f; }
-.plan .walls, .plan .zero, .plan .inner .bar { stroke: #e4ecef; }
+.plan .walls, .plan .zero, .plan .inner .bar, .plan .inner .tick { stroke: #e4ecef; }
 .plan .rect { stroke: #a3b4bc; }
 .plan .door .bar, .plan .door .arrow { stroke: #6cb8ff; }
 .plan .door .arrow, .plan .door text { fill: #6cb8ff; }
@@ -50,5 +51,5 @@
 <path class="zero" d="M-50 0H50M0 -50V50"/>
 <g class="door"><path class="bar" d="M-50 300L50 300"/><path class="arrow" d="M0 300L0 380M0 460L45 380L-45 380Z"/><text x="0" y="530" dy=".35em">0.10</text></g>
 <g class="opening"><path class="bar" d="M400 -285L300 -285"/><path class="arrow" d="M350 -285L350 -365M350 -445L305 -365L395 -365Z"/><text x="350" y="-515" dy=".35em">0.10</text></g>
-<g class="inner"><path class="bar" d="M-200 -50L-200 -150"/></g>
+<g class="inner"><path class="bar" d="M-200 -50L-200 -150"/><path class="tick" d="M-235 -50L-165 -50M-235 -150L-165 -150"/></g>
 </svg>

@@ -4,7 +4,8 @@
 //!
 //! - the floors: the Roadway LOD up to 2 m over the zero, darker when higher,
 //! - the edges: all sides of the triangles of the collision mesh,
-//! - the walls: the collision mesh cut at [`PlanOptions::cut`],
+//! - the walls: the collision mesh cut at [`PlanOptions::cut`]. The heights and the cut are rounded to 0.1 mm. A wall
+//!   whose top is at the cut is in the plan. A wall whose bottom is at the cut is not,
 //! - the rectangle around the body, the zero, and the marks of doors and openings.
 //!
 //! [`Plan::to_svg`] writes it as an SVG picture with 12 px for 1 m, so that all plans have one scale. The picture has
@@ -51,6 +52,8 @@ const ARROW_M: f64 = 1.6;
 const HEAD_M: (f64, f64) = (0.8, 0.45);
 /// Free ground around a drawing, for the arrows and the heights of the sills.
 const MARGIN_M: f64 = 2.5;
+/// Half the length of the tick at each end of the bar of an inner door: it is longer than a wall is thick.
+const TICK_M: f64 = 0.35;
 /// Half the size of the cross at the zero.
 const ZERO_ARM_M: f64 = 0.5;
 /// Half the width of one character of a height, and half its height, at the size of the text.
@@ -67,7 +70,7 @@ pub enum MarkKind {
     Door,
     /// An opening without a door: a broken bar, a hollow arrow and the height of the sill.
     Opening,
-    /// A door between two rooms: a thin bar.
+    /// A door between two rooms: a thin bar with a tick across the wall at each end.
     InnerDoor,
 }
 
@@ -80,7 +83,7 @@ pub struct Mark {
     /// The direction out of the building; for an inner door, the direction across the leaf. Its length does not
     /// count, but it must not be zero.
     pub dir: Point,
-    /// The width.
+    /// The width. It must be above zero.
     pub width: f64,
     /// Height of the lower edge over the zero.
     pub sill: f64,
@@ -103,6 +106,9 @@ impl Mark {
 }
 
 /// The marks of a building shape: all entrances, at any height, then the inner doors that the cut goes through.
+///
+/// A door that [`Plan::new`] refuses, such as one without width, is left out. No door of a real building is such a
+/// door.
 #[must_use]
 pub fn marks_of(shape: &BuildingShape, cut: f64) -> Vec<Mark> {
     let ways = shape.entrances.iter().map(|e| {
@@ -117,7 +123,7 @@ pub fn marks_of(shape: &BuildingShape, cut: f64) -> Vec<Mark> {
         .iter()
         .filter(|d| d.sill < cut && cut < d.top)
         .map(|d| Mark::new(d.at, d.dir, d.width, d.sill, MarkKind::InnerDoor));
-    ways.chain(inner).collect()
+    ways.chain(inner).filter(drawable).collect()
 }
 
 /// What a [`Plan`] shows. The default is a cut at 1.2 m and all layers.
@@ -231,6 +237,8 @@ pub(crate) struct Arrow {
 pub(crate) struct Sign {
     pub(crate) kind: MarkKind,
     pub(crate) bar: Line,
+    /// Across the two ends of the bar of an inner door.
+    pub(crate) ticks: Option<[Line; 2]>,
     pub(crate) arrow: Option<Arrow>,
     /// The middle of the height of the sill, and its text.
     pub(crate) label: Option<(Point, String)>,
@@ -256,11 +264,11 @@ pub struct Plan {
 impl Plan {
     /// The plan of these meshes, with this rectangle and these marks.
     ///
-    /// Indices that point past a mesh are passed over.
+    /// Indices that point past a mesh are passed over. A vertex that no triangle has does not count.
     ///
     /// # Errors
     /// The cut is not a number. A coordinate, the lift, or a value of the rectangle or of a mark is not a number or
-    /// is more than 1000 m out; a width is below zero; a direction of a mark is zero. The meshes and the marks have
+    /// is more than 1000 m out; a width is not above zero; a direction of a mark is zero. The meshes and the marks have
     /// more than 2,000,000 lines (three for each triangle).
     pub fn new(
         meshes: &Meshes,
@@ -295,7 +303,16 @@ impl Plan {
         let signs = marks.iter().map(sign).collect::<Result<Vec<_>, _>>()?;
 
         let (mut edges, mut walls) = (Vec::new(), Vec::new());
+        // of the zero and of all that is drawn
+        let (mut low, mut high): (Point, Point) = ((0.0, 0.0), (0.0, 0.0));
+        let mut cover = |(x, z): Point| {
+            low = (low.0.min(x), low.1.min(z));
+            high = (high.0.max(x), high.1.max(z));
+        };
         for triangle in faces(&meshes.collision, lift) {
+            for [x, _, z] in triangle {
+                cover((x, z));
+            }
             let [a, b, c] = triangle;
             for ([ax, _, az], [bx, _, bz]) in [(a, b), (b, c), (c, a)] {
                 if options.edges {
@@ -315,19 +332,14 @@ impl Plan {
             .filter_map(floor)
             .collect();
 
-        let zero: Point = (0.0, 0.0);
-        let drawn = meshes
-            .collision
-            .positions
+        floors
             .iter()
-            .map(|[x, _, z]| (f64::from(*x), f64::from(*z)))
-            .chain(floors.iter().flat_map(|f| f.corners))
+            .flat_map(|f| f.corners)
             .chain(corners.into_iter().flatten())
             .chain(signs.iter().flat_map(|s| s.bar))
-            .chain(marks.iter().map(|m| m.at));
-        let (mut low, mut high) = drawn.fold((zero, zero), |(low, high), (x, z)| {
-            ((low.0.min(x), low.1.min(z)), (high.0.max(x), high.1.max(z)))
-        });
+            .chain(signs.iter().filter_map(|s| s.ticks).flatten().flatten())
+            .chain(marks.iter().map(|m| m.at))
+            .for_each(cover);
         (low, high) = (
             (low.0 - MARGIN_M, low.1 - MARGIN_M),
             (high.0 + MARGIN_M, high.1 + MARGIN_M),
@@ -458,11 +470,12 @@ const STYLE: &str = "\
 .plan .arrow { stroke-width: 2px; }
 .plan .opening .bar { stroke-dasharray: 3 2; }
 .plan .inner .bar { stroke-width: 3px; }
+.plan .inner .tick { stroke-width: 1.5px; }
 .plan .door .bar, .plan .door .arrow { stroke: #005fb8; }
 .plan .door .arrow { fill: #005fb8; }
 .plan .opening .bar, .plan .opening .arrow { stroke: #b84a00; }
 .plan .opening .arrow { fill: #fbfdfd; }
-.plan .inner .bar { stroke: #14232b; }
+.plan .inner .bar, .plan .inner .tick { stroke: #14232b; }
 .plan text { font: 600 96px sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fbfdfd; stroke-width: 25px; }
 .plan .door text { fill: #005fb8; }
 .plan .opening text { fill: #b84a00; }
@@ -474,7 +487,7 @@ const STYLE: &str = "\
 .plan .floor.l3 { fill: #12191c; }
 .plan .floor.l4 { fill: #0d1316; }
 .plan .edges { stroke: #46575f; }
-.plan .walls, .plan .zero, .plan .inner .bar { stroke: #e4ecef; }
+.plan .walls, .plan .zero, .plan .inner .bar, .plan .inner .tick { stroke: #e4ecef; }
 .plan .rect { stroke: #a3b4bc; }
 .plan .door .bar, .plan .door .arrow { stroke: #6cb8ff; }
 .plan .door .arrow, .plan .door text { fill: #6cb8ff; }
@@ -496,6 +509,13 @@ fn write_sign(out: &mut String, sign: &Sign) {
         out,
         format_args!("<g class=\"{class}\"><path class=\"bar\" d=\"M{from}L{to}\"/>"),
     );
+    if let Some(ticks) = sign.ticks {
+        let [[a, b], [c, d]] = ticks.map(|tick| tick.map(place));
+        push(
+            out,
+            format_args!("<path class=\"tick\" d=\"M{a}L{b}M{c}L{d}\"/>"),
+        );
+    }
     if let Some(arrow) = &sign.arrow {
         let [start, neck] = arrow.shaft.map(place);
         let [tip, left, right] = arrow.head.map(place);
@@ -572,10 +592,17 @@ fn faces(mesh: &Mesh, lift: f64) -> impl Iterator<Item = [[f64; 3]; 3]> {
         .filter_map(move |[a, b, c]| Some([corner(*a)?, corner(*b)?, corner(*c)?]))
 }
 
-/// Where the triangle is cut by the plane at `height`.
+/// A height on a tenth of a millimetre, so that the rounding of the lift does not decide what is cut.
+fn tenth_mm(height: f64) -> f64 {
+    (height * 10_000.0).round() / 10_000.0
+}
+
+/// Where the triangle is cut by the plane at `height`. A corner at the height counts as over it.
 fn cut([a, b, c]: [[f64; 3]; 3], height: f64) -> Option<Line> {
+    let height = tenth_mm(height);
     let mut ends = [(a, b), (b, c), (c, a)].into_iter().filter_map(|(p, q)| {
         let ([px, py, pz], [qx, qy, qz]) = (p, q);
+        let (py, qy) = (tenth_mm(py), tenth_mm(qy));
         ((py < height) != (qy < height)).then(|| {
             let t = (height - py) / (qy - py);
             (px + t * (qx - px), pz + t * (qz - pz))
@@ -646,21 +673,28 @@ fn rect_corners(rect: &Rect) -> Result<[Point; 4], Error> {
     }
 }
 
-/// The lines and the text of a mark.
-fn sign(mark: &Mark) -> Result<Sign, Error> {
+/// Whether a mark can be drawn: its values are numbers in range, its width is above zero and it has a direction.
+fn drawable(mark: &Mark) -> bool {
     let ((x, z), (dx, dz)) = (mark.at, mark.dir);
     let length = dx.hypot(dz);
-    let sound = near(x)
+    near(x)
         && near(z)
         && near(mark.sill)
-        && (0.0..=MAX_COORDINATE_M).contains(&mark.width)
+        && mark.width > 0.0
+        && near(mark.width)
         && length.is_finite()
-        && length > 0.0;
-    if !sound {
+        && length > 0.0
+}
+
+/// The lines and the text of a mark.
+fn sign(mark: &Mark) -> Result<Sign, Error> {
+    if !drawable(mark) {
         return Err(error!(
-            "a mark has a value that is not a number or too large, a width below zero or no direction"
+            "a mark has a value that is not a number or too large, a width that is not above zero or no direction"
         ));
     }
+    let ((x, z), (dx, dz)) = (mark.at, mark.dir);
+    let length = dx.hypot(dz);
     let (dx, dz) = (dx / length, dz / length);
     let at = |out: f64, side: f64| (x + dx * out - dz * side, z + dz * out + dx * side);
     let half = mark.width / 2.0;
@@ -671,6 +705,8 @@ fn sign(mark: &Mark) -> Result<Sign, Error> {
     Ok(Sign {
         kind: mark.kind,
         bar: [snapped(at(0.0, -half)), snapped(at(0.0, half))],
+        ticks: (!outside)
+            .then(|| [-half, half].map(|side| [at(-TICK_M, side), at(TICK_M, side)].map(snapped))),
         arrow: outside.then(|| Arrow {
             shaft: [snapped(at(0.0, 0.0)), snapped(at(neck, 0.0))],
             head: [at(ARROW_M, 0.0), at(neck, HEAD_M.1), at(neck, -HEAD_M.1)].map(snapped),

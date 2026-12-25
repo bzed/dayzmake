@@ -6,7 +6,9 @@
     reason = "helpers of the tests"
 )]
 
-use dayzmake_core::building::{BuildingShape, Mesh, Meshes, Rect, Selection, building_shape};
+use dayzmake_core::building::{
+    BuildingShape, Entrance, EntranceKind, InnerDoor, Mesh, Meshes, Rect, Selection, building_shape,
+};
 use dayzmake_core::plan::{Mark, MarkKind, Plan, PlanOptions, marks_of};
 
 /// A box from the lower to the upper corner (x, y, z).
@@ -241,6 +243,10 @@ fn the_three_marks_differ_in_form() {
     assert_eq!(path(o, "arrow"), path(d, "arrow"));
     assert!(!i.contains("arrow") && !i.contains("<text"), "{i}");
     assert!(d.contains(">0.25</text>") && o.contains(">0.25</text>"));
+    // the inner door has a tick of 0.7 m across the wall at each end of its bar
+    assert_eq!(path(i, "tick"), "M-50 -35L-50 35M50 -35L50 35");
+    assert!(!d.contains("tick") && !o.contains("tick"));
+    assert_eq!(form(&door, ".plan .inner .tick"), ["stroke-width: 1.5px"]);
     // the opening has a broken bar and a hollow head, the inner door a thinner bar
     assert_eq!(form(&door, ".plan .bar"), ["stroke-width: 5px"]);
     assert_eq!(
@@ -251,6 +257,92 @@ fn the_three_marks_differ_in_form() {
     assert_eq!(form(&door, ".plan .inner .bar"), ["stroke-width: 3px"]);
     assert!(door.contains(".plan .door .arrow { fill: #005fb8; }"));
     assert!(door.contains(".plan .opening .arrow { fill: #fbfdfd; }"));
+}
+
+/// The wall lines of the plan of one box from `low` to `high`, stored `lift` under its place.
+fn walls_of_box(low: f32, high: f32, lift: f32) -> Vec<[i32; 4]> {
+    let block = Block([0.0, low - lift, 0.0], [2.0, high - lift, 1.0]);
+    let meshes = Meshes::new(collision(&[block], &[]), None, lift);
+    let plan = Plan::new(&meshes, None, &[], &PlanOptions::default()).unwrap();
+    lines(&plan.to_svg(), "walls")
+}
+
+#[test]
+fn what_reaches_the_cut_from_below_is_cut() {
+    for k in 0..200_u8 {
+        let lift = f32::from(k) * 0.01;
+        // the top at the cut: cut
+        assert!(!walls_of_box(0.0, 1.2, lift).is_empty(), "lift {lift}");
+        // the bottom at the cut: not cut
+        let above = walls_of_box(1.2, 2.0, lift);
+        assert!(above.is_empty(), "lift {lift}: {above:?}");
+    }
+}
+
+#[test]
+fn a_triangle_with_a_corner_on_the_cut() {
+    let walls = |corners: [[f32; 3]; 3]| {
+        let mesh = Mesh::new(corners.to_vec(), vec![[0, 1, 2]], Vec::new());
+        let meshes = Meshes::new(mesh, None, 0.0);
+        let plan = Plan::new(&meshes, None, &[], &PlanOptions::default()).unwrap();
+        lines(&plan.to_svg(), "walls")
+    };
+    let on = [0.0, 1.2, 0.0];
+    let none = Vec::<[i32; 4]>::new();
+    assert_eq!(walls([on, [1.0, 2.0, 0.0], [0.0, 2.0, 1.0]]), none);
+    assert_eq!(walls([on, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]), none);
+    // from the corner to the middle of the other side
+    let through = walls([on, [2.0, 0.2, 0.0], [2.0, 2.2, 0.0]]);
+    assert_eq!(through, [[0, 0, 200, 0]]);
+    // lies in the plane of the cut
+    assert_eq!(walls([on, [1.0, 1.2, 0.0], [0.0, 1.2, 1.0]]), none);
+}
+
+#[test]
+fn vertices_without_a_triangle_do_not_count() {
+    let meshes = house();
+    let mut stray = meshes.clone();
+    stray.collision.positions.push([900.0, 0.0, 900.0]);
+    stray
+        .roadway
+        .as_mut()
+        .unwrap()
+        .positions
+        .push([-900.0, 0.0, -900.0]);
+
+    let shape = shape(&meshes);
+    let marks = marks_of(&shape, 1.2);
+    let svg = |m: &Meshes| {
+        let plan = Plan::new(m, Some(&shape.rect), &marks, &PlanOptions::default()).unwrap();
+        plan.to_svg()
+    };
+    assert_eq!(svg(&stray), svg(&meshes));
+}
+
+#[test]
+fn a_width_must_be_above_zero() {
+    let empty = Meshes::new(Mesh::default(), None, 0.0);
+    for width in [0.0, -1.0] {
+        let mark = Mark::new((0.0, 0.0), (1.0, 0.0), width, 0.0, MarkKind::Door);
+        assert!(Plan::new(&empty, None, &[mark], &PlanOptions::default()).is_err());
+    }
+}
+
+#[test]
+fn the_marks_of_a_shape_are_all_drawable() {
+    let mut shape = shape(&house());
+    let good = marks_of(&shape, 1.2);
+    let way = |width| Entrance::new((0.0, 0.0), (1.0, 0.0), width, EntranceKind::Door);
+    let mut high = way(1.0);
+    high.sill = 1500.0;
+    shape
+        .entrances
+        .extend([way(0.0), way(f64::NAN), way(2000.0), high]);
+    shape
+        .inner_doors
+        .push(InnerDoor::new((0.0, 0.0), (0.0, 0.0), 1.0, 0.0, 2.0));
+
+    assert_eq!(marks_of(&shape, 1.2), good);
 }
 
 #[test]
