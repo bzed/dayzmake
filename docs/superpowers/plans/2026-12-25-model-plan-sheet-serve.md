@@ -18,7 +18,7 @@
 - New public types are `#[non_exhaustive]` with constructors; core never prints; no `HashMap` in the public API; the same bytes for each number of threads.
 - Lengths are metres in `f64`; a point of the plane is `(x, z)`; axes are those of the model file; heights count from the zero of the author.
 - Defaults: cut 1.2 m, PNG 1024 px, sheet pictures 400 px, `--listen 127.0.0.1:8765`, `--interval 60` (at least 5), `--threads` 4 or the processors when fewer.
-- Náves source: `/home/bzed/workspace/dayz/tools/naves`, commit `9daecc34`; read it with `git show 9daecc34:<path>`, never from the worktree, which has changes. The commit that adds copied code names this commit and says that the copyright holder relicenses it under GPL-2.0-or-later. Remove the SPDX lines.
+- Náves source: the repository of Náves (a checkout beside this one), commit `9daecc34`; read it with `git show 9daecc34:<path>`, never from the worktree, which has changes. The commit that adds copied code names this commit and says that the copyright holder relicenses it under GPL-2.0-or-later. Remove the SPDX lines.
 - Each part is one branch and one pull request with `Part of #200` (the last: `Closes #200`).
 
 ## Review Focus
@@ -111,7 +111,8 @@ impl BuildingFilter {
     pub fn accepts_name(path: &str) -> bool;                // mods: parts, words and variants of the file name only
 }
 pub struct Kind { pub category: Category, pub style: Style, pub storeys: u8 }
-pub fn kind(path: &str, map: Option<&str>, shape: &BuildingShape, usage: &[String], storeys: Option<u8>) -> Kind;  // storeys: a known number, else by rule
+pub struct KindOptions { pub map: Option<String>, pub usage: Vec<String>, pub storeys: Option<u8> }
+pub fn kind(path: &str, shape: &BuildingShape, options: &KindOptions) -> Kind;  // storeys: a known number, else by rule
 ```
 
 - [ ] **Step 1:** Port the tests; add `sakhal_and_nasdara_are_accepted_by_default` (`dz\structures_sakhal\...`, `dz\structures_takistan\...`), `roots_limit_the_filter`, `a_mod_house_below_a_data_folder_is_accepted_by_name`, `a_mod_wall_is_not` (`x\big_wall_1.p3d`), `known_storeys_decide_about_apartments`.
