@@ -20,7 +20,7 @@ limits recursion.
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
 | `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
-| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::render_plan` draws a floor plan of `plan`. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
+| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::render_plan` draws a floor plan of `plan`. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options`, `render::PictureCache` and the `sheet` module |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). `index::load::load` gives the catalogue, the files and the config of a game folder and of mod folders in one call. It also gives the `serde` traits to the types of `building`, but not to the meshes |
 
@@ -104,6 +104,18 @@ With the `render` feature, `render::render_plan` draws the same plan into an ima
 the height, the theme and the background of `render::RenderOptions`. The decorations are a bar of 10 m. A view or a
 turn is an error.
 
+## Sheets of models
+
+The `sheet` module needs the features `index` and `render`. It gives the data of a catalogue of models.
+
+- `sheet::select` gives the model paths of a selection: the buildings, all models, or named models. A name is a
+  class, a model path or a regular expression on the model path.
+- `sheet::sheet` reads each model and gives one `ModelRecord` to a callback, in the order of the paths. The record
+  has the classes that use the model, the measurements, the placement heights, the proxies, the building shape and
+  kind, and the floor plan. `SheetOptions` has the number of threads and the options of the plan.
+
+A model that cannot be read has a record that says why, and the warning `sheet-model`.
+
 ## The index
 
 The `index` feature gives a program the indexes of an install and of the mods a user selected. The file index
@@ -156,7 +168,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 - New module `index::load` (#200):
   - `load` gives the catalogue of a game folder and of mod folders, with the files, the config, the folder of each
-    source and the stamps of the PBOs (`Inputs`, with `current` for the stamps of now). `LoadOptions` has the cache, the branch and the language.
+    source and the stamps of the PBOs (`Inputs`, with `current` for the stamps of now). `LoadOptions` has the
+    cache, the branch and the language.
   - `load_config` gives only the merged config.
 - New: `index::mods::unique_names` and `index::mods::ModSource::cache_key`.
 - New: `index::cache::CacheOptions::without_dir`, for a program that finds no cache directory.
@@ -170,6 +183,10 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   and the rectangle of its building shape.
 - New: `building::Mesh::has_components`, whether a collision mesh has the parts that `building_shape` reads.
 - New in `render`: `render_plan` draws a `plan::Plan` into an image, with the layers, forms and colours of the SVG (#200).
+- New module `sheet` (features `index` and `render`, #200): `select` gives the models of a catalogue (the
+  buildings, all models or named models), and `sheet` gives one record for each model, with its measurements,
+  classes, building shape and floor plan.
+- New warning `sheet-model`: a part of the record of a model is missing.
 
 ### 0.7.3
 

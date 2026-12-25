@@ -34,6 +34,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 - dayzmake-core: the new module `building` tells which models are buildings. It gets their outline, entrances and
   inner doors, and their category, style and number of storeys (#200).
 - dayzmake-core: the new module `plan` draws floor plans as SVG, and `render::render_plan` as pictures (#200).
+- dayzmake-core: the new module `sheet` gives one record for each model of a selection, such as all buildings (#200).
 
 ### 3.4.1
 

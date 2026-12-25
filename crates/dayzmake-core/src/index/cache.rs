@@ -67,6 +67,7 @@ const WARNINGS: &[&str] = &[
     "render-missing-proxy",
     "render-missing-texture",
     "render-texture-budget",
+    "sheet-model",
     "unquoted-string",
     "unsafe-header",
     "unsafe-path",

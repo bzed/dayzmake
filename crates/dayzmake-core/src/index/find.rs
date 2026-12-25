@@ -57,7 +57,7 @@ use crate::error::printable;
 /// The tolerance of a size limit in metres.
 const TOLERANCE: f32 = 0.001;
 /// Most bytes of a compiled regular expression, and of the cache of its automaton.
-const MAX_REGEX_BYTES: usize = 1 << 20;
+pub(crate) const MAX_REGEX_BYTES: usize = 1 << 20;
 
 /// What [`find`] looks for. Start with [`Query::default`] and set the fields.
 ///

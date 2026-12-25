@@ -1013,6 +1013,18 @@ The decoded textures of one picture need more than 512 MiB. The textures that do
 warning: The textures need more than 536870912 bytes; "dz\data\a_co.paa" and the textures after it that do not fit are grey. [render-texture-budget]   (the message format; no synthetic file in this manual triggers it)
 ```
 
+## sheet-model
+
+Raised by: the library function `sheet::sheet` of `dayzmake-core` (features `index` and `render`).
+
+A part of the record of a model is missing. The model is not found, or it does not read, or it has no floor plan.
+The record of the model has the reason in `problems`. The function raises one warning for each problem. The warning
+can also name a file of your computer, which the record does not.
+
+```text
+warning: <model>: <reason> [sheet-model]   (the message format)
+```
+
 ## unquoted-string
 
 Raised by: `rapify`, `build`.

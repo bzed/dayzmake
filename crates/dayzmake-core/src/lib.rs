@@ -21,6 +21,8 @@
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the
 //!   inner doors of a building model (MLOD or ODOL), and its category, style and number of storeys.
 //! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
+//! - `sheet`: one record for each model of a selection (the buildings, all models or named models), with its
+//!   measurements, classes, building shape and floor plan (features `index` and `render`).
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, and the floor plans of `plan` as pictures, drawn on the
@@ -64,7 +66,8 @@
 //! - `navmesh` (default): the `navmesh` module.
 //! - `render`: the `render` module. It makes a scene from a model, draws it into an image, draws a floor
 //!   plan into an image and enables `image`.
-//!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` too.
+//!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options`, `render::PictureCache` and the
+//!   `sheet` module too.
 //! - `p3d-json`: the `p3d::json` module, the JSON form of MLOD models. It adds the `serde` and `serde_json`
 //!   dependencies.
 //! - `no-replace`: the `persist` module. `navmesh` enables it. It adds the `tempfile` dependency.
@@ -164,6 +167,9 @@ pub mod preprocess;
 #[cfg_attr(docsrs, doc(cfg(feature = "render")))]
 pub mod render;
 pub mod rvmat;
+#[cfg(all(feature = "index", feature = "render"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "index", feature = "render"))))]
+pub mod sheet;
 #[cfg(feature = "sign")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sign")))]
 pub mod sign;
