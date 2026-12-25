@@ -1,33 +1,45 @@
-//! The outline, the foundation, the entrances and the inner doors of building models.
+//! The buildings of the game and of mods: which models are buildings, their shape and their kind.
 //!
-//! [`Meshes`] reads the collision mesh and the floors of a model, MLOD or binarized. [`building_shape`] gets from
-//! them the outline of the body near the ground, the height, the depth of the foundation, the floor, the ways in
-//! (doors and openings without a door) and the doors between two rooms. Lengths are metres; x and z are the plane, y is up,
-//! and zero is the zero of the author of the model. A [`Point`] is (x, z).
+//! 1. [`BuildingFilter`] tells by the path alone which models can be buildings.
+//! 2. [`Meshes`] reads the collision mesh and the floors of a model, MLOD or binarized.
+//! 3. [`building_shape`] gets from them the shape: the outline of the body near the ground, the height, the depth of
+//!    the foundation, the floor, the ways in (doors and openings without a door) and the doors between two rooms.
+//!    A model under 9 m2 or 1.8 m high is no building.
+//! 4. [`kind`] gives the category, the style and the number of storeys by rules.
 //!
-//! The same input gives the same result. A limit on the work stops a model that would take too long.
+//! Lengths are metres; x and z are the plane, y is up, and zero is the zero of the author of the model. A [`Point`]
+//! is (x, z). The same input gives the same result. A limit on the work stops a model that would take too long.
+//!
+//! The rules for the kind do not use loot usages that you do not give. With the feature `index`, the types also have
+//! the `serde` traits.
 //!
 //! # Example
 //!
 //! ```no_run
-//! use dayzmake_core::building::{Meshes, building_shape};
+//! use dayzmake_core::building::{BuildingFilter, Meshes, building_shape, kind};
 //!
-//! let bytes = std::fs::read("house.p3d")?;
-//! if let Some(meshes) = Meshes::read(&bytes)?
+//! let path = r"dz\structures\residential\houses\house_1w01.p3d";
+//! if BuildingFilter::default().accepts(path)
+//!     && let Some(meshes) = Meshes::read(&std::fs::read("house_1w01.p3d")?)?
 //!     && let Some(shape) = building_shape(&meshes)?
 //! {
-//!     println!("{} entrances", shape.entrances.len());
+//!     let kind = kind(path, None, &shape, &[], None);
+//!     println!("{}, {} storeys, {} entrances", kind.category.key(), kind.storeys, shape.entrances.len());
 //! }
 //! # Ok::<(), std::io::Error>(())
 //! ```
 
 mod entrances;
+mod filter;
 mod grid;
 mod meshes;
 mod openings;
 mod plane;
+mod rules;
 mod shape;
 
+pub use filter::BuildingFilter;
 pub use meshes::{Mesh, Meshes, Selection};
 pub use plane::{Point, Rect};
+pub use rules::{Category, Kind, Style, kind};
 pub use shape::{BuildingShape, Entrance, EntranceKind, InnerDoor, building_shape};

@@ -1860,3 +1860,358 @@ fn an_index_past_the_mesh_is_an_error() {
     let error = changed(|m| m.selections[0].triangles = vec![60_000]);
     assert!(error.contains("Component01"), "{error}");
 }
+
+/// Category, style, storeys and the path filter of buildings.
+mod kinds {
+    use dayzmake_core::building::{
+        BuildingFilter, BuildingShape, Category, Kind, Rect, Style, kind,
+    };
+
+    /// A shape whose outline is a square of `side`, `height` high.
+    fn square(side: f64, height: f64) -> BuildingShape {
+        let outline = vec![(0.0, 0.0), (side, 0.0), (side, side), (0.0, side)];
+        let half = side / 2.0;
+        BuildingShape::new(
+            Rect::new((half, half), (1.0, 0.0), (half, half)),
+            outline,
+            height,
+        )
+    }
+
+    /// The kind of a model of 80 m2 and one storey.
+    fn of(path: &str) -> Kind {
+        kind(path, None, &square(80f64.sqrt(), 3.0), &[], None)
+    }
+
+    fn category(path: &str, map: Option<&str>, side: f64, storeys: u8) -> Category {
+        kind(path, map, &square(side, 3.0), &[], Some(storeys)).category
+    }
+
+    fn usage(names: &[&str]) -> Vec<String> {
+        names.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn the_categories_have_keys_in_their_order() {
+        let keys: Vec<&str> = Category::ALL.iter().map(|c| c.key()).collect();
+        assert_eq!(
+            keys,
+            [
+                "house",
+                "row_house",
+                "apartment",
+                "shop",
+                "office",
+                "hotel",
+                "church",
+                "chapel",
+                "school",
+                "hospital",
+                "fire_station",
+                "police",
+                "barn",
+                "stable",
+                "greenhouse",
+                "workshop",
+                "warehouse",
+                "industrial",
+                "garage",
+                "shed",
+                "hut",
+                "station",
+                "special"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_property_counts_before_the_name() {
+        let path = r"dz\structures\specific\churches\church1.p3d";
+        let with = |map| category(path, Some(map), 9.0, 1);
+        assert_eq!(with("chapel"), Category::Chapel);
+        assert_eq!(with(" Hospital "), Category::Hospital);
+        assert_eq!(with("busstop"), Category::Special);
+        assert_eq!(with("house"), Category::Church);
+    }
+
+    #[test]
+    fn the_name_counts_before_the_folder() {
+        for (path, expected) in [
+            (r"a\churches\chapel.p3d", Category::Chapel),
+            (r"a\industrial\sheds\shed_open2.p3d", Category::Shed),
+            (r"a\industrial\farms\cowshed_a.p3d", Category::Stable),
+            (r"a\industrial\farms\farm_cowsheda.p3d", Category::Stable),
+            (r"a\industrial\farms\barn_metal.p3d", Category::Barn),
+            (
+                r"a\industrial\mines\mine_building.p3d",
+                Category::Industrial,
+            ),
+            (r"a\residential\stores\village_pub.p3d", Category::Shop),
+            (r"a\residential\offices\x.p3d", Category::Office),
+            (r"a\residential\misc\public_toilet.p3d", Category::Special),
+            (r"a\rail\rail_station.p3d", Category::Station),
+            (
+                r"a\residential\bus\busstation_building.p3d",
+                Category::Special,
+            ),
+        ] {
+            assert_eq!(of(path).category, expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_case_and_the_separators_do_not_count() {
+        let shape = square(9.0, 3.0);
+        let found = kind(
+            "A/City/Residential/Houses/House_2W01.P3D",
+            None,
+            &shape,
+            &[],
+            None,
+        );
+        assert_eq!(
+            found,
+            kind(
+                r"a\city\residential\houses\house_2w01.p3d",
+                None,
+                &shape,
+                &[],
+                None
+            )
+        );
+        assert_eq!(
+            (found.category, found.style, found.storeys),
+            (Category::House, Style::City, 2)
+        );
+    }
+
+    #[test]
+    fn a_military_building_is_special_whatever_its_name() {
+        for path in [
+            r"a\military\tisy\tisy_garages2.p3d",
+            r"a\military\houses\mil_barracks1.p3d",
+        ] {
+            assert_eq!(of(path).category, Category::Special, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_plant_part_in_an_industrial_folder_is_no_building() {
+        for path in [
+            r"a\industrial\cementworks\cementworks_conveyor_up1.p3d",
+            r"a\industrial\cementworks\cementworks_silobig1a.p3d",
+            r"a\industrial\dams\dam_stone_40.p3d",
+            r"a\industrial\farms\farm_watertower_small.p3d",
+            r"a\industrial\mines\mine_conveyer1_10.p3d",
+            r"a\industrial\power\power_vhv_tower.p3d",
+            r"a\industrial\smokestacks\smokestack_big.p3d",
+        ] {
+            assert_eq!(of(path).category, Category::Special, "{path}");
+        }
+        let path = r"a\industrial\houses\factory_damaged.p3d";
+        assert_eq!(of(path).category, Category::Industrial);
+    }
+
+    #[test]
+    fn house_blocks_are_row_houses_but_not_at_a_corner() {
+        let folder = r"a\residential\houseblocks";
+        for (file, expected) in [
+            ("houseblock_2f1", Category::RowHouse),
+            ("houseblock_5f", Category::RowHouse),
+            ("houseblock_1f_corner", Category::Special),
+            ("houseblock_3f_corner2", Category::Special),
+        ] {
+            let path = format!(r"{folder}\{file}.p3d");
+            let found = kind(&path, Some("house"), &square(18.0, 12.0), &[], None);
+            assert_eq!(
+                (found.category, found.style),
+                (expected, Style::City),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn large_or_high_houses_are_apartments() {
+        let path = r"a\residential\houses\house_1.p3d";
+        // 250 m2, and a little more
+        assert_eq!(
+            kind(path, None, &square(250f64.sqrt() - 1e-9, 3.0), &[], Some(3)).category,
+            Category::House
+        );
+        assert_eq!(category(path, None, 251f64.sqrt(), 1), Category::Apartment);
+        assert_eq!(category(path, None, 9.0, 4), Category::Apartment);
+    }
+
+    #[test]
+    fn known_storeys_decide_about_apartments() {
+        let path = r"a\residential\houses\house_a.p3d";
+        let high = square(9.0, 13.1);
+        let by_rule = kind(path, None, &high, &[], None);
+        assert_eq!(
+            (by_rule.category, by_rule.storeys),
+            (Category::Apartment, 4)
+        );
+        let known = kind(path, None, &high, &[], Some(2));
+        assert_eq!((known.category, known.storeys), (Category::House, 2));
+    }
+
+    #[test]
+    fn storeys_are_rounded_and_at_least_one() {
+        for (height, expected) in [(2.0, 1), (5.8, 1), (5.9, 2), (10.2, 3), (1e9, 255)] {
+            let found = kind(r"a\office.p3d", None, &square(9.0, height), &[], None);
+            assert_eq!(found.storeys, expected, "{height}");
+        }
+    }
+
+    #[test]
+    fn a_hall_has_one_storey_however_high_it_is() {
+        let high = square(9.0, 10.2);
+        for name in [
+            "church",
+            "chapel",
+            "barn",
+            "cowshed",
+            "greenhouse",
+            "workshop",
+            "warehouse",
+            "industrial",
+            "garage",
+            "shed",
+            "hut",
+        ] {
+            let found = kind(&format!(r"a\{name}.p3d"), None, &high, &[], None);
+            assert_eq!(found.storeys, 1, "{name}");
+            assert_eq!(
+                kind(&format!(r"a\{name}.p3d"), None, &high, &[], Some(2)).storeys,
+                2,
+                "{name}"
+            );
+        }
+        for name in ["office", "house", "thing"] {
+            assert_eq!(
+                kind(&format!(r"a\{name}.p3d"), None, &high, &[], None).storeys,
+                3,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_name_of_a_house_counts_before_its_height() {
+        for (stem, expected) in [
+            ("house_1w01", 1),
+            ("house_2w03_brown", 2),
+            ("houseblock_3f_corner1", 4),
+            ("houseblock_1f1", 2),
+            ("houseblock_5f", 6),
+            ("houseblock_2b", 3),
+            ("house_0w1", 3),
+            ("house_2", 3),
+            ("house_22w", 3),
+            ("greenhouse_2w", 1),
+            ("office_2w", 3),
+        ] {
+            let found = kind(
+                &format!(r"a\{stem}.p3d"),
+                None,
+                &square(9.0, 10.2),
+                &[],
+                None,
+            );
+            assert_eq!(found.storeys, expected, "{stem}");
+        }
+    }
+
+    #[test]
+    fn known_storeys_are_at_least_one() {
+        let found = kind(r"a\office.p3d", None, &square(9.0, 10.2), &[], Some(0));
+        assert_eq!(found, Kind::new(Category::Office, Style::Any, 1));
+    }
+
+    #[test]
+    fn the_style_follows_the_name_then_the_usage() {
+        let style =
+            |path, names: &[&str]| kind(path, None, &square(9.0, 3.0), &usage(names), None).style;
+        assert_eq!(style(r"a\city_hall.p3d", &["Village"]), Style::City);
+        assert_eq!(style(r"a\x.p3d", &["Village"]), Style::Village);
+        assert_eq!(style(r"a\x.p3d", &["Farm"]), Style::Rural);
+        assert_eq!(style(r"a\x.p3d", &["Town", "Village"]), Style::Any);
+        assert_eq!(style(r"a\x.p3d", &[]), Style::Any);
+    }
+
+    #[test]
+    fn hospitals_and_stores_with_stairs_are_buildings() {
+        let filter = BuildingFilter::default();
+        for path in [
+            r"DZ\structures\residential\medical\city_hospital.p3d",
+            r"dz\structures\residential\stores\city_store_withstairs.p3d",
+            r"dz/structures_bliss/residential/houses/house_1w01.p3d",
+            // a dam is no damaged variant
+            r"dz\structures\industrial\dams\dam_concrete_20.p3d",
+        ] {
+            assert!(filter.accepts(path), "{path}");
+        }
+        for path in [
+            r"dz\structures\residential\platforms\platform1_stairs_30.p3d",
+            r"dz\structures\industrial\pipes\pipe_small_stairs.p3d",
+            r"dz\structures\industrial\misc\service_pit.p3d",
+            r"dz\structures\specific\castles\castle_stairs.p3d",
+            r"dz\structures\industrial\containers\container_1a.p3d",
+            r"dz\structures\walls\gate.p3d",
+            r"dz\structures\industrial\harbour\boathouse_pierl.p3d",
+            r"dz\plants\tree.p3d",
+            r"dz\structures\residential\houses\house_1w13_dam.p3d",
+            r"dz\structures\residential\houses\house_1w13_snow.p3d",
+            r"dz\structures\residential\houses\house_1w13.paa",
+        ] {
+            assert!(!filter.accepts(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn sakhal_and_nasdara_are_accepted_by_default() {
+        let filter = BuildingFilter::default();
+        assert_eq!(filter.roots, [r"dz\structures"]);
+        assert!(filter.accepts(r"dz\structures_sakhal\residential\houses\house_1.p3d"));
+        assert!(filter.accepts(r"dz\structures_takistan\residential\stores\store_street1.p3d"));
+    }
+
+    #[test]
+    fn roots_limit_the_filter() {
+        let filter = BuildingFilter::default().with_roots(vec![r"DZ/Structures\".to_string()]);
+        assert!(filter.accepts(r"dz\structures\houses\house.p3d"));
+        assert!(!filter.accepts(r"dz\structures_sakhal\houses\house.p3d"));
+        // a root is a prefix of the folders, never of the file name
+        let filter = BuildingFilter::default().with_roots(vec![r"mod\hou".to_string()]);
+        assert!(filter.accepts(r"mod\houses\a.p3d"));
+        assert!(!filter.accepts(r"mod\house.p3d"));
+        assert!(
+            !BuildingFilter::default()
+                .with_roots(Vec::new())
+                .accepts(r"dz\structures\a.p3d")
+        );
+    }
+
+    #[test]
+    fn a_mod_house_below_a_data_folder_is_accepted_by_name() {
+        assert!(BuildingFilter::accepts_name(r"x\mymod\data\house.p3d"));
+        assert!(BuildingFilter::accepts_name(
+            "X/MyMod/Walls_Fence/HOUSE.P3D"
+        ));
+        assert!(!BuildingFilter::default().accepts(r"x\mymod\data\house.p3d"));
+    }
+
+    #[test]
+    fn a_mod_wall_is_not() {
+        for path in [
+            r"x\big_wall_1.p3d",
+            r"x\stairs.p3d",
+            r"x\house_dam.p3d",
+            r"x\house_snow2.p3d",
+            r"x\house.paa",
+        ] {
+            assert!(!BuildingFilter::accepts_name(path), "{path}");
+        }
+    }
+}

@@ -27,6 +27,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- dayzmake-core: the new module `building` tells which models are buildings. It gets their outline, entrances and
+  inner doors, and their category, style and number of storeys (#200). No command of dayzmake uses it yet.
+
 ### 3.4.1
 
 With dayzmake-core 0.7.3.
@@ -747,7 +752,8 @@ an error that names the file.
 
 The code for the file formats is in the [`dayzmake-core`](https://crates.io/crates/dayzmake-core) crate
 (`crates/dayzmake-core`). It handles PBO, configs, P3D models (MLOD and ODOL), PAA, `.rvmat` materials, BI keys and
-signatures, and navigation meshes (`.nm`, with their generator). It has no CLI dependencies. It never prints.
+signatures, and navigation meshes (`.nm`, with their generator). The module `building` gets the outline, the
+entrances and the kind of building models. It has no CLI dependencies. It never prints.
 Warnings go to a `WarningSink` that you provide, so you can safely use it from many threads.
 
 ```

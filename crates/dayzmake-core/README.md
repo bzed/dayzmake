@@ -71,6 +71,22 @@ catalogue measures. `render::PictureCache` keeps the pictures in a folder that y
 A class that the game turns is drawn turned (`SceneOptions::reversed`). Macro maps of `Multi` materials are not
 applied, so some vehicle parts look white.
 
+## Buildings
+
+The `building` module needs no feature. It tells which models are buildings and what they are like.
+
+- `building::BuildingFilter` selects models by their path. `accepts` is for the models of the game. Its roots are
+  `dz\structures` by default, which also has `dz\structures_sakhal` and the other maps. `accepts_name` is for the
+  models of mods. It looks only at the file name.
+- `building::Meshes` reads the collision mesh and the floors of an MLOD or binarized model.
+- `building::building_shape` gets the outline near the ground, the height, the foundation, the floor, the entrances
+  and the inner doors. It gives no shape for a model under 9 m2 or 1.8 m high.
+- `building::kind` gives the category, the style and the number of storeys by rules. You can give the loot usages of
+  the class and a number of storeys that you know. dayzmake does not have the loot usages from the models.
+
+With the `index` feature, these types also have the `serde` traits. The [API documentation](https://docs.rs/dayzmake-core)
+of the module has an example.
+
 ## The index
 
 The `index` feature gives a program the indexes of an install and of the mods a user selected. The file index
@@ -118,6 +134,14 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 `src/p3d/LICENSE-py3d` holds the licence text.
 
 ## Changes
+
+### Unreleased
+
+- New module `building` (no feature; the `serde` traits with `index`), for #200:
+  - `Meshes` and `building_shape`: the outline, height, foundation, floor, entrances and inner doors of an MLOD or
+    binarized building model.
+  - `BuildingFilter`: which models are buildings, by their path.
+  - `kind`: the category, style and number of storeys of a building, by rules.
 
 ### 0.7.3
 
