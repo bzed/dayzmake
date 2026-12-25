@@ -364,6 +364,36 @@ fn thin_edges_of_a_small_picture_are_faint() {
     assert!(count(&clear, [full[0], full[1], full[2], 153]) > 100);
 }
 
+#[test]
+fn an_edge_is_over_the_floor_below_it() {
+    // one triangle is the floor, 1.6 m high, and one of the collision mesh with its sides inside it
+    let floor = vec![[0.0, 1.6, 0.0], [16.0, 1.6, 0.0], [0.0, 1.6, 16.0]];
+    let inside = vec![[1.0, 0.0, 1.0], [5.0, 0.0, 1.0], [1.0, 0.0, 5.0]];
+    let meshes = Meshes::new(
+        Mesh::new(inside, vec![[0, 1, 2]], Vec::new()),
+        Some(Mesh::new(floor, vec![[0, 1, 2]], Vec::new())),
+        0.0,
+    );
+    let plan = Plan::new(&meshes, None, &[], &PlanOptions::default().without_zero()).unwrap();
+    let under = svg_colour(".plan .floor.l4", "fill");
+    let edge = svg_colour(".plan .edges", "stroke");
+    // 0.6 of the edge and 0.4 of the floor, so that the edge is darker than the floor as in the SVG
+    let over = [197, 208, 213, 255];
+    assert!(edge[0] < under[0] && over[0] < under[0]);
+
+    for background in [LIGHT, [0, 0, 0, 0]] {
+        let picture = draw(&plan, &options(256).with_background(background));
+        assert!(count(&picture, over) > 100, "{background:?}");
+        // the floor stays opaque where an edge crosses it
+        let [x0, y0, x1, y1] = bbox(&picture, |p| p == over);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                assert_eq!(picture.get_pixel(x, y).0[3], 255, "{x} {y}");
+            }
+        }
+    }
+}
+
 /// The house with its porch, its floor upstairs, a window and an inner door.
 fn house_plan() -> Plan {
     let meshes = house();

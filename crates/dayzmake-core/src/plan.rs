@@ -631,31 +631,36 @@ fn rect_corners(rect: &Rect) -> Result<[Point; 4], Error> {
     }
 }
 
+/// `dir` with the length 1; [`None`] when it is zero or has a value that is not a number. It is not `hypot`, whose
+/// last bit can differ between platforms.
+fn unit((dx, dz): Point) -> Option<Point> {
+    // so that the squares of a long or a short direction stay numbers
+    let largest = dx.abs().max(dz.abs());
+    let (dx, dz) = (dx / largest, dz / largest);
+    let length = (dx * dx + dz * dz).sqrt();
+    // zero and infinity give no number
+    length.is_finite().then(|| (dx / length, dz / length))
+}
+
 /// Whether a mark can be drawn: its values are numbers in range, its width is above zero and it has a direction.
 fn drawable(mark: &Mark) -> bool {
-    let ((x, z), (dx, dz)) = (mark.at, mark.dir);
-    // not hypot, whose last bit can differ between platforms
-    let length = (dx * dx + dz * dz).sqrt();
+    let (x, z) = mark.at;
     near(x)
         && near(z)
         && near(mark.sill)
         && mark.width > 0.0
         && near(mark.width)
-        && length.is_finite()
-        && length > 0.0
+        && unit(mark.dir).is_some()
 }
 
 /// The lines and the text of a mark.
 fn sign(mark: &Mark) -> Result<Sign, Error> {
-    if !drawable(mark) {
+    let Some((dx, dz)) = unit(mark.dir).filter(|_| drawable(mark)) else {
         return Err(error!(
             "a mark has a value that is not a number or too large, a width that is not above zero or no direction"
         ));
-    }
-    let ((x, z), (dx, dz)) = (mark.at, mark.dir);
-    // not hypot, whose last bit can differ between platforms
-    let length = (dx * dx + dz * dz).sqrt();
-    let (dx, dz) = (dx / length, dz / length);
+    };
+    let (x, z) = mark.at;
     let at = |out: f64, side: f64| (x + dx * out - dz * side, z + dz * out + dx * side);
     let half = mark.width / 2.0;
     let outside = mark.kind != MarkKind::InnerDoor;

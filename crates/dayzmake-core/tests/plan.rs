@@ -228,6 +228,20 @@ fn a_width_must_be_above_zero() {
 }
 
 #[test]
+fn the_length_of_a_direction_does_not_count() {
+    let empty = Meshes::new(Mesh::default(), None, 0.0);
+    let svg = |dir| {
+        let mark = Mark::new((0.0, 0.0), dir, 1.0, 0.0, MarkKind::Door);
+        let plan = Plan::new(&empty, None, &[mark], &PlanOptions::default()).expect("a plan");
+        plan.to_svg()
+    };
+    let wanted = svg((3.0, -4.0));
+    for scale in [1e-170, 1e-320, 1e160, 1e300] {
+        assert_eq!(svg((3.0 * scale, -4.0 * scale)), wanted, "{scale}");
+    }
+}
+
+#[test]
 fn the_marks_of_a_shape_are_all_drawable() {
     let mut shape = shape(&house());
     let good = marks_of(&shape, 1.2);

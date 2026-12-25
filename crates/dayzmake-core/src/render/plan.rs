@@ -31,7 +31,8 @@ const LINE_SIDE: f64 = 512.0;
 /// Narrower lines would break between the samples.
 const MIN_LINE: f64 = 1.0;
 
-/// The index of a colour in the palette. The floors are [`FLOOR`] and the four after it.
+/// The index of a colour in the palette. The floors are [`FLOOR`] and the four after it, and the edges over these
+/// floors are [`EDGED_FLOOR`] and the four after it.
 const GROUND: u8 = 0;
 const EDGES: u8 = 1;
 const INK: u8 = 2;
@@ -39,6 +40,9 @@ const RECT: u8 = 3;
 const DOOR: u8 = 4;
 const OPENING: u8 = 5;
 const FLOOR: u8 = 6;
+const EDGED_FLOOR: u8 = 11;
+/// The floors of [`Plan`] have the levels 0 to this.
+const TOP_LEVEL: u8 = 4;
 
 /// A colour of the style, opaque.
 fn opaque(colour: Rgb) -> [u8; 4] {
@@ -47,7 +51,8 @@ fn opaque(colour: Rgb) -> [u8; 4] {
 }
 
 /// The colours by their index, with `ground`, the colour behind the plan, first. `edge_part` is the width of an
-/// edge in the SVG over the width that it is drawn with: a wider line is that much fainter.
+/// edge in the SVG over the width that it is drawn with: a wider line is that much fainter. An edge is mixed with
+/// what lies under it, the ground or a floor.
 fn palette(colours: &Colours, ground: [u8; 4], edge_part: f64) -> Vec<[u8; 4]> {
     // on a page that is not opaque, the alpha makes the edge faint
     let behind = if ground[3] == u8::MAX {
@@ -59,6 +64,12 @@ fn palette(colours: &Colours, ground: [u8; 4], edge_part: f64) -> Vec<[u8; 4]> {
     palette.push(mix(behind, opaque(colours.edges), edge_part));
     let lines = [colours.ink, colours.rect, colours.door, colours.opening];
     palette.extend(lines.into_iter().chain(colours.floors).map(opaque));
+    let edges = opaque(colours.edges);
+    palette.extend(
+        colours
+            .floors
+            .map(|floor| mix(opaque(floor), edges, edge_part)),
+    );
     palette
 }
 
@@ -145,7 +156,13 @@ impl Canvas {
                 .ok()
                 .zip(usize::try_from(line + u64::from(stop)).ok());
             if let Some(part) = range.and_then(|(a, b)| self.samples.get_mut(a..b)) {
-                part.fill(colour);
+                if colour == EDGES {
+                    for sample in part {
+                        *sample = edged(*sample);
+                    }
+                } else {
+                    part.fill(colour);
+                }
             }
         }
         Ok(())
@@ -302,6 +319,15 @@ impl Canvas {
     }
 }
 
+/// The index of a sample with an edge over it. The edges are drawn after the floors and before all else.
+fn edged(under: u8) -> u8 {
+    match under {
+        GROUND => EDGES,
+        FLOOR..EDGED_FLOOR => under + (EDGED_FLOOR - FLOOR),
+        _ => under,
+    }
+}
+
 fn byte(value: u32) -> u8 {
     u8::try_from(value).unwrap_or(u8::MAX)
 }
@@ -393,11 +419,12 @@ fn label(
 
 /// Draws the floor plan of a model, with north (+z) up and east (+x) to the right.
 ///
-/// The heights of the sills are written after all marks, so they lie on top of them.
-///
 /// The picture shows the layers of the plan in the forms and colours of [`Plan::to_svg`]. The whole of
 /// [`Plan::bounds`] fits into the picture, with one scale for both directions, in the middle. Lines are wider in a
-/// larger picture. Lines are at least 1 px wide; an edge that is wider than in the SVG is that much fainter. The height of a sill that does not fit into the picture is left out.
+/// larger picture. Lines are at least 1 px wide; an edge that is wider than in the SVG is that much fainter.
+///
+/// The heights of the sills are written after all marks, so they lie on top of them. The height of a sill that does
+/// not fit into the picture is left out.
 ///
 /// Of the [options](RenderOptions), these count:
 ///
@@ -477,7 +504,7 @@ pub fn render_plan(plan: &Plan, options: &RenderOptions) -> Result<RgbaImage, Er
         work: 0,
     };
 
-    for (floor, level) in plan.floors.iter().map(|f| (f, f.level.min(4))) {
+    for (floor, level) in plan.floors.iter().map(|f| (f, f.level.min(TOP_LEVEL))) {
         let corners = floor.corners.map(|p| canvas.pixel(p));
         canvas.fill(&corners, FLOOR + level)?;
     }
