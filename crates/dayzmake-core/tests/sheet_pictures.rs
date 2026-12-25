@@ -727,7 +727,7 @@ fn a_pbo_that_is_gone_while_drawing_gives_no_picture() {
     assert_eq!(record.pictures, []);
     assert_eq!(
         record.problems,
-        ["no pictures: a file of the model changed while it was drawn"]
+        ["no pictures: a file of the model could not be read or changed while it was drawn"]
     );
     assert_eq!(install.files("json"), Vec::<PathBuf>::new());
     fs::rename(&away, &data).unwrap();
@@ -843,3 +843,87 @@ fn right_shows_the_side_at_minus_x_and_left_that_at_plus_x() {
     assert!(seen("right", 0) && !seen("right", 1));
     assert!(seen("left", 1) && !seen("left", 0));
 }
+
+/// 30 models use the texture PBO. After the first record it cannot be read; later it is back with its old time.
+#[test]
+fn a_pbo_that_cannot_be_read_for_a_while_leaves_no_wrong_picture() {
+    for way in ["a folder in its place", "renamed away", "no permission"] {
+        if way == "no permission" && cfg!(not(unix)) {
+            continue;
+        }
+        let install = Install::new();
+        let names: Vec<String> = (0..30).map(|n| format!("m{n:02}.p3d")).collect();
+        let bytes = model("dz\\data\\wall_co.paa", None);
+        let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &bytes[..])).collect();
+        write_pbo(&install.game, "thirty.pbo", "dz\\thirty", &entries);
+        let loaded = install.load();
+        let models: Vec<String> = names.iter().map(|n| format!("dz\\thirty\\{n}")).collect();
+        let data = install.game.join("addons/data.pbo");
+        let away = install.tmp.path().join("data.pbo");
+        let options = SheetOptions::default()
+            .with_threads(1)
+            .with_pictures(install.options());
+        let mut records = Vec::new();
+        sheet(
+            &loaded,
+            &models,
+            &options,
+            &mut |record| {
+                if records.is_empty() {
+                    match way {
+                        "no permission" => set_mode(&data, 0),
+                        _ => fs::rename(&data, &away).unwrap(),
+                    }
+                    if way == "a folder in its place" {
+                        fs::create_dir(&data).unwrap();
+                    }
+                }
+                records.push(record);
+                Ok(())
+            },
+            &mut Warnings::new(),
+        )
+        .unwrap();
+        let readable_as_root = way == "no permission" && File::open(&data).is_ok();
+        match way {
+            "no permission" => set_mode(&data, 0o644),
+            "renamed away" => fs::rename(&away, &data).unwrap(),
+            _ => {
+                fs::remove_dir(&data).unwrap();
+                fs::rename(&away, &data).unwrap();
+            }
+        }
+        let mut without = 0;
+        for record in &records {
+            if record.pictures.is_empty() {
+                without += 1;
+                assert_eq!(
+                    record.problems,
+                    [
+                        "no pictures: a file of the model could not be read or changed while it was drawn"
+                    ],
+                    "{way}: {}",
+                    record.model
+                );
+            } else {
+                assert!(shows(record, 0), "{way}: {}", record.model);
+            }
+        }
+        assert!(without > 20 || readable_as_root, "{way}: {without}");
+        let list: Vec<&str> = models.iter().map(String::as_str).collect();
+        let (again, _) = run(&loaded, &list, install.options());
+        for record in again.values() {
+            assert!(record.problems.is_empty(), "{way}: {record:?}");
+            assert!(shows(record, 0), "{way}: {}", record.model);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) {}

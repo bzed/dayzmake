@@ -86,8 +86,9 @@ impl Shot {
 /// materials of the class differ, or when an item of the list differs: a file that the drawing asked for is in
 /// another PBO, its PBO has another size or time, its place in the PBO moved, or a file that was not there is
 /// there now. Also when a proxy that was left out is no slot or seat any more, or a drawn proxy is one now. A
-/// model with a file that cannot be read has its pictures without that file; they are current as long as the PBO
-/// does not change. When the PBO cannot be found after the drawing, no picture is kept.
+/// model with a damaged file (the entry is cut, does not decompress, is too large or has an unsafe name) has its
+/// pictures without that file; they are current as long as the PBO does not change. When a file of the model could
+/// not be read for another reason, or changed while it was drawn, no picture is kept, and the next run draws it.
 ///
 /// A picture is not read when its length and time are those of the list. Else its SHA-1 is compared, and a
 /// picture that differs is drawn again. So damage that keeps the length and the time is not found;
@@ -337,7 +338,7 @@ enum Asked {
         /// The source and the PBO of the file, as [`PboRef`](crate::index::config::PboRef) has them.
         source: String,
         pbo: String,
-        /// Where the file was; [`None`] when it could not be found in its PBO.
+        /// Where the file was; [`None`] when it could not be read, though its content may be right.
         at: Option<Located>,
         /// The file could not be read.
         failed: bool,
@@ -477,15 +478,16 @@ impl Assets for Recorder<'_, '_> {
         let (source, pbo) = (entry.pbo.source.clone(), entry.pbo.pbo.clone());
         let (at, read) = match read {
             Ok((bytes, at)) => (Some(at), Ok(bytes)),
-            Err(why) => {
-                self.failure = Some(why.to_string());
+            Err(failed) => {
+                self.failure = Some(failed.why.to_string());
                 // the warnings of the drawing are stored in the list, which names no path of this machine
                 let why = error!(
                     "it cannot be read from the PBO {} of {}",
                     printable(&pbo),
                     printable(&source)
                 );
-                (self.assets.locate(path).and_then(|(_, at)| at), Err(why))
+                // a place only when the content of the file is at fault; then the failure can be stored
+                (failed.at, Err(why))
             }
         };
         let asked = Asked::File {
@@ -609,8 +611,9 @@ fn finish(
         detail,
     } = drawn;
     if !list.inputs_current(loaded, assets) {
-        let text = "no pictures: a file of the model changed while it was drawn";
-        problem(record, text, None, warnings);
+        let text =
+            "no pictures: a file of the model could not be read or changed while it was drawn";
+        problem(record, text, detail.as_deref(), warnings);
         return Ok(());
     }
     let dir = &options.dir;
@@ -897,7 +900,7 @@ mod tests {
         assert_eq!(record.pictures, []);
         assert_eq!(
             record.problems,
-            ["no pictures: a file of the model changed while it was drawn"]
+            ["no pictures: a file of the model could not be read or changed while it was drawn"]
         );
         assert_eq!(fs::read_dir(&options.dir).unwrap().count(), 0);
     }

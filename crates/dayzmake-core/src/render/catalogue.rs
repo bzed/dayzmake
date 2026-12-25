@@ -9,7 +9,7 @@ use crate::index::catalogue::{Catalogue, CatalogueEntry};
 use crate::index::config::{ConfigLayer, PropValue};
 use crate::index::config_query::ClassView;
 use crate::index::files::{FileEntry, FileLookup};
-use crate::index::headers::{Located, PboHeaders};
+use crate::index::headers::{Located, PboHeaders, ReadError};
 
 /// Most bytes of one file that [`LookupAssets`] reads.
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
@@ -58,19 +58,24 @@ impl LookupAssets<'_> {
         let entry = self.lookup.get(path)?;
         let read = match self.roots.get(&entry.pbo.source) {
             Some(root) => self.headers.read_located(root, entry, MAX_FILE_BYTES),
-            None => Err(error!("the folder of its source is not known")),
+            None => Err(ReadError::from(error!(
+                "the folder of its source is not known"
+            ))),
         };
         Some((entry, read))
     }
 }
 
 /// What [`LookupAssets::read_located`] gives for a file of the lookup.
-pub(crate) type ReadLocated<'a> = (&'a FileEntry, Result<(Vec<u8>, Located), Error>);
+pub(crate) type ReadLocated<'a> = (&'a FileEntry, Result<(Vec<u8>, Located), ReadError>);
 
 impl Assets for LookupAssets<'_> {
     fn read(&mut self, path: &str) -> Option<Result<Vec<u8>, Error>> {
         let (_, read) = self.read_located(path)?;
-        Some(read.map(|(data, _)| data))
+        Some(match read {
+            Ok((data, _)) => Ok(data),
+            Err(failed) => Err(failed.why),
+        })
     }
 }
 

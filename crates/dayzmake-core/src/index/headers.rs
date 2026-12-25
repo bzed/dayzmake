@@ -46,6 +46,22 @@ pub(crate) struct Located {
     pub(crate) length: u64,
 }
 
+/// Why [`PboHeaders::read_located`] failed.
+#[derive(Debug)]
+pub(crate) struct ReadError {
+    pub(crate) why: Error,
+    /// The place of the entry in the file that was read, when the content of that file is at fault: the entry is
+    /// cut, does not decompress, is over the byte limit or has an unsafe name. [`None`] when the file could not be
+    /// opened or read, or its header does not parse or does not fit: another try can succeed.
+    pub(crate) at: Option<Located>,
+}
+
+impl From<Error> for ReadError {
+    fn from(why: Error) -> Self {
+        Self { why, at: None }
+    }
+}
+
 /// The parsed header of a PBO.
 #[derive(Debug)]
 struct Places {
@@ -109,7 +125,10 @@ impl PboHeaders {
     /// [`PboHeaders::read_located`] without the place.
     #[cfg(test)]
     fn read(&mut self, root: &Path, entry: &FileEntry, max_bytes: u64) -> Result<Vec<u8>, Error> {
-        Ok(self.read_located(root, entry, max_bytes)?.0)
+        match self.read_located(root, entry, max_bytes) {
+            Ok((data, _)) => Ok(data),
+            Err(failed) => Err(failed.why),
+        }
     }
 
     /// Where `entry` is in its PBO below `root` now. The header of a PBO that did not change is not read again.
@@ -148,7 +167,7 @@ impl PboHeaders {
         root: &Path,
         entry: &FileEntry,
         max_bytes: u64,
-    ) -> Result<(Vec<u8>, Located), Error> {
+    ) -> Result<(Vec<u8>, Located), ReadError> {
         let pbo = printable(&entry.pbo.pbo);
         let relative = safe_relative_path(&entry.pbo.pbo)
             .ok_or_else(|| error!("Unsafe path \"{pbo}\" of the PBO of the entry."))?;
@@ -180,21 +199,25 @@ impl PboHeaders {
             )
         })?;
         let inner = printable(&name);
+        let place = places.entries.get(&separators(&name)).copied();
+        // a fault of the content, with the place of the entry that has it
+        let content = |why: Error| ReadError {
+            why,
+            at: place.map(|place| located(stamp, &place)),
+        };
         if safe_relative_path(&name).is_none() {
-            return Err(error!("Unsafe name \"{inner}\" of a PBO entry."));
+            return Err(content(error!("Unsafe name \"{inner}\" of a PBO entry.")));
         }
-        let place = *places
-            .entries
-            .get(&separators(&name))
+        let place = place
             .ok_or_else(|| error!("The PBO \"{pbo}\" does not hold the entry \"{inner}\"."))?;
         if place
             .offset
             .checked_add(place.size)
             .is_none_or(|end| end > places.len)
         {
-            return Err(error!(
+            return Err(content(error!(
                 "PBO entry \"{inner}\" is truncated (its data ends past the end of the file)."
-            ));
+            )));
         }
         let unpacked = if place.compressed {
             u64::from(place.original_size)
@@ -202,9 +225,9 @@ impl PboHeaders {
             place.size
         };
         if unpacked > max_bytes || place.size > max_bytes {
-            return Err(error!(
+            return Err(content(error!(
                 "PBO entry \"{inner}\" is left unread (the byte limit is reached)."
-            ));
+            )));
         }
         file.seek(SeekFrom::Start(place.offset))
             .map_err(|why| failed(&why))?;
@@ -212,13 +235,14 @@ impl PboHeaders {
         file.take(place.size)
             .read_to_end(&mut data)
             .map_err(|why| failed(&why))?;
+        // the file got shorter after its length was read
         if u64::try_from(data.len()).ok() != Some(place.size) {
-            return Err(error!(
+            return Err(ReadError::from(error!(
                 "PBO entry \"{inner}\" is truncated (its data ends past the end of the file)."
-            ));
+            )));
         }
         if place.compressed {
-            data = decompress_entry(&data, place.original_size)?;
+            data = decompress_entry(&data, place.original_size).map_err(content)?;
         }
         Ok((data, located(stamp, &place)))
     }
@@ -272,6 +296,113 @@ mod tests {
     use super::{FileEntry, PboHeaders, header_cost};
     use crate::index::config::PboRef;
     use crate::pbo::PBO;
+
+    /// Writes a PBO with the prefix `a` and one entry `name` with the data `one`, after `patch`, and reads it.
+    fn read_one(name: &str, max_bytes: u64, patch: impl Fn(&mut Vec<u8>)) -> (bool, String) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pbo = PBO::new();
+        pbo.set_header_extension("prefix", "a");
+        pbo.insert_entry("qq/x", b"one".to_vec()).unwrap();
+        let mut bytes = Vec::new();
+        pbo.write(&mut bytes).unwrap();
+        patch(&mut bytes);
+        fs::write(tmp.path().join("a.pbo"), bytes).unwrap();
+        let entry = entry_of("a.pbo", name);
+        let mut headers = PboHeaders::default();
+        let failed = headers
+            .read_located(tmp.path(), &entry, max_bytes)
+            .unwrap_err();
+        if let Some(at) = failed.at {
+            assert_eq!(headers.locate(tmp.path(), &entry), Some(at));
+        }
+        (failed.at.is_some(), failed.why.to_string())
+    }
+
+    fn entry_of(pbo: &str, name: &str) -> FileEntry {
+        FileEntry {
+            path: name.to_owned(),
+            pbo: PboRef {
+                source: "vanilla".to_owned(),
+                pbo: pbo.to_owned(),
+            },
+            prefix: "a".to_owned(),
+        }
+    }
+
+    /// Where the name of the entry ends in the header.
+    fn after_name(bytes: &[u8]) -> usize {
+        bytes.windows(5).position(|w| w == b"qq\\x\0").unwrap() + 5
+    }
+
+    #[test]
+    fn only_a_fault_of_the_content_has_a_place() {
+        let same = |_: &mut Vec<u8>| {};
+        let content = [
+            ("over the limit", read_one("a\\qq\\x", 2, same)),
+            (
+                "cut",
+                read_one("a\\qq\\x", 10, |bytes| {
+                    // the SHA-1 with its zero byte, and one byte of the data
+                    bytes.truncate(bytes.len() - 22);
+                }),
+            ),
+            (
+                "does not decompress",
+                read_one("a\\qq\\x", 1000, |bytes| {
+                    let at = after_name(bytes);
+                    bytes[at..at + 4].copy_from_slice(&0x4370_7273_u32.to_le_bytes());
+                    bytes[at + 4..at + 8].copy_from_slice(&100_u32.to_le_bytes());
+                }),
+            ),
+            (
+                "unsafe name",
+                read_one("a\\..\\x", 10, |bytes| {
+                    let at = after_name(bytes) - 5;
+                    bytes[at..at + 2].copy_from_slice(b"..");
+                }),
+            ),
+        ];
+        for (what, (place, why)) in content {
+            assert!(place, "{what}: {why}");
+        }
+        let other = [
+            ("no entry", read_one("a\\other", 10, same)),
+            ("another prefix", read_one("b\\qq\\x", 10, same)),
+            (
+                "no header",
+                read_one("a\\qq\\x", 10, |bytes| bytes.truncate(3)),
+            ),
+        ];
+        for (what, (place, why)) in other {
+            assert!(!place, "{what}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_or_a_header_that_does_not_fit_has_no_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pbo = PBO::new();
+        pbo.set_header_extension("prefix", "a");
+        pbo.insert_entry("x", b"one".to_vec()).unwrap();
+        pbo.write(&mut File::create(tmp.path().join("a.pbo")).unwrap())
+            .unwrap();
+        fs::create_dir(tmp.path().join("folder.pbo")).unwrap();
+        let mut headers = PboHeaders::default();
+        for pbo in ["gone.pbo", "folder.pbo", "../a.pbo"] {
+            let failed = headers
+                .read_located(tmp.path(), &entry_of(pbo, "a\\x"), 10)
+                .unwrap_err();
+            assert_eq!(failed.at, None, "{pbo}: {}", failed.why);
+        }
+        let mut full = PboHeaders {
+            limit: 0,
+            ..PboHeaders::default()
+        };
+        let failed = full
+            .read_located(tmp.path(), &entry_of("a.pbo", "a\\x"), 10)
+            .unwrap_err();
+        assert_eq!(failed.at, None, "{}", failed.why);
+    }
 
     #[test]
     fn the_kept_headers_of_the_pbos_have_a_limit() {
