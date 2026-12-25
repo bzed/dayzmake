@@ -156,7 +156,7 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 - New module `index::load` (#200):
   - `load` gives the catalogue of a game folder and of mod folders, with the files, the config, the folder of each
-    source and the stamps of the PBOs (`Inputs`). `LoadOptions` has the cache, the branch and the language.
+    source and the stamps of the PBOs (`Inputs`, with `current` for the stamps of now). `LoadOptions` has the cache, the branch and the language.
   - `load_config` gives only the merged config.
 - New: `index::mods::unique_names` and `index::mods::ModSource::cache_key`.
 - New: `index::cache::CacheOptions::without_dir`, for a program that finds no cache directory.

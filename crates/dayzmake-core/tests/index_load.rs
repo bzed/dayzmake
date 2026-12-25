@@ -195,7 +195,12 @@ fn a_bad_mod_is_a_warning() {
     );
     assert!(!loaded.roots.contains_key("_bad"));
     assert_eq!(loaded.sources[1].models, None);
-    assert_eq!(loaded.sources[1].classes, Some(2));
+    assert_eq!(loaded.sources[1].classes, None);
+    assert!(
+        messages(&warnings)
+            .iter()
+            .any(|m| m.starts_with("skipping mod _bad: cannot read "))
+    );
 }
 
 #[test]
@@ -220,4 +225,84 @@ fn the_config_loads_alone() {
 fn loaded_can_be_shared_by_threads() {
     fn is_sync<T: Sync + Send>() {}
     is_sync::<Loaded>();
+}
+
+/// Writes a PBO with one config class into the mod at `dir`.
+fn add_class(dir: &Path, pbo: &str, class: &str) {
+    let config = format!("class CfgVehicles {{ class {class} {{}}; }};");
+    let model = format!("{class}.p3d");
+    write_pbo(
+        dir,
+        pbo,
+        &format!("my\\{class}"),
+        &[("config.cpp", config.as_bytes()), (&model, b"not a model")],
+    );
+}
+
+#[test]
+fn a_pbo_that_is_added_after_the_mod_was_resolved_is_loaded() {
+    let install = Install::new();
+    let one = install.mod_source("@one", "One");
+    add_class(&one.dir, "two.pbo", "Two");
+    let (loaded, _) = install.load(std::slice::from_ref(&one));
+    assert!(loaded.files.get("my\\Two\\Two.p3d").is_some());
+    assert!(loaded.config.live("cfgvehicles/two").is_some());
+    assert!(loaded.inputs.unchanged());
+    add_class(&one.dir, "three.pbo", "Three");
+    assert!(!loaded.inputs.unchanged());
+
+    let mut warnings = Warnings::new();
+    let (config, _) =
+        load_config(&install.game, &[one], &install.options(), &mut warnings).unwrap();
+    assert!(config.live("cfgvehicles/three").is_some());
+}
+
+#[test]
+fn a_pbo_that_is_removed_after_the_mod_was_resolved_is_left_out() {
+    let install = Install::new();
+    let dir = install.tmp.path().join("@one");
+    add_class(&dir, "one.pbo", "One");
+    add_class(&dir, "two.pbo", "Two");
+    let one = resolve_mod(&ModSpec::Dir(dir), Branch::Stable, &[]).unwrap();
+    fs::remove_file(one.dir.join("addons/two.pbo")).unwrap();
+    let (loaded, _) = install.load(std::slice::from_ref(&one));
+    assert!(loaded.config.live("cfgvehicles/one").is_some());
+    assert!(loaded.config.live("cfgvehicles/two").is_none());
+    assert!(loaded.inputs.unchanged());
+
+    let mut warnings = Warnings::new();
+    let (config, _) =
+        load_config(&install.game, &[one], &install.options(), &mut warnings).unwrap();
+    assert!(config.live("cfgvehicles/two").is_none());
+}
+
+#[test]
+fn the_stamps_of_now_can_be_compared_with_those_of_the_load() {
+    let install = Install::new();
+    let one = install.mod_source("@one", "One");
+    let (loaded, _) = install.load(std::slice::from_ref(&one));
+    let taken = loaded.inputs.stamps();
+    assert_eq!(loaded.inputs.current().unwrap(), taken);
+
+    add_class(&one.dir, "two.pbo", "Two");
+    let more = loaded.inputs.current().unwrap();
+    // each PBO is in the list of the config and in the list of the folder
+    assert_eq!(more.len(), taken.len() + 2);
+
+    fs::remove_file(one.dir.join("addons/two.pbo")).unwrap();
+    fs::remove_file(one.dir.join("addons/m.pbo")).unwrap();
+    assert_eq!(loaded.inputs.current().unwrap().len(), taken.len() - 2);
+
+    fs::remove_dir_all(&install.game).unwrap();
+    assert!(loaded.inputs.current().is_err());
+}
+
+#[test]
+fn a_refresh_builds_the_indexes_again() {
+    let install = Install::new();
+    install.load(&[]);
+    let cache = CacheOptions::new(install.tmp.path().join("cache"), "test");
+    let options = LoadOptions::new(cache, Branch::Stable, "another build").with_refresh(true);
+    let loaded = load(&install.game, &[], &options, &mut Warnings::new()).unwrap();
+    assert_eq!(loaded.sources[0].build.as_deref(), Some("another build"));
 }

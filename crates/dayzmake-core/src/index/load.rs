@@ -40,7 +40,7 @@ use super::catalogue::{Catalogue, ShapeIndex, ShapeOptions};
 use super::config::{ConfigLayer, ConfigSource, build_source, merge_sources};
 use super::config::{vanilla_config_pbos, vanilla_config_pbos_with_warnings};
 use super::files::{FileEntry, FileIndexOptions, FileLookup, files, pbo_files_with};
-use super::mods::{ModSource, unique_names};
+use super::mods::{ModSource, addon_pbo_files, unique_names};
 use super::steam::Branch;
 use super::stringtable::{self, Stringtable};
 use crate::error::printable;
@@ -114,7 +114,7 @@ pub struct SourceInfo {
     pub build: Option<String>,
     /// The models of the source; `None` when they were not read ([`load_config`], or a bad mod).
     pub models: Option<usize>,
-    /// The `.p3d` entries of the source that are not models.
+    /// The `.p3d` entries of the source that are not models; 0 also when the models were not read.
     pub not_models: u64,
 }
 
@@ -150,31 +150,30 @@ pub struct Loaded {
 
 /// The files that pictures are drawn from, with their sizes and times.
 ///
-/// [`Inputs`] is taken before a file is listed or read. So a file that changes later has a stamp that is not
-/// the taken one, and [`Inputs::unchanged`] tells it.
+/// [`load`] takes the stamps before it lists or reads a file for the catalogue. So a PBO that changes, appears or
+/// goes away later has stamps that are not the taken ones, and [`Inputs::unchanged`] tells it.
 #[derive(Debug, Clone)]
 pub struct Inputs {
-    /// The folders whose PBOs are listed, with the options of the walk.
-    walks: Vec<(PathBuf, FileIndexOptions)>,
-    /// The PBOs that are known without a walk.
-    files: Vec<PathBuf>,
-    /// The stamps of `files` and of the PBOs of `walks`, in the order in which the sources load.
+    /// The game folder.
+    game: PathBuf,
+    /// The folders of the mods, in load order.
+    mods: Vec<PathBuf>,
+    /// The stamps of the PBOs, taken by [`Inputs::take`].
     listed: Vec<InputStamp>,
     /// The stamps of the files that [`Inputs::add`] added.
     added: Vec<InputStamp>,
 }
 
 impl Inputs {
-    /// Stamps `files` and the PBOs below the folders of `walks`. A folder that cannot be listed adds
-    /// nothing; loading it gives the error or the warning.
+    /// Stamps the PBOs of the game and of the mods.
     ///
     /// # Errors
     ///
-    /// Returns an error when a file cannot be read.
-    fn take(walks: Vec<(PathBuf, FileIndexOptions)>, files: Vec<PathBuf>) -> Result<Self, Error> {
+    /// Returns an error when the game has no PBOs or a file cannot be read.
+    fn take(game: &Path, mods: Vec<PathBuf>) -> Result<Self, Error> {
         let mut inputs = Inputs {
-            walks,
-            files,
+            game: game.to_path_buf(),
+            mods,
             listed: Vec::new(),
             added: Vec::new(),
         };
@@ -182,9 +181,22 @@ impl Inputs {
         Ok(inputs)
     }
 
+    /// The stamps of the PBOs as they are now: first those that have the configs (of the game, then of each
+    /// mod), then those below the game folder and below each mod folder. A mod folder that cannot be listed
+    /// adds nothing; loading it gives the error or the warning.
     fn list(&self) -> Result<Vec<InputStamp>, Error> {
-        let mut list = self.files.clone();
-        for (root, options) in &self.walks {
+        let mut list: Vec<PathBuf> = vanilla_config_pbos(&self.game)?
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect();
+        for dir in &self.mods {
+            list.extend(addon_pbo_files(dir).unwrap_or_default()); // the load warns about the mod
+        }
+        let game = FileIndexOptions::default().without_mod_folders();
+        let mods = FileIndexOptions::default();
+        let walks =
+            std::iter::once((&self.game, &game)).chain(self.mods.iter().map(|dir| (dir, &mods)));
+        for (root, options) in walks {
             // the walk of the load gives the warnings of the folder
             list.extend(pbo_files_with(root, options, &mut Warnings::new()).unwrap_or_default());
         }
@@ -201,19 +213,34 @@ impl Inputs {
         Ok(())
     }
 
-    /// The stamps of all the files.
+    /// The stamps of all the files, as they were taken: the PBOs that have the configs, the PBOs below the
+    /// folders, and then the added files. So most PBOs are in the list two times. The order is a part of the
+    /// key of a cached picture, so it does not change.
     #[must_use]
     pub fn stamps(&self) -> Vec<InputStamp> {
         self.listed.iter().chain(&self.added).cloned().collect()
     }
 
+    /// The stamps of all the files as they are now, in the order of [`Inputs::stamps`]. A PBO that is new or
+    /// gone changes the list. Compare the two lists to find a change.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the game folder is not there or has no PBOs, when an added file is gone, and when a
+    /// file cannot be read.
+    pub fn current(&self) -> Result<Vec<InputStamp>, Error> {
+        let added: Vec<PathBuf> = self.added.iter().map(|stamp| stamp.path.clone()).collect();
+        let mut now = self.list()?;
+        now.extend(stamps(&added)?);
+        Ok(now)
+    }
+
     /// True if the folders still have the same PBOs and no file changed since its stamp was taken.
     #[must_use]
     pub fn unchanged(&self) -> bool {
-        let added: Vec<PathBuf> = self.added.iter().map(|stamp| stamp.path.clone()).collect();
         // a file that is gone is a change
-        self.list().is_ok_and(|now| now == self.listed)
-            && stamps(&added).is_ok_and(|now| now == self.added)
+        self.current()
+            .is_ok_and(|now| now.iter().eq(self.listed.iter().chain(&self.added)))
     }
 }
 
@@ -298,7 +325,8 @@ fn table_of(
 /// The merged config of the game at `game` and of `mods`, and what was read of each source. The PBOs of all
 /// sources are sorted together by `requiredAddons` (ties: the game, then the mods in order, then the path).
 ///
-/// The names of `mods` are made unique first ([`unique_names`]).
+/// The names of `mods` are made unique first ([`unique_names`]). The PBOs of the mods are listed again, so
+/// [`ModSource::pbos`] is not used.
 ///
 /// # Errors
 ///
@@ -311,7 +339,18 @@ pub fn load_config(
     warnings: &mut dyn WarningSink,
 ) -> Result<(ConfigLayer, Vec<SourceInfo>), Error> {
     let mods = named(mods);
-    config_of(game, &mods, options, warnings)
+    let config = config_of(game, &mods, options, warnings)?;
+    Ok((config.layer, config.sources))
+}
+
+/// What [`config_of`] read.
+struct Configs {
+    layer: ConfigLayer,
+    sources: Vec<SourceInfo>,
+    /// The PBOs of the game, as they were listed for the config.
+    game_pbos: Vec<(PathBuf, String)>,
+    /// The PBOs of each mod, in the order of the mods; empty for a mod that cannot be listed.
+    mod_pbos: Vec<Vec<(PathBuf, String)>>,
 }
 
 fn named(mods: &[ModSource]) -> Vec<ModSource> {
@@ -326,7 +365,7 @@ fn config_of(
     mods: &[ModSource],
     options: &LoadOptions,
     warnings: &mut dyn WarningSink,
-) -> Result<(ConfigLayer, Vec<SourceInfo>), Error> {
+) -> Result<Configs, Error> {
     let branch = options.branch.name();
     let cached_config = |key: &str,
                          pbos: &[(PathBuf, String)],
@@ -352,43 +391,59 @@ fn config_of(
     info.build = Some(vanilla.build.clone());
     let mut infos = vec![info];
     let mut sources = vec![vanilla];
+    let mut mod_pbos = Vec::new();
     for m in mods {
         let mut info = SourceInfo::new(&m.name);
         let key = format!("config-{}", m.cache_key(options.branch));
-        match cached_config(&key, &relative_pbos(m), &m.name, branch, false, warnings) {
+        // listed now: the mod can have other PBOs than when it was resolved
+        let (list, read) = match relative_pbos(&m.dir) {
+            Ok(list) => {
+                let read = cached_config(&key, &list, &m.name, branch, false, warnings);
+                (list, read)
+            }
+            Err(e) => (Vec::new(), Err(e)),
+        };
+        mod_pbos.push(list);
+        match read {
             Ok(source) => {
                 info.classes = Some(source.class_count());
                 sources.push(source);
             }
-            Err(e) => warnings.warn(
-                Warning::new(
-                    Some("api-bad-mod"),
-                    format!("skipping mod {}: {e}", printable(&m.name)),
-                )
-                .in_file(m.dir.display().to_string()),
-            ),
+            Err(e) => {
+                warnings.warn(
+                    Warning::new(
+                        Some("api-bad-mod"),
+                        format!("skipping mod {}: {e}", printable(&m.name)),
+                    )
+                    .in_file(m.dir.display().to_string()),
+                );
+            }
         }
         infos.push(info);
     }
-    let merged = merge_sources(sources, &options.build, warnings);
-    Ok((merged, infos))
+    Ok(Configs {
+        layer: merge_sources(sources, &options.build, warnings),
+        sources: infos,
+        game_pbos: pbos,
+        mod_pbos,
+    })
 }
 
-/// The PBOs of a mod, each with its `/`-separated name below the mod folder.
-fn relative_pbos(m: &ModSource) -> Vec<(PathBuf, String)> {
-    m.pbos
-        .iter()
+/// The PBOs of the mod in `dir`, each with its `/`-separated name below the folder.
+fn relative_pbos(dir: &Path) -> Result<Vec<(PathBuf, String)>, Error> {
+    Ok(addon_pbo_files(dir)?
+        .into_iter()
         .map(|p| {
             let rel = p
-                .strip_prefix(&m.dir)
-                .unwrap_or(p)
+                .strip_prefix(dir)
+                .unwrap_or(&p)
                 .components()
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            (p.clone(), rel)
+            (p, rel)
         })
-        .collect()
+        .collect())
 }
 
 /// The catalogue of the game at `game` and of `mods`, with the files, the config and the stamps of the PBOs.
@@ -397,9 +452,12 @@ fn relative_pbos(m: &ModSource) -> Vec<(PathBuf, String)> {
 /// `game` is the game folder, the one with `dta` and `addons`. Mod folders in it are not a part of the game.
 /// The names of `mods` are made unique first ([`unique_names`]); [`Loaded::sources`] has the names.
 ///
+/// The PBOs of the mods are listed again here, so [`ModSource::pbos`] is not used: the mod can have changed
+/// since it was resolved.
+///
 /// # Errors
 ///
-/// Returns an error when the game cannot be read or a PBO of a mod is missing. A mod whose models cannot be
+/// Returns an error when the game cannot be read. A mod whose models cannot be
 /// read is skipped with a warning (`api-bad-mod`).
 pub fn load(
     game: &Path,
@@ -409,30 +467,25 @@ pub fn load(
 ) -> Result<Loaded, Error> {
     let mods = named(mods);
     // the stamps come before anything is read, so that a change during the load is seen
-    let pbos = vanilla_config_pbos(game)?;
-    let mut walks = vec![(
-        game.to_path_buf(),
-        FileIndexOptions::default().without_mod_folders(),
-    )];
-    let mut known: Vec<PathBuf> = pbos.iter().map(|(file, _)| file.clone()).collect();
-    for m in &mods {
-        walks.push((m.dir.clone(), FileIndexOptions::default()));
-        known.extend(relative_pbos(m).into_iter().map(|(file, _)| file));
-    }
-    let inputs = Inputs::take(walks, known)?;
-    let (config, mut sources) = config_of(game, &mods, options, warnings)?;
+    let inputs = Inputs::take(game, mods.iter().map(|m| m.dir.clone()).collect())?;
+    let Configs {
+        layer: config,
+        mut sources,
+        game_pbos,
+        mod_pbos,
+    } = config_of(game, &mods, options, warnings)?;
     let key = format!("shapes-vanilla-{}", options.branch.name());
     let vanilla = source(game, "vanilla", &key, true, options, warnings)?;
     let mut table = Stringtable::new();
-    table.merge(table_of(&pbos, options.verbose, warnings));
+    table.merge(table_of(&game_pbos, options.verbose, warnings));
     let mut roots = BTreeMap::from([("vanilla".to_string(), game.to_path_buf())]);
     let mut loaded = vec![vanilla];
-    for m in &mods {
+    for (m, pbos) in mods.iter().zip(&mod_pbos) {
         let key = format!("shapes-{}", m.cache_key(options.branch));
         match source(&m.dir, &m.name, &key, false, options, warnings) {
             Ok(one) => {
                 loaded.push(one);
-                table.merge(table_of(&relative_pbos(m), options.verbose, warnings));
+                table.merge(table_of(pbos, options.verbose, warnings));
                 roots.insert(m.name.clone(), m.dir.clone());
             }
             Err(e) => warnings.warn(
@@ -470,7 +523,7 @@ pub fn load(
 mod tests {
     use std::fs;
 
-    use super::{FileIndexOptions, Inputs};
+    use super::Inputs;
 
     #[test]
     fn a_file_that_changes_or_appears_after_the_stamps_is_seen() {
@@ -482,8 +535,7 @@ mod tests {
         fs::write(&pbo, b"one").expect("write");
         fs::write(&loose, b"one").expect("write");
         let take = || {
-            let walks = vec![(tmp.path().join("game"), FileIndexOptions::default())];
-            let mut inputs = Inputs::take(walks, vec![pbo.clone()]).expect("stamps");
+            let mut inputs = Inputs::take(&tmp.path().join("game"), Vec::new()).expect("stamps");
             inputs.add(loose.clone()).expect("stamp");
             inputs
         };

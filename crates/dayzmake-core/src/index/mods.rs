@@ -243,6 +243,14 @@ fn addon_pbos(dir: &Path) -> Result<Vec<(PathBuf, bool)>, Error> {
     Ok(pbos)
 }
 
+/// The PBO files of [`addon_pbos`]: what [`ModSource::pbos`] holds.
+pub(crate) fn addon_pbo_files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    Ok(addon_pbos(dir)?
+        .into_iter()
+        .filter_map(|(path, is_file)| is_file.then_some(path))
+        .collect())
+}
+
 /// Find the directory of a mod and its PBOs.
 ///
 /// # Errors
@@ -293,10 +301,7 @@ pub fn resolve_mod(
             (name, dir, None)
         }
     };
-    let pbos = addon_pbos(&dir)?
-        .into_iter()
-        .filter_map(|(path, is_file)| is_file.then_some(path))
-        .collect();
+    let pbos = addon_pbo_files(&dir)?;
     Ok(ModSource {
         name,
         dir,
