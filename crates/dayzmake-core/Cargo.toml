@@ -1,7 +1,7 @@
 [package]
 name = "dayzmake-core"
 version = "0.7.3"
-description = "Readers and writers for DayZ files: PBO, configs with preprocessor, P3D (MLOD, ODOL, MLOD as JSON) with model measurements, building shapes, categories and floor plans, PAA, rvmat, BI keys and signatures; mod extraction, binarize.exe, install and mod index, model pictures, records of models for a catalogue, navmesh generation"
+description = "Readers and writers for DayZ files: PBO, configs with preprocessor, P3D (MLOD, ODOL, MLOD as JSON) with model measurements, building shapes, categories, corrections and floor plans, PAA, rvmat, BI keys and signatures; mod extraction, binarize.exe, install and mod index, model pictures, records of models for a catalogue, navmesh generation"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -10,7 +10,7 @@ rust-version.workspace = true
 readme = "README.md"
 keywords = ["dayz", "pbo", "paa", "modding", "bohemia"]
 categories = ["parser-implementations", "game-development"]
-include = ["src/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
+include = ["src/**/*", "data/**/*", "/README.md", "/LICENSE", "/Cargo.toml"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -31,11 +31,13 @@ no-replace = ["dep:tempfile"]
 # `navmesh::testing`: a fake navmesh data server and the synthetic 3x3 world, for tests of programs that call `navmesh::generate`.
 navmesh-testing = ["navmesh"]
 # Indexes of an install and of mods (`index` module): the config index, the file index, mod discovery, the Steam
-# lookup and the stringtables, with their JSON cache through `serde` and the CSV reader `csv`.
-index = ["dep:serde", "dep:serde_json", "dep:csv"]
+# lookup and the stringtables, with their JSON cache through `serde` and the CSV reader `csv`; the shipped
+# corrections of buildings through `toml`.
+index = ["dep:serde", "dep:serde_json", "dep:csv", "dep:toml"]
 # The JSON form of MLOD models (`p3d::json`). `raw_value` gives the text of a number, so that it becomes an `f32`
 # without a step through `f64`.
 p3d-json = ["dep:serde", "dep:serde_json", "serde_json/raw_value"]
+toml = ["dep:toml"]
 
 [dependencies]
 byteorder = "1.5"
@@ -62,6 +64,7 @@ libm = { version = "0.2.16", default-features = false, optional = true }
 csv = { version = "1.4.0", optional = true }
 # The rename without replacement (`persist`): `persist_noclobber`.
 tempfile = { version = "3.27", optional = true }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"

@@ -239,12 +239,27 @@ The rules are not always right. The Náves tag file has 102 entries: 51 correct 
 9 the style, and 13 leave a model out. They move to `crates/dayzmake-core/data/building-corrections.toml` without the
 weights. They hold model paths and our own judgement, and no game data.
 
-**Version of a model.** Each entry has one or more fingerprints. A fingerprint is a hash of what the finder reads: the
-positions, triangles and named selections of the collision mesh, the Roadway LOD, and the centre. It is not a hash of the file:
-the files of the client and of the server differ (four of four models compared on 2026-12-25), and a new texture
-does not change a door. It is not the build of the game: each patch would make all entries outdated. The entry names the
-build only as information. The work first tests that client and server give the same fingerprint. If they do not, an
-entry has one fingerprint for each.
+**Version of a model.** Each entry has one or more fingerprints. A fingerprint is a hash of what the finder reads. It
+has the lift of the centre and then, for the collision mesh and for the Roadway LOD:
+
+1. the positions, in the order of the file,
+2. the triangles, sorted by their three indices; equal triangles stay,
+3. the named selections, in the order of the file: the name, the sorted vertex indices and the sorted corners of the
+   triangles.
+
+Each list has its length, and all numbers are little endian. The order of the triangles does not count, because the files
+of the client and of the server differ in it. It is not a hash of the file: a new texture does not change a door. It is not
+the build of the game: each patch would make all entries outdated. The entry names the build only as information.
+
+Test of 2026-12-25 with all 1410 candidates of the filter (client build 27408730, server build 27258642):
+
+| Hash of the triangles | Candidates that differ | Buildings that differ | Corrected models that differ |
+|---|---|---|---|
+| in the order of the file | 380 | 359 of 660 | 48 of 102 |
+| sorted | 7 | 0 of 660 | 0 of 102 |
+
+So an entry has one fingerprint for both. The 7 models that differ are no buildings: their collision mesh is empty, and
+only the lift differs.
 
 **Use.**
 
@@ -255,7 +270,8 @@ entry has one fingerprint for each.
 
 Core gives the computed value, the corrected value and the state of the correction. Models of mods have no corrections, and
 a mod that replaces a game model gets an outdated correction by the same rule. The first fingerprints are those of the install
-of 2026-12-25 (client build 27408730, server build 27258642), against which the entries were made.
+of 2026-12-25 (client build 27408730), against which the entries were made. The server of that day (build 27258642) gives
+the same ones.
 
 **Tools.** `cargo run --release --example building-corrections -- <command>` is for developers and is not in the release:
 
