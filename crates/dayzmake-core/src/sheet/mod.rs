@@ -12,6 +12,14 @@
 //! [`select`] and [`sheet`] read the models with several threads. [`sheet`] calls the callback on the thread of
 //! the caller, in the order of the models. The records and the warnings are the same for each number of threads.
 //!
+//! # Pictures
+//!
+//! With [`SheetOptions::pictures`], each record also has the pictures of its model ([`Shot::SIX`] without other
+//! shots), as lossless WebP files in [`PictureOptions::dir`]. A later run draws only the models whose inputs
+//! changed: see [`PictureOptions`]. With [`PictureOptions::draw`] off, a run draws nothing and gives only the
+//! stored pictures, for a first version of a catalogue. [`remove_unused_pictures`] removes the files that no
+//! model has any more.
+//!
 //! # Example
 //!
 //! ```
@@ -20,12 +28,31 @@
 //! use dayzmake_core::index::cache::CacheOptions;
 //! use dayzmake_core::index::load::{LoadOptions, load};
 //! use dayzmake_core::index::steam::Branch;
+//! use dayzmake_core::p3d::{Face, LOD, P3D, Point, Vertex};
 //! use dayzmake_core::pbo::PBO;
-//! use dayzmake_core::sheet::{SelectOptions, Selection, SheetOptions, select, sheet};
+//! use dayzmake_core::sheet::{
+//!     PictureOptions, SelectOptions, Selection, SheetOptions, remove_unused_pictures, select, sheet,
+//! };
 //! use dayzmake_core::warning::Warnings;
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! // a game folder with a config and no model
+//! # let mut lod = LOD::new(1.0);
+//! # lod.face_normals.push((0.0, 0.0, -1.0));
+//! # let mut face = Face::new();
+//! # for (index, coords) in [(0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (1.0, 0.0, 0.0)].into_iter().enumerate() {
+//! #     let mut point = Point::new();
+//! #     point.coords = coords;
+//! #     lod.points.push(point);
+//! #     let mut vertex = Vertex::new();
+//! #     vertex.point_index = u32::try_from(index)?;
+//! #     face.vertices.push(vertex);
+//! # }
+//! # lod.faces.push(face);
+//! # let mut p3d = P3D::new(257);
+//! # p3d.lods.push(lod);
+//! # let mut model = Vec::new();
+//! # p3d.write(&mut model)?;
+//! // a game folder with a config and one model, `model`
 //! let tmp = tempfile::tempdir()?;
 //! let game = tmp.path().join("game");
 //! fs::create_dir_all(game.join("addons"))?;
@@ -33,31 +60,46 @@
 //! let mut pbo = PBO::new();
 //! pbo.insert_entry("config.cpp", b"class CfgVehicles {};".to_vec())?;
 //! pbo.write(&mut File::create(game.join("addons/config.pbo"))?)?;
+//! let mut pbo = PBO::new();
+//! pbo.set_header_extension("prefix", "dz\\structures");
+//! pbo.insert_entry("sign.p3d", model)?;
+//! pbo.write(&mut File::create(game.join("addons/structures.pbo"))?)?;
 //!
 //! let cache = CacheOptions::new(tmp.path().join("cache"), "1.0");
 //! let mut warnings = Warnings::new();
 //! let loaded = load(&game, &[], &LoadOptions::new(cache, Branch::Stable, "1"), &mut warnings)?;
 //!
+//! // `Selection::Buildings` gives the buildings; this game has none
 //! let buildings = Selection::Buildings(BuildingFilter::default());
-//! let models = select(&loaded, &buildings, &SelectOptions::default())?;
+//! assert!(select(&loaded, &buildings, &SelectOptions::default())?.is_empty());
+//!
+//! let models = select(&loaded, &Selection::All, &SelectOptions::default())?;
+//! let pictures = PictureOptions::new(tmp.path().join("pictures"), "my tool 1.0");
 //! sheet(
 //!     &loaded,
 //!     &models,
-//!     &SheetOptions::default(),
+//!     &SheetOptions::default().with_pictures(pictures.clone()),
 //!     &mut |record| {
 //!         println!("{}: {} classes", record.model, record.classes.len());
+//!         for picture in &record.pictures {
+//!             println!("{}: {}", picture.shot, picture.file.display());
+//!         }
+//!         assert_eq!(record.pictures.len(), 6);
 //!         Ok(())
 //!     },
 //!     &mut warnings,
 //! )?;
-//! assert!(models.is_empty());
+//! // the lists name all pictures, so nothing is removed
+//! assert_eq!(remove_unused_pictures(&pictures.dir)?, 0);
 //! # Ok(())
 //! # }
 //! ```
 
+mod pictures;
 mod pool;
 mod record;
 mod select;
 
+pub use pictures::{Picture, PictureOptions, Shot, remove_unused_pictures};
 pub use record::{Building, ClassUse, ModelRecord, Place, ProxyUse, SheetOptions, sheet};
 pub use select::{SelectOptions, Selection, select};

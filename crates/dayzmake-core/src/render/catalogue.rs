@@ -8,8 +8,8 @@ use super::{Assets, SceneOptions};
 use crate::index::catalogue::{Catalogue, CatalogueEntry};
 use crate::index::config::{ConfigLayer, PropValue};
 use crate::index::config_query::ClassView;
-use crate::index::files::FileLookup;
-use crate::index::headers::PboHeaders;
+use crate::index::files::{FileEntry, FileLookup};
+use crate::index::headers::{Located, PboHeaders};
 
 /// Most bytes of one file that [`LookupAssets`] reads.
 const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
@@ -43,13 +43,34 @@ impl<'a> LookupAssets<'a> {
     }
 }
 
+impl LookupAssets<'_> {
+    /// The file of the lookup at `path` and where it is in its PBO now; the place is [`None`] when it cannot be
+    /// found there.
+    pub(crate) fn locate(&mut self, path: &str) -> Option<(&FileEntry, Option<Located>)> {
+        let entry = self.lookup.get(path)?;
+        let root = self.roots.get(&entry.pbo.source);
+        let located = root.and_then(|root| self.headers.locate(root, entry));
+        Some((entry, located))
+    }
+
+    /// [`Assets::read`] with the file of the lookup and the place that the bytes are from.
+    pub(crate) fn read_located(&mut self, path: &str) -> Option<ReadLocated<'_>> {
+        let entry = self.lookup.get(path)?;
+        let read = match self.roots.get(&entry.pbo.source) {
+            Some(root) => self.headers.read_located(root, entry, MAX_FILE_BYTES),
+            None => Err(error!("the folder of its source is not known")),
+        };
+        Some((entry, read))
+    }
+}
+
+/// What [`LookupAssets::read_located`] gives for a file of the lookup.
+pub(crate) type ReadLocated<'a> = (&'a FileEntry, Result<(Vec<u8>, Located), Error>);
+
 impl Assets for LookupAssets<'_> {
     fn read(&mut self, path: &str) -> Option<Result<Vec<u8>, Error>> {
-        let entry = self.lookup.get(path)?;
-        let Some(root) = self.roots.get(&entry.pbo.source) else {
-            return Some(Err(error!("the folder of its source is not known")));
-        };
-        Some(self.headers.read(root, entry, MAX_FILE_BYTES))
+        let (_, read) = self.read_located(path)?;
+        Some(read.map(|(data, _)| data))
     }
 }
 

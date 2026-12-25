@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 use std::io::Error;
 use std::sync::atomic::AtomicBool;
 
+use super::pictures::{self, Picture, PictureOptions};
 use super::pool;
 use super::select::{Candidates, is_short};
 use crate::building::{BuildingFilter, BuildingShape, Kind, KindOptions, Meshes, kind};
 use crate::error::printable;
-use crate::index::catalogue::{Whole, model_key};
+use crate::index::catalogue::{CatalogueEntry, Whole, model_key};
 use crate::index::load::Loaded;
 use crate::measure::{Anchor, Measurement, ModelShape, Placement, placement_height};
 use crate::plan::{Plan, PlanOptions};
@@ -189,6 +190,10 @@ pub struct ModelRecord {
     pub plan: Option<Plan>,
     /// Why parts of the record are missing. The texts name paths in the game only.
     pub problems: Vec<String>,
+    /// The pictures of the model, in the order of [`PictureOptions::shots`]. Empty without
+    /// [`SheetOptions::pictures`], with a problem, and with [`PictureOptions::draw`] off when no valid pictures
+    /// are stored.
+    pub pictures: Vec<Picture>,
 }
 
 impl ModelRecord {
@@ -208,6 +213,7 @@ impl ModelRecord {
             is_building: false,
             plan: None,
             problems: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 }
@@ -222,15 +228,19 @@ pub struct SheetOptions {
     pub buildings: BuildingFilter,
     /// What the floor plans show.
     pub plan: PlanOptions,
+    /// Draws pictures of each model, or takes the stored ones; [`None`] for records without pictures.
+    pub pictures: Option<PictureOptions>,
 }
 
 impl Default for SheetOptions {
-    /// 4 threads, or the number of processors when that is smaller, the default plan and the default filter.
+    /// 4 threads, or the number of processors when that is smaller, the default plan, the default filter and no
+    /// pictures.
     fn default() -> Self {
         Self {
             threads: pool::default_threads(),
             buildings: BuildingFilter::default(),
             plan: PlanOptions::default(),
+            pictures: None,
         }
     }
 }
@@ -250,6 +260,13 @@ impl SheetOptions {
         self
     }
 
+    /// Gives each record the pictures of its model: see [`PictureOptions`].
+    #[must_use]
+    pub fn with_pictures(mut self, pictures: PictureOptions) -> Self {
+        self.pictures = Some(pictures);
+        self
+    }
+
     /// Draws the floor plans with these options.
     #[must_use]
     pub fn with_plan(mut self, plan: PlanOptions) -> Self {
@@ -258,8 +275,8 @@ impl SheetOptions {
     }
 }
 
-/// What a thread gives for one model.
-type Done = (ModelRecord, Vec<Warning>);
+/// What a thread gives for one model: the record, its warnings and an error that ends the run.
+type Done = (ModelRecord, Vec<Warning>, Result<(), Error>);
 
 /// Makes the record of each model of `models`, which are paths as [`select`](super::select) gives them, and gives
 /// it to `each`.
@@ -269,10 +286,15 @@ type Done = (ModelRecord, Vec<Warning>);
 /// [`ModelRecord::problems`], and each problem is also a warning (`sheet-model`). The warning can name the files of
 /// the machine; the problem does not.
 ///
+/// With [`SheetOptions::pictures`], each record also has the pictures of its model, and the warnings of their
+/// drawing go to `warnings`, also for stored pictures.
+///
 /// # Errors
 ///
-/// Returns the first error of `each`, and an error when the system refuses a thread. A thread that fails for a model
-/// gives that model a problem; it does not end the run.
+/// Returns the first error of `each`, an error when the system refuses a thread, an error for picture options that
+/// [`RenderOptions::check`](crate::render::RenderOptions::check) refuses, and an error when the folder of the
+/// pictures cannot be written. A thread that fails for a model gives that model a problem; it does not end the
+/// run.
 pub fn sheet(
     loaded: &Loaded,
     models: &[String],
@@ -280,6 +302,13 @@ pub fn sheet(
     each: &mut dyn FnMut(ModelRecord) -> Result<(), Error>,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
+    let pictures = options.pictures.as_ref();
+    if let Some(pictures) = pictures {
+        pictures.prepare()?;
+    }
+    let textured = pictures
+        .map(|_| first_placeable(loaded))
+        .unwrap_or_default();
     let classes = classes(loaded);
     let candidates = Candidates::new(loaded, &options.buildings);
     let with_classes = |model: &str, mut done: Done| {
@@ -297,7 +326,11 @@ pub fn sheet(
             let mut record = record_of(loaded, model, options, assets, &mut raised);
             record.is_building = candidates.contains(&record.model, &record.source)
                 && record.building.as_ref().is_some_and(|b| is_short(&b.shape));
-            with_classes(model, (record, raised.into_warnings()))
+            let drawn = pictures.map_or(Ok(()), |options| {
+                let class = textured.get(&model_key(&record.model)).copied();
+                pictures::make(loaded, &mut record, class, options, assets, &mut raised)
+            });
+            with_classes(model, (record, raised.into_warnings(), drawn))
         },
         |model| {
             let mut raised = Warnings::new();
@@ -308,12 +341,13 @@ pub fn sheet(
                 None,
                 &mut raised,
             );
-            with_classes(model, (record, raised.into_warnings()))
+            with_classes(model, (record, raised.into_warnings(), Ok(())))
         },
-        &mut |(record, raised)| {
+        &mut |(record, raised, drawn)| {
             for warning in raised {
                 warnings.warn(warning);
             }
+            drawn?;
             each(record)
         },
     )
@@ -336,8 +370,20 @@ fn classes(loaded: &Loaded) -> BTreeMap<String, Vec<ClassUse>> {
     classes
 }
 
+/// The first placeable class of each model that has one, by the key of the model. Its textures are those of the
+/// pictures.
+fn first_placeable(loaded: &Loaded) -> BTreeMap<String, &CatalogueEntry> {
+    let mut first = BTreeMap::new();
+    for entry in loaded.catalogue.entries() {
+        if entry.class.is_some() && entry.placeable {
+            first.entry(model_key(&entry.model)).or_insert(entry);
+        }
+    }
+    first
+}
+
 /// Adds a problem to the record and raises its warning. `detail` is what only the warning says.
-fn problem(
+pub(super) fn problem(
     record: &mut ModelRecord,
     text: &str,
     detail: Option<&str>,

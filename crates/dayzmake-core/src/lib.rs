@@ -22,7 +22,7 @@
 //!   inner doors of a building model (MLOD or ODOL), and its category, style and number of storeys.
 //! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
 //! - `sheet`: one record for each model of a selection (the buildings, all models or named models), with its
-//!   measurements, classes, building shape and floor plan (features `index` and `render`).
+//!   measurements, classes, building shape, floor plan and pictures (features `index` and `render`).
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, and the floor plans of `plan` as pictures, drawn on the

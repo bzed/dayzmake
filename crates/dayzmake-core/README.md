@@ -117,6 +117,15 @@ The `sheet` module needs the features `index` and `render`. It gives the data of
 
 A model that cannot be read has a record that says why, and the warning `sheet-model`.
 
+With `SheetOptions::pictures`, each record also has six pictures of its model: front, right, back, left and two
+angled views, as lossless WebP files of 400 pixels in a folder of the caller (`PictureOptions`). The pictures show
+all parts in the axes of the model file, with the textures of the first placeable class.
+
+- A later run draws only the models whose inputs changed. A list for each model has the files that the drawing
+  asked for, with their PBOs. The names that it did not find are in the list too.
+- With `PictureOptions::draw` off, a run draws nothing and gives only the stored pictures.
+- `sheet::remove_unused_pictures` removes the pictures that no list names.
+
 ## The index
 
 The `index` feature gives a program the indexes of an install and of the mods a user selected. The file index
@@ -187,6 +196,9 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - New module `sheet` (features `index` and `render`, #200): `select` gives the models of a catalogue (the
   buildings, all models or named models), and `sheet` gives one record for each model, with its measurements,
   classes, building shape and floor plan.
+- `sheet::SheetOptions::pictures` and `sheet::ModelRecord::pictures` (#200): lossless WebP pictures of each model
+  (`PictureOptions`, `Shot`, `Picture`), which are drawn again only when an input differs, and
+  `sheet::remove_unused_pictures`.
 - New warning `sheet-model`: a part of the record of a model is missing.
 
 ### 0.7.3

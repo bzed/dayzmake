@@ -210,7 +210,8 @@ Estimates from 668 pictures of 400 px (120 kB each, about 0.12 s each):
 | buildings | about 600 | 3,600 | 2 minutes | 0.4 GB |
 | all | about 10,600 | 64,000 | 30 minutes | 8 GB |
 
-The plan of the work measures lossless WebP (`image` can write it) and uses it when it saves 20 % or more. `serve --all`
+The pictures are lossless WebP. For 300 pictures of 50 buildings, it needs 32 % less space than PNG (66 kB and
+97 kB for each picture). `serve --all`
 says the expected disk use before it starts and stops with an error when the disk is full; it does not fill the last 1 GB.
 
 ## Safety of the server

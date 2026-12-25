@@ -1,0 +1,639 @@
+//! The pictures of a sheet: what is drawn, and what is drawn again.
+#![cfg(all(feature = "index", feature = "render"))]
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "tests; a failure is the point"
+)]
+
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{Cursor, Error};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use dayzmake_core::image::{self, DynamicImage, Rgba, RgbaImage};
+use dayzmake_core::index::cache::CacheOptions;
+use dayzmake_core::index::load::{LoadOptions, Loaded, load};
+use dayzmake_core::index::mods::{ModSource, ModSpec, resolve_mod};
+use dayzmake_core::index::steam::Branch;
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
+use dayzmake_core::paa::{Paa, PaaFormat};
+use dayzmake_core::pbo::PBO;
+use dayzmake_core::sheet::{
+    ModelRecord, PictureOptions, SheetOptions, Shot, remove_unused_pictures, sheet,
+};
+use dayzmake_core::warning::{Warning, Warnings};
+use tempfile::TempDir;
+
+const RED: [u8; 4] = [220, 20, 20, 255];
+const GREEN: [u8; 4] = [20, 220, 20, 255];
+const BLUE: [u8; 4] = [20, 20, 220, 255];
+
+fn write_pbo(root: &Path, name: &str, prefix: &str, entries: &[(&str, &[u8])]) -> PathBuf {
+    let mut pbo = PBO::new();
+    pbo.set_header_extension("prefix", prefix);
+    for (entry, data) in entries {
+        pbo.insert_entry(*entry, data.to_vec()).unwrap();
+    }
+    let dir = root.join("addons");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    pbo.write(&mut File::create(&path).unwrap()).unwrap();
+    path
+}
+
+fn paa(colour: [u8; 4]) -> Vec<u8> {
+    let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(8, 8, Rgba(colour)));
+    let paa = Paa::from_dynamic_image(&image, PaaFormat::Dxt5).unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    paa.write(&mut bytes).unwrap();
+    bytes.into_inner()
+}
+
+/// A face of these corners.
+fn add_face(lod: &mut LOD, corners: &[[f32; 3]], texture: &str) {
+    let mut face = Face::new();
+    for corner in corners {
+        let mut point = Point::new();
+        point.coords = (corner[0], corner[1], corner[2]);
+        lod.points.push(point);
+        let mut vertex = Vertex::new();
+        vertex.point_index = u32::try_from(lod.points.len() - 1).unwrap();
+        face.vertices.push(vertex);
+    }
+    texture.clone_into(&mut face.texture);
+    lod.faces.push(face);
+}
+
+/// An MLOD model of 2 m x 2 m with the texture, selected as `camo`. The face points to -z; `proxy` adds a proxy
+/// of this model at x = 3 m.
+fn model(texture: &str, proxy: Option<&str>) -> Vec<u8> {
+    let mut lod = LOD::new(1.0);
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    add_face(
+        &mut lod,
+        &[
+            [0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+            [2.0, 2.0, 0.0],
+            [2.0, 0.0, 0.0],
+        ],
+        texture,
+    );
+    let points = lod.points.len();
+    let mut data = vec![0; points + 1];
+    data[points] = 1;
+    lod.taggs.push(Tagg::new(1, "camo", data));
+    if let Some(proxy) = proxy {
+        let placement = ProxyPlacement::at([3.0, 0.0, 0.0]).with_size(1.0);
+        lod.add_proxy(&format!("\\{proxy}"), 1, &placement).unwrap();
+    }
+    let mut p3d = P3D::new(257);
+    p3d.lods.push(lod);
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    bytes
+}
+
+/// [`model`] without a proxy, with a small face at x = 3 m that is not in `camo`.
+fn lopsided() -> Vec<u8> {
+    let mut p3d = P3D::read(&mut Cursor::new(model("dz\\data\\wall_co.paa", None))).unwrap();
+    let lod = &mut p3d.lods[0];
+    add_face(
+        lod,
+        &[[3.0, 0.0, 0.0], [3.0, 1.0, 0.0], [4.0, 0.0, 0.0]],
+        "dz\\data\\wall_co.paa",
+    );
+    let points = lod.points.len();
+    let mut data = vec![0; points + lod.faces.len()];
+    data[points] = 1;
+    lod.taggs[0] = Tagg::new(1, "camo", data);
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    bytes
+}
+
+const CONFIG: &str = r#"
+class CfgVehicles {
+    class House { scope = 0; };
+    class Land_Wall : House { scope = 2; model = "\dz\walls\wall.p3d"; };
+    class Land_Other : House { scope = 2; model = "\dz\other\other.p3d"; };
+    class Land_Skin_A : House {
+        scope = 0;
+        model = "\dz\walls\skin.p3d";
+        hiddenSelections[] = {"camo"};
+        hiddenSelectionsTextures[] = {"dz\data\red_co.paa"};
+    };
+    class Land_Skin_B : Land_Skin_A {
+        scope = 2;
+        reversed = 1;
+        hiddenSelectionsTextures[] = {"dz\data\green_co.paa"};
+    };
+    class Land_Skin_C : Land_Skin_A { scope = 2; hiddenSelectionsTextures[] = {"dz\data\blue_co.paa"}; };
+};
+"#;
+
+struct Install {
+    tmp: TempDir,
+    game: PathBuf,
+    pictures: PathBuf,
+}
+
+impl Install {
+    /// The wall has the texture `dz\data\wall_co.paa`, the other model `dz\late\late_co.paa`, which is in no PBO
+    /// yet.
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        write_pbo(
+            &game,
+            "config.pbo",
+            "dz\\cfg",
+            &[("config.cpp", CONFIG.as_bytes())],
+        );
+        write_pbo(
+            &game,
+            "walls.pbo",
+            "dz\\walls",
+            &[
+                (
+                    "wall.p3d",
+                    &model("dz\\data\\wall_co.paa", Some("dz\\data\\crate")),
+                ),
+                ("skin.p3d", &lopsided()),
+            ],
+        );
+        write_pbo(
+            &game,
+            "other.pbo",
+            "dz\\other",
+            &[("other.p3d", &model("dz\\late\\late_co.paa", None))],
+        );
+        write_pbo(
+            &game,
+            "data.pbo",
+            "dz\\data",
+            &[
+                ("wall_co.paa", &paa(RED)),
+                ("red_co.paa", &paa(RED)),
+                ("green_co.paa", &paa(GREEN)),
+                ("blue_co.paa", &paa(BLUE)),
+                ("crate.p3d", &model("dz\\data\\blue_co.paa", None)),
+            ],
+        );
+        fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        let pictures = tmp.path().join("pictures");
+        Install {
+            tmp,
+            game,
+            pictures,
+        }
+    }
+
+    fn load(&self) -> Loaded {
+        self.load_mods(&[])
+    }
+
+    fn load_mods(&self, mods: &[&str]) -> Loaded {
+        let cache = CacheOptions::new(self.tmp.path().join("cache"), "test");
+        let options = LoadOptions::new(cache, Branch::Stable, "test build");
+        let mods: Vec<ModSource> = mods
+            .iter()
+            .map(|name| {
+                let spec = ModSpec::Dir(self.tmp.path().join(name));
+                resolve_mod(&spec, Branch::Stable, &[]).unwrap()
+            })
+            .collect();
+        load(&self.game, &mods, &options, &mut Warnings::new()).unwrap()
+    }
+
+    fn options(&self) -> PictureOptions {
+        PictureOptions::new(self.pictures.clone(), "test")
+    }
+
+    /// Gives every list a time of the past, so that a list that is written again shows.
+    fn age_lists(&self) {
+        for list in self.files("json") {
+            set_time(&list, old());
+        }
+    }
+
+    /// The number of lists that were written since [`Install::age_lists`].
+    fn written(&self) -> usize {
+        self.files("json")
+            .iter()
+            .filter(|list| fs::metadata(list).unwrap().modified().unwrap() != old())
+            .count()
+    }
+
+    fn files(&self, extension: &str) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = fs::read_dir(&self.pictures)
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|path| path.extension().is_some_and(|e| e == extension))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        files
+    }
+}
+
+fn old() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)
+}
+
+fn set_time(path: &Path, time: SystemTime) {
+    File::options()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+const WALL: &str = "dz\\walls\\wall.p3d";
+const SKIN: &str = "dz\\walls\\skin.p3d";
+const OTHER: &str = "dz\\other\\other.p3d";
+
+type Run = (BTreeMap<String, ModelRecord>, Vec<Warning>);
+
+fn try_run(loaded: &Loaded, models: &[&str], options: PictureOptions) -> Result<Run, Error> {
+    let models: Vec<String> = models.iter().map(ToString::to_string).collect();
+    let mut records = BTreeMap::new();
+    let mut warnings = Warnings::new();
+    sheet(
+        loaded,
+        &models,
+        &SheetOptions::default().with_pictures(options),
+        &mut |record| {
+            records.insert(record.model.clone(), record);
+            Ok(())
+        },
+        &mut warnings,
+    )?;
+    Ok((records, warnings.into_warnings()))
+}
+
+fn run(loaded: &Loaded, models: &[&str], options: PictureOptions) -> Run {
+    try_run(loaded, models, options).unwrap()
+}
+
+/// The columns of the pixels of the picture `shot` where this channel of RGB is the strong one.
+fn columns(record: &ModelRecord, shot: &str, channel: usize) -> Vec<u32> {
+    let picture = record.pictures.iter().find(|p| p.shot == shot).unwrap();
+    let image = image::open(&picture.file).unwrap().to_rgb8();
+    image
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| (0..3).all(|c| c == channel || pixel.0[c] < pixel.0[channel] / 2))
+        .map(|(x, _, _)| x)
+        .collect()
+}
+
+/// Whether a visible part of the front picture has this channel.
+fn shows(record: &ModelRecord, channel: usize) -> bool {
+    columns(record, "front", channel).len() > 500
+}
+
+#[test]
+fn a_record_has_six_lossless_webp_pictures_of_400_pixels() {
+    let install = Install::new();
+    let (records, _) = run(&install.load(), &[WALL], install.options());
+    let record = &records[WALL];
+    assert_eq!(record.problems, Vec::<String>::new());
+    let names: Vec<_> = record.pictures.iter().map(|p| p.shot).collect();
+    assert_eq!(
+        names,
+        ["front", "right", "back", "left", "angled", "angled_back"]
+    );
+    assert_eq!(names, Shot::SIX.map(|shot| shot.name));
+    for picture in &record.pictures {
+        let bytes = fs::read(&picture.file).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..16], b"WEBPVP8L");
+        assert_eq!(picture.sha1.len(), 40);
+        let name = format!("{}.webp", picture.sha1);
+        assert_eq!(picture.file, install.pictures.join(name));
+        let image = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((image.width(), image.height()), (400, 400));
+    }
+    for list in install.files("json") {
+        let text = fs::read_to_string(list).unwrap();
+        assert!(
+            !text.contains(install.tmp.path().to_str().unwrap()),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_second_run_draws_nothing() {
+    let install = Install::new();
+    let loaded = install.load();
+    let models = [WALL, SKIN, OTHER];
+    let first = run(&loaded, &models, install.options());
+    assert!(
+        first
+            .1
+            .iter()
+            .any(|w| w.name == Some("render-missing-texture")),
+        "{:?}",
+        first.1
+    );
+    install.age_lists();
+    let second = run(&loaded, &models, install.options());
+    assert_eq!(install.written(), 0);
+    // the records and the warnings are those of the drawing
+    assert_eq!(second, first);
+    run(&loaded, &models, install.options().with_refresh(true));
+    assert_eq!(install.written(), 3);
+}
+
+#[test]
+fn without_draw_only_stored_pictures_are_given() {
+    let install = Install::new();
+    let loaded = install.load();
+    let (records, warnings) = run(&loaded, &[WALL], install.options().with_draw(false));
+    assert_eq!(records[WALL].pictures, []);
+    assert!(records[WALL].problems.is_empty() && warnings.is_empty());
+    assert!(!install.pictures.exists());
+    let drawn = run(&loaded, &[WALL], install.options());
+    let stored = run(&loaded, &[WALL, SKIN], install.options().with_draw(false));
+    assert_eq!(stored.0[WALL], drawn.0[WALL]);
+    assert_eq!(stored.0[SKIN].pictures, []);
+}
+
+#[test]
+fn a_changed_pbo_draws_only_its_models() {
+    let install = Install::new();
+    let loaded = install.load();
+    let models = [WALL, SKIN, OTHER];
+    run(&loaded, &models, install.options());
+    install.age_lists();
+    set_time(&install.game.join("addons/other.pbo"), old());
+    run(&install.load(), &models, install.options());
+    assert_eq!(install.written(), 1);
+}
+
+#[test]
+fn other_options_or_another_version_draw_again() {
+    let install = Install::new();
+    let loaded = install.load();
+    run(&loaded, &[WALL], install.options());
+    let mut other = install.options();
+    other.tool_version = "test 2".to_string();
+    let mut small = install.options();
+    small.render.width = 200;
+    for options in [other, small] {
+        install.age_lists();
+        run(&loaded, &[WALL], options);
+        assert_eq!(install.written(), 1);
+    }
+    let (records, _) = run(
+        &loaded,
+        &[WALL],
+        install.options().with_shots(vec![Shot::SIX[4]]),
+    );
+    assert_eq!(records[WALL].pictures.len(), 1);
+}
+
+#[test]
+fn a_texture_that_appears_draws_its_model_again() {
+    let install = Install::new();
+    let loaded = install.load();
+    let first = run(&loaded, &[OTHER], install.options()).0;
+    assert!(!shows(&first[OTHER], 1));
+    write_pbo(
+        &install.game,
+        "late.pbo",
+        "dz\\late",
+        &[("late_co.paa", &paa(GREEN))],
+    );
+    let (second, warnings) = run(&install.load(), &[OTHER], install.options());
+    assert!(shows(&second[OTHER], 1));
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_mod_that_replaces_a_texture_draws_again() {
+    let install = Install::new();
+    let models = [SKIN, WALL];
+    let first = run(&install.load(), &models, install.options()).0;
+    assert!(shows(&first[WALL], 0));
+    write_pbo(
+        &install.tmp.path().join("@paint"),
+        "paint.pbo",
+        "dz\\data",
+        &[
+            ("wall_co.paa", &paa(BLUE)),
+            ("green_co.paa", &paa(GREEN)),
+            ("blue_co.paa", &paa(BLUE)),
+            ("crate.p3d", &model("dz\\data\\blue_co.paa", None)),
+        ],
+    );
+    install.age_lists();
+    let second = run(&install.load_mods(&["@paint"]), &models, install.options()).0;
+    assert!(!shows(&second[WALL], 0) && shows(&second[WALL], 2));
+}
+
+#[test]
+fn a_proxy_that_becomes_a_slot_is_not_drawn_any_more() {
+    let install = Install::new();
+    let first = run(&install.load(), &[WALL, SKIN], install.options()).0;
+    write_pbo(
+        &install.tmp.path().join("@slot"),
+        "slot.pbo",
+        "slot",
+        &[(
+            "config.cpp",
+            br#"class CfgNonAIVehicles {
+                class Proxycrate { model = "\dz\data\crate.p3d"; inventorySlot = "crate"; };
+            };"#,
+        )],
+    );
+    install.age_lists();
+    let loaded = install.load_mods(&["@slot"]);
+    let second = run(&loaded, &[WALL, SKIN], install.options()).0;
+    assert_eq!(install.written(), 1);
+    assert_ne!(second[WALL].pictures, first[WALL].pictures);
+    // and back again
+    install.age_lists();
+    let third = run(&install.load(), &[WALL, SKIN], install.options()).0;
+    assert_eq!(install.written(), 1);
+    assert_eq!(third[WALL].pictures, first[WALL].pictures);
+}
+
+#[test]
+fn a_damaged_list_or_picture_is_drawn_again() {
+    let install = Install::new();
+    let loaded = install.load();
+    let first = run(&loaded, &[WALL], install.options()).0;
+    let file = first[WALL].pictures[0].file.clone();
+    let good = fs::read(&file).unwrap();
+    let list = install.files("json").remove(0);
+    let damages: [&dyn Fn(); 5] = [
+        &|| fs::write(&list, b"{ not a list").unwrap(),
+        &|| fs::write(&list, vec![b' '; 8 << 20]).unwrap(),
+        &|| fs::write(&file, &good[..good.len() / 2]).unwrap(),
+        &|| fs::write(&file, vec![0; good.len()]).unwrap(),
+        &|| fs::remove_file(&file).unwrap(),
+    ];
+    for (number, damage) in damages.iter().enumerate() {
+        damage();
+        let again = run(&loaded, &[WALL], install.options()).0;
+        assert_eq!(again, first, "damage {number}");
+        assert_eq!(fs::read(&file).unwrap(), good, "damage {number}");
+        assert!(
+            fs::read(&list).unwrap().starts_with(b"{\""),
+            "damage {number}"
+        );
+    }
+    // another time and the same bytes: nothing is drawn
+    set_time(&file, old());
+    install.age_lists();
+    assert_eq!(run(&loaded, &[WALL], install.options()).0, first);
+    assert_eq!(install.written(), 0);
+}
+
+#[test]
+fn textures_come_from_the_first_placeable_class() {
+    let install = Install::new();
+    let (records, _) = run(&install.load(), &[SKIN], install.options());
+    assert!(shows(&records[SKIN], 1) && !shows(&records[SKIN], 2));
+}
+
+fn mean(columns: &[u32]) -> u32 {
+    let count = u32::try_from(columns.len()).unwrap();
+    columns.iter().sum::<u32>() / count
+}
+
+#[test]
+fn all_parts_and_the_axes_of_the_file() {
+    let install = Install::new();
+    let (records, _) = run(&install.load(), &[SKIN], install.options());
+    // `Land_Skin_B` is turned in the game; in the axes of the file the small face (red) is right of the large one
+    let (small, large) = (
+        columns(&records[SKIN], "front", 0),
+        columns(&records[SKIN], "front", 1),
+    );
+    assert!(mean(&small) > mean(&large));
+}
+
+#[test]
+fn a_model_that_cannot_be_drawn_has_a_problem_without_a_local_path() {
+    let install = Install::new();
+    // a model without a visual LOD
+    let mut p3d = P3D::new(257);
+    p3d.lods.push(LOD::new(1.0e13));
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    write_pbo(&install.game, "bad.pbo", "dz\\bad", &[("bad.p3d", &bytes)]);
+    let loaded = install.load();
+    let bad = "dz\\bad\\bad.p3d";
+    let first = run(&loaded, &[bad], install.options());
+    let record = &first.0[bad];
+    assert_eq!(record.pictures, []);
+    let problem = record.problems.last().unwrap();
+    assert!(problem.starts_with("no pictures: "), "{problem}");
+    assert!(!problem.contains(install.tmp.path().to_str().unwrap()));
+    // the failure is stored too
+    install.age_lists();
+    assert_eq!(run(&loaded, &[bad], install.options()), first);
+    assert_eq!(
+        run(&loaded, &[bad], install.options().with_draw(false)).0,
+        first.0
+    );
+    assert_eq!(install.written(), 0);
+}
+
+#[test]
+fn unusable_options_or_a_folder_that_cannot_be_made_end_the_run() {
+    let install = Install::new();
+    let loaded = install.load();
+    let mut tiny = install.options();
+    tiny.render.width = 1;
+    assert!(try_run(&loaded, &[WALL], tiny).is_err());
+    let file = install.tmp.path().join("a file");
+    fs::write(&file, b"x").unwrap();
+    let mut blocked = install.options();
+    blocked.dir = file.join("pictures");
+    assert!(try_run(&loaded, &[WALL], blocked).is_err());
+}
+
+#[test]
+fn unused_pictures_and_only_those_are_removed() {
+    let install = Install::new();
+    assert_eq!(remove_unused_pictures(&install.pictures).unwrap(), 0);
+    let loaded = install.load();
+    let (records, _) = run(&loaded, &[WALL, SKIN], install.options());
+    let used = install.files("webp");
+    let orphan = install.pictures.join(format!("{}.webp", "a".repeat(40)));
+    let young = install.pictures.join(format!("{}.webp", "b".repeat(40)));
+    let temporary = install
+        .pictures
+        .join(format!(".{}.webp.1.2.tmp", "c".repeat(40)));
+    let foreign = install.pictures.join("holiday.webp");
+    let notes = install.pictures.join("notes.json");
+    for file in [&orphan, &young, &temporary, &foreign, &notes] {
+        fs::write(file, b"x").unwrap();
+    }
+    for file in used.iter().chain([&orphan, &temporary, &foreign, &notes]) {
+        set_time(file, old());
+    }
+    assert_eq!(remove_unused_pictures(&install.pictures).unwrap(), 2);
+    assert!(!orphan.exists() && !temporary.exists());
+    assert!(young.exists() && foreign.exists() && notes.exists());
+    assert!(used.iter().all(|file| file.exists()));
+    assert!(records[WALL].pictures.iter().all(|p| p.file.exists()));
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_tried_again_and_its_list_has_no_local_path() {
+    let install = Install::new();
+    let loaded = install.load();
+    fs::remove_file(install.game.join("addons/data.pbo")).unwrap();
+    let first = run(&loaded, &[WALL], install.options());
+    assert_eq!(first.0[WALL].pictures.len(), 6);
+    let local = install.tmp.path().to_str().unwrap();
+    for list in install.files("json") {
+        let text = fs::read_to_string(list).unwrap();
+        assert!(text.contains("Failed"), "{text}");
+        assert!(!text.contains(local), "{text}");
+    }
+    install.age_lists();
+    let stored = run(&loaded, &[WALL], install.options().with_draw(false));
+    assert_eq!(stored, first);
+    assert_eq!(install.written(), 0);
+    run(&loaded, &[WALL], install.options());
+    assert_eq!(install.written(), 1);
+}
+
+#[test]
+fn one_and_four_threads_give_the_same_pictures() {
+    let install = Install::new();
+    let loaded = install.load();
+    let models = [WALL.to_string(), SKIN.to_string(), OTHER.to_string()];
+    let [one, four] = [1, 4].map(|threads| {
+        let mut options = install.options();
+        options.dir = install.tmp.path().join(format!("pictures {threads}"));
+        let mut names = Vec::new();
+        sheet(
+            &loaded,
+            &models,
+            &SheetOptions::default()
+                .with_threads(threads)
+                .with_pictures(options),
+            &mut |record| {
+                names.extend(record.pictures.into_iter().map(|picture| picture.sha1));
+                Ok(())
+            },
+            &mut Warnings::new(),
+        )
+        .unwrap();
+        names
+    });
+    assert_eq!(one.len(), 18);
+    assert_eq!(one, four);
+}

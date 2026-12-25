@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::warning::{Warning, WarningKind, WarningSink};
 
 /// A [`Warning`] in a cache file.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Noted {
     note: bool,
     name: Option<String>,

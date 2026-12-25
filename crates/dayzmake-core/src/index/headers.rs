@@ -2,10 +2,12 @@
 //! parsed once and kept.
 
 use std::collections::BTreeMap;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Error, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
 
 use super::files::{FileEntry, inner_name, separators, trim_prefix};
 use crate::error::printable;
@@ -31,6 +33,19 @@ struct Place {
     compressed: bool,
 }
 
+/// Where an entry is now: the stamp of its PBO and the place of its data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Located {
+    /// The length of the PBO.
+    pub(crate) size: u64,
+    /// The time of the PBO in nanoseconds since the Unix epoch; 0 where the system gives none.
+    pub(crate) mtime_ns: u128,
+    /// Where the data of the entry starts in the PBO.
+    pub(crate) offset: u64,
+    /// The length of this data, as it is in the PBO.
+    pub(crate) length: u64,
+}
+
 /// The parsed header of a PBO.
 #[derive(Debug)]
 struct Places {
@@ -41,11 +56,30 @@ struct Places {
     len: u64,
 }
 
+/// The length and the time of a file.
+type Stamp = (u64, Option<SystemTime>);
+
+fn stamp(metadata: &Metadata) -> Stamp {
+    (metadata.len(), metadata.modified().ok())
+}
+
+fn located((size, time): Stamp, place: &Place) -> Located {
+    let mtime_ns = time
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    Located {
+        size,
+        mtime_ns,
+        offset: place.offset,
+        length: place.size,
+    }
+}
+
 /// What is kept of one PBO: the header, or why it is not there.
 #[derive(Debug)]
 struct Header {
     /// The length and the time of the file whose header this is.
-    stamp: (u64, Option<SystemTime>),
+    stamp: Stamp,
     cost: usize,
     places: Result<Places, String>,
 }
@@ -72,13 +106,49 @@ impl Default for PboHeaders {
 }
 
 impl PboHeaders {
-    /// The bytes of `entry`, a file of at most `max_bytes` bytes of a PBO below `root`.
-    pub(crate) fn read(
+    /// [`PboHeaders::read_located`] without the place.
+    #[cfg(test)]
+    fn read(&mut self, root: &Path, entry: &FileEntry, max_bytes: u64) -> Result<Vec<u8>, Error> {
+        Ok(self.read_located(root, entry, max_bytes)?.0)
+    }
+
+    /// Where `entry` is in its PBO below `root` now. The header of a PBO that did not change is not read again.
+    /// [`None`] when the PBO or the entry is not there.
+    pub(crate) fn locate(&mut self, root: &Path, entry: &FileEntry) -> Option<Located> {
+        let path = root.join(safe_relative_path(&entry.pbo.pbo)?);
+        let stamp = stamp(&std::fs::metadata(&path).ok()?);
+        if self
+            .headers
+            .get(&path)
+            .is_none_or(|kept| kept.stamp != stamp)
+        {
+            let mut file = File::open(&path).ok()?;
+            self.keep(&path, &mut file, stamp);
+        }
+        let places = self.headers.get(&path)?.places.as_ref().ok()?;
+        let name = inner_name(places.prefix.as_deref(), &entry.path)?;
+        let place = places.entries.get(&separators(&name))?;
+        Some(located(stamp, place))
+    }
+
+    /// Parses the header of the open PBO at `path` and keeps it.
+    fn keep(&mut self, path: &Path, file: &mut File, stamp: Stamp) {
+        if let Some(old) = self.headers.remove(path) {
+            self.held = self.held.saturating_sub(old.cost);
+        }
+        let header = self.parse(file, stamp);
+        self.held = self.held.saturating_add(header.cost);
+        self.headers.insert(path.to_path_buf(), header);
+    }
+
+    /// The bytes of `entry`, a file of at most `max_bytes` bytes of a PBO below `root`, and the place that they
+    /// are from.
+    pub(crate) fn read_located(
         &mut self,
         root: &Path,
         entry: &FileEntry,
         max_bytes: u64,
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<(Vec<u8>, Located), Error> {
         let pbo = printable(&entry.pbo.pbo);
         let relative = safe_relative_path(&entry.pbo.pbo)
             .ok_or_else(|| error!("Unsafe path \"{pbo}\" of the PBO of the entry."))?;
@@ -88,18 +158,13 @@ impl PboHeaders {
             |why: &dyn std::fmt::Display| error!("Failed to read the PBO \"{shown}\":\n{why}");
         let mut file = File::open(&path).map_err(|why| failed(&why))?;
         let metadata = file.metadata().map_err(|why| failed(&why))?;
-        let stamp = (metadata.len(), metadata.modified().ok());
+        let stamp = stamp(&metadata);
         if self
             .headers
             .get(&path)
             .is_none_or(|kept| kept.stamp != stamp)
         {
-            if let Some(old) = self.headers.remove(&path) {
-                self.held = self.held.saturating_sub(old.cost);
-            }
-            let header = self.parse(&mut file, stamp);
-            self.held = self.held.saturating_add(header.cost);
-            self.headers.insert(path.clone(), header);
+            self.keep(&path, &mut file, stamp);
         }
         let places = self
             .headers
@@ -155,11 +220,11 @@ impl PboHeaders {
         if place.compressed {
             data = decompress_entry(&data, place.original_size)?;
         }
-        Ok(data)
+        Ok((data, located(stamp, &place)))
     }
 
     /// The header of the open PBO `file`, if it fits in what is left of the limit.
-    fn parse(&self, file: &mut File, stamp: (u64, Option<SystemTime>)) -> Header {
+    fn parse(&self, file: &mut File, stamp: Stamp) -> Header {
         let refused = |why: String| Header {
             stamp,
             cost: 0,
