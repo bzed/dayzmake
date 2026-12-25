@@ -10,7 +10,7 @@
 //!
 //! [`Plan::to_svg`] writes it as an SVG picture with 12 px for 1 m, so that all plans have one scale. The picture has
 //! its own style, with light and dark colours. The same input gives the same bytes. The order of the triangles does
-//! not change them.
+//! not change them. With the feature `render`, `render::render_plan` draws the same plan as a picture of pixels.
 //!
 //! The rules of the drawing come from the contact sheet of the buildings in Náves.
 //!
@@ -55,7 +55,7 @@ const MARGIN_M: f64 = 2.5;
 /// Half the length of the tick at each end of the bar of an inner door: it is longer than a wall is thick.
 const TICK_M: f64 = 0.35;
 /// Half the size of the cross at the zero.
-const ZERO_ARM_M: f64 = 0.5;
+pub(crate) const ZERO_ARM_M: f64 = 0.5;
 /// Half the width of one character of a height, and half its height, at the size of the text.
 const CHAR_M: f64 = 0.3;
 const LINE_M: f64 = 0.6;

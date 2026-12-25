@@ -20,7 +20,7 @@ limits recursion.
 | `navmesh` | yes | the `navmesh` module: the navmesh data-server client and wire format, captures (`.dzgeo`), the Recast/Detour tile builder and the `.nm` reader and writer (`navmesh::generate::generate`) |
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
 | `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
-| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
+| `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::render_plan` draws a floor plan of `plan`. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). It also gives the `serde` traits to the types of `building`, but not to the meshes |
 
@@ -97,6 +97,10 @@ The `plan` module draws the floor plan of a model as SVG, also without a feature
 edges and the cut walls of the collision mesh, the rectangle, the zero and your marks of doors and openings.
 `plan::marks_of` gives the marks of a building shape.
 
+With the `render` feature, `render::render_plan` draws the same plan into an image, with north up. It uses the width,
+the height, the theme and the background of `render::RenderOptions`. The decorations are a bar of 10 m. A view or a
+turn is an error.
+
 ## The index
 
 The `index` feature gives a program the indexes of an install and of the mods a user selected. The file index
@@ -154,6 +158,7 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   - `kind`: the category, style and number of storeys of a building, by rules.
 - New module `plan` (no feature, #200): `Plan` is the floor plan of a model, with `to_svg`. `marks_of` gives the
   marks of the doors and openings of a building shape.
+- New in `render`: `render_plan` draws a `plan::Plan` into an image, with the layers, forms and colours of the SVG (#200).
 
 ### 0.7.3
 
