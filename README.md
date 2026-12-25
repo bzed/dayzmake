@@ -641,7 +641,8 @@ Commands:
                 models: info, render and plan for one class, model path or .p3d file, find to
                 search all models of the game and of the mods. check finds the faults of MLOD
                 models (files or folders) and diff lists what is different between two of them.
-                edit changes one of them: its proxies, faces, mass and memory points. export writes one as JSON and import makes a model from JSON.
+                edit changes one of them: its proxies, faces, mass and memory points. export
+                writes one as JSON and import makes a model from JSON.
                 check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
@@ -707,9 +708,9 @@ Options:
                                       angle that is not a multiple of 90.
     --cut <m>                   model plan: the height over the zero of the model at which the walls
                                       are cut, -1000 to 1000 m; 1.2 without it.
-    --background <colour>       model render, model plan (.png only): light or dark. dark gives a black
-                                      page with white labels, for an object with white parts;
-                                      light without it.
+    --background <colour>       model render, model plan (.png only): light or dark; light without it.
+                                      model render: dark gives a black page with white labels, for an
+                                      object with white parts.
     --size <px>                 model render, model plan (.png only): the width and height of the
                                       picture, 64 to 4096; 1024 without it.
     --ignore-case               api grep: match case-insensitively.
@@ -850,7 +851,8 @@ empty; the command says how many attachment slots. Macro maps are not applied, s
 
 `model plan` draws the view from above into an SVG or PNG file, by the extension of the target. It has the floors, the
 walls cut at 1.2 m (`--cut`), the zero of the author, and for a building its doors and openings. An outside door has a
-filled arrow outwards, an opening a hollow arrow, each with the height of the sill. A `.p3d` file, editable (MLOD)
+filled arrow outwards, an opening a hollow arrow, each with the height of the sill. For a model that is no building, the
+command says that it does not search doors. `--cut` changes only the cut walls and the inner doors. A `.p3d` file, editable (MLOD)
 or binarized, needs no DayZ install. So you can check a house before you binarize it.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file

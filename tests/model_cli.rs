@@ -3123,6 +3123,8 @@ impl World {
     }
 }
 
+const NO_BUILDING: &str = "No doors:   no building (body under 9 m2 or 1.8 m high, or too large), so doors are not searched.\n";
+
 fn svg(bytes: Vec<u8>) -> String {
     let text = String::from_utf8(bytes).expect("UTF-8");
     assert!(text.starts_with("<svg "), "{text}");
@@ -3194,7 +3196,9 @@ fn an_mlod_file_has_a_plan() {
 #[test]
 fn a_model_that_is_no_building_has_a_plan_without_rectangle() {
     let world = World::new();
-    let plan = svg(world.plan("Land_Gate", "gate.svg", &[]).0);
+    let (plan, out) = world.plan("Land_Gate", "gate.svg", &[]);
+    assert_eq!(out, NO_BUILDING);
+    let plan = svg(plan);
     assert!(plan.contains("class=\"zero\""));
     for class in ["rect", "door", "opening"] {
         assert!(!plan.contains(&format!("class=\"{class}\"")), "{class}");

@@ -2304,6 +2304,78 @@ fn model_plan_writes_a_target() {
     }
 }
 
+/// An MLOD model with floors that cover each other so often that its plan cannot be drawn in pixels.
+fn model_too_much_to_draw() -> Vec<u8> {
+    let lod = |resolution: f32, points: Vec<(f32, f32)>, faces: Vec<[u32; 3]>| {
+        let mut lod = LOD::new(resolution);
+        lod.face_normals.push((0.0, 1.0, 0.0));
+        for (x, z) in points {
+            let mut point = Point::new();
+            point.coords = (x, 0.0, z);
+            lod.points.push(point);
+        }
+        for corners in faces {
+            let mut face = Face::new();
+            for corner in corners {
+                let mut vertex = Vertex::new();
+                vertex.point_index = corner;
+                face.vertices.push(vertex);
+            }
+            lod.faces.push(face);
+        }
+        lod
+    };
+    let mut tops = vec![(-50.0, -50.0), (50.0, -50.0)];
+    tops.extend((0..1500_u16).map(|i| (f32::from(i) * 0.05 - 40.0, 50.0)));
+    let mut model = P3D::new(0x101);
+    model.lods.push(lod(1.0e13, tops.clone(), vec![[0, 1, 2]]));
+    let faces = (2..1502).map(|i| [0, 1, i]).collect();
+    model.lods.push(lod(3.0e15, tops, faces));
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write");
+    bytes
+}
+
+#[test]
+fn model_plan_keeps_the_svg_when_the_picture_cannot_be_drawn() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("big.p3d"), model_too_much_to_draw()).expect("write");
+    let cache = tmp.path().join("cache");
+    let svg = tmp.path().join("plan.svg");
+    let replies = run_with(
+        &[],
+        lines(&[
+            call(
+                1,
+                "model_plan",
+                &json!({"name": "big.p3d", "target": s(&svg)}),
+            ),
+            call(2, "model_plan", &json!({"name": "big.p3d"})),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    assert!(!is_error(&replies[0]), "{}", text(&replies[0]));
+    let answer = text(&replies[0]);
+    assert!(
+        answer.starts_with(&format!("wrote {}\nNo picture: ", s(&svg)))
+            && answer.contains("too much to draw"),
+        "{answer}"
+    );
+    assert!(answer.contains("\nNo doors:   no building"), "{answer}");
+    assert_eq!(
+        replies[0]["result"]["content"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert!(
+        fs::read_to_string(&svg)
+            .expect("the plan")
+            .starts_with("<svg ")
+    );
+    assert!(is_error(&replies[1]), "{}", text(&replies[1]));
+}
+
 /// An MLOD model with one Geometry LOD: a triangle without a component.
 fn model_without_component() -> Vec<u8> {
     let mut lod = LOD::new(1.0e13);

@@ -4,16 +4,18 @@
 use std::io::{Cursor, Error};
 use std::path::Path;
 
-use super::model::{LANGUAGE, background_theme, is_loose, names_class, picture_side, resolve};
+use super::model::{
+    LANGUAGE, background_theme, is_loose, names_class, picture_side, resolve, several_classes,
+};
 use crate::api::ApiContext;
 use crate::api::models::{Loaded, load_catalogue};
-use dayzmake_core::building::{Meshes, building_shape};
+use dayzmake_core::building::Meshes;
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 use dayzmake_core::image::ImageFormat;
 use dayzmake_core::index::catalogue::model_key;
 use dayzmake_core::measure::read_model_file;
-use dayzmake_core::plan::{Plan, PlanOptions, marks_of};
+use dayzmake_core::plan::{Plan, PlanOptions};
 use dayzmake_core::render::{Assets, LookupAssets, RenderOptions, render_plan};
 use dayzmake_core::warning::WarningSink;
 
@@ -100,6 +102,8 @@ pub struct Drawn {
     pub header: Vec<String>,
     /// The game turns the named class by 180 degrees.
     reversed: bool,
+    /// The model is a building, so the plan has its doors and rectangle.
+    building: bool,
 }
 
 impl Drawn {
@@ -146,15 +150,22 @@ impl Drawn {
     /// The lines of the text answer.
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
-        if !self.reversed {
-            return Vec::new();
+        let mut notes = Vec::new();
+        if self.reversed {
+            notes.extend([
+                "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1)."
+                    .to_string(),
+                "            The plan has the axes of the model file, not those of the game."
+                    .to_string(),
+            ]);
         }
-        vec![
-            "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1)."
-                .to_string(),
-            "            The plan has the axes of the model file, not those of the game."
-                .to_string(),
-        ]
+        if !self.building {
+            notes.push(
+                "No doors:   no building (body under 9 m2 or 1.8 m high, or too large), so doors are not searched."
+                    .to_string(),
+            );
+        }
+        notes
     }
 }
 
@@ -164,34 +175,23 @@ fn model_of(loaded: &Loaded, name: &str) -> Result<(String, bool), Error> {
     let first = found.first().ok_or_else(|| error!("nothing found"))?;
     let model = model_key(&first.model);
     if found.iter().any(|entry| model_key(&entry.model) != model) {
-        let classes: Vec<String> = found
-            .iter()
-            .filter_map(|entry| entry.class.as_deref())
-            .map(printable)
-            .collect();
-        return Err(error!(
-            "{} names several classes; give one of {}",
-            printable(name),
-            classes.join(", ")
-        ));
+        return Err(several_classes(name, &found));
     }
     let turned = found.iter().all(|entry| names_class(name, entry))
         && found.iter().any(|entry| entry.reversed);
     Ok((first.model.clone(), turned))
 }
 
-/// The plan of the model in `bytes`, with the entrances and the rectangle when it is a building.
-fn plan_of(bytes: &[u8], model: &str, options: &PlanOptions) -> Result<Plan, Error> {
+/// The plan of the model in `bytes`, with the entrances and the rectangle when it is a building, and whether it
+/// is one.
+fn plan_of(bytes: &[u8], model: &str, options: &PlanOptions) -> Result<(Plan, bool), Error> {
     let shown = printable(model);
     let failed = |why: Error| error!("cannot draw the plan of {shown}: {why}");
     let meshes = Meshes::read(bytes)
         .map_err(failed)?
         .ok_or_else(|| error!("{shown} has no Geometry LOD, so it has no plan"))?;
-    let shape = building_shape(&meshes).map_err(failed)?;
-    let marks = shape
-        .as_ref()
-        .map_or_else(Vec::new, |shape| marks_of(shape, options.cut));
-    Plan::new(&meshes, shape.as_ref().map(|s| &s.rect), &marks, options).map_err(failed)
+    let (plan, shape) = Plan::of_building(&meshes, options).map_err(failed)?;
+    Ok((plan, shape.is_some()))
 }
 
 /// `dayzmake model plan`: the plan of a class, a model path or a loose `.p3d` file. A loose file needs no
@@ -222,8 +222,10 @@ pub fn plan(
             .map_err(|why| error!("cannot draw the plan of {}: {why}", printable(&model)))?;
         (model, bytes, reversed)
     };
+    let (plan, building) = plan_of(&bytes, &model, &request.plan)?;
     Ok(Drawn {
-        plan: plan_of(&bytes, &model, &request.plan)?,
+        plan,
+        building,
         request: request.clone(),
         model,
         header,

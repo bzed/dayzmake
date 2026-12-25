@@ -787,7 +787,7 @@ dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--ref
 | `--dayz <dir>` | the Steam install | A DayZ client or server folder. |
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
 | `--refresh` | off | Read all models and configs again. |
-| `--cut <m>` | 1.2 | The height at which the walls are cut, -1000 to 1000 m over the zero of the author. |
+| `--cut <m>` | 1.2 | The height at which the walls are cut, -1000 to 1000 m over the zero of the author. It changes only the cut walls and the inner doors. The floors and the outside doors are the same at each height. |
 | `--size <px>` | 1024 | PNG only: the width and height, 64 to 4096 pixels. |
 | `--background <colour>` | `light` | PNG only: `light` or `dark`. |
 
@@ -806,14 +806,18 @@ $ dayzmake model plan barrel.p3d barrel.svg
 error: barrel.p3d has no Geometry LOD, so it has no plan
 ```
 
-Without `-v`, the command prints only the `Turned:` lines of a [turned class](#turned-classes). The plan of a turned
-class has the axes of the model file, not those of the game.
+Without `-v`, the command prints only two kinds of lines:
+
+- the `Turned:` lines of a [turned class](#turned-classes), because the plan of such a class has the axes of the model
+  file, not those of the game,
+- a `No doors:` line for a model that is [no building](#how-to-read-a-plan).
 
 ```text
 $ dayzmake model plan Land_House_2W03 house.svg
 $ dayzmake model plan OffroadHatchback car.png
 Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1).
             The plan has the axes of the model file, not those of the game.
+No doors:   no building (body under 9 m2 or 1.8 m high, or too large), so doors are not searched.
 ```
 
 ### How to read a plan
@@ -836,8 +840,9 @@ The number at an arrow is the height of the sill in metres over the zero of the 
 doors and openings, at any height. It has an inner door only when the cut goes through its leaf. A PNG plan also has
 a bar of 10 m.
 
-A building here is a model with a body of at least 9 m<sup>2</sup> and 1.8 m height. A model that is no building has a
-plan without doors, openings and rectangle. Rules compute the doors and openings from the collision mesh, so they can
+A building here is a model with a body of at least 9 m<sup>2</sup> and 1.8 m height. A model that is no building, or
+is longer, wider or higher than 300 m, has a plan without doors, openings and rectangle. The command says so in a
+`No doors:` line. Rules compute the doors and openings from the collision mesh, so they can
 be wrong.
 
 ## dayzmake model find

@@ -311,7 +311,11 @@ has the picture also for an SVG target. A call that fails has only the text.
 | PNG `target` | `wrote <target> (1024 x 1024 px)` |
 | SVG `target` | `wrote <target>` |
 
-For a turned class, two `Turned:` lines follow. [`model plan`](model.md#dayzmake-model-plan) says how to read the plan.
+For a turned class, two `Turned:` lines follow. For a model that is no building, a `No doors:` line follows.
+[`model plan`](model.md#dayzmake-model-plan) says how to read the plan.
+
+For an SVG `target`, the returned picture is 1024 px and light. The call writes the file before it draws the picture.
+When it cannot draw the picture, the file stays, and the text has a `No picture:` line in place of the picture.
 
 ### model_check
 

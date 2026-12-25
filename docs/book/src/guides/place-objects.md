@@ -58,7 +58,8 @@ page](../reference/mcp.md#model_find).
    `dayzmake model render --background dark <name> look-dark.png` (`background` in `model_render`).
 7. Note which side of the object points along +z. You need it to choose the yaw.
 8. For a building, run `dayzmake model plan <name> plan.png` (`model_plan`). The plan shows on which sides the doors
-   are. See [`model plan`](../reference/model.md#dayzmake-model-plan).
+   are. See [`model plan`](../reference/model.md#dayzmake-model-plan). The plan has the axes of the model file, so for
+   a [turned class](../reference/model.md#turned-classes), +z of the plan is -z of the picture of step 3.
 9. Run `dayzmake model info <name>` and write the position with its `To place:` height.
 
 ```text

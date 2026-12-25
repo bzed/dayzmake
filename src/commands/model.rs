@@ -669,6 +669,20 @@ fn render_options(args: PictureArgs<'_>) -> Result<RenderOptions, Error> {
     Ok(options)
 }
 
+/// The error for a `name` whose classes `found` do not show the same.
+pub(super) fn several_classes(name: &str, found: &[&CatalogueEntry]) -> Error {
+    let classes: Vec<String> = found
+        .iter()
+        .filter_map(|entry| entry.class.as_deref())
+        .map(printable)
+        .collect();
+    error!(
+        "{} names several classes; give one of {}",
+        printable(name),
+        classes.join(", ")
+    )
+}
+
 /// The one object that `name` names: the path of its model and what the renderer is told about it.
 ///
 /// A class is drawn as it is in a new object; a model path is drawn whole, as `info` measures it.
@@ -697,16 +711,7 @@ fn object(loaded: &Loaded, name: &str) -> Result<(Option<String>, SceneOptions),
             format!("{other:?}") != format!("{options:?}")
         });
     if differs {
-        let classes: Vec<String> = found
-            .iter()
-            .filter_map(|entry| entry.class.as_deref())
-            .map(printable)
-            .collect();
-        return Err(error!(
-            "{} names several classes; give one of {}",
-            printable(name),
-            classes.join(", ")
-        ));
+        return Err(several_classes(name, &found));
     }
     Ok((Some(entry.model.clone()), options))
 }

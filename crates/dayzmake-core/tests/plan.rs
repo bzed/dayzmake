@@ -80,6 +80,26 @@ fn the_cut_is_at_its_height() {
 }
 
 #[test]
+fn the_plan_of_a_building_has_its_shape_and_marks_at_the_cut() {
+    let meshes = house();
+    for cut in [1.2, 2.5] {
+        let options = PlanOptions::default().with_cut(cut);
+        let (plan, found) = Plan::of_building(&meshes, &options).unwrap();
+        assert_eq!(plan, plan_of(&meshes, &options), "{cut}");
+        assert_eq!(found, Some(shape(&meshes)));
+    }
+}
+
+#[test]
+fn the_plan_of_what_is_no_building_has_no_marks() {
+    let low = model(&[Block([0.0, 0.0, 0.0], [4.0, 1.0, 4.0])], &[], &[]);
+    let options = PlanOptions::default();
+    let (plan, found) = Plan::of_building(&low, &options).unwrap();
+    assert_eq!(found, None);
+    assert_eq!(plan, Plan::new(&low, None, &[], &options).unwrap());
+}
+
+#[test]
 fn an_auto_centred_model_has_the_same_plan() {
     let meshes = house();
     let mut centred = meshes.clone();

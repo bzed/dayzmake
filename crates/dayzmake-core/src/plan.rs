@@ -31,7 +31,26 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
-//! For the marks of a building, use [`marks_of`] on its [shape](crate::building::building_shape).
+//! # The usual way
+//!
+//! [`Plan::of_building`] makes the plan of a model from its meshes, with the marks and the rectangle of a building:
+//!
+//! ```no_run
+//! use dayzmake_core::building::Meshes;
+//! use dayzmake_core::plan::{Plan, PlanOptions};
+//!
+//! let bytes = std::fs::read("house.p3d")?;
+//! let meshes = Meshes::read(&bytes)?.ok_or_else(|| std::io::Error::other("no Geometry LOD"))?;
+//! let (plan, shape) = Plan::of_building(&meshes, &PlanOptions::default().with_cut(1.2))?;
+//! if shape.is_none() {
+//!     // no building: the plan has no doors and no rectangle
+//! }
+//! std::fs::write("house.svg", plan.to_svg())?;
+//! # Ok::<(), std::io::Error>(())
+//! ```
+//!
+//! [`Plan::new`] takes a rectangle and marks of your own. For the marks of a building, use [`marks_of`] on its
+//! [shape](crate::building::building_shape), with the cut of the options.
 
 pub(crate) mod style;
 
@@ -40,7 +59,7 @@ use std::fmt::Write as _;
 use std::io::Error;
 
 use crate::building::{
-    BuildingShape, EntranceKind, MAX_COORDINATE_M, Mesh, Meshes, Point, Rect, sane,
+    BuildingShape, EntranceKind, MAX_COORDINATE_M, Mesh, Meshes, Point, Rect, building_shape, sane,
 };
 
 /// Floors up to this height over the zero are drawn.
@@ -381,6 +400,25 @@ impl Plan {
             zero: options.zero,
             signs: if options.marks { signs } else { Vec::new() },
         })
+    }
+
+    /// The plan of these meshes with what [`building_shape`] finds in them: the marks of [`marks_of`] at the cut of
+    /// the options, and the rectangle. It also gives the shape. A model that is no building has the plan without marks
+    /// and rectangle, and [`None`].
+    ///
+    /// # Errors
+    /// The errors of [`building_shape`] and of [`Plan::new`].
+    pub fn of_building(
+        meshes: &Meshes,
+        options: &PlanOptions,
+    ) -> Result<(Self, Option<BuildingShape>), Error> {
+        let shape = building_shape(meshes)?;
+        let marks = shape
+            .as_ref()
+            .map_or_else(Vec::new, |shape| marks_of(shape, options.cut));
+        let rect = shape.as_ref().map(|shape| &shape.rect);
+        let plan = Self::new(meshes, rect, &marks, options)?;
+        Ok((plan, shape))
     }
 
     /// The lower and the upper corner (x, z) of the drawing: 2.5 m around the model, the floors, the rectangle, the

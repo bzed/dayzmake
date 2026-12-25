@@ -97,6 +97,9 @@ The `plan` module draws the floor plan of a model as SVG, also without a feature
 edges and the cut walls of the collision mesh, the rectangle, the zero and your marks of doors and openings.
 `plan::marks_of` gives the marks of a building shape.
 
+The usual way is `plan::Plan::of_building`. It takes the meshes and the options, and it gives the plan with the marks
+and the rectangle, and the building shape. A model that is no building gives a plan without them.
+
 With the `render` feature, `render::render_plan` draws the same plan into an image, with north up. It uses the width,
 the height, the theme and the background of `render::RenderOptions`. The decorations are a bar of 10 m. A view or a
 turn is an error.
@@ -157,7 +160,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   - `BuildingFilter`: which models are buildings, by their path.
   - `kind`: the category, style and number of storeys of a building, by rules.
 - New module `plan` (no feature, #200): `Plan` is the floor plan of a model, with `to_svg`. `marks_of` gives the
-  marks of the doors and openings of a building shape.
+  marks of the doors and openings of a building shape. `Plan::of_building` makes the plan of a model with the marks
+  and the rectangle of its building shape.
 - New in `render`: `render_plan` draws a `plan::Plan` into an image, with the layers, forms and colours of the SVG (#200).
 
 ### 0.7.3
