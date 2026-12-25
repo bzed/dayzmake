@@ -1,6 +1,6 @@
 # Model plan, model sheet and a served catalogue
 
-Status: draft for approval, 2026-12-25. Issue: <https://github.com/bzed/dayzmake/issues/200>. Approach A was picked by the
+Status: approved 2026-12-25, with the corrections and their tools. Issue: <https://github.com/bzed/dayzmake/issues/200>. Approach A was picked by the
 maintainer on 2026-12-25.
 
 ## Intent
@@ -22,8 +22,9 @@ dayzmake will make this catalogue itself, keep it up to date, and serve it. Náv
    and the places of the doors.
 6. The finder of entrances, the building filter and the category rules are copied now from the Náves branch
    `buildings-catalogue`, under GPL-2.0-or-later (same copyright holder).
-7. Core gets all that code can compute from the models. Judgements that a person or an AI wrote stay in Náves. So the tag
-   file `buildings.toml` does not move.
+7. Core gets all that code can compute from the models. It also ships the corrections of the Náves tag file, each with the
+   version of the model it was made for (see *Corrections*). Only the weights stay in Náves.
+8. The repository has the tools and the instructions with which a person or an agent updates the shipped corrections.
 
 ## Goals
 
@@ -34,7 +35,7 @@ dayzmake will make this catalogue itself, keep it up to date, and serve it. Náv
 
 ## Non-goals
 
-- No tag file, no weights, no loot data and no exclusion list in dayzmake.
+- No weights and no loot data in dayzmake. No correction file of the user: the corrections are part of the release.
 - No TLS, no login and no user accounts. A reverse proxy does that.
 - No 3D viewer. No plan for each storey: one cut at one height for each plan.
 - No MCP tool for the sheet or the server.
@@ -88,12 +89,13 @@ Other models    |  dz\structures\residential\houses\house_1w10.p3d   (click copi
 ```
 
 - The plans of all pages have one scale, so that models are comparable. The scale choice is small, normal or large.
-- *Show*: all, can be entered, cannot be entered, sizes differ much. *Find* searches the paths and class names of all
+- *Show*: all, can be entered, cannot be entered, sizes differ much, corrected, outdated correction. *Find* searches the paths and class names of all
   groups and links to the hits.
 - The bar shows the x and z of the pointer over a plan.
 - Buildings are in the 23 categories of the Náves sheet, the smallest first. Other models (`--all`, or a named model
   that is not a building) are in groups by folder. A group with more than 200 models has more than one page.
-- The texts of the page say that the categories come from rules, not from a person.
+- An *Excluded* list at the end has the models that a correction leaves out, each with its page.
+- The texts of the page say which values are computed and which are corrected.
 
 ### The page of a model
 
@@ -147,6 +149,7 @@ A model without a Geometry LOD has no plan. `model plan` then gives an error, an
 | Module | Content | Feature |
 |---|---|---|
 | `building` (new) | meshes of a model, outline, foundation, floor, entrances, inner doors; category, style and storeys by rules; the building filter | none; `serde` derives with `index` |
+| `building::corrections` (new) | the shipped corrections, the fingerprint of a model, and the comparison of the two | `index` |
 | `plan` (new) | a plan from meshes and marks, with options; SVG output | none |
 | `render::plan` (new) | the PNG output of a plan, with the size, theme and background of `RenderOptions` | `render` |
 | `index::load` (new) | what `src/api/models.rs` does now: from a game folder, mod folders and a cache folder to the catalogue, files, config and input stamps, in one call | `index` |
@@ -228,17 +231,51 @@ HTTP crate: `hyper` 1 with `hyper-util` and `tokio` is the candidate: maintained
 release in 2022, and `rouille` in 2023. The review of the source that `AGENTS.md` asks for is the first step of that task; if `hyper`
 fails it, the task stops and asks.
 
-## Accuracy: what the rules cannot do
+## Corrections
 
-The Náves tag file has 102 entries. 51 of them correct a category, 27 correct the entrances, 17 the storeys, 9 the
-style, and 13 leave a model out. Without them the catalogue of dayzmake differs from the screenshot in these models: some are in
-another category (34 of the 51 belong in *Special*), rubble is listed, and some sheds and halls miss an opening or have a
-wrong one. This follows from decision 7. The page says that entrances and categories are computed and can be wrong.
-Náves puts its tags over the values of core.
+The rules are not always right. The Náves tag file has 102 entries: 51 correct a category, 27 the entrances, 17 the storeys,
+9 the style, and 13 leave a model out. They move to `crates/dayzmake-core/data/building-corrections.toml` without the
+weights. They hold model paths and our own judgement, and no game data.
+
+**Version of a model.** Each entry has one or more fingerprints. A fingerprint is a hash of what the finder reads: the
+positions, triangles and named selections of the collision mesh, the Roadway LOD, and the centre. It is not a hash of the file:
+the files of the client and of the server differ (four of four models compared on 2026-12-25), and a new texture
+does not change a door. It is not the build of the game: each patch would make all entries outdated. The entry names the
+build only as information. The work first tests that client and server give the same fingerprint. If they do not, an
+entry has one fingerprint for each.
+
+**Use.**
+
+| Fingerprint | Entrances, storeys | Category, style, exclusion |
+|---|---|---|
+| matches | corrected value, marked "corrected" | corrected value, marked "corrected" |
+| differs | computed value, marked "outdated correction" | corrected value, marked "outdated correction" |
+
+Core gives the computed value, the corrected value and the state of the correction. Models of mods have no corrections, and
+a mod that replaces a game model gets an outdated correction by the same rule. The first fingerprints are those of the install
+of 2026-12-25 (client build 27408730, server build 27258642), against which the entries were made.
+
+**Tools.** `cargo run --release --example building-corrections -- <command>` is for developers and is not in the release:
+
+| Command | Work |
+|---|---|
+| `status [--json]` | lists the entries that are current, outdated, without a model or without effect (equal to the computed value), and the buildings that nobody has reviewed. Exit status 1 when there is work |
+| `show <model>` | prints the computed and the corrected values and writes the plan and the pictures to a folder, for a review by eye |
+| `accept <model>...` | writes the fingerprint and the build after a review. It takes named models only: there is no "accept all" |
+
+A list of reviewed models without a correction (path and fingerprint) is in the same data file. So after a game update `status`
+gives only the new and the changed buildings. The tool changes the file in place, keeps its comments and sorts nothing.
+
+**Instructions.** `docs/building-corrections.md` tells an agent without context how to do the work: when, which install,
+how to list, how to look at a plan and at pictures, how coordinates and directions are measured, when a correction is right and when
+the finder has a bug that needs a fix and a test instead, how to verify, and what the commit says. `AGENTS.md` names it in the
+repository layout and in the release steps, so that an agent finds it.
 
 ## Tests
 
 - `building`: the tests of Náves, moved, plus inner doors, mods and roots. Fuzz target `building_shape` with its seeds.
+- `building::corrections`: the shipped file parses; a matching and a differing fingerprint; the tool on a synthetic install: outdated,
+  new, missing and useless entries; `accept` keeps comments. Moved vertices, doors and floors change a fingerprint; a texture does not.
 - `plan`: synthetic models with known walls and doors; cut height, layers, marks, `auto_center`, damaged indices,
   double leaves (`doorstwin1`); the same bytes twice. Snapshots of SVG and PNG.
 - `sheet`: a synthetic install; 1 and 4 threads give the same result; a changed PBO draws only the models that use it; a texture
@@ -251,7 +288,7 @@ Náves puts its tags over the values of core.
 ## Documentation
 
 `README.md`, `USAGE`, the reference pages `model.md`, `mcp.md`, `library.md` and `warnings.md`, a new guide
-`model-catalogue.md` (make, serve and publish), rustdoc and the core README.
+`model-catalogue.md` (make, serve and publish), `docs/building-corrections.md`, `AGENTS.md`, rustdoc and the core README.
 
 ## Sequence of the work
 
@@ -260,10 +297,11 @@ Each step is one pull request that is useful alone:
 1. `building` in core.
 2. `plan`, `model plan`, `model_plan`.
 3. `index::load` and `sheet` in core.
-4. `model sheet`.
-5. `model serve`.
+4. Corrections, their tool and their instructions.
+5. `model sheet`.
+6. `model serve`.
 
-After step 3 Náves can drop its copies. That change is not part of this work.
+After step 4 Náves can drop its copies. That change is not part of this work.
 
 ## Calls of the author
 
