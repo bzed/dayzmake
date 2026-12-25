@@ -217,6 +217,7 @@ fn building_shape_seeds() -> io::Result<()> {
         ("cut_short", false),
         ("door_valid", true),
         ("far_out", false),
+        ("mlod_valid", true),
         ("shed_valid", true),
     ];
     for (name, good) in named {

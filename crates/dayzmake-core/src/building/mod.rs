@@ -1,8 +1,8 @@
-//! The outline, the foundation and the entrances of building models.
+//! The outline, the foundation, the entrances and the inner doors of building models.
 //!
-//! [`Meshes`] reads the collision mesh and the floors of a binarized model. [`building_shape`] gets from them the
-//! outline of the body near the ground, the height, the depth of the foundation, the floor and the ways in:
-//! doors and openings without a door. Lengths are metres; x and z are the plane, y is up, and zero is the zero
+//! [`Meshes`] reads the collision mesh and the floors of a model, MLOD or binarized. [`building_shape`] gets from
+//! them the outline of the body near the ground, the height, the depth of the foundation, the floor, the ways in
+//! (doors and openings without a door) and the doors between two rooms. Lengths are metres; x and z are the plane, y is up, and zero is the zero
 //! of the author of the model. A [`Point`] is (x, z).
 //!
 //! The same input gives the same result. A limit on the work stops a model that would take too long.
@@ -30,4 +30,4 @@ mod shape;
 
 pub use meshes::{Mesh, Meshes, Selection};
 pub use plane::{Point, Rect};
-pub use shape::{BuildingShape, Entrance, EntranceKind, building_shape};
+pub use shape::{BuildingShape, Entrance, EntranceKind, InnerDoor, building_shape};

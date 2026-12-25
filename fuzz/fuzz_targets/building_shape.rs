@@ -13,5 +13,10 @@ fuzz_target!(|data: &[u8]| {
             assert!((entrance.dir.0.hypot(entrance.dir.1) - 1.0).abs() < 1e-6);
             assert!(entrance.at.0.is_finite() && entrance.at.1.is_finite());
         }
+        for door in &shape.inner_doors {
+            assert!((door.dir.0.hypot(door.dir.1) - 1.0).abs() < 1e-6);
+            assert!(door.at.0.is_finite() && door.at.1.is_finite());
+            assert!(door.sill < door.top && door.width > 0.0);
+        }
     }
 });

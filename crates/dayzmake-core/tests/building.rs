@@ -9,9 +9,10 @@
 use std::io::Cursor;
 
 use dayzmake_core::building::{
-    BuildingShape, Entrance, EntranceKind, Mesh, Meshes, Selection, building_shape,
+    BuildingShape, Entrance, EntranceKind, InnerDoor, Mesh, Meshes, Selection, building_shape,
 };
 use dayzmake_core::odol::{MeshLods, Odol, RESOLUTION_GEOMETRY, RESOLUTION_ROADWAY, ReadOptions};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point as P3dPoint, Tagg, Vertex};
 
 #[path = "support/odol_builder.rs"]
 mod odol_builder;
@@ -92,6 +93,56 @@ fn model_bytes_with_meshes(
         ..Knobs::default()
     };
     build_lods_with(knobs, &built)
+}
+
+/// The same LOD as an MLOD one: quads and triangles, and each selection as a tag with its weights.
+fn mlod_lod(resolution: f32, mesh: &SyntheticMesh) -> LOD {
+    let mut lod = LOD::new(resolution);
+    lod.face_normals.push((0.0, 1.0, 0.0));
+    for [x, y, z] in &mesh.vertices {
+        let mut point = P3dPoint::new();
+        point.coords = (*x, *y, *z);
+        lod.points.push(point);
+    }
+    for corners in &mesh.faces {
+        let mut face = Face::new();
+        for corner in corners {
+            let mut vertex = Vertex::new();
+            vertex.point_index = u32::from(*corner);
+            face.vertices.push(vertex);
+        }
+        lod.faces.push(face);
+    }
+    for selection in &mesh.selections {
+        let mut weights = vec![0; lod.points.len() + lod.faces.len()];
+        for point in &selection.vertices {
+            weights[usize::from(*point)] = 1;
+        }
+        for face in &selection.faces {
+            weights[lod.points.len() + usize::from(*face)] = 1;
+        }
+        lod.taggs
+            .push(Tagg::new(1, selection.name.clone(), weights));
+    }
+    lod
+}
+
+/// An MLOD model with these Geometry and Roadway LODs.
+fn mlod(geometry: Option<&SyntheticMesh>, roadway: Option<&SyntheticMesh>) -> P3D {
+    let mut model = P3D::new(0x101);
+    model
+        .lods
+        .extend(geometry.map(|mesh| mlod_lod(RESOLUTION_GEOMETRY, mesh)));
+    model
+        .lods
+        .extend(roadway.map(|mesh| mlod_lod(RESOLUTION_ROADWAY, mesh)));
+    model
+}
+
+fn bytes_of(model: &P3D) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).unwrap();
+    bytes
 }
 
 /// The shape of `meshes`. The work limit must not be reached: see [`is_given_up`] for that.
@@ -322,6 +373,222 @@ fn an_inner_door_is_no_entrance() {
 
     assert_eq!(shape.entrances, []);
     assert!(!shape.enterable);
+}
+
+fn is_inner_door(door: &InnerDoor, at: (f64, f64), dir: (f64, f64), width: f64) -> bool {
+    close(door.at.0, at.0, 0.01)
+        && close(door.at.1, at.1, 0.01)
+        && close(door.dir.0, dir.0, 1e-6)
+        && close(door.dir.1, dir.1, 1e-6)
+        && close(door.width, width, 0.01)
+}
+
+/// The walls of the house with its south gap closed, and a wall from south to north with a gap of `gap`
+/// around z.
+fn two_rooms(gap: (f32, f32)) -> Vec<Block> {
+    let mut all = walls(false);
+    all.push(wall(-0.6, -3.0, 0.6, -3.0));
+    all.extend([
+        wall(0.0, -3.0, 0.0, gap.0 - 0.1),
+        wall(0.0, gap.1 + 0.1, 0.0, 3.0),
+    ]);
+    all
+}
+
+#[test]
+fn an_inner_door_is_listed_and_is_no_entrance() {
+    let inner = Block([-0.05, 0.1, 0.5], [0.05, 2.1, 1.5]);
+    let shape = shape(&two_rooms((0.5, 1.5)), &[("doors1", inner)], &[FLOOR]);
+
+    assert_eq!(shape.entrances, []);
+    let [door] = &shape.inner_doors[..] else {
+        panic!("{:?}", shape.inner_doors);
+    };
+    assert!(is_inner_door(door, (0.0, 1.0), (1.0, 0.0), 1.0), "{door:?}");
+    assert!(close(door.sill, 0.1, 0.01), "{door:?}");
+    assert!(close(door.top, 2.1, 0.01), "{door:?}");
+}
+
+#[test]
+fn double_leaves_are_one_inner_door() {
+    let doors = [
+        ("doors1", Block([-0.05, 0.1, -1.0], [0.05, 2.1, 0.0])),
+        ("doors2", Block([-0.05, 0.1, 0.0], [0.05, 2.3, 1.0])),
+        ("doorstwin1", Block([-0.05, 0.1, -1.0], [0.05, 2.1, 1.0])),
+    ];
+    let shape = shape(&two_rooms((-1.0, 1.0)), &doors, &[FLOOR]);
+
+    assert_eq!(shape.entrances, []);
+    let [door] = &shape.inner_doors[..] else {
+        panic!("{:?}", shape.inner_doors);
+    };
+    assert!(is_inner_door(door, (0.0, 0.0), (1.0, 0.0), 2.0), "{door:?}");
+    // as high as the highest leaf
+    assert!(close(door.top, 2.3, 0.01), "{door:?}");
+}
+
+#[test]
+fn an_outside_door_is_not_listed_twice() {
+    let one = [("doors1", door(0.0, -3.0, 0.1))];
+    let house = shape(&walls(false), &one, &[FLOOR]);
+    assert_eq!(house.entrances.len(), 1);
+    assert_eq!(house.inner_doors, []);
+
+    // a double door with a closed bin before one leaf: that leaf alone looks like an inner door
+    let mut walls = walls(false);
+    walls[2] = wall(-5.0, -3.0, -1.1, -3.0);
+    walls[3] = wall(1.1, -3.0, 5.0, -3.0);
+    walls.extend([
+        wall(0.05, -4.5, 1.5, -4.5),
+        wall(0.05, -4.5, 0.05, -3.0),
+        wall(1.5, -4.5, 1.5, -3.0),
+    ]);
+    let doors = [
+        ("doors1", door(-0.5, -3.0, 0.1)),
+        ("doors2", door(0.5, -3.0, 0.1)),
+    ];
+    let shape = shape(&walls, &doors, &[FLOOR]);
+    assert_eq!(shape.entrances.len(), 1, "{:?}", shape.entrances);
+    assert_eq!(shape.inner_doors, []);
+}
+
+#[test]
+fn a_door_in_no_wall_upstairs_is_listed_with_its_sill() {
+    // two storeys, closed; upstairs a door stands alone in the room
+    let mut walls = walls(false);
+    walls.push(wall(-0.6, -3.0, 0.6, -3.0));
+    walls.extend([
+        Block([-5.1, 3.0, -3.1], [5.1, 6.0, -2.9]),
+        Block([-5.1, 3.0, 2.9], [5.1, 6.0, 3.1]),
+        Block([-5.1, 3.0, -3.1], [-4.9, 6.0, 3.1]),
+        Block([4.9, 3.0, -3.1], [5.1, 6.0, 3.1]),
+    ]);
+    let shape = shape(&walls, &[("doors1", door(0.0, 0.0, 3.2))], &[FLOOR]);
+
+    assert_eq!(shape.entrances, []);
+    let [door] = &shape.inner_doors[..] else {
+        panic!("{:?}", shape.inner_doors);
+    };
+    assert!(is_inner_door(door, (0.0, 0.0), (0.0, 1.0), 1.0), "{door:?}");
+    assert!(close(door.sill, 3.2, 0.01), "{door:?}");
+    assert!(close(door.top, 5.2, 0.01), "{door:?}");
+}
+
+#[test]
+fn a_gate_that_is_outside_on_both_sides_is_no_inner_door() {
+    let fence = [
+        wall(-5.0, -3.0, -0.6, -3.0),
+        wall(0.6, -3.0, 5.0, -3.0),
+        wall(-5.0, 3.0, 5.0, 3.0),
+    ];
+    let shape = shape(&fence, &[("gate1", door(0.0, -3.0, 0.0))], &[]);
+
+    assert_eq!(shape.inner_doors, []);
+}
+
+#[test]
+fn the_place_does_not_change_an_inner_door() {
+    let inner = Block([-0.05, 0.1, 0.5], [0.05, 2.1, 1.5]);
+    let model = house(&two_rooms((0.5, 1.5)), &[("doors1", inner)], &[FLOOR]);
+    let mut random = Random(7);
+    for turn in [7.0, 90.0, 180.0, 233.0] {
+        let place = Place {
+            mirrored: false,
+            turn,
+            by: (2.0, -1.0),
+        };
+        let shape = shape_of(&place.put(&model, 0.0, &mut random)).unwrap();
+        let [door] = &shape.inner_doors[..] else {
+            panic!("turned {turn}: {:?}", shape.inner_doors);
+        };
+        let (at, mut dir) = (place.at((0.0, 1.0)), place.dir((1.0, 0.0)));
+        // the direction across a leaf has its z, else its x, over zero
+        if dir.1 < -1e-6 || (dir.1.abs() <= 1e-6 && dir.0 < 0.0) {
+            dir = (-dir.0, -dir.1);
+        }
+        assert!(
+            (door.at.0 - at.0).hypot(door.at.1 - at.1) <= 0.3,
+            "turned {turn}: {door:?}"
+        );
+        assert!(
+            door.dir.0 * dir.0 + door.dir.1 * dir.1 > 0.99,
+            "turned {turn}: {door:?}"
+        );
+    }
+}
+
+/// A house with a door, an inner door and floors, with one face of its first part as two triangles.
+fn house_of_quads_and_triangles() -> (SyntheticMesh, SyntheticMesh) {
+    let mut walls = walls(false);
+    walls.extend([wall(0.0, -3.0, 0.0, 0.4), wall(0.0, 1.6, 0.0, 3.0)]);
+    let doors = [
+        ("doors1", door(0.0, -3.0, 0.1)),
+        ("doors2", Block([-0.05, 0.1, 0.5], [0.05, 2.1, 1.5])),
+    ];
+    let mut geometry = collision(&walls, &doors);
+    let quad = geometry.faces[0].clone();
+    assert_eq!(quad.len(), 4);
+    geometry.faces[0] = vec![quad[0], quad[1], quad[2]];
+    let second = u16::try_from(geometry.faces.len()).unwrap();
+    geometry.faces.push(vec![quad[0], quad[2], quad[3]]);
+    assert_eq!(geometry.selections[0].name, "Component01");
+    geometry.selections[0].faces.push(second);
+    (geometry, roadway(&[FLOOR]).unwrap())
+}
+
+#[test]
+fn an_mlod_house_has_the_shape_of_its_odol() {
+    let (geometry, floors) = house_of_quads_and_triangles();
+    let bytes = model_bytes_with_meshes(Some(&geometry), Some(&floors), [0.0; 3], false);
+    let odol = shape_of(&Meshes::read(&bytes).unwrap().unwrap()).unwrap();
+    assert_eq!((odol.entrances.len(), odol.inner_doors.len()), (1, 1));
+
+    let model = mlod(Some(&geometry), Some(&floors));
+    let meshes = Meshes::of_mlod(&model)
+        .unwrap()
+        .expect("an MLOD with walls");
+    assert!(close(f64::from(meshes.lift), 0.0, 0.0));
+    assert_eq!(shape_of(&meshes), Some(odol));
+    assert_eq!(Meshes::read(&bytes_of(&model)).unwrap(), Some(meshes));
+}
+
+#[test]
+fn an_mlod_without_a_geometry_lod_is_none() {
+    let model = mlod(None, roadway(&[FLOOR]).as_ref());
+    assert_eq!(Meshes::of_mlod(&model).unwrap(), None);
+    assert_eq!(Meshes::read(&bytes_of(&model)).unwrap(), None);
+}
+
+#[test]
+fn a_damaged_mlod_selection_is_an_error() {
+    let (geometry, floors) = house_of_quads_and_triangles();
+    let good = mlod(Some(&geometry), Some(&floors));
+    assert!(Meshes::of_mlod(&good).unwrap().is_some());
+    let error = |change: fn(&mut P3D)| {
+        let mut model = good.clone();
+        change(&mut model);
+        Meshes::of_mlod(&model).unwrap_err().to_string()
+    };
+
+    let short = error(|m| m.lods[0].taggs[0].data.truncate(3));
+    assert!(short.contains("Component01"), "{short}");
+    assert!(short.contains("its collision mesh:"), "{short}");
+    let long = error(|m| m.lods[0].taggs[0].data.push(1));
+    assert!(long.contains("Component01"), "{long}");
+    let corner = error(|m| m.lods[1].faces[0].vertices[0].point_index = 60_000);
+    assert!(corner.contains("its floors:"), "{corner}");
+    let far = error(|m| m.lods[0].points[0].coords.1 = f32::NAN);
+    assert!(far.contains("not a number"), "{far}");
+    let corners = error(|m| m.lods[0].faces[0].vertices.truncate(2));
+    assert!(corners.contains("3 or 4"), "{corners}");
+
+    // a tag that is off is not read, whatever its length
+    let mut off = good.clone();
+    off.lods[0].taggs.push(Tagg::new(0, "doors7", Vec::new()));
+    assert!(Meshes::of_mlod(&off).unwrap().is_some());
+
+    let bytes = bytes_of(&good);
+    assert!(Meshes::read(&bytes[..bytes.len() / 2]).is_err());
 }
 
 #[test]

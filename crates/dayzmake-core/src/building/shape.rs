@@ -1,4 +1,4 @@
-//! Outline, foundation and entrances of a building model, from its collision mesh and its floors.
+//! Outline, foundation, entrances and inner doors of a building model, from its collision mesh and its floors.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Error;
@@ -73,6 +73,37 @@ impl Entrance {
     }
 }
 
+/// A door between two places inside a building: it is no way in.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct InnerDoor {
+    /// The middle of the door.
+    pub at: Point,
+    /// Unit vector across the leaf. Its z, else its x, is over zero: a leaf has no outer side.
+    pub dir: Point,
+    /// The width.
+    pub width: f64,
+    /// Height of the lower edge.
+    pub sill: f64,
+    /// Height of the upper edge.
+    pub top: f64,
+}
+
+impl InnerDoor {
+    /// An inner door with this middle, direction, width, lower and upper edge.
+    #[must_use]
+    pub fn new(at: Point, dir: Point, width: f64, sill: f64, top: f64) -> Self {
+        Self {
+            at,
+            dir,
+            width,
+            sill,
+            top,
+        }
+    }
+}
+
 /// The shape of a building model, from [`building_shape`].
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "index", derive(serde::Serialize, serde::Deserialize))]
@@ -93,6 +124,8 @@ pub struct BuildingShape {
     pub entrances: Vec<Entrance>,
     /// Whether an entrance leads to a floor.
     pub enterable: bool,
+    /// The doors that lead outside on no side, the leaves of one door together.
+    pub inner_doors: Vec<InnerDoor>,
 }
 
 impl BuildingShape {
@@ -107,6 +140,7 @@ impl BuildingShape {
             floor: None,
             entrances: Vec::new(),
             enterable: false,
+            inner_doors: Vec::new(),
         }
     }
 }
@@ -116,7 +150,7 @@ impl BuildingShape {
 #[derive(Debug)]
 pub(super) struct TooMuchWork;
 
-/// The outline, the foundation and the entrances of a model.
+/// The outline, the foundation, the entrances and the inner doors of a model.
 ///
 /// [`None`] when the model is no building: it has no body between 0.3 and 2.5 m, is under 9 m² or 1.8 m, or is
 /// longer, wider or higher than 300 m. It is [`None`] also when a coordinate or the lift is not a number, or a
@@ -182,6 +216,7 @@ fn checked_shape(m: &Meshes) -> Result<Option<BuildingShape>, TooMuchWork> {
         floor: found.floor,
         entrances: found.entrances,
         enterable: found.enterable,
+        inner_doors: found.inner_doors,
     }))
 }
 

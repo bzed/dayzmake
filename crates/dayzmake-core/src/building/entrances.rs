@@ -11,7 +11,8 @@ use super::grid::{Budget, Grid, count, is_near, is_set, set};
 use super::openings::{Exits, Opening, WallsOver};
 use super::plane::{Point, dot, segment_distance, smallest_rect};
 use super::shape::{
-    Entrance, EntranceKind, MAX_EXTENT_M, Part, TooMuchWork, Tread, area, at, extent, solid,
+    Entrance, EntranceKind, InnerDoor, MAX_EXTENT_M, Part, TooMuchWork, Tread, area, at, extent,
+    solid,
 };
 
 /// Free cells around the model, so that the flood gets around it.
@@ -113,6 +114,17 @@ pub(super) struct Found {
     pub(super) floor: Option<f64>,
     /// Whether an entrance leads to a floor.
     pub(super) enterable: bool,
+    /// The doors that are outside on no side.
+    pub(super) inner_doors: Vec<InnerDoor>,
+}
+
+/// The doors of a model, sorted by where they lead.
+struct Doors {
+    /// The doors that lead outside, the leaves of one door together.
+    entrances: Vec<Entrance>,
+    /// The places just before them, with the height of the sill.
+    before: Vec<(Point, f64)>,
+    inner: Vec<InnerDoor>,
 }
 
 /// The entrances of a building; None when it is longer or wider than any building.
@@ -143,7 +155,11 @@ pub(super) fn find(building: Building, budget: &Budget) -> Result<Option<Found>,
         budget,
     };
 
-    let (mut entrances, before_doors) = model.doors(doors, &points)?;
+    let Doors {
+        mut entrances,
+        before: before_doors,
+        inner: mut inner_doors,
+    } = model.doors(doors, &points)?;
     let mut behind_doors = Vec::new();
     let mut has_a_way_in = false;
     for door in &entrances {
@@ -163,10 +179,15 @@ pub(super) fn find(building: Building, budget: &Budget) -> Result<Option<Found>,
         entrance.at = turn.back().plane(entrance.at);
         entrance.dir = turn.back().plane(entrance.dir);
     }
+    for door in &mut inner_doors {
+        door.at = turn.back().plane(door.at);
+        door.dir = across(turn.back().plane(door.dir));
+    }
     Ok(Some(Found {
         entrances,
         floor,
         enterable,
+        inner_doors,
     }))
 }
 
@@ -337,14 +358,12 @@ impl Model<'_> {
         cell.is_some_and(|cell| is_set(mask, cell))
     }
 
-    /// The doors that lead outside, the leaves of one door together, and the places just before them with the
-    /// height of the sill.
-    #[expect(clippy::type_complexity, reason = "two plain lists")]
+    /// The doors that lead outside and the doors inside.
     fn doors(
         &self,
         doors: &BTreeMap<String, BTreeSet<u32>>,
         points: &[[f64; 3]],
-    ) -> Result<(Vec<Entrance>, Vec<(Point, f64)>), TooMuchWork> {
+    ) -> Result<Doors, TooMuchWork> {
         let mut found: Vec<(usize, Leaf)> = doors
             .values()
             .filter_map(|door| Leaf::new(door, points))
@@ -356,6 +375,7 @@ impl Model<'_> {
         found.sort_by(|a, b| a.1.sill.total_cmp(&b.1.sill));
         let mut level: Option<Level> = None;
         let mut entrances = Vec::new();
+        let mut inner = Vec::new();
         for (order, leaf) in found {
             let level = match level.take() {
                 Some(same) if leaf.sill - same.y < SAME_LEVEL_M => level.insert(same),
@@ -375,8 +395,13 @@ impl Model<'_> {
             let side = match (is_outside(1.0), is_outside(-1.0)) {
                 (true, false) => 1.0,
                 (false, true) => -1.0,
-                // a gate, or a door between two rooms
-                _ => continue,
+                // a door between two rooms
+                (false, false) => {
+                    inner.push((order, leaf.entrance(1.0), leaf.top));
+                    continue;
+                }
+                // a gate
+                (true, true) => continue,
             };
             let mut entrance = leaf.entrance(side);
             entrance.stairs = self.has_stairs(&entrance, &level.outside)?
@@ -388,8 +413,26 @@ impl Model<'_> {
             .iter()
             .flat_map(|(_, entrance, places)| places.map(|p| (p, entrance.sill)))
             .collect();
-        let leaves = entrances.into_iter().map(|(_, entrance, _)| entrance);
-        Ok((joined(leaves), before))
+        let leaves = entrances.into_iter().map(|(_, entrance, _)| (entrance, ()));
+        let entrances: Vec<Entrance> = joined(leaves, are_one_door, |(), ()| ())
+            .into_iter()
+            .map(|(entrance, ())| entrance)
+            .collect();
+        inner.sort_by_key(|(order, ..)| *order);
+        // A leaf beside a door to outside is a part of it, as when something stands before one leaf.
+        let leaves = inner
+            .into_iter()
+            .map(|(_, leaf, top)| (leaf, top))
+            .filter(|(leaf, _)| !entrances.iter().any(|door| are_one_leaf(door, leaf)));
+        let inner = joined(leaves, are_one_leaf, f64::max)
+            .into_iter()
+            .map(|(door, top)| InnerDoor::new(door.at, door.dir, door.width, door.sill, top))
+            .collect();
+        Ok(Doors {
+            entrances,
+            before,
+            inner,
+        })
     }
 
     /// The openings without a door that lead in, and the height of the lowest floor. `before_doors` are the places
@@ -721,6 +764,7 @@ struct Leaf {
     along: Point,
     width: f64,
     sill: f64,
+    top: f64,
 }
 
 impl Leaf {
@@ -739,6 +783,7 @@ impl Leaf {
             along: rect.along,
             width,
             sill: at(&low, 1),
+            top: at(&high, 1),
         })
     }
 
@@ -775,17 +820,43 @@ impl Leaf {
 }
 
 /// The doors with the leaves of a double door made one. The files have a selection for each leaf, and some
-/// also one for both.
-fn joined(leaves: impl Iterator<Item = Entrance>) -> Vec<Entrance> {
-    let mut doors: Vec<Entrance> = Vec::new();
-    for mut leaf in leaves {
+/// also one for both. `same` tells whether two are one door; `merged` joins what each of them carries.
+fn joined<T: Copy>(
+    leaves: impl Iterator<Item = (Entrance, T)>,
+    same: fn(&Entrance, &Entrance) -> bool,
+    merged: fn(T, T) -> T,
+) -> Vec<(Entrance, T)> {
+    let mut doors: Vec<(Entrance, T)> = Vec::new();
+    for (mut leaf, mut carried) in leaves {
         // A leaf can join two doors that were apart before.
-        while let Some(i) = doors.iter().position(|door| are_one_door(door, &leaf)) {
-            leaf = one_door(&doors.remove(i), &leaf);
+        while let Some(i) = doors.iter().position(|(door, _)| same(door, &leaf)) {
+            let (door, other) = doors.remove(i);
+            leaf = one_door(&door, &leaf);
+            carried = merged(other, carried);
         }
-        doors.push(leaf);
+        doors.push((leaf, carried));
     }
     doors
+}
+
+/// [`are_one_door`] for a leaf that has no outer side: the direction of `b` does not count.
+fn are_one_leaf(a: &Entrance, b: &Entrance) -> bool {
+    let mut b = b.clone();
+    if dot(a.dir, b.dir) < 0.0 {
+        b.dir = (-b.dir.0, -b.dir.1);
+    }
+    are_one_door(a, &b)
+}
+
+/// Of the two directions across a leaf the one with its z, else its x, over zero.
+fn across(dir: Point) -> Point {
+    // what the turn of the model and back leaves of a zero
+    const ZERO: f64 = 1e-6;
+    if dir.1 < -ZERO || (dir.1.abs() <= ZERO && dir.0 < 0.0) {
+        (-dir.0, -dir.1)
+    } else {
+        dir
+    }
 }
 
 /// Whether two doors stand side by side in one wall, or in one place.

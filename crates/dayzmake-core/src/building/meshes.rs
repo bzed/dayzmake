@@ -3,10 +3,11 @@
 use std::io::{Cursor, Error};
 
 use crate::error;
-use crate::error::ErrorExt;
+use crate::error::{ErrorExt, printable};
 use crate::odol::{
     MeshLods, Odol, OdolMesh, RESOLUTION_GEOMETRY, RESOLUTION_ROADWAY, ReadOptions, same_resolution,
 };
+use crate::p3d::{LOD, P3D};
 
 /// A model coordinate further than this from the origin, in metres, is not read.
 pub(super) const MAX_COORDINATE_M: f64 = 1000.0;
@@ -19,8 +20,8 @@ pub struct Meshes {
     pub collision: Mesh,
     /// The Roadway LOD: what a player walks on.
     pub roadway: Option<Mesh>,
-    /// What to add to every y to get the height over the author's zero: the bounding centre of a model that
-    /// is centred by itself, else 0. The x and z of the meshes count from the author's zero already.
+    /// What to add to every y to get the height over the author's zero: the bounding centre of a binarized model
+    /// that is centred by itself, else 0. The x and z of the meshes count from the author's zero already.
     pub lift: f32,
 }
 
@@ -98,11 +99,43 @@ impl Meshes {
         }))
     }
 
-    /// The meshes of the bytes of a binarized model, as [`Meshes::of_odol`] gives them.
+    /// The meshes of an MLOD model; [`None`] when it has no Geometry LOD. They are those that
+    /// [`Meshes::of_odol`] gives for the binarized model: the lift is 0, and a face `a b c d` is the triangles
+    /// `a b c` and `a c d`. A selection has the points and the faces whose weight byte is not 0. A tag that is
+    /// off is not read.
     ///
     /// # Errors
-    /// The file is not a binarized model that [`Odol`] reads, or the errors of [`Meshes::of_odol`].
+    /// In the Geometry or Roadway LOD: a coordinate is not a number or more than 1000 m out, a face does not
+    /// have 3 or 4 corners or has a point that is not there, or a selection does not have one byte for each
+    /// point and each face.
+    pub fn of_mlod(model: &P3D) -> Result<Option<Self>, Error> {
+        let lod = |resolution| {
+            let mut lods = model.lods.iter();
+            lods.find(|lod| same_resolution(lod.resolution, resolution))
+        };
+        let Some(collision) = lod(RESOLUTION_GEOMETRY) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            collision: mlod_mesh(collision).prepend_error("its collision mesh:")?,
+            roadway: lod(RESOLUTION_ROADWAY)
+                .map(mlod_mesh)
+                .transpose()
+                .prepend_error("its floors:")?,
+            lift: 0.0,
+        }))
+    }
+
+    /// The meshes of the bytes of a model file, MLOD or binarized, as [`Meshes::of_mlod`] and
+    /// [`Meshes::of_odol`] give them.
+    ///
+    /// # Errors
+    /// The file is not a model that [`P3D`] or [`Odol`] reads, or the errors of [`Meshes::of_mlod`] and
+    /// [`Meshes::of_odol`].
     pub fn read(bytes: &[u8]) -> Result<Option<Self>, Error> {
+        if bytes.starts_with(b"MLOD") {
+            return Self::of_mlod(&P3D::read(&mut Cursor::new(bytes))?);
+        }
         let wanted = MeshLods::Resolutions(vec![RESOLUTION_GEOMETRY, RESOLUTION_ROADWAY]);
         let options = ReadOptions::new().meshes(wanted);
         Self::of_odol(&Odol::read_with(&mut Cursor::new(bytes), &options)?)
@@ -145,6 +178,76 @@ pub(super) fn sane(points: &[[f32; 3]]) -> bool {
         .all(|c| c.is_finite() && f64::from(*c).abs() <= MAX_COORDINATE_M)
 }
 
+/// The mesh of an MLOD LOD, checked. The work and the memory are in the order of the data of the LOD.
+fn mlod_mesh(lod: &LOD) -> Result<Mesh, Error> {
+    let positions: Vec<[f32; 3]> = lod.points.iter().map(|p| p.coords.into()).collect();
+    if !sane(&positions) {
+        return Err(too_far_out());
+    }
+    let index = |i: usize| u32::try_from(i).map_err(|_| error!("too many points or faces"));
+    let mut triangles = Vec::new();
+    // the triangles of each face
+    let mut of_face = Vec::with_capacity(lod.faces.len());
+    for face in &lod.faces {
+        let first = index(triangles.len())?;
+        let mut corners = [0; 4];
+        if !matches!(face.vertices.len(), 3 | 4) {
+            return Err(error!("a face does not have 3 or 4 corners"));
+        }
+        for (corner, vertex) in corners.iter_mut().zip(&face.vertices) {
+            if usize::try_from(vertex.point_index).map_or(true, |i| i >= positions.len()) {
+                return Err(error!("a face has a vertex that is not there"));
+            }
+            *corner = vertex.point_index;
+        }
+        let [a, b, c, d] = corners;
+        triangles.push([a, b, c]);
+        if face.vertices.len() == 4 {
+            triangles.push([a, c, d]);
+        }
+        of_face.push(first..index(triangles.len())?);
+    }
+    let mut selections = Vec::new();
+    for tagg in lod
+        .taggs
+        .iter()
+        .filter(|tagg| tagg.active != 0 && tagg.is_selection())
+    {
+        let weights = tagg.data.split_at_checked(positions.len());
+        let Some((points, faces)) = weights.filter(|(_, faces)| faces.len() == of_face.len())
+        else {
+            return Err(error!(
+                "the selection {:?} does not have one byte for each point and each face",
+                printable(&tagg.name)
+            ));
+        };
+        let mut vertices = Vec::new();
+        for (i, weight) in points.iter().enumerate() {
+            if *weight != 0 {
+                vertices.push(index(i)?);
+            }
+        }
+        let chosen = faces
+            .iter()
+            .zip(&of_face)
+            .filter(|(weight, _)| **weight != 0);
+        selections.push(Selection {
+            name: tagg.name.clone(),
+            vertices,
+            triangles: chosen.flat_map(|(_, range)| range.clone()).collect(),
+        });
+    }
+    Ok(Mesh {
+        positions,
+        triangles,
+        selections,
+    })
+}
+
+fn too_far_out() -> Error {
+    error!("a vertex is not a number or lies more than {MAX_COORDINATE_M} m out")
+}
+
 /// The part of `from` that is needed, checked, and moved by the x and z of `centre`.
 fn mesh(from: &OdolMesh, centre: [f32; 3]) -> Result<Mesh, Error> {
     let [cx, cy, cz] = centre;
@@ -154,9 +257,7 @@ fn mesh(from: &OdolMesh, centre: [f32; 3]) -> Result<Mesh, Error> {
     };
     let positions = moved(0.0);
     if !(sane(&positions) && sane(&moved(cy))) {
-        return Err(error!(
-            "a vertex is not a number or lies more than {MAX_COORDINATE_M} m out"
-        ));
+        return Err(too_far_out());
     }
     let known = |indices: &[u32], count: usize| {
         let mut all = indices.iter();
