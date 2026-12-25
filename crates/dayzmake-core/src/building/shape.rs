@@ -22,7 +22,7 @@ pub(super) const MAX_EXTENT_M: f64 = 300.0;
 const CLEAR_DIRECTION: f64 = 0.1;
 /// The work for one model, see [`Budget`]. The largest model of the game needs 25 million, a tenth of it.
 const MAX_WORK: u64 = 250_000_000;
-/// The work for one triangle of a selection.
+/// The work for one triangle or vertex of a selection.
 const TRIANGLE_WORK: usize = 10;
 /// A triangle whose normal has at least this part upwards is level enough for a floor.
 const LEVEL_NORMAL: f64 = 0.7;
@@ -287,7 +287,8 @@ fn corners<'a>(mesh: &'a Mesh, triangles: &'a [u32]) -> impl Iterator<Item = [u3
 fn doors(mesh: &Mesh, budget: &Budget) -> Result<BTreeMap<String, BTreeSet<u32>>, TooMuchWork> {
     let mut doors: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     for s in mesh.selections.iter().filter(|s| is_door_name(&s.name)) {
-        budget.spend(s.triangles.len().saturating_mul(TRIANGLE_WORK))?;
+        let listed = s.triangles.len().saturating_add(s.vertices.len());
+        budget.spend(listed.saturating_mul(TRIANGLE_WORK))?;
         let door = doors.entry(s.name.to_ascii_lowercase()).or_default();
         if s.triangles.is_empty() {
             door.extend(&s.vertices);

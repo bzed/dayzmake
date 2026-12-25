@@ -94,9 +94,9 @@ fn model_bytes_with_meshes(
     build_lods_with(knobs, &built)
 }
 
-/// The shape of `meshes`; None also when the work limit is reached.
+/// The shape of `meshes`. The work limit must not be reached: see [`is_given_up`] for that.
 fn shape_of(meshes: &Meshes) -> Option<BuildingShape> {
-    building_shape(meshes).unwrap_or_default()
+    building_shape(meshes).unwrap()
 }
 
 fn is_given_up(meshes: &Meshes) -> bool {
@@ -1464,6 +1464,20 @@ fn a_part_named_very_often_is_given_up() {
 }
 
 #[test]
+fn a_door_of_many_vertices_is_given_up() {
+    // 500 selections of one door list the same 60,000 vertices and no face: 30 million vertices
+    let mut model = house(&walls(false), &[], &[FLOOR]);
+    for _ in 0..500 {
+        model.collision.selections.push(Selection::new(
+            "doors1",
+            [0, 1, 2].repeat(20_000),
+            Vec::new(),
+        ));
+    }
+    assert!(is_given_up(&model));
+}
+
+#[test]
 fn a_model_with_many_large_parts_is_given_up() {
     // 2000 plates over 280 m x 280 m, one over the other: each covers the whole raster
     let mut model = house(&walls(false), &[], &[FLOOR]);
@@ -1477,7 +1491,6 @@ fn a_model_with_many_large_parts_is_given_up() {
         add_prism(&mut model, &plate, 0.0, 5.0);
     }
     assert!(is_given_up(&model));
-    assert_eq!(shape_of(&model), None);
 }
 
 #[test]
