@@ -185,13 +185,13 @@ pub struct Kind {
 }
 
 impl Kind {
-    /// A kind of this category, style and number of storeys.
+    /// A kind of this category, style and number of storeys (0 counts as 1).
     #[must_use]
     pub fn new(category: Category, style: Style, storeys: u8) -> Self {
         Self {
             category,
             style,
-            storeys,
+            storeys: storeys.max(1),
         }
     }
 }
@@ -363,7 +363,11 @@ fn category(path: &str, map: Option<&str>, area: f64, storeys: u8) -> Category {
     if let Some(found) = by_words(file).or_else(|| by_words(folder)) {
         return found;
     }
-    if format!(r"{folder}\").contains(r"\residential\houses\") {
+    let parts: Vec<&str> = folder.split('\\').collect();
+    if parts
+        .windows(2)
+        .any(|pair| pair == ["residential", "houses"])
+    {
         return if area > APARTMENT_AREA_M2 || storeys >= APARTMENT_STOREYS {
             Category::Apartment
         } else {

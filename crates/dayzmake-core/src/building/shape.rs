@@ -161,28 +161,20 @@ pub(super) struct TooMuchWork;
 /// The model has so many large parts, floors or doors that the work limit is reached. The limit bounds the time
 /// for a hostile model; no model of the game needs more than a tenth of it.
 pub fn building_shape(meshes: &Meshes) -> Result<Option<BuildingShape>, Error> {
-    checked_shape(meshes)
+    checked_shape(meshes, &Budget::new(MAX_WORK))
         .map_err(|TooMuchWork| error!("the model has too many large parts to read its shape"))
 }
 
-fn checked_shape(m: &Meshes) -> Result<Option<BuildingShape>, TooMuchWork> {
-    let budget = Budget::new(MAX_WORK);
+fn checked_shape(m: &Meshes, budget: &Budget) -> Result<Option<BuildingShape>, TooMuchWork> {
     let Some(points) = lifted(&m.collision, m.lift) else {
         return Ok(None);
     };
-    let road = match &m.roadway {
-        Some(mesh) => match lifted(mesh, m.lift) {
-            Some(points) => road(mesh, &points),
-            None => return Ok(None),
-        },
-        None => Vec::new(),
-    };
-    let doors = doors(&m.collision, &budget)?;
+    let doors = doors(&m.collision, budget)?;
     for door in doors.values() {
         // so does the smallest rectangle around it
         budget.spend(door.len().saturating_mul(door.len()))?;
     }
-    let parts = parts(&m.collision, &points, &doors, &budget)?;
+    let parts = parts(&m.collision, &points, &doors, budget)?;
     let body: Vec<Vec<Point>> = parts
         .iter()
         .filter(|part| !part.door && part.high > BODY_M.0 && part.low < BODY_M.1)
@@ -198,6 +190,18 @@ fn checked_shape(m: &Meshes) -> Result<Option<BuildingShape>, TooMuchWork> {
     if area(&outline) < MIN_AREA_M2 || high < MIN_HEIGHT_M || high - low > MAX_EXTENT_M {
         return Ok(None);
     }
+    // The floors are read only for a building, and their work is charged first.
+    let road = match &m.roadway {
+        Some(mesh) => {
+            let listed = mesh.positions.len().saturating_add(mesh.triangles.len());
+            budget.spend(listed.saturating_mul(TRIANGLE_WORK))?;
+            match lifted(mesh, m.lift) {
+                Some(points) => road(mesh, &points),
+                None => return Ok(None),
+            }
+        }
+        None => Vec::new(),
+    };
 
     let building = Building {
         turn: Turn::to(main_direction(&body, rect.along)),
@@ -206,7 +210,7 @@ fn checked_shape(m: &Meshes) -> Result<Option<BuildingShape>, TooMuchWork> {
         doors: &doors,
         points,
     };
-    let Some(found) = entrances::find(building, &budget)? else {
+    let Some(found) = entrances::find(building, budget)? else {
         return Ok(None);
     };
     Ok(Some(BuildingShape {
@@ -412,11 +416,14 @@ fn parts(
         }
         // Before the copy: many parts can name the same triangles.
         budget.spend(s.triangles.len().saturating_mul(TRIANGLE_WORK))?;
-        let used: BTreeSet<u32> = corners(mesh, &s.triangles).flatten().collect();
+        // A triangle with a corner that is not there is passed over, with all its corners.
+        let point = |i: u32| points.get(usize::try_from(i).ok()?).copied();
+        let mut used = BTreeSet::new();
         let triangles: Vec<[[f64; 3]; 3]> = corners(mesh, &s.triangles)
             .filter_map(|[a, b, c]| {
-                let point = |i: u32| points.get(usize::try_from(i).ok()?).copied();
-                Some([point(a)?, point(b)?, point(c)?])
+                let triangle = [point(a)?, point(b)?, point(c)?];
+                used.extend([a, b, c]);
+                Some(triangle)
             })
             .collect();
         budget.spend(used.len().saturating_mul(doors.len()))?;
@@ -489,4 +496,69 @@ fn road(mesh: &Mesh, points: &[[f64; 3]]) -> Vec<Tread> {
         }
     }
     treads
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::meshes::{Mesh, Meshes, Selection};
+    use super::{Budget, MAX_WORK, checked_shape};
+
+    /// A block of 10 m x 3 m x 6 m as one part, with these floors.
+    fn block(roadway: Option<Mesh>) -> Meshes {
+        let positions = (0..8_u8)
+            .map(|i| {
+                let pick = |bit, high| if i & bit == 0 { 0.0 } else { high };
+                [pick(1, 10.0), pick(2, 3.0), pick(4, 6.0)]
+            })
+            .collect();
+        let faces = [
+            [0, 1, 3, 2],
+            [4, 6, 7, 5],
+            [0, 4, 5, 1],
+            [2, 3, 7, 6],
+            [0, 2, 6, 4],
+            [1, 5, 7, 3],
+        ];
+        let triangles: Vec<[u32; 3]> = faces
+            .iter()
+            .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]])
+            .collect();
+        let part = Selection::new("Component01", Vec::new(), (0..12).collect());
+        Meshes::new(Mesh::new(positions, triangles, vec![part]), roadway, 0.0)
+    }
+
+    /// Floors of 10,000 triangles without a surface: they cost work and change nothing.
+    fn floors() -> Mesh {
+        Mesh::new(vec![[0.0; 3]], vec![[0; 3]; 10_000], Vec::new())
+    }
+
+    fn fits(meshes: &Meshes, work: u64) -> bool {
+        checked_shape(meshes, &Budget::new(work)).is_ok()
+    }
+
+    #[test]
+    fn the_work_for_the_floors_counts() {
+        // the least work that the model without floors needs
+        let (mut low, mut high) = (0, MAX_WORK);
+        while low < high {
+            let work = u64::midpoint(low, high);
+            if fits(&block(None), work) {
+                high = work;
+            } else {
+                low = work + 1;
+            }
+        }
+        assert!(checked_shape(&block(None), &Budget::new(low)).is_ok_and(|s| s.is_some()));
+        assert!(!fits(&block(Some(floors())), low + 10_000));
+        assert!(fits(&block(Some(floors())), low + 1_000_000));
+    }
+
+    #[test]
+    fn the_floors_of_what_is_no_building_cost_nothing() {
+        let mut low = block(Some(floors()));
+        for [_, y, _] in &mut low.collision.positions {
+            *y /= 10.0;
+        }
+        assert!(checked_shape(&low, &Budget::new(10_000)).is_ok_and(|s| s.is_none()));
+    }
 }

@@ -1734,6 +1734,38 @@ fn a_low_floor_under_an_upper_door_is_no_stairs() {
 }
 
 #[test]
+fn a_lod_of_an_infinite_resolution_is_not_the_geometry_lod() {
+    let mut model = P3D::new(0x101);
+    model
+        .lods
+        .push(mlod_lod(f32::INFINITY, &collision(&walls(false), &[])));
+    assert_eq!(Meshes::of_mlod(&model).unwrap(), None);
+}
+
+#[test]
+fn a_skipped_triangle_does_not_hide_a_door() {
+    // a door that stands open to the front: it is no part of the outline of the walls
+    let open = Block([-0.55, 0.0, -4.0], [-0.45, 2.0, -3.0]);
+    let mut model = house(&walls(false), &[("doors1", open)], &[FLOOR]);
+    let outline = shape_of(&model).unwrap().outline;
+    assert!(outline.iter().all(|p| p.1 > -3.5), "{outline:?}");
+    // 8 triangles of the part of the door name 16 corners of walls and one that is not there
+    let first = u32::try_from(model.collision.triangles.len()).unwrap();
+    model
+        .collision
+        .triangles
+        .extend((0..8).map(|i| [2 * i, 2 * i + 1, u32::MAX]));
+    let part = model
+        .collision
+        .selections
+        .iter_mut()
+        .rfind(|s| s.name.starts_with("Component"))
+        .unwrap();
+    part.triangles.extend(first..first + 8);
+    assert_eq!(shape_of(&model).unwrap().outline, outline);
+}
+
+#[test]
 fn a_part_named_very_often_is_given_up() {
     // 500 parts share the same 60,000 triangles: a small file, 30 million triangles
     let mut model = house(&walls(false), &[], &[FLOOR]);
@@ -2173,6 +2205,27 @@ mod kinds {
     fn known_storeys_are_at_least_one() {
         let found = by(r"a\office.p3d", None, &square(9.0, 10.2), &[], Some(0));
         assert_eq!(found, Kind::new(Category::Office, Style::Any, 1));
+    }
+
+    #[test]
+    fn a_new_kind_has_at_least_one_storey() {
+        assert_eq!(Kind::new(Category::Shed, Style::Any, 0).storeys, 1);
+    }
+
+    #[test]
+    fn the_folder_of_houses_can_start_the_path() {
+        for path in [r"residential\houses\x.p3d", "Residential/Houses/a/x.p3d"] {
+            let found = by(path, None, &square(9.0, 6.0), &[], None);
+            assert_eq!(found.category, Category::House, "{path}");
+        }
+        let found = by(
+            r"residential\x\houses.p3d",
+            None,
+            &square(9.0, 6.0),
+            &[],
+            None,
+        );
+        assert_eq!(found.category, Category::Special);
     }
 
     #[test]
