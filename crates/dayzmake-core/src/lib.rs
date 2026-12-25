@@ -18,6 +18,8 @@
 //!   Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again.
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
+//! - [`building`]: the outline, the foundation and the entrances of a building model, from its collision mesh
+//!   and its floors.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, drawn on the processor (feature `render`). With `index`,
@@ -119,6 +121,7 @@
 pub use image;
 
 pub mod binarize;
+pub mod building;
 pub mod config;
 pub mod error;
 /// Evaluator for config `__EVAL` / `__EXEC` expressions.

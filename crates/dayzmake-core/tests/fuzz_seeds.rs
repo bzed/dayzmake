@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{self, Cursor};
 use std::path::Path;
 
+use dayzmake_core::building::{Meshes, building_shape};
 use dayzmake_core::config::Config;
 use dayzmake_core::measure::{ModelShape, measure};
 #[cfg(feature = "navmesh")]
@@ -205,6 +206,24 @@ fn odol_read_seeds() -> io::Result<()> {
         let _ = Odol::read(&mut Cursor::new(&data));
         let _ = Odol::read_with(&mut Cursor::new(&data), &meshes);
     }
+    Ok(())
+}
+
+#[test]
+fn building_shape_seeds() -> io::Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/building_shape");
+    let mut seen = 0;
+    for entry in fs::read_dir(&dir)? {
+        let path = entry?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let result = Meshes::read(&fs::read(&path)?);
+        assert_eq!(result.is_ok(), name.ends_with("valid"), "seed {name}");
+        if let Ok(Some(meshes)) = result {
+            assert!(building_shape(&meshes)?.is_some(), "seed {name}");
+        }
+        seen += 1;
+    }
+    assert!(seen >= 3, "seeds in {}", dir.display());
     Ok(())
 }
 
