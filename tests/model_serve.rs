@@ -1113,11 +1113,13 @@ fn lose_the_lock_during_a_write(world: &World, fails: bool) {
     assert_eq!(names(&versions), ["1", "2"]);
     // the first read is that of the run before the versions, the second that of the write of the version
     LOSE_AT.store(2, Ordering::Relaxed);
+    let mut lines = Vec::new();
     let error = run
         .serving
-        .update(&mut |line| panic!("{line}"), &mut run.warnings)
+        .update(&mut |line| lines.push(line), &mut run.warnings)
         .expect_err("no lock")
         .to_string();
+    assert_eq!(lines, Vec::<String>::new());
     assert!(error.contains("removed during the run"), "{error}");
     // nothing is removed by its path: another process can own the path now
     assert_eq!(names(&versions), ["1", "2", "3"]);
