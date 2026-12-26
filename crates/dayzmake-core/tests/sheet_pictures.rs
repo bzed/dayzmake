@@ -262,6 +262,8 @@ const OTHER: &str = "dz\\other\\other.p3d";
 
 type Run = (BTreeMap<String, ModelRecord>, Vec<Warning>);
 
+/// One thread: with more, two models that share a picture can write it one after the other. The list of the first
+/// then has the time of the first file, and the next run writes this list again with the new time.
 fn try_run(loaded: &Loaded, models: &[&str], options: PictureOptions) -> Result<Run, Error> {
     let models: Vec<String> = models.iter().map(ToString::to_string).collect();
     let mut records = BTreeMap::new();
@@ -269,7 +271,9 @@ fn try_run(loaded: &Loaded, models: &[&str], options: PictureOptions) -> Result<
     sheet(
         loaded,
         &models,
-        &SheetOptions::default().with_pictures(options),
+        &SheetOptions::default()
+            .with_threads(1)
+            .with_pictures(options),
         &mut |record| {
             records.insert(record.model.clone(), record);
             Ok(())
