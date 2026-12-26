@@ -227,11 +227,15 @@ impl Store {
             return Ok(false);
         }
         self.begin()?;
+        // before the lists name the content: a file at the target is for the writing to check against them
+        if fs::symlink_metadata(&target).is_ok() {
+            return Ok(false);
+        }
         self.name(path, (entry.size, entry.sha1.clone()))?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|why| failed(parent, &why))?;
         }
-        // a file at the target, or a file system without hard links, is for the writing to see
+        // a file system without hard links, or a file that came just now, is for the writing to see
         if fs::hard_link(source, &target).is_err() {
             return Ok(false);
         }
@@ -690,4 +694,34 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
         out
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Manifest, ManifestFile, Store, fs};
+
+    #[test]
+    fn a_file_in_the_way_of_a_link_is_not_taken_over() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let source = tmp.path().join("source");
+        fs::write(&source, b"same").expect("source");
+        let out = tmp.path().join("sheet");
+        let earlier = Manifest::default();
+        let mut store = Store::open(&out, false)
+            .expect("open")
+            .sharing(Some((tmp.path(), &earlier)));
+        // the folder of the sheet first, then the file of somebody else
+        store.begin().expect("begin");
+        fs::write(out.join("index.html"), b"same").expect("foreign");
+        let entry = ManifestFile::new(b"same", "text/html");
+        let error = store
+            .copy("index.html", &source, &entry.sha1, "text/html")
+            .expect_err("the sheet did not write it");
+        assert!(error.to_string().contains("index.html"), "{error}");
+        drop(store);
+        // so no later run removes it
+        let store = Store::open(&out, true).expect("open");
+        store.finish().expect("finish");
+        assert_eq!(fs::read(out.join("index.html")).expect("read"), b"same");
+    }
 }
