@@ -412,7 +412,16 @@ fn first_placeable(loaded: &Loaded) -> BTreeMap<String, &CatalogueEntry> {
 }
 
 /// The problem of a model whose file is not the one of the index.
-pub(super) const CHANGED: &str = "the model file changed after it was indexed";
+const CHANGED: &str = "the model file changed after it was indexed";
+
+/// Says that the file is not the one of the index, and removes what was read from the file.
+pub(super) fn file_changed(record: &mut ModelRecord, warnings: &mut dyn WarningSink) {
+    record.plan = None;
+    record.building = None;
+    record.is_building = false;
+    record.pictures.clear();
+    problem(record, CHANGED, None, warnings);
+}
 
 /// Adds a problem to the record and raises its warning. `detail` is what only the warning says.
 pub(super) fn problem(
@@ -489,7 +498,7 @@ fn record_of(
             if !is_indexed(loaded, indexed, &file.pbo.source, &file.pbo.pbo, at) =>
         {
             changed = true;
-            problem(&mut record, CHANGED, None, warnings);
+            file_changed(&mut record, warnings);
         }
         Some((_, Ok((bytes, _)))) => {
             if let Err(why) = draw(&mut record, &bytes, options) {
