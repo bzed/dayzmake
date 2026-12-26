@@ -148,6 +148,22 @@ fn the_shipped_file_parses_and_each_entry_has_a_fingerprint() {
     assert_eq!(shipped.get("no_such_model.p3d"), None);
 }
 
+/// Intact models that were left out as rubble or as copies (#227). A `_nolc` model is no copy: it stays level where
+/// the other one follows the slope.
+#[test]
+fn intact_models_are_not_left_out() {
+    let shipped = Corrections::shipped().unwrap();
+    for path in [
+        r"dz\structures_bliss\industrial\construction\construction_hopper.p3d",
+        r"dz\structures_bliss\specific\towers\tower_tc5.p3d",
+        r"dz\structures\industrial\mines\mine_hopper_build_nolc.p3d",
+        r"dz\structures\specific\castles\castle_bastion_nolc.p3d",
+        r"dz\structures\specific\hotel\hotel_damaged.p3d",
+    ] {
+        assert!(shipped.get(path).is_none_or(|c| !c.exclude), "{path}");
+    }
+}
+
 #[test]
 fn a_file_gives_its_entries_and_the_reviewed_models() {
     let text = format!(
