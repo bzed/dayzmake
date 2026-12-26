@@ -44,6 +44,7 @@ mod rules;
 mod shape;
 
 pub use filter::BuildingFilter;
+pub(crate) use meshes::{MAX_COORDINATE_M, sane};
 pub use meshes::{Mesh, Meshes, Selection};
 pub use plane::{Point, Rect};
 pub use rules::{Category, Kind, KindOptions, Style, kind};

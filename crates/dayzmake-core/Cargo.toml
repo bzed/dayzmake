@@ -1,7 +1,7 @@
 [package]
 name = "dayzmake-core"
 version = "0.7.3"
-description = "Readers and writers for DayZ files: PBO, configs with preprocessor, P3D (MLOD, ODOL, MLOD as JSON) with model measurements, building shapes and categories, PAA, rvmat, BI keys and signatures; mod extraction, binarize.exe, install and mod index, model pictures, navmesh generation"
+description = "Readers and writers for DayZ files: PBO, configs with preprocessor, P3D (MLOD, ODOL, MLOD as JSON) with model measurements, building shapes, categories and floor plans, PAA, rvmat, BI keys and signatures; mod extraction, binarize.exe, install and mod index, model pictures, navmesh generation"
 license.workspace = true
 authors.workspace = true
 repository.workspace = true

@@ -7,7 +7,7 @@ use crate::error;
 
 use super::entrances::{self, Building, Turn};
 use super::grid::Budget;
-use super::meshes::{Mesh, Meshes, sane};
+use super::meshes::{Mesh, Meshes, corners, sane};
 use super::plane::{Point, Rect, hull, smallest_rect};
 
 /// The body of a building is what stands between these heights over the zero.
@@ -316,18 +316,6 @@ fn is_door_name(name: &str) -> bool {
         && name.chars().all(|c| c == '_' || c.is_ascii_lowercase())
 }
 
-/// The corners of the triangles with these indices. A triangle with a corner that is not there is passed over.
-fn corners<'a>(mesh: &'a Mesh, triangles: &'a [u32]) -> impl Iterator<Item = [u32; 3]> + 'a {
-    triangles
-        .iter()
-        .filter_map(|t| mesh.triangles.get(usize::try_from(*t).ok()?).copied())
-        .filter(|corners| {
-            corners
-                .iter()
-                .all(|i| usize::try_from(*i).is_ok_and(|i| i < mesh.positions.len()))
-        })
-}
-
 /// The vertices of each door selection, by its name in lower case.
 fn doors(mesh: &Mesh, budget: &Budget) -> Result<BTreeMap<String, BTreeSet<u32>>, TooMuchWork> {
     let mut doors: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
@@ -412,11 +400,7 @@ fn parts(
 ) -> Result<Vec<Part>, TooMuchWork> {
     let mut parts = Vec::new();
     for s in &mesh.selections {
-        let is_part = s
-            .name
-            .get(..9)
-            .is_some_and(|start| start.eq_ignore_ascii_case("component"));
-        if !is_part {
+        if !s.is_component() {
             continue;
         }
         // Before the copy: many parts can name the same triangles.

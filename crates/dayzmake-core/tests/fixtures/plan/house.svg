@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="plan" viewBox="-760 -575 1520 1225" width="182.40" height="147.00" role="img" aria-label="Plan from above">
+<style>
+.plan path { fill: none; vector-effect: non-scaling-stroke; }
+.plan .ground { fill: #fbfdfd; }
+.plan .floor.l0 { fill: #eff3f4; }
+.plan .floor.l1 { fill: #e5ecee; }
+.plan .floor.l2 { fill: #dbe4e7; }
+.plan .floor.l3 { fill: #d1dce0; }
+.plan .floor.l4 { fill: #c7d4d9; }
+.plan .edges { stroke: #c3ced3; stroke-width: .6px; }
+.plan .walls { stroke: #14232b; stroke-width: 1.3px; }
+.plan .rect { stroke: #52656f; stroke-width: 1px; stroke-dasharray: 5 4; }
+.plan .zero { stroke: #14232b; stroke-width: 1.6px; }
+.plan .bar { stroke-width: 5px; }
+.plan .arrow { stroke-width: 2px; }
+.plan .opening .bar { stroke-dasharray: 3 2; }
+.plan .inner .bar { stroke-width: 3px; }
+.plan .inner .tick { stroke-width: 1.5px; }
+.plan .door .bar, .plan .door .arrow { stroke: #005fb8; }
+.plan .door .arrow { fill: #005fb8; }
+.plan .opening .bar, .plan .opening .arrow { stroke: #b84a00; }
+.plan .opening .arrow { fill: #fbfdfd; }
+.plan .inner .bar, .plan .inner .tick { stroke: #14232b; }
+.plan text { font: 600 96px sans-serif; text-anchor: middle; paint-order: stroke; stroke: #fbfdfd; stroke-width: 25px; }
+.plan .door text { fill: #005fb8; }
+.plan .opening text { fill: #b84a00; }
+@media (prefers-color-scheme: dark) {
+.plan .ground { fill: #263237; }
+.plan .floor.l0 { fill: #212b30; }
+.plan .floor.l1 { fill: #1c2529; }
+.plan .floor.l2 { fill: #171f23; }
+.plan .floor.l3 { fill: #12191c; }
+.plan .floor.l4 { fill: #0d1316; }
+.plan .edges { stroke: #46575f; }
+.plan .walls, .plan .zero, .plan .inner .bar, .plan .inner .tick { stroke: #e4ecef; }
+.plan .rect { stroke: #a3b4bc; }
+.plan .door .bar, .plan .door .arrow { stroke: #6cb8ff; }
+.plan .door .arrow, .plan .door text { fill: #6cb8ff; }
+.plan .opening .bar, .plan .opening .arrow { stroke: #ffa04d; }
+.plan .opening .arrow { fill: #263237; }
+.plan text { stroke: #263237; }
+.plan .opening text { fill: #ffa04d; }
+}
+</style>
+<rect class="ground" x="-760" y="-575" width="1520" height="1225"/>
+<path class="floor l0" d="M-490 290L490 290L490 -290ZM-490 290L490 -290L-490 -290ZM-100 400L100 400L100 310ZM-100 400L100 310L-100 310Z"/>
+<path class="floor l4" d="M-450 200L-300 200L-300 -200ZM-450 200L-300 -200L-450 -200Z"/>
+<path class="edges" d="M-510 310L-510 290M-510 310L-510 -310M-510 310L-490 310M-510 310L-490 -310M-510 310L-50 310M-510 310L-50 290M-510 310L510 310M-510 310L510 -310M-510 290L-50 290M-510 -290L-510 -310M-510 -290L300 -290M-510 -290L300 -310M-510 -310L-490 -310M-510 -310L300 -310M-510 -310L510 -310M-490 310L-490 -310M-210 310L-210 -50M-210 310L-190 310M-210 310L-190 -50M-210 -50L-190 -50M-210 -150L-210 -310M-210 -150L-190 -150M-210 -150L-190 -310M-210 -310L-190 -310M-205 -50L-205 -150M-205 -50L-195 -50M-205 -50L-195 -150M-205 -150L-195 -150M-195 -50L-195 -150M-190 310L-190 -50M-190 -150L-190 -310M-50 310L-50 290M-50 305L-50 295M-50 305L50 305M-50 305L50 295M-50 295L50 295M50 310L50 290M50 310L510 310M50 310L510 290M50 305L50 295M50 290L510 290M190 310L190 -310M190 310L210 310M190 310L210 -310M190 -310L210 -310M210 310L210 -310M300 -290L300 -310M400 -290L400 -310M400 -290L510 -290M400 -290L510 -310M400 -310L510 -310M490 310L490 90M490 310L510 310M490 310L510 90M490 90L490 -90M490 90L510 90M490 90L510 -90M490 -90L490 -310M490 -90L510 -90M490 -90L510 -310M490 -310L510 -310M510 310L510 290M510 310L510 90M510 310L510 -310M510 90L510 -90M510 -90L510 -310M510 -290L510 -310"/>
+<path class="walls" d="M-510 310L-510 299M-510 310L-510 -31M-510 310L-499 310M-510 310L-257 310M-510 299L-510 290M-510 290L-257 290M-510 -31L-510 -310M-510 -290L-510 -301M-510 -290L-64 -290M-510 -301L-510 -310M-510 -310L-499 -310M-510 -310L-64 -310M-499 310L-490 310M-499 -310L-490 -310M-490 310L-490 -31M-490 -31L-490 -310M-257 310L-50 310M-257 290L-50 290M-210 310L-210 112M-210 310L-199 310M-210 112L-210 -50M-210 -50L-199 -50M-210 -150L-210 -238M-210 -150L-199 -150M-210 -238L-210 -310M-210 -310L-199 -310M-205 -50L-205 -105M-205 -50L-200 -50M-205 -105L-205 -150M-205 -150L-200 -150M-200 -50L-195 -50M-200 -150L-195 -150M-199 310L-190 310M-199 -50L-190 -50M-199 -150L-190 -150M-199 -310L-190 -310M-195 -50L-195 -105M-195 -105L-195 -150M-190 310L-190 112M-190 112L-190 -50M-190 -150L-190 -238M-190 -238L-190 -310M-64 -290L300 -290M-64 -310L300 -310M-50 310L-50 299M-50 305L-50 300M-50 305L5 305M-50 300L-50 295M-50 299L-50 290M-50 295L5 295M5 305L50 305M5 295L50 295M50 310L50 299M50 310L303 310M50 305L50 300M50 300L50 295M50 299L50 290M50 290L303 290M190 310L190 -31M190 310L201 310M190 -31L190 -310M190 -310L201 -310M201 310L210 310M201 -310L210 -310M210 310L210 -31M210 -31L210 -310M300 -290L300 -301M300 -301L300 -310M303 310L510 310M303 290L510 290M400 -290L400 -301M400 -290L460 -290M400 -301L400 -310M400 -310L460 -310M460 -290L510 -290M460 -310L510 -310M490 310L490 189M490 310L501 310M490 189L490 90M490 90L501 90M490 -90L490 -211M490 -90L501 -90M490 -211L490 -310M490 -310L501 -310M501 310L510 310M501 90L510 90M501 -90L510 -90M501 -310L510 -310M510 310L510 299M510 310L510 189M510 299L510 290M510 189L510 90M510 -90L510 -211M510 -211L510 -310M510 -290L510 -301M510 -301L510 -310"/>
+<path class="rect" d="M-510 310L510 310L510 -310L-510 -310Z"/>
+<path class="zero" d="M-50 0H50M0 -50V50"/>
+<g class="door"><path class="bar" d="M-50 300L50 300"/><path class="arrow" d="M0 300L0 380M0 460L45 380L-45 380Z"/><text x="0" y="530" dy=".35em">0.10</text></g>
+<g class="opening"><path class="bar" d="M400 -285L300 -285"/><path class="arrow" d="M350 -285L350 -365M350 -445L305 -365L395 -365Z"/><text x="350" y="-515" dy=".35em">0.10</text></g>
+<g class="inner"><path class="bar" d="M-200 -50L-200 -150"/><path class="tick" d="M-235 -50L-165 -50M-235 -150L-165 -150"/></g>
+</svg>

@@ -29,8 +29,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New command `model plan` (MCP tool `model_plan`): the floor plan of a class, a model path or a `.p3d` file as SVG
+  or PNG, with the doors and openings of a building (#200).
 - dayzmake-core: the new module `building` tells which models are buildings. It gets their outline, entrances and
-  inner doors, and their category, style and number of storeys (#200). No command of dayzmake uses it yet.
+  inner doors, and their category, style and number of storeys (#200).
+- dayzmake-core: the new module `plan` draws floor plans as SVG, and `render::render_plan` as pictures (#200).
 
 ### 3.4.1
 
@@ -600,6 +603,7 @@ Usage:
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
+    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -633,11 +637,12 @@ Commands:
                 with -m, from mods: class, find, sub, enum, chain, src, grep, defines, update;
                 config looks up a config class (inheritance chain, resolved properties);
                 mods lists the installed mods.
-    model       The size, the ground, the placement height and the pictures of models: info and render
-                for one class, model path or .p3d file, find to search all models of the game and
-                of the mods. check finds the faults of MLOD models (files or folders) and diff
-                lists what is different between two of them. edit changes one of them: its proxies, faces,
-                mass and memory points. export writes one as JSON and import makes a model from JSON.
+    model       The size, the ground, the placement height, the pictures and the floor plans of
+                models: info, render and plan for one class, model path or .p3d file, find to
+                search all models of the game and of the mods. check finds the faults of MLOD
+                models (files or folders) and diff lists what is different between two of them.
+                edit changes one of them: its proxies, faces, mass and memory points. export
+                writes one as JSON and import makes a model from JSON.
                 check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
@@ -701,10 +706,13 @@ Options:
     --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
                                       from above. 180 shows the back. Only the angled view takes an
                                       angle that is not a multiple of 90.
-    --background <colour>       model render: light or dark. dark gives a black page with white labels,
-                                      for an object with white parts; light without it.
-    --size <px>                 model render: the width and height of the picture, 64 to 4096;
-                                      1024 without it.
+    --cut <m>                   model plan: the height over the zero of the model at which the walls
+                                      are cut, -1000 to 1000 m; 1.2 without it.
+    --background <colour>       model render, model plan (.png only): light or dark; light without it.
+                                      model render: dark gives a black page with white labels, for an
+                                      object with white parts.
+    --size <px>                 model render, model plan (.png only): the width and height of the
+                                      picture, 64 to 4096; 1024 without it.
     --ignore-case               api grep: match case-insensitively.
     --cat                       api src: print the full source files.
     --context <n>               api src: print n lines around each declaration, with line numbers.
@@ -817,7 +825,7 @@ dayzmake api update                           # rebuild the cache now
 ## Sizes and placement of objects
 
 `dayzmake model check <file or folder>` finds the faults of your editable models (see
-[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find` and `render` of
+[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find`, `render` and `plan` of
 `dayzmake model` answer three questions about objects: how large is it, how does it look, and at which height do
 I place it? They read the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
 quick.
@@ -827,6 +835,7 @@ dayzmake model info Land_Wall_Gate_Wood1      # size, ground, placement height, 
 dayzmake model find wall gate wood            # search by words
 dayzmake model find --max-size x1.5x --regex fence   # search by size
 dayzmake model render Land_Wall_Gate_Wood1 gate.png  # a picture with front, side, top and angled views
+dayzmake model plan Land_House_2W03 house.svg        # the floor plan with doors and openings
 ```
 
 The size, the ground and `model find` include the fixed parts of an object. Attachment slots and the seats of
@@ -839,6 +848,12 @@ ground line at the zero of the author. `--view` gives one view, `--size` its siz
 back and the other side. `--background dark` gives a black page, on which white parts are easier to see. The picture
 of a class has the axes of the game, so a turned class is drawn turned, and the command says so. Attachment slots and seats are
 empty; the command says how many attachment slots. Macro maps are not applied, so some vehicle parts look white.
+
+`model plan` draws the view from above into an SVG or PNG file, by the extension of the target. It has the floors, the
+walls cut at 1.2 m (`--cut`), the zero of the author, and for a building its doors and openings. An outside door has a
+filled arrow outwards, an opening a hollow arrow, each with the height of the sill. For a model that is no building, the
+command says that it does not search doors. `--cut` changes only the cut walls and the inner doors. A `.p3d` file, editable (MLOD)
+or binarized, needs no DayZ install. So you can check a house before you binarize it.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.
@@ -873,6 +888,9 @@ Tools:
 - `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `turn`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
+- `model_plan`: `dayzmake model plan`. It returns the plan as MCP image content. A `target` also writes it to a `.svg`
+  or `.png` file. It takes `name`, `target`, `cut`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and
+  `refresh`.
 - `pbo_inspect`, `pbo_cat`, `pbo_unpack`, `extract`, `pbo_pack`, `pbo_build`, `pbo_sign`, `pbo_verify`, `key_generate`,
   `config_rapify`, `config_derapify`, `config_preprocess`, `paa_to_image`, `image_to_paa`, `binarize`: the file
   commands with the arguments of their CLI counterparts. No tool overwrites a file unless you set `force`.
