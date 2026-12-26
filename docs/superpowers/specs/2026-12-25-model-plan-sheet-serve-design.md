@@ -131,6 +131,9 @@ The view from above, x to the right and z up, in the axes of the model file, cou
 
 Doors, openings and inner doors differ in form and not only in colour. The plan has all outside doors and openings, at any
 height, as the Náves sheet has. It has an inner door only when the cut goes through its leaf. The table has all doors. A caller of core can switch each layer off and give its own marks.
+`model plan` and `model_plan` apply the shipped correction to a model of the catalogue, not to a loose file, by the
+rule of the sheet, and a `Corrected:` line says it.
+
 A model without a Geometry LOD has no plan. `model plan` then gives an error, and the page says "no collision mesh".
 
 ## Approaches

@@ -1,5 +1,6 @@
 //! `dayzmake model plan`: the floor plan of one model as SVG or PNG. The plan and its picture come from
-//! `dayzmake-core`; this module finds the model and checks the options.
+//! `dayzmake-core`; this module finds the model and checks the options. A model of the game or of a mod has its
+//! shipped correction, a loose file has none.
 
 use std::io::{Cursor, Error};
 use std::path::Path;
@@ -9,13 +10,16 @@ use super::model::{
 };
 use crate::api::ApiContext;
 use crate::api::models::{Loaded, load_catalogue};
-use dayzmake_core::building::Meshes;
+use dayzmake_core::building::{
+    Building, CorrectionOptions, CorrectionState, Corrections, Field, Meshes, apply_correction,
+    building_shape, fingerprint,
+};
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 use dayzmake_core::image::ImageFormat;
 use dayzmake_core::index::catalogue::model_key;
 use dayzmake_core::measure::read_model_file;
-use dayzmake_core::plan::{Plan, PlanOptions};
+use dayzmake_core::plan::{Plan, PlanOptions, marks_of};
 use dayzmake_core::render::{Assets, LookupAssets, RenderOptions, render_plan};
 use dayzmake_core::warning::WarningSink;
 
@@ -108,8 +112,8 @@ pub struct Drawn {
     pub header: Vec<String>,
     /// The game turns the named class by 180 degrees.
     reversed: bool,
-    /// Why the plan has no doors and no rectangle; None for a building.
-    no_doors: Option<&'static str>,
+    /// The lines about the correction of the model, and why the plan has no doors and no rectangle.
+    lines: Vec<String>,
 }
 
 impl Drawn {
@@ -165,7 +169,7 @@ impl Drawn {
                     .to_string(),
             ]);
         }
-        notes.extend(self.no_doors.map(ToString::to_string));
+        notes.extend(self.lines.iter().cloned());
         notes
     }
 }
@@ -184,26 +188,74 @@ fn model_of(loaded: &Loaded, name: &str) -> Result<(String, bool), Error> {
 }
 
 /// The plan of the model in `bytes`, with the entrances and the rectangle when it is a building, else with why it
-/// has none.
+/// has none. With `corrections`, the building has the correction of `model`, by the rule of a sheet. The second
+/// value is the lines that say this.
 fn plan_of(
     bytes: &[u8],
     model: &str,
     options: &PlanOptions,
-) -> Result<(Plan, Option<&'static str>), Error> {
+    corrections: Option<&Corrections>,
+) -> Result<(Plan, Vec<String>), Error> {
     let shown = printable(model);
     let failed = |why: Error| error!("cannot draw the plan of {shown}: {why}");
     let meshes = Meshes::read(bytes)
         .map_err(failed)?
         .ok_or_else(|| error!("{shown} has no Geometry LOD, so it has no plan"))?;
-    let (plan, shape) = Plan::of_building(&meshes, options).map_err(failed)?;
-    let no_doors = if shape.is_some() {
-        None
-    } else if meshes.collision.has_components() {
-        Some(NO_BUILDING)
+    let shape = building_shape(&meshes).map_err(failed)?;
+    let mut notes = Vec::new();
+    let shape = shape.map(|shape| {
+        let Some(correction) = corrections.and_then(|all| all.get(model)) else {
+            return shape;
+        };
+        let applied =
+            CorrectionOptions::default().with_correction(correction, fingerprint(&meshes));
+        let building = apply_correction(model, shape, &applied);
+        notes.push(corrected(&building));
+        building.shape
+    });
+    let marks = shape
+        .as_ref()
+        .map_or_else(Vec::new, |shape| marks_of(shape, options.cut));
+    let rect = shape.as_ref().map(|shape| &shape.rect);
+    let plan = Plan::new(&meshes, rect, &marks, options).map_err(failed)?;
+    if shape.is_none() {
+        let why = if meshes.collision.has_components() {
+            NO_BUILDING
+        } else {
+            NO_COMPONENTS
+        };
+        notes.push(why.to_string());
+    }
+    Ok((plan, notes))
+}
+
+/// The line about the correction of a building.
+fn corrected(building: &Building) -> String {
+    let fields: Vec<&str> = building
+        .corrected
+        .iter()
+        .map(|field| match field {
+            Field::Category => "category",
+            Field::Style => "style",
+            Field::Storeys => "storeys",
+            Field::Entrances => "entrances",
+            Field::Exclusion => "exclusion",
+            _ => "another value",
+        })
+        .collect();
+    let fields = if fields.is_empty() {
+        "nothing".to_string()
     } else {
-        Some(NO_COMPONENTS)
+        fields.join(", ")
     };
-    Ok((plan, no_doors))
+    if building.correction == CorrectionState::Outdated {
+        format!(
+            "Corrected:  {fields}. The shipped correction is for another version of the model: its \
+             entrances and storeys do not count."
+        )
+    } else {
+        format!("Corrected:  {fields} (shipped correction).")
+    }
 }
 
 /// `dayzmake model plan`: the plan of a class, a model path or a loose `.p3d` file. A loose file needs no
@@ -221,6 +273,8 @@ pub fn plan(
     warnings: &mut dyn WarningSink,
 ) -> Result<Drawn, Error> {
     let mut header = Vec::new();
+    // a loose file is not a model of the game, whatever its name is
+    let mut corrections = None;
     let (model, bytes, reversed) = if is_loose(name) {
         let bytes =
             read_model_file(Path::new(name)).map_err(|why| error!("{}: {why}", printable(name)))?;
@@ -232,15 +286,77 @@ pub fn plan(
             .read(&model)
             .unwrap_or_else(|| Err(error!("model not found")))
             .map_err(|why| error!("cannot draw the plan of {}: {why}", printable(&model)))?;
+        corrections = Some(Corrections::shipped()?);
         (model, bytes, reversed)
     };
-    let (plan, no_doors) = plan_of(&bytes, &model, &request.plan)?;
+    let (plan, lines) = plan_of(&bytes, &model, &request.plan, corrections.as_ref())?;
     Ok(Drawn {
         plan,
-        no_doors,
+        lines,
         request: request.clone(),
         model,
         header,
         reversed,
     })
+}
+
+#[cfg(test)]
+#[path = "../../crates/dayzmake-core/tests/support/house.rs"]
+mod house;
+#[cfg(test)]
+#[path = "../../crates/dayzmake-core/tests/support/house_mlod.rs"]
+mod house_mlod;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MODEL: &str = r"dz\structures\residential\houses\a.p3d";
+
+    fn corrections(version: &str, lines: &str) -> Corrections {
+        Corrections::parse(&format!(
+            "[model.'{MODEL}']\nmade_for = [{{ fingerprint = \"{version}\", build = \"b\" }}]\n{lines}\n"
+        ))
+        .unwrap()
+    }
+
+    /// The SVG and the notes of the synthetic house with `corrections`.
+    fn planned(corrections: Option<&Corrections>) -> (String, Vec<String>) {
+        let bytes = super::house_mlod::mlod(&super::house::house());
+        let (plan, notes) = plan_of(&bytes, MODEL, &PlanOptions::default(), corrections).unwrap();
+        (plan.to_svg(), notes)
+    }
+
+    #[test]
+    fn a_correction_of_the_catalogue_changes_the_plan() {
+        let bytes = super::house_mlod::mlod(&super::house::house());
+        let version = fingerprint(&Meshes::read(&bytes).unwrap().unwrap()).to_string();
+        let lines = "entrances = [{ at = [0, 9], dir = [0, 1], width = 2, kind = \"opening\" }]";
+
+        let (computed, notes) = planned(None);
+        assert!(
+            computed.contains("class=\"door\"") && notes.is_empty(),
+            "{notes:?}"
+        );
+
+        let (current, notes) = planned(Some(&corrections(&version, lines)));
+        assert!(!current.contains("class=\"door\""), "the door is gone");
+        assert!(current.contains("class=\"opening\""));
+        assert_eq!(notes, ["Corrected:  entrances (shipped correction)."]);
+
+        let other = "1:0000000000000000000000000000000000000001";
+        let (outdated, notes) = planned(Some(&corrections(other, lines)));
+        assert_eq!(outdated, computed);
+        assert_eq!(
+            notes,
+            [
+                "Corrected:  nothing. The shipped correction is for another version of the model: \
+              its entrances and storeys do not count."
+            ]
+        );
+
+        let (excluded, notes) = planned(Some(&corrections(&version, "exclude = true")));
+        assert_eq!(excluded, computed, "an excluded model is still drawn");
+        assert_eq!(notes, ["Corrected:  exclusion (shipped correction)."]);
+    }
 }

@@ -312,6 +312,7 @@ has the picture also for an SVG target. A call that fails has only the text.
 | SVG `target` | `wrote <target>` |
 
 For a turned class, two `Turned:` lines follow. For a model [without doors](model.md#models-without-doors), a `No doors:` line says why.
+For a model with a [shipped correction](model.md#shipped-corrections), a `Corrected:` line names the corrected values.
 [`model plan`](model.md#dayzmake-model-plan) says how to read the plan.
 
 For an SVG `target`, the returned picture is 1024 px and light. The call writes the file before it draws the picture.
