@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use super::record::{CHANGED, Indexed, ModelRecord, is_indexed, problem};
+use super::record::{Indexed, ModelRecord, file_changed, is_indexed, problem};
 use crate::error::printable;
 use crate::image::ImageFormat;
 use crate::index::cache::write_unsynced;
@@ -653,7 +653,7 @@ fn finish(
     }
     // the PBO can be replaced between the reading for the record and that for the drawing
     if !list.model_is_indexed(loaded, indexed) {
-        problem(record, CHANGED, None, warnings);
+        file_changed(record, warnings);
         return Ok(());
     }
     let dir = &options.dir;
@@ -813,7 +813,7 @@ pub(super) fn make(
         if let Some(list) = &list
             && !list.model_is_indexed(loaded, indexed)
         {
-            problem(record, CHANGED, None, warnings);
+            file_changed(record, warnings);
             return Ok(());
         }
         if let Some(mut list) = list
@@ -1063,6 +1063,7 @@ mod tests {
         let pictures_of = |loaded: &Loaded| {
             let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
             let mut record = ModelRecord::new("dz\\a\\a.p3d");
+            record.is_building = true;
             let mut warnings = Warnings::new();
             make(
                 loaded,
@@ -1074,16 +1075,18 @@ mod tests {
                 &mut warnings,
             )
             .unwrap();
-            (record.pictures.len(), record.problems)
+            (record.pictures.len(), record.is_building, record.problems)
         };
+        // what was read from the old file does not stay
         let changed = (
             0,
+            false,
             vec!["the model file changed after it was indexed".to_owned()],
         );
         // drawn
         assert_eq!(pictures_of(&old), changed);
         // stored by a run that knows the new file
-        assert_eq!(pictures_of(&reload()), (6, Vec::new()));
+        assert_eq!(pictures_of(&reload()), (6, true, Vec::new()));
         assert_eq!(pictures_of(&old), changed);
     }
 }
