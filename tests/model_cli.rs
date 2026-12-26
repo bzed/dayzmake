@@ -2892,6 +2892,220 @@ fn edit_add_proxy_refuses_a_model_that_starts_with_proxy() {
     assert!(err.contains("without \"proxy:\""), "{err}");
 }
 
+/// The engine frame must be the wanted one, within 1e-5.
+fn assert_frame(got: [[f32; 3]; 3], want: [[f32; 3]; 3]) {
+    for (row, wanted) in got.iter().zip(want) {
+        for (value, other) in row.iter().zip(wanted) {
+            assert!((value - other).abs() < 1e-5, "{got:?} {want:?}");
+        }
+    }
+}
+
+/// The engine frame of a proxy that looks to +z and stands up.
+const UPRIGHT: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// The engine frame of a proxy that looks to +x and stands up.
+const LOOKING_RIGHT: [[f32; 3]; 3] = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
+
+#[test]
+fn edit_moves_and_turns_a_proxy() {
+    let world = Edit::new();
+    // forward is +x and up is +y: the proxy looks to the right of the model
+    let (out, model) = world.edit(&["--add-proxy", "\\x\\lamp=0,1,0;1,0,0;0,1,0"]);
+    assert_eq!(
+        out,
+        "add-proxy: \"proxy:\\x\\lamp.001\" at (0, 1, 0) forward (1, 0, 0), up (0, 1, 0) in 2 \
+         visual LODs\n"
+    );
+    for lod in &model.lods[..2] {
+        let proxy = lod.proxy("proxy:\\x\\lamp.001").expect("proxy");
+        assert_eq!(proxy.position, [0.0, 1.0, 0.0]);
+        assert_frame(proxy.engine_frame(), LOOKING_RIGHT);
+    }
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+
+    // a move keeps the frame and the size
+    let (out, model) = world.edit(&["--move-proxy", "proxy:\\x\\lamp.001=1,2,3"]);
+    assert_eq!(
+        out,
+        "move-proxy: \"proxy:\\x\\lamp.001\" at (1, 2, 3) in LOD 0 (Resolution 1), LOD 1 \
+         (Resolution 2)\n"
+    );
+    for lod in &model.lods[..2] {
+        let proxy = lod.proxy("proxy:\\x\\lamp.001").expect("proxy");
+        assert_eq!(proxy.selection, "proxy:\\x\\lamp.001");
+        assert_eq!(proxy.position, [1.0, 2.0, 3.0]);
+        assert_frame(proxy.engine_frame(), LOOKING_RIGHT);
+        assert!((proxy.size - 0.001).abs() < 1e-5, "{}", proxy.size);
+    }
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+
+    // a turn keeps the position and the size
+    let (out, model) = world.edit(&["--turn-proxy", "proxy:\\x\\lamp.001=0,0,1;0,1,0"]);
+    assert_eq!(
+        out,
+        "turn-proxy: \"proxy:\\x\\lamp.001\" forward (0, 0, 1), up (0, 1, 0) in LOD 0 (Resolution \
+         1), LOD 1 (Resolution 2)\n"
+    );
+    for lod in &model.lods[..2] {
+        let proxy = lod.proxy("proxy:\\x\\lamp.001").expect("proxy");
+        assert_eq!(proxy.position, [1.0, 2.0, 3.0]);
+        assert_frame(proxy.engine_frame(), UPRIGHT);
+        assert!((proxy.size - 0.001).abs() < 1e-5, "{}", proxy.size);
+    }
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+
+    // both in one call: the move runs first, and the turn then sets the axes
+    let (out, model) = world.edit(&[
+        "--move-proxy",
+        "proxy:\\x\\lamp.001=4,5,6",
+        "--turn-proxy",
+        "proxy:\\x\\lamp.001=1,0,0;0,1,0",
+    ]);
+    assert_eq!(
+        out,
+        "move-proxy: \"proxy:\\x\\lamp.001\" at (4, 5, 6) in LOD 0 (Resolution 1), LOD 1 \
+         (Resolution 2)\n\
+         turn-proxy: \"proxy:\\x\\lamp.001\" forward (1, 0, 0), up (0, 1, 0) in LOD 0 (Resolution \
+         1), LOD 1 (Resolution 2)\n"
+    );
+    let proxy = model.lods[1].proxy("proxy:\\x\\lamp.001").expect("proxy");
+    assert_eq!(proxy.position, [4.0, 5.0, 6.0]);
+    assert_frame(proxy.engine_frame(), LOOKING_RIGHT);
+}
+
+#[test]
+fn edit_move_proxy_needs_a_turn_for_an_ambiguous_triangle() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods[0]
+        .add_proxy("x", 1, &ProxyPlacement::at([0.0; 3]))
+        .expect("add");
+    // the legs to +y and +z have the same length: the two smaller angles are equal
+    let first = model.lods[0].points.len() - 3;
+    let corners = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for (point, corner) in model.lods[0].points[first..].iter_mut().zip(corners) {
+        point.coords = corner.into();
+    }
+    let proxy = model.lods[0].proxy("proxy:x.001").expect("proxy");
+    assert!(proxy.ambiguous);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+
+    let err = world.fail(&["--move-proxy", "proxy:x.001=1,2,3"]);
+    assert!(
+        err.contains("the triangle gives no clear axes; use --turn-proxy too"),
+        "{err}"
+    );
+    assert!(err.contains("--move-proxy"), "{err}");
+
+    // the same call with a turn of the same name gives the axes
+    let (out, model) = world.edit(&[
+        "--move-proxy",
+        "proxy:x.001=1,2,3",
+        "--turn-proxy",
+        "proxy:x.001=0,0,1;0,1,0",
+    ]);
+    assert_eq!(
+        out,
+        "move-proxy: \"proxy:x.001\" at (1, 2, 3) in LOD 0 (Resolution 1)\n\
+         turn-proxy: \"proxy:x.001\" forward (0, 0, 1), up (0, 1, 0) in LOD 0 (Resolution 1)\n"
+    );
+    let proxy = model.lods[0].proxy("proxy:x.001").expect("proxy");
+    assert_eq!(proxy.position, [1.0, 2.0, 3.0]);
+    assert_frame(proxy.engine_frame(), UPRIGHT);
+}
+
+#[test]
+fn edit_turn_proxy_keeps_the_place_and_size_of_each_lod() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    // the same name in both visual LODs, at different places and with different sizes
+    for (index, placement) in [
+        (0, ProxyPlacement::at([0.0, 1.0, 0.0])),
+        (1, ProxyPlacement::at([3.0, 0.0, 2.0]).with_size(0.5)),
+    ] {
+        model.lods[index]
+            .add_proxy("x", 1, &placement)
+            .expect("add");
+    }
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+
+    let (out, model) = world.edit(&["--turn-proxy", "proxy:x.001=0,0,1;0,1,0"]);
+    assert_eq!(
+        out,
+        "turn-proxy: \"proxy:x.001\" forward (0, 0, 1), up (0, 1, 0) in LOD 0 (Resolution 1), LOD \
+         1 (Resolution 2)\n"
+    );
+    for (index, position, size) in [(0, [0.0, 1.0, 0.0], 0.001), (1, [3.0, 0.0, 2.0], 0.5)] {
+        let proxy = model.lods[index].proxy("proxy:x.001").expect("proxy");
+        assert_eq!(proxy.position, position, "LOD {index}");
+        assert!(
+            (proxy.size - size).abs() < 1e-5,
+            "LOD {index}: {}",
+            proxy.size
+        );
+        assert_frame(proxy.engine_frame(), UPRIGHT);
+    }
+}
+
+#[test]
+fn edit_proxy_edits_refuse_a_bad_value() {
+    let world = Edit::new();
+    for (args, wanted) in [
+        (
+            vec!["--move-proxy", "proxy:x.001=1,2"],
+            "--move-proxy must be a name, \"=\" and three numbers x,y,z",
+        ),
+        (
+            vec!["--turn-proxy", "proxy:x.001=1,2,3"],
+            "--turn-proxy must be a name, \"=\" and two directions fx,fy,fz;ux,uy,uz",
+        ),
+        (
+            vec!["--turn-proxy", "proxy:x.001=1,2,3;4,5,6;7,8,9"],
+            "--turn-proxy must be a name, \"=\" and two directions fx,fy,fz;ux,uy,uz",
+        ),
+        (
+            vec!["--turn-proxy", "proxy:x.001=0,0,0;0,1,0"],
+            "the forward direction has no length",
+        ),
+        (
+            vec!["--turn-proxy", "proxy:x.001=0,0,1;0,0,1"],
+            "it must be from 0.1 to 179.9",
+        ),
+        (
+            vec!["--turn-proxy", "proxy:x.001=0,0,1;0,0,-1"],
+            "it must be from 0.1 to 179.9",
+        ),
+        (
+            vec!["--add-proxy", "x=0,0,0;1,0,0"],
+            "--add-proxy must be a name, \"=\" and a position x,y,z",
+        ),
+        (
+            vec!["--add-proxy", "x=0,0,0;1,0,0;0,1,0;0,0,1"],
+            "--add-proxy must be a name, \"=\" and a position x,y,z",
+        ),
+        (
+            vec!["--add-proxy", "x=0,0,0;0,0,1;0,0,1"],
+            "it must be from 0.1 to 179.9",
+        ),
+        (
+            vec!["--move-proxy", "proxy:none.001=1,2,3"],
+            "--move-proxy: no LOD has the proxy \"proxy:none.001\"",
+        ),
+        (
+            vec!["--turn-proxy", "proxy:none.001=0,0,1;0,1,0"],
+            "--turn-proxy: no LOD has the proxy \"proxy:none.001\"",
+        ),
+    ] {
+        let err = world.fail(&args);
+        assert!(err.contains(wanted), "{args:?}: {err}");
+    }
+}
+
 #[test]
 fn edit_makes_the_visual_lods_double_sided() {
     let world = Edit::new();
@@ -3144,12 +3358,19 @@ fn edit_properties_need_a_geometry_lod() {
 #[test]
 fn edits_run_in_the_documented_order() {
     let world = Edit::new();
-    let (_, _) = world.edit(&["--add-proxy", "x=9,9,9", "--property", "class=house"]);
+    let (_, _) = world.edit(&[
+        "--add-proxy",
+        "x=9,9,9",
+        "--add-proxy",
+        "gone=9,9,9",
+        "--property",
+        "class=house",
+    ]);
     fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
     // the options are given in the reverse of the order in which they run
     let (out, model) = world.edit(&[
         "--add-proxy",
-        "x=1,2,3",
+        "y=1,2,3",
         "--memory-point",
         "m=1,2,3",
         "--mass",
@@ -3169,7 +3390,11 @@ fn edits_run_in_the_documented_order() {
         "--scale",
         "2",
         "--remove-proxy",
-        "proxy:x.001",
+        "proxy:gone.001",
+        "--move-proxy",
+        "proxy:x.001=4,5,6",
+        "--turn-proxy",
+        "proxy:x.001=0,0,1;0,1,0",
         "--from-blender",
     ]);
     let edits: Vec<&str> = out
@@ -3195,6 +3420,8 @@ fn edits_run_in_the_documented_order() {
             "add-box",
             "mass",
             "memory point",
+            "move-proxy",
+            "turn-proxy",
             "add-proxy"
         ]
     );
@@ -3204,13 +3431,18 @@ fn edits_run_in_the_documented_order() {
     );
     // the positions on the command line are not converted
     assert_eq!(
-        model.lods[0].proxy("proxy:x.001").expect("proxy").position,
+        model.lods[0].proxy("proxy:y.001").expect("proxy").position,
         [1.0, 2.0, 3.0]
+    );
+    // the move runs after the scale and the turn of the model, which move the proxy triangle too
+    assert_eq!(
+        model.lods[0].proxy("proxy:x.001").expect("proxy").position,
+        [4.0, 5.0, 6.0]
     );
     let memory = model.memory_points().expect("memory points");
     assert_eq!(memory[0].1, [[1.0, 2.0, 3.0]]);
-    // the quad and its twin are two triangles each, the proxy has one face
-    assert_eq!(model.lods[0].faces.len(), 5);
+    // the quad and its twin are two triangles each, and the two proxies have one face each
+    assert_eq!(model.lods[0].faces.len(), 6);
 }
 
 /// A LOD that is a closed box of 1 m from (0, 0, 0) to (1, 1, 1), with its faces and normals
@@ -3436,9 +3668,15 @@ fn a_failed_edit_leaves_the_target() {
     write(&world.0.home.join("b.p3d"), b"old");
     let before = fs::read(world.0.home.join("a.p3d")).expect("read");
     // the first edit changes the model, the second one fails
-    let edits: [&[&str]; 2] = [
+    let edits: [&[&str]; 3] = [
         &["--from-blender", "--remove-proxy", "proxy:none.001"],
         &["--triangulate", "--add-proxy", "x.p3d=0,0,0"],
+        &[
+            "--memory-point",
+            "m=0,0,0",
+            "--move-proxy",
+            "proxy:none.001=1,2,3",
+        ],
     ];
     for target in ["a.p3d", "b.p3d"] {
         for edit in edits {
@@ -3531,6 +3769,24 @@ fn edit_refuses_a_proxy_selection_that_a_lod_has_more_than_once() {
         err.contains("LOD 0 (Resolution 1) has 20001 selections with the name \"proxy:x.001\""),
         "{err}"
     );
+    assert!(
+        err.contains("--remove-proxy needs a name that one selection has"),
+        "{err}"
+    );
+    // the other proxy edits name their option in front
+    for (option, value) in [
+        ("--move-proxy", "proxy:x.001=1,2,3"),
+        ("--turn-proxy", "proxy:x.001=0,0,1;0,1,0"),
+    ] {
+        let err = world.fail(&[option, value]);
+        assert!(
+            err.contains(&format!(
+                "{option}: LOD 0 (Resolution 1) has 20001 selections with the name \
+                     \"proxy:x.001\""
+            )),
+            "{err}"
+        );
+    }
 }
 
 #[test]

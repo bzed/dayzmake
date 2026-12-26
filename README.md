@@ -29,6 +29,10 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model edit` moves and turns a proxy in each LOD that has it (options `--move-proxy` and `--turn-proxy`, MCP
+  arguments `move_proxies` and `turn_proxies`). The move keeps the axes and the size of the proxy. The turn keeps
+  its position and its size, and sets its axes from two directions of the attached model. `--add-proxy` (MCP
+  argument `add_proxies`) takes the same directions after the position (#211).
 - `model edit` scales, turns and moves a model (options `--scale`, `--rotate` and `--move`, MCP arguments `scale`,
   `rotate` and `move`). The three edits form one movement around the zero of the model, in the order scale, rotate,
   move. Option `--only-lod` (MCP argument `only_lods`) names the LODs of the movement, and `--only-selection` (MCP
@@ -638,7 +642,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -743,7 +747,15 @@ Options:
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
-    --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs.
+    --move-proxy <name=x,y,z>   model edit: move the proxy with this selection name to this position in
+                                each LOD that has it. Its axes and its size stay.
+    --turn-proxy <name=fx,fy,fz;ux,uy,uz>
+                                model edit: turn the proxy with this selection name in each LOD that has
+                                it. Its z axis points along fx,fy,fz and its y axis is as near to
+                                ux,uy,uz as possible. Its position and its size stay.
+    --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs, with the axes of
+                                the model or with two directions after the position:
+                                model=x,y,z;fx,fy,fz;ux,uy,uz.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
                                 visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,

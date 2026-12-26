@@ -2850,6 +2850,78 @@ fn mcp_model_edit_moves() {
 }
 
 #[test]
+fn mcp_model_edit_moves_and_turns_proxies() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut model =
+        P3D::read(&mut std::io::Cursor::new(model_without_component())).expect("read MLOD");
+    // a visual LOD, which is where a proxy goes
+    model.lods[0].resolution = 1.0;
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    fs::write(tmp.path().join("a.p3d"), bytes).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"w.p3d",
+                    "add_proxies":["x=0,1,0;1,0,0;0,1,0"]}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"w.p3d","target":"y.p3d",
+                    "move_proxies":["proxy:x.001=1,2,3"]}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"y.p3d","target":"z.p3d",
+                    "turn_proxies":["proxy:x.001=0,0,1;0,1,0"]}),
+            ),
+            call(
+                4,
+                "model_edit",
+                &json!({"source":"z.p3d","target":"e.p3d",
+                    "turn_proxies":["proxy:x.001=0,0,1;0,0,1"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "add-proxy: \"proxy:x.001\" at (0, 1, 0) forward (1, 0, 0), up (0, 1, 0) in 1 visual LOD"
+    );
+    assert_eq!(
+        text(&r.replies[1]),
+        "move-proxy: \"proxy:x.001\" at (1, 2, 3) in LOD 0 (Resolution 1)"
+    );
+    assert_eq!(
+        text(&r.replies[2]),
+        "turn-proxy: \"proxy:x.001\" forward (0, 0, 1), up (0, 1, 0) in LOD 0 (Resolution 1)"
+    );
+    for reply in &r.replies[..3] {
+        assert!(!is_error(reply), "{}", r.stdout);
+    }
+    assert!(is_error(&r.replies[3]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[3]).contains("it must be from 0.1 to 179.9"),
+        "{}",
+        text(&r.replies[3])
+    );
+    assert!(!tmp.path().join("e.p3d").exists());
+
+    let bytes = fs::read(tmp.path().join("z.p3d")).expect("read z.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    let proxy = model.lods[0].proxy("proxy:x.001").expect("proxy");
+    assert_eq!(proxy.position, [1.0, 2.0, 3.0]);
+    assert_eq!(
+        proxy.engine_frame(),
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    );
+}
+
+#[test]
 fn mcp_model_edit_sets_and_removes_properties() {
     let tmp = tempfile::tempdir().expect("tmp");
     fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");

@@ -3,7 +3,7 @@
 use std::io::{Cursor, ErrorKind};
 
 use dayzmake_core::odol::{MeshLods, Odol, ReadOptions};
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Proxy, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, P3D, Point, Proxy, ProxyPlacement, Tagg, Vertex};
 
 /// The legs of a triangle with a right angle: 1 to +y and 2 to +z.
 const RIGHT: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]];
@@ -271,4 +271,91 @@ fn a_size_that_does_not_fit_in_f32_is_an_error() {
     assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
     assert!(error.to_string().contains("too large"), "{error}");
     assert_eq!(lod.proxies(), []);
+}
+
+/// The placement must be within 1e-5 of the wanted one.
+fn assert_placement(got: ProxyPlacement, want: ProxyPlacement) {
+    for (got, want) in got.position.iter().zip(want.position) {
+        assert!((got - want).abs() < 1e-5, "{got:?} {want:?}");
+    }
+    for (got, want) in got.frame.iter().flatten().zip(want.frame.iter().flatten()) {
+        assert!((got - want).abs() < 1e-5, "{got:?} {want:?}");
+    }
+    assert!((got.size - want.size).abs() < 1e-5, "{:?}", want.size);
+}
+
+#[test]
+fn facing_gives_the_engine_frame() {
+    // The size is 0.001, as in ProxyPlacement::at.
+    assert_placement(
+        ProxyPlacement::facing([1.0, 2.0, 3.0], [0.0, 0.0, 5.0], [0.0, 2.0, 0.0]).unwrap(),
+        ProxyPlacement::at([1.0, 2.0, 3.0]),
+    );
+    // x to the right, y up and z forward, in a left-handed system
+    assert_placement(
+        ProxyPlacement::facing([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]).unwrap(),
+        ProxyPlacement::engine(
+            [0.0; 3],
+            [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+        ),
+    );
+    // up is as near to the given direction as the z axis allows
+    assert_placement(
+        ProxyPlacement::facing([0.0; 3], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0]).unwrap(),
+        ProxyPlacement::at([0.0; 3]),
+    );
+}
+
+#[test]
+fn facing_keeps_a_very_small_and_a_very_large_direction() {
+    for scale in [1e-30f32, 1e30] {
+        assert_placement(
+            ProxyPlacement::facing([0.0; 3], [scale, 0.0, 0.0], [0.0, scale, 0.0]).unwrap(),
+            ProxyPlacement::engine(
+                [0.0; 3],
+                [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            ),
+        );
+    }
+}
+
+#[test]
+fn facing_refuses() {
+    let at = [1.0, 2.0, 3.0];
+    let forward = [0.0, 0.0, 1.0];
+    for (forward, up) in [
+        ([0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        (forward, [0.0, 0.0, 0.0]),
+        ([f32::INFINITY, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        (forward, [0.0, f32::NAN, 0.0]),
+        // parallel, opposite and 0.057 and 179.94 degrees
+        (forward, forward),
+        (forward, [0.0, 0.0, -1.0]),
+        (forward, [0.0, 0.001, 1.0]),
+        (forward, [0.0, 0.001, -1.0]),
+    ] {
+        let error = ProxyPlacement::facing(at, forward, up).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::InvalidInput,
+            "{forward:?} {up:?}: {error}"
+        );
+    }
+    // 0.11 and 179.8 degrees are allowed
+    for up in [[0.0, 0.002, 1.0], [0.0, 0.0035, -1.0]] {
+        ProxyPlacement::facing(at, forward, up).unwrap();
+    }
+}
+
+#[test]
+fn a_placement_of_a_proxy_puts_it_back() {
+    let mut lod = lod_with(
+        &[[1.0, 2.0, 3.0], [1.0, 2.5, 3.0], [0.9, 2.0, 3.7]],
+        &[&[0, 1, 2]],
+    );
+    let proxy = lod.proxy("proxy:a.001").unwrap();
+    assert!(!proxy.ambiguous);
+    lod.align_proxy("proxy:a.001", &proxy.placement()).unwrap();
+    let back = lod.proxy("proxy:a.001").unwrap();
+    assert_eq!(back, proxy);
 }

@@ -82,6 +82,17 @@ $ dayzmake model edit --add-proxy '\mymod\proxies\lamp=0,1,0' crate.p3d crate_la
 add-proxy: "proxy:\mymod\proxies\lamp.001" at (0, 1, 0) in 1 visual LOD
 ```
 
+`--move-proxy` moves the proxy of each LOD that has it. Its axes and its size stay. `--turn-proxy` turns it: the
+first direction is where the z axis of the attached model must point, and the second one is where its y axis points
+as near as possible. Its position and its size stay. Both take the name of the selection, as `--remove-proxy` does.
+
+```text
+$ dayzmake model edit --move-proxy 'proxy:\mymod\proxies\lamp.001=0,0.9,0' crate_lamp.p3d crate_lamp_low.p3d
+move-proxy: "proxy:\mymod\proxies\lamp.001" at (0, 0.9, 0) in LOD 0 (Resolution 1)
+$ dayzmake model edit --turn-proxy 'proxy:\mymod\proxies\lamp.001=1,0,0;0,1,0' crate_lamp.p3d crate_lamp_right.p3d
+turn-proxy: "proxy:\mymod\proxies\lamp.001" forward (1, 0, 0), up (0, 1, 0) in LOD 0 (Resolution 1)
+```
+
 `--remove-proxy` takes the name of the selection. `dayzmake inspect` shows it in the list of selections.
 
 ```text

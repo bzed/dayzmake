@@ -277,7 +277,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -303,13 +303,15 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `--box-material <path>` | | The material of the faces of the new boxes. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
 | `--memory-point <name=x,y,z>` | | Set a memory point. |
-| `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs. |
+| `--move-proxy <name=x,y,z>` | | Move the proxy with this selection name to this position in each LOD that has it. |
+| `--turn-proxy <name=fx,fy,fz;ux,uy,uz>` | | Turn the proxy with this selection name in each LOD that has it. |
+| `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs, with the axes of the model, or with the two directions of the attached model: `model=x,y,z;fx,fy,fz;ux,uy,uz`. |
 | `-v`, `--verbose` | off | No effect on this command. |
 
 The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
-`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--memory-point` and `--add-proxy` can
-occur more than one time. The same options run in the order in which you write them. You must give at least one
-edit.
+`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--memory-point`, `--move-proxy`,
+`--turn-proxy` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
+them. You must give at least one edit.
 
 The output has one line for each edit:
 
@@ -343,8 +345,14 @@ error: Target file "crate_blender.p3d" already exists. Use --force to overwrite.
 
 ### The values
 
-`--memory-point` and `--add-proxy` split their value at the last `=`, so the name can have a `=`. The three numbers
-are the position in the model, in metres: x, y (up) and z. A number must be finite and must fit in 32 bits.
+`--memory-point`, `--move-proxy`, `--turn-proxy` and `--add-proxy` split their value at the last `=`, so the name
+can have a `=`. The three numbers of a position are the place in the model, in metres: x, y (up) and z. A number
+must be finite and must fit in 32 bits.
+
+A direction is three numbers `x,y,z` in the axes of the model. `--turn-proxy` takes two of them, the forward
+direction and the up direction, separated by `;`. `--add-proxy` takes the position, and then the same two directions
+after a `;`. Two directions must have an angle of 0.1 to 179.9 degrees. Thus a direction and its opposite are an
+error: the proxy would have no clear up direction.
 
 `--add-box` splits its value at the first `=`. The part before it is the LOD: `geometry`, `view-geometry` or
 `fire-geometry`, in any case, and with `-`, `_` and a space as the same. The part after it is two opposite corners
@@ -424,9 +432,19 @@ or value, so the command refuses it.
   the same call.
 - `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
   point. If the model has no Memory LOD, the command makes one at the end.
+- `--move-proxy` takes the name of the selection, as `--remove-proxy` does, and a position. It moves the triangle
+  of each LOD that has the proxy to this place. The axes and the size of the proxy stay, so each LOD keeps its own.
+  It is an error when no LOD has the proxy, and when a LOD has more than one selection with this name. A triangle
+  whose two smaller angles differ by less than 1 degree has no clear axes, so it is an error too: give
+  `--turn-proxy` of the same name in the same call.
+- `--turn-proxy` takes the name of the selection and the two directions of the attached model. The forward direction
+  is where the z axis of the attached model points in this model, and the up direction is where its y axis points as
+  near as possible. The proxy keeps its position and its size, also when the LODs have it at different places. The
+  axes are those of the model: x to the right, y up and z forward.
 - `--add-proxy` adds a triangle to each visual LOD, with the axes of the model. `<model>` is the path of the model
   without `proxy:` and without `.p3d`. The proxy gets the first number from 1 that is free in all visual LODs. It is
-  an error without a visual LOD.
+  an error without a visual LOD. With two directions after the position, the new proxy points them, as a proxy of
+  `--turn-proxy` does.
 
 `--property` and `--remove-property` run before `--add-box`. Thus a call cannot set a property of a LOD that the
 same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model

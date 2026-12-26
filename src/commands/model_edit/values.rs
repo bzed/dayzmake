@@ -41,6 +41,56 @@ pub(super) fn placed<'a>(value: &'a str, argument: &str) -> Result<Placed<'a>, E
         })
 }
 
+/// The two directions of an attached model: forward and up, each `x,y,z`.
+pub(super) type Directions = ([f32; 3], [f32; 3]);
+
+/// Two directions `fx,fy,fz;ux,uy,uz`.
+fn directions(value: &str) -> Option<Directions> {
+    let (forward, up) = value.split_once(';')?;
+    Some((position(forward)?, position(up)?))
+}
+
+/// The name and the two directions of `--turn-proxy`, split at the last `=`.
+pub(super) fn turned<'a>(value: &'a str, argument: &str) -> Result<(&'a str, Directions), Error> {
+    value
+        .rsplit_once('=')
+        .and_then(|(name, text)| directions(text).map(|found| (name, found)))
+        .ok_or_else(|| {
+            error!(
+                "{argument} must be a name, \"=\" and two directions fx,fy,fz;ux,uy,uz, not \"{}\"",
+                printable(value)
+            )
+        })
+}
+
+/// The name, the position and the directions of `--add-proxy`, split at the last `=`.
+///
+/// The value is a name, `=` and a position `x,y,z`, or the position and the two directions
+/// `x,y,z;fx,fy,fz;ux,uy,uz`. [`None`] without the directions.
+pub(super) fn added(value: &str) -> Result<(&str, [f32; 3], Option<Directions>), Error> {
+    let fault = || {
+        error!(
+            "--add-proxy must be a name, \"=\" and a position x,y,z, and optionally two directions \
+             fx,fy,fz;ux,uy,uz, not \"{}\"",
+            printable(value)
+        )
+    };
+    let (name, text) = value.rsplit_once('=').ok_or_else(fault)?;
+    let parts: Vec<&str> = text.split(';').collect();
+    let at = parts
+        .first()
+        .and_then(|first| position(first))
+        .ok_or_else(fault)?;
+    match parts.as_slice() {
+        [_] => Ok((name, at, None)),
+        [_, forward, up] => {
+            let direction = |text: &str| position(text).ok_or_else(fault);
+            Ok((name, at, Some((direction(forward)?, direction(up)?))))
+        }
+        _ => Err(fault()),
+    }
+}
+
 /// The name and the value of `--property`, split at the first `=`.
 pub(super) fn property(value: &str) -> Result<(&str, &str), Error> {
     let (name, text) = value

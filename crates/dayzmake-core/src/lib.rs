@@ -16,8 +16,9 @@
 //!   built ([`pbo::PackOptions::check_models`]). [`p3d::check::CheckOptions`] names the LODs that a model must have
 //!   and the kind of model, such as a vehicle. [`p3d::P3D::find_lods`] finds LODs by index, name or kind.
 //!   [`p3d::diff`] compares two MLOD models. Methods of [`p3d::LOD`] edit them, their proxies and their collision
-//!   boxes. [`p3d::P3D`] transforms them, moves them as a [`p3d::Movement`] says, and converts them from the axes of
-//!   Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again.
+//!   boxes. A [`p3d::ProxyPlacement`] gives the place of a proxy from its axes or from two directions of the attached
+//!   model. [`p3d::P3D`] transforms models, moves them as a [`p3d::Movement`] says, and converts them from the axes
+//!   of Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again.
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the

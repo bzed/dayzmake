@@ -198,6 +198,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::ProxyPlacement::facing` (#211) gives the placement of a proxy from two directions of the attached model:
+  the forward direction becomes its z axis, and its y axis is as near to the up direction as possible. It refuses a
+  direction that is not finite or has no length, and two directions with an angle below 0.1 degree or above 179.9
+  degrees. `p3d::Proxy::placement` gives the position, the raw frame and the size of a proxy, for
+  `p3d::LOD::align_proxy`.
 - `p3d::P3D::apply_movement` (#212) moves, turns and scales the LODs of a `p3d::Movement`: all LODs, some of them,
   or the points of a selection. `Movement` holds the matrix, the offset, the indices of the LODs and the name of the
   selection, and whether a point goes the share of its weight of the way. A normal turns by the rotation of the

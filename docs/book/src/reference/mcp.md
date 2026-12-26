@@ -394,9 +394,15 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `box_material` | string | no | The material of the faces of the new boxes, for example `dz\data\data\penetration\wood.rvmat`. Without it the faces have no material. |
 | `mass` | number or string | no | The mass of the Geometry LOD in kg. |
 | `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. |
-| `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`. |
+| `move_proxies` | array of strings | no | Proxies to move, each as the name of the selection, `=`, and the new position `x,y,z`, for example `proxy:\dz\x\lamp.001=0,1,0`. Each LOD that has the proxy keeps its axes and its size. |
+| `turn_proxies` | array of strings | no | Proxies to turn, each as the name of the selection, `=`, and two directions `fx,fy,fz;ux,uy,uz`. The z axis of the proxy points along the forward direction, and its y axis is as near to the up direction as possible. Each LOD that has the proxy keeps its position and its size. |
+| `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`, or as `model=x,y,z;fx,fy,fz;ux,uy,uz` with the two directions of the attached model. |
 
 The edits run in the order of this table. A call needs at least one edit.
+
+`move_proxies` and `turn_proxies` name a selection, as `remove_proxies` does. A `turn_proxies` value needs an angle
+of 0.1 to 179.9 degrees between the two directions. Thus a direction and its opposite are an error. The directions
+of `add_proxies` have the same rules.
 
 `scale`, `rotate` and `move` run in this order, inside one movement: all of them work around the zero of the model,
 and `only_lods` and `only_selection` limit what they change. The movement is one edit, so its answer has one line for

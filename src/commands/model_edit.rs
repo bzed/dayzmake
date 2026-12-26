@@ -10,7 +10,10 @@ use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::p3d::{LOD, LodKind, Movement, P3D, ProxyPlacement};
 
-use self::values::{BoxEdit, Corners, box_edit, movement, number, placed, property, property_name};
+use self::values::{
+    BoxEdit, Corners, Directions, added, box_edit, movement, number, placed, property,
+    property_name, turned,
+};
 use super::model_check::{ModelFile, binarized, read_model};
 use crate::cli_io::AtomicTarget;
 
@@ -59,7 +62,11 @@ pub struct Edits {
     pub mass: Option<String>,
     /// The memory points, each as `name=x,y,z`.
     pub memory_points: Vec<String>,
-    /// The new proxies, each as `model=x,y,z`.
+    /// The proxies to move, each as `name=x,y,z`.
+    pub move_proxies: Vec<String>,
+    /// The proxies to turn, each as `name=fx,fy,fz;ux,uy,uz`.
+    pub turn_proxies: Vec<String>,
+    /// The new proxies, each as `model=x,y,z` or `model=x,y,z;fx,fy,fz;ux,uy,uz`.
     pub add_proxies: Vec<String>,
 }
 
@@ -84,36 +91,63 @@ fn is_visual(lod: &LOD) -> bool {
     lod.kind() == Some(LodKind::Visual)
 }
 
-fn remove_proxy(model: &mut P3D, name: &str) -> Result<String, Error> {
+/// The error of a proxy edit, with `argument` in front when the option has one.
+fn proxy_error(argument: Option<&str>, message: String) -> Error {
+    match argument {
+        Some(argument) => error!("{argument}: {message}"),
+        None => Error::other(message),
+    }
+}
+
+/// The LODs that have an active selection with the name `selection`, in file order.
+///
+/// `argument` is the option for the error of `--move-proxy` and `--turn-proxy`. [`None`] keeps the
+/// texts that `--remove-proxy` prints.
+fn proxy_lods(model: &P3D, selection: &str, argument: Option<&str>) -> Result<Vec<usize>, Error> {
     let mut lods = Vec::new();
-    for (index, lod) in model.lods.iter_mut().enumerate() {
+    for (index, lod) in model.lods.iter().enumerate() {
         let count = lod
             .taggs
             .iter()
-            .filter(|tagg| tagg.active != 0 && tagg.name == name)
+            .filter(|tagg| tagg.active != 0 && tagg.name == selection)
             .count();
         if count == 0 {
             continue;
         }
-        // core removes one selection in each call, and each call reads the whole LOD
+        // core edits one selection in each call, and each call reads the whole LOD
         if count > 1 {
-            return Err(error!(
-                "{} has {count} selections with the name \"{}\"; --remove-proxy needs a name that one \
+            let option = argument.unwrap_or("--remove-proxy");
+            let message = format!(
+                "{} has {count} selections with the name \"{}\"; {option} needs a name that one \
                  selection has",
                 lod_text(index, lod),
-                printable(name)
-            ));
+                printable(selection)
+            );
+            return Err(proxy_error(argument, message));
         }
-        lod.remove_proxy(name)?;
-        lods.push(lod_text(index, lod));
+        lods.push(index);
     }
     if lods.is_empty() {
-        return Err(error!("no LOD has the proxy \"{}\"", printable(name)));
+        return Err(proxy_error(
+            argument,
+            format!("no LOD has the proxy \"{}\"", printable(selection)),
+        ));
+    }
+    Ok(lods)
+}
+
+fn remove_proxy(model: &mut P3D, name: &str) -> Result<String, Error> {
+    let lods = proxy_lods(model, name, None)?;
+    for &index in &lods {
+        let Some(lod) = model.lods.get_mut(index) else {
+            continue;
+        };
+        lod.remove_proxy(name)?;
     }
     Ok(format!(
         "remove-proxy: \"{}\" removed from {}",
         printable(name),
-        lods.join(", ")
+        lod_list(model, &lods)
     ))
 }
 
@@ -223,7 +257,8 @@ fn set_memory_point(model: &mut P3D, name: &str, position: [f32; 3]) -> Result<S
     ))
 }
 
-fn add_proxy(model: &mut P3D, path: &str, position: [f32; 3]) -> Result<String, Error> {
+fn add_proxy(model: &mut P3D, edit: &AddedProxy) -> Result<String, Error> {
+    let path = edit.path;
     let visual = model.lods.iter().filter(|lod| is_visual(lod)).count();
     if visual == 0 {
         return Err(error!("--add-proxy: the model has no visual LOD"));
@@ -240,16 +275,160 @@ fn add_proxy(model: &mut P3D, path: &str, position: [f32; 3]) -> Result<String, 
     let number = (1..=u32::MAX)
         .find(|number| !used.contains(&format!("proxy:{path}.{number:03}").to_ascii_lowercase()))
         .ok_or_else(|| error!("--add-proxy: no free number"))?;
-    let placement = ProxyPlacement::at(position);
     let mut name = String::new();
     for lod in model.lods.iter_mut().filter(|lod| is_visual(lod)) {
-        name = lod.add_proxy(path, number, &placement)?;
+        name = lod.add_proxy(path, number, &edit.placement)?;
     }
-    let [x, y, z] = position;
+    let [x, y, z] = edit.placement.position;
+    let directions = match edit.directions {
+        Some(([fx, fy, fz], [ux, uy, uz])) => {
+            format!(" forward ({fx}, {fy}, {fz}), up ({ux}, {uy}, {uz})")
+        }
+        None => String::new(),
+    };
     Ok(format!(
-        "add-proxy: \"{}\" at ({x}, {y}, {z}) in {}",
+        "add-proxy: \"{}\" at ({x}, {y}, {z}){directions} in {}",
         printable(&name),
         plural(visual, "visual LOD")
+    ))
+}
+
+/// One `--add-proxy`: the model, the placement of the new triangle and the directions as the user
+/// gives them.
+struct AddedProxy<'a> {
+    /// The path of the model of the proxy, without `proxy:` and without `.p3d`.
+    path: &'a str,
+    /// Where the new triangle goes in each visual LOD.
+    placement: ProxyPlacement,
+    /// The two directions as the user gives them; [`None`] without them.
+    directions: Option<Directions>,
+}
+
+/// One `--move-proxy`: the name, the new position and the LODs that have the proxy.
+struct MovedProxy {
+    /// The name of the selection.
+    name: String,
+    /// The new position of the proxy.
+    position: [f32; 3],
+    /// The LODs that have the proxy, in file order.
+    lods: Vec<usize>,
+}
+
+/// One `--turn-proxy`: the name, the raw frame that the directions give and the LODs that have the
+/// proxy.
+struct TurnedProxy {
+    /// The name of the selection.
+    name: String,
+    /// The raw frame of the directions, see [`ProxyPlacement::facing`].
+    frame: [[f32; 3]; 3],
+    /// The forward direction as the user gives it.
+    forward: [f32; 3],
+    /// The up direction as the user gives it.
+    up: [f32; 3],
+    /// The LODs that have the proxy, in file order.
+    lods: Vec<usize>,
+}
+
+/// The proxy edits of the call, which run after `--memory-point`.
+///
+/// # Errors
+///
+/// Returns an error when a value is not a name and a position or two directions, when the two
+/// directions of a turn are parallel or one has no length, when no LOD has a proxy, or when a LOD
+/// has its name more than one time. It also returns this error when `--move-proxy` names a proxy
+/// without clear axes and the call has no `--turn-proxy` of that name.
+fn proxy_edits(model: &P3D, edits: &Edits) -> Result<(Vec<MovedProxy>, Vec<TurnedProxy>), Error> {
+    // all values are checked before the first edit
+    let mut moves = Vec::new();
+    for value in &edits.move_proxies {
+        let (name, position) = placed(value, "--move-proxy")?;
+        let lods = proxy_lods(model, name, Some("--move-proxy"))?;
+        moves.push(MovedProxy {
+            name: name.to_string(),
+            position,
+            lods,
+        });
+    }
+    let mut turns = Vec::new();
+    for value in &edits.turn_proxies {
+        let (name, (forward, up)) = turned(value, "--turn-proxy")?;
+        // the frame does not depend on the position, which each LOD has of its own
+        let placement = ProxyPlacement::facing([0.0; 3], forward, up).map_err(|error| {
+            proxy_error(
+                Some("--turn-proxy"),
+                format!("\"{}\": {error}", printable(value)),
+            )
+        })?;
+        let lods = proxy_lods(model, name, Some("--turn-proxy"))?;
+        turns.push(TurnedProxy {
+            name: name.to_string(),
+            frame: placement.frame,
+            forward,
+            up,
+            lods,
+        });
+    }
+    // the axes of a triangle with two equal smaller angles depend on the order of its corners, so
+    // only a turn of the same proxy can set them
+    for edit in &moves {
+        if turns.iter().any(|turn| turn.name == edit.name) {
+            continue;
+        }
+        for &index in &edit.lods {
+            let Some(lod) = model.lods.get(index) else {
+                continue;
+            };
+            if lod.proxy(&edit.name)?.ambiguous {
+                return Err(proxy_error(
+                    Some("--move-proxy"),
+                    format!(
+                        "{}: proxy \"{}\": the triangle gives no clear axes; use --turn-proxy \
+                         too",
+                        lod_text(index, lod),
+                        printable(&edit.name)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok((moves, turns))
+}
+
+/// Moves each LOD's proxy and returns the line of the result.
+fn move_proxy(model: &mut P3D, edit: &MovedProxy) -> Result<String, Error> {
+    for &index in &edit.lods {
+        let Some(lod) = model.lods.get_mut(index) else {
+            continue;
+        };
+        let proxy = lod.proxy(&edit.name)?;
+        let placement = ProxyPlacement::raw(edit.position, proxy.frame).with_size(proxy.size);
+        lod.align_proxy(&edit.name, &placement)?;
+    }
+    let [x, y, z] = edit.position;
+    Ok(format!(
+        "move-proxy: \"{}\" at ({x}, {y}, {z}) in {}",
+        printable(&edit.name),
+        lod_list(model, &edit.lods)
+    ))
+}
+
+/// Turns each LOD's proxy, which keeps its position and its size, and returns the line of the
+/// result.
+fn turn_proxy(model: &mut P3D, edit: &TurnedProxy) -> Result<String, Error> {
+    for &index in &edit.lods {
+        let Some(lod) = model.lods.get_mut(index) else {
+            continue;
+        };
+        let proxy = lod.proxy(&edit.name)?;
+        let placement = ProxyPlacement::raw(proxy.position, edit.frame).with_size(proxy.size);
+        lod.align_proxy(&edit.name, &placement)?;
+    }
+    let [fx, fy, fz] = edit.forward;
+    let [ux, uy, uz] = edit.up;
+    Ok(format!(
+        "turn-proxy: \"{}\" forward ({fx}, {fy}, {fz}), up ({ux}, {uy}, {uz}) in {}",
+        printable(&edit.name),
+        lod_list(model, &edit.lods)
     ))
 }
 
@@ -455,10 +634,9 @@ fn moved_lods(model: &P3D, movement: &Movement, lods: &[usize]) -> Vec<usize> {
         .collect()
 }
 
-/// Runs the edits on the model and returns one line for each.
-fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
-    // all values are checked before the first edit
-    let mass = edits
+/// The mass of the call, which the command reads before the first edit.
+fn mass_of(edits: &Edits) -> Result<Option<f32>, Error> {
+    edits
         .mass
         .as_deref()
         .map(|value| {
@@ -469,17 +647,47 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
                 )
             })
         })
-        .transpose()?;
+        .transpose()
+}
+
+/// The `--add-proxy` values of the call, with the placement of each new proxy, before the first
+/// edit.
+fn added_proxies(edits: &Edits) -> Result<Vec<AddedProxy<'_>>, Error> {
+    edits
+        .add_proxies
+        .iter()
+        .map(|value| {
+            let (path, position, directions) = added(value)?;
+            let placement = match directions {
+                Some((forward, up)) => {
+                    ProxyPlacement::facing(position, forward, up).map_err(|error| {
+                        proxy_error(
+                            Some("--add-proxy"),
+                            format!("\"{}\": {error}", printable(value)),
+                        )
+                    })?
+                }
+                None => ProxyPlacement::at(position),
+            };
+            Ok(AddedProxy {
+                path,
+                placement,
+                directions,
+            })
+        })
+        .collect()
+}
+
+/// Runs the edits on the model and returns one line for each.
+fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
+    // all values are checked before the first edit
+    let mass = mass_of(edits)?;
     let memory_points = edits
         .memory_points
         .iter()
         .map(|value| placed(value, "--memory-point"))
         .collect::<Result<Vec<_>, _>>()?;
-    let add_proxies = edits
-        .add_proxies
-        .iter()
-        .map(|value| placed(value, "--add-proxy"))
-        .collect::<Result<Vec<_>, _>>()?;
+    let add_proxies = added_proxies(edits)?;
     let properties = edits
         .properties
         .iter()
@@ -493,6 +701,7 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     let (add_boxes, material) = box_values(edits)?;
     let (set_lods, remove_lods) =
         property_edit_lods(model, edits, &properties, &remove_properties)?;
+    let (moved_proxies, turned_proxies) = proxy_edits(model, edits)?;
     let movement = movement_edit(model, edits)?;
 
     let mut lines = Vec::new();
@@ -551,8 +760,14 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     for (name, position) in memory_points {
         lines.push(set_memory_point(model, name, position)?);
     }
-    for (path, position) in add_proxies {
-        lines.push(add_proxy(model, path, position)?);
+    for edit in &moved_proxies {
+        lines.push(move_proxy(model, edit)?);
+    }
+    for edit in &turned_proxies {
+        lines.push(turn_proxy(model, edit)?);
+    }
+    for edit in &add_proxies {
+        lines.push(add_proxy(model, edit)?);
     }
     Ok(lines)
 }
@@ -588,6 +803,8 @@ pub fn cmd_edit(
         || !edits.remove_properties.is_empty()
         || !edits.add_boxes.is_empty()
         || !edits.memory_points.is_empty()
+        || !edits.move_proxies.is_empty()
+        || !edits.turn_proxies.is_empty()
         || !edits.add_proxies.is_empty());
     if none {
         return Err(error!("no edit is given"));

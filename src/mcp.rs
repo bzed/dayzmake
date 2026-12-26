@@ -722,7 +722,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_edit",
-            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 (
@@ -813,9 +813,19 @@ fn tools() -> Value {
                     "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary."
                 ),
                 (
+                    "move_proxies",
+                    'a',
+                    "Proxies to move, each as the name of the selection, = and the new position x,y,z, for example proxy:\\dz\\x\\lamp.001=0,1,0. Each LOD that has the proxy keeps its axes and its size."
+                ),
+                (
+                    "turn_proxies",
+                    'a',
+                    "Proxies to turn, each as the name of the selection, = and two directions fx,fy,fz;ux,uy,uz. The z axis of the proxy points along the forward direction, and its y axis is as near to the up direction as possible. Each LOD that has the proxy keeps its position and its size. It needs an angle of 0.1 to 179.9 degrees between the two directions."
+                ),
+                (
                     "add_proxies",
                     'a',
-                    "Proxies for all visual LODs, each as model=x,y,z. The model has no .p3d ending."
+                    "Proxies for all visual LODs, each as model=x,y,z, or as model=x,y,z;fx,fy,fz;ux,uy,uz for the directions of the attached model. The model has no .p3d ending."
                 ),
             ],
             &["source", "target"],
@@ -1619,6 +1629,8 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
         box_material: opt_str(args, "box_material")?,
         mass: num_or_str_arg(args, "mass")?,
         memory_points: strs_arg(args, "memory_points")?,
+        move_proxies: strs_arg(args, "move_proxies")?,
+        turn_proxies: strs_arg(args, "turn_proxies")?,
         add_proxies: strs_arg(args, "add_proxies")?,
     };
     let lines = model_edit::cmd_edit(&source, &target, bool_arg(args, "force")?, &edits)?;
