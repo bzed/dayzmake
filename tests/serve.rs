@@ -187,12 +187,18 @@ fn read_one(stream: &mut TcpStream) -> Answer {
     answer
 }
 
-/// Reads until the end or an error, which a reset connection gives.
+/// Reads until the end or an error, which a reset connection gives: `ConnectionAborted` on Windows.
 fn read_rest(stream: &mut TcpStream) -> Vec<u8> {
     let mut bytes = Vec::new();
     match stream.read_to_end(&mut bytes) {
         Ok(_) => {}
-        Err(why) => assert_eq!(why.kind(), ErrorKind::ConnectionReset, "{why}"),
+        Err(why) => assert!(
+            matches!(
+                why.kind(),
+                ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+            ),
+            "{why}"
+        ),
     }
     bytes
 }
