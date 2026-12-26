@@ -22,13 +22,14 @@ limits recursion.
 | `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` |
 | `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
-| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`) |
+| `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). It also gives the `serde` traits to the types of `building`, but not to the meshes |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
 write PBOs, configs, MLOD P3D models and PAA textures, read ODOL models and `.rvmat` materials, and measure
-models (the `measure` module). The `index` feature is off by
-default. It adds the config index, the file index, the stringtables, mod discovery and the Steam lookup, with their
-JSON cache. The `render` and `p3d-json` features are off by default too.
+models (the `measure` module). You can also get the outline, the entrances and the kind of building models (the
+`building` module). The `index` feature is off by default. It adds the config index, the file index, the
+stringtables, mod discovery and the Steam lookup, with their JSON cache. The `render` and `p3d-json` features are off
+by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
@@ -70,6 +71,27 @@ catalogue measures. `render::PictureCache` keeps the pictures in a folder that y
 `render::Scene::empty_slots` says how many attachments the picture leaves out; seats are empty too and do not count.
 A class that the game turns is drawn turned (`SceneOptions::reversed`). Macro maps of `Multi` materials are not
 applied, so some vehicle parts look white.
+
+## Buildings
+
+The `building` module needs no feature. It tells which models are buildings and what they are like.
+
+- `building::BuildingFilter` selects models by their path. `accepts` is for the models of the game. Its roots are
+  `dz\structures` by default, which also has `dz\structures_sakhal` and the other maps. `accepts_name` is for the
+  models of mods. It looks only at the file name. A word of the name such as `wall`, `ruins` or `data` also leaves
+  a model out. A name with the word `station` can have the word `rail`.
+- `building::Meshes` reads the collision mesh and the floors of an MLOD or binarized model.
+- `building::building_shape` gets the outline near the ground, the height, the foundation, the floor, the entrances
+  and the inner doors. It gives no shape for a model under 9 m2 or 1.8 m high.
+- `building::kind` gives the category, the style and the number of storeys by rules. `building::KindOptions` has what
+  you know besides the path and the shape, for example a number of storeys.
+- The `map` of `KindOptions` is the property `map` of the model. For a binarized model,
+  `odol::Odol::geometry_properties` gives it. For an MLOD model, it is in a `#Property#` tag of the Geometry LOD, which
+  `p3d::Tagg::property` reads.
+- A model does not contain the loot usages. Without them, the style comes from the path only.
+
+With the `index` feature, these types have the `serde` traits, but not the meshes (`Meshes`, `Mesh` and `Selection`).
+The [API documentation](https://docs.rs/dayzmake-core) of the module has an example.
 
 ## The index
 
@@ -118,6 +140,14 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 `src/p3d/LICENSE-py3d` holds the licence text.
 
 ## Changes
+
+### Unreleased
+
+- New module `building` (no feature; with `index`, its types but the meshes have the `serde` traits), for #200:
+  - `Meshes` and `building_shape`: the outline, height, foundation, floor, entrances and inner doors of an MLOD or
+    binarized building model.
+  - `BuildingFilter`: which models are buildings, by their path.
+  - `kind`: the category, style and number of storeys of a building, by rules.
 
 ### 0.7.3
 

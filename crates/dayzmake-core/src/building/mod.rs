@@ -1,0 +1,50 @@
+//! The buildings of the game and of mods: which models are buildings, their shape and their kind.
+//!
+//! 1. [`BuildingFilter`] tells by the path alone which models can be buildings.
+//! 2. [`Meshes`] reads the collision mesh and the floors of a model, MLOD or binarized.
+//! 3. [`building_shape`] gets from them the shape: the outline of the body near the ground, the height, the depth of
+//!    the foundation, the floor, the ways in (doors and openings without a door) and the doors between two rooms.
+//!    A model under 9 m2 or 1.8 m high is no building.
+//! 4. [`kind`] gives the category, the style and the number of storeys by rules.
+//!
+//! Lengths are metres; x and z are the plane, y is up, and zero is the zero of the author of the model. A [`Point`]
+//! is (x, z). The same input gives the same result. A limit on the work stops a model that would take too long.
+//!
+//! [`KindOptions`] has what you know besides the path and the shape. Its `map` is the property `map` of the model. For
+//! a binarized model, [`Odol::geometry_properties`](crate::odol::Odol::geometry_properties) gives it. For an MLOD
+//! model, it is in a `#Property#` tag of the Geometry LOD, which [`Tagg::property`](crate::p3d::Tagg::property)
+//! reads. A model does not contain the loot usages. Without them, the style comes from the path only.
+//!
+//! With the feature `index`, the types of this module have the `serde` traits, but not the meshes ([`Meshes`],
+//! [`Mesh`] and [`Selection`]).
+//!
+//! # Example
+//!
+//! ```no_run
+//! use dayzmake_core::building::{BuildingFilter, Meshes, building_shape, kind, KindOptions};
+//!
+//! let path = r"dz\structures\residential\houses\house_1w01.p3d";
+//! if BuildingFilter::default().accepts(path)
+//!     && let Some(meshes) = Meshes::read(&std::fs::read("house_1w01.p3d")?)?
+//!     && let Some(shape) = building_shape(&meshes)?
+//! {
+//!     let kind = kind(path, &shape, &KindOptions::default());
+//!     println!("{}, {} storeys, {} entrances", kind.category.key(), kind.storeys, shape.entrances.len());
+//! }
+//! # Ok::<(), std::io::Error>(())
+//! ```
+
+mod entrances;
+mod filter;
+mod grid;
+mod meshes;
+mod openings;
+mod plane;
+mod rules;
+mod shape;
+
+pub use filter::BuildingFilter;
+pub use meshes::{Mesh, Meshes, Selection};
+pub use plane::{Point, Rect};
+pub use rules::{Category, Kind, KindOptions, Style, kind};
+pub use shape::{BuildingShape, Entrance, EntranceKind, InnerDoor, building_shape};

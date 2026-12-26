@@ -251,14 +251,14 @@ fn recv_timeout_covers_the_whole_message() {
 
 #[test]
 fn connect_refused_names_host_and_attempts() {
-    let port = {
-        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
-        l.local_addr().expect("addr").port()
-    };
+    // Port 1: no test listens there. A port that was bound and freed can go to a parallel test.
+    let port = 1;
     let host = Host::parse(&format!("127.0.0.1:{port}")).expect("host");
     let mut p = policy();
     p.attempts = 3;
     p.delay_unit = Duration::from_millis(1);
+    // Windows answers with "refused" only after about 2 s; a timeout is not retried.
+    p.connect_timeout = Duration::from_secs(10);
     let e = Client::connect(&host, &p).expect_err("refused");
     let text = e.to_string();
     assert!(text.contains(&format!("127.0.0.1:{port}")), "{text}");

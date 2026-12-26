@@ -185,13 +185,8 @@ fn probe_takes_one_server() {
 #[test]
 fn probe_no_server() {
     let env = Env::new();
-    // a port nobody listens on: bind, note the port, drop
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
-        .port();
-    let addr = format!("127.0.0.1:{port}");
+    // Port 1: no test listens there. A port that was bound and freed can go to a parallel test.
+    let addr = "127.0.0.1:1".to_owned();
     let out = env.run(&["navmesh", "probe", "--server", &addr]);
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains(&addr), "{}", out.stderr);

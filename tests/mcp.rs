@@ -1621,12 +1621,8 @@ mod navmesh {
     #[test]
     fn mcp_navmesh_generate_unreachable_server_is_an_error() {
         let tmp = tempfile::tempdir().expect("tmp");
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .expect("bind")
-            .local_addr()
-            .expect("addr")
-            .port();
-        let addr = format!("127.0.0.1:{port}");
+        // Port 1: no test listens there. A port that was bound and freed can go to a parallel test.
+        let addr = "127.0.0.1:1";
         let r = run(
             &[call(
                 1,
