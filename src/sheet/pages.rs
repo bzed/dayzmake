@@ -9,6 +9,7 @@ use sha1::{Digest, Sha1};
 use dayzmake_core::building::{
     Building, BuildingShape, Category, CorrectionState, Entrance, EntranceKind, Field, InnerDoor,
 };
+use dayzmake_core::error::is_deceptive;
 use dayzmake_core::measure::{Anchor, Bounds, Ground, ModelFormat, ModelShape, Placement};
 use dayzmake_core::plan::Plan;
 use dayzmake_core::sheet::{ModelRecord, PictureState, Shot};
@@ -1968,13 +1969,11 @@ fn search_index(cards: &[Card]) -> Result<String, Error> {
     ))
 }
 
-/// The text with control characters, also the bidirectional ones, as `\u{..}`.
+/// The text with the characters of [`is_deceptive`], such as the bidirectional ones, as `\u{..}`.
 fn visible(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
-        if c.is_control()
-            || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-        {
+        if is_deceptive(c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);

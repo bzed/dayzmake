@@ -4,7 +4,7 @@
 //! format string. [`ErrorExt::prepend_error`] adds context to a failure (the file, the offset, the object) and keeps
 //! the original message below it.
 //!
-//! [`printable`] escapes the control characters of a name or a text read from a file. An error message then stays
+//! [`printable`] escapes the control and bidirectional characters of a name or a text read from a file. An error message then stays
 //! on one line and cannot drive the terminal.
 
 #![macro_use]
@@ -211,13 +211,22 @@ fn printable_line(text: &str) -> String {
         .join("\t")
 }
 
-/// Makes text from an untrusted file safe to print: control characters (escape sequences, line
-/// breaks, bell) are written as `\n`, `\u{1b}` and so on, so they cannot drive the terminal.
+/// Whether the character can change how a terminal or a page shows the text around it: a control character, a
+/// bidirectional control character, a line or paragraph separator, or a character without a width that hides.
+#[must_use]
+pub fn is_deceptive(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Makes text from an untrusted file safe to print: the characters of [`is_deceptive`] (escape sequences, line
+/// breaks, bell, bidirectional control characters) are written as `\n`, `\u{1b}`, `\u{202e}` and so on, so they
+/// cannot drive the terminal or turn the text around.
 #[must_use]
 pub fn printable(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
-            if c.is_control() {
+            if is_deceptive(c) {
                 c.escape_default().collect::<Vec<char>>()
             } else {
                 vec![c]

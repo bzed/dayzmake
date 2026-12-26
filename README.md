@@ -29,6 +29,7 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- Messages show the bidirectional control characters of names from mods as `\u{202e}` and so on (#200).
 - New command `model serve`: it serves the catalogue of `model sheet` over HTTP, read-only, and makes it again when
   the game or a mod changes (#200).
 - New command `model sheet`: a catalogue of the buildings, of all models or of named models as web pages in a
