@@ -850,3 +850,37 @@ fn many_files_are_all_written_and_known() {
     assert_eq!(made.files.len(), names.len());
     assert!(names.iter().all(|name| files(&out)[name] == b"second"));
 }
+
+#[test]
+fn a_sheet_with_a_file_that_was_not_written_has_no_manifest() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let mut store = Store::open(&out, false).expect("open");
+    store.write(page("g/first.html", "new")).expect("write");
+    write(&out.join("g/first.html"), b"mine");
+    // the caller ignores the error of the group
+    let errors = (0..100).filter(|n| {
+        let name = format!("g/group{n}.html");
+        store.write(page(&name, "new")).is_err()
+    });
+    assert!(errors.count() > 0);
+    let error = store.finish().expect_err("a file is missing").to_string();
+    assert!(error.contains("g/first.html"), "{error}");
+    let files = files(&out);
+    assert_eq!(files["g/first.html"], b"mine");
+    assert!(!files.contains_key("sheet.json"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_becomes_a_link_gets_no_file() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let other = tmp.path().join("other");
+    fs::create_dir(&other).expect("other");
+    let mut store = Store::open(&out, false).expect("open");
+    store.write(page("g/house.html", "new")).expect("write");
+    std::os::unix::fs::symlink(&other, out.join("g")).expect("link");
+    assert!(store.finish().is_err());
+    assert!(files(&other).is_empty());
+}

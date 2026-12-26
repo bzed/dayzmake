@@ -13,8 +13,9 @@
 //! error.
 //!
 //! The store syncs the content of each file before it renames the file into place, and the line of `sheet.partial`
-//! before the file that the line names, once for a group of files. It does not sync folders. So after a loss of power, a file can still differ
-//! from what the lists say, and the store then refuses it: move that file, or write into a new folder.
+//! before the file that the line names, once for a group of files. It does not sync folders. So after a loss of
+//! power, a file can still differ from what the lists say, and the store then refuses it: move that file, or write
+//! into a new folder. A list that is damaged needs a new folder.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -93,7 +94,7 @@ pub struct Store {
     seen: [Option<String>; 2],
     manifest: Manifest,
     /// The files to write, whose lines `sheet.partial` has but did not sync.
-    waiting: Vec<(String, PathBuf, Vec<u8>)>,
+    waiting: Vec<(String, Vec<u8>)>,
     /// `sheet.partial`, from the first change of the folder on.
     partial: Option<File>,
 }
@@ -217,8 +218,8 @@ impl Store {
         }
         self.manifest.files.insert(path.clone(), entry);
         if !same {
-            self.waiting.push((path, target, body));
-            let bytes = self.waiting.iter().map(|(_, _, body)| body.len());
+            self.waiting.push((path, body));
+            let bytes = self.waiting.iter().map(|(_, body)| body.len());
             if self.waiting.len() >= GROUP_FILES || bytes.sum::<usize>() >= GROUP_BYTES {
                 self.flush()?;
             }
@@ -226,7 +227,8 @@ impl Store {
         Ok(())
     }
 
-    /// Writes the files that wait, after the lines that name them are on the disk.
+    /// Writes the files that wait, after the lines that name them are on the disk. A file that cannot be written
+    /// still waits after the error, so that [`Store::finish`] does not name it in `sheet.json` without a file.
     fn flush(&mut self) -> Result<(), Error> {
         if self.waiting.is_empty() {
             return Ok(());
@@ -236,13 +238,15 @@ impl Store {
                 .sync_data()
                 .map_err(|why| failed(&self.dir.join(PARTIAL), &why))?;
         }
-        for (path, target, body) in std::mem::take(&mut self.waiting) {
+        while let Some((path, body)) = self.waiting.last() {
             // again, immediately before the change
-            self.check(&path, &target)?;
+            let target = self.target(path)?;
+            self.check(path, &target)?;
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|why| failed(parent, &why))?;
             }
-            replace(&target, &body)?;
+            replace(&target, body)?;
+            self.waiting.pop();
         }
         Ok(())
     }

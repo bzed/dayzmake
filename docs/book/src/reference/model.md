@@ -936,8 +936,9 @@ The command writes only into a folder that is missing, empty, or has a sheet. A 
   that is a symbolic link.
 - The command syncs the content of each file to the disk before it puts the file in place. It syncs the lines of
   `sheet.partial` before the files that they name, once for a group of files. It does not sync folders.
-- After a loss of power, the command can still refuse a file or `sheet.partial`. Move the files that the error
-  names, then run the command again with `-f`. Or give a new folder. The pictures stay in the cache.
+- After a loss of power, the command can still refuse a file. Move the files that the error names, then run the
+  command again with `-f`. When `sheet.json` or `sheet.partial` is damaged, give a new folder. The pictures stay in
+  the cache.
 - A run that was stopped by force can leave a temporary file with `.dayzmake-tmp-` in its name. You can delete it.
 
 ```text
