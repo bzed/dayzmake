@@ -135,6 +135,21 @@ leaves out the codes that no model has.
 
 No error or warning is above 10 %. All 435 files together take 3 seconds.
 
+### Calibration of the rules of #206 to #210
+
+Read with `dayzmake model check` on 307 different MLOD files on 2026-12-26. 301 models have no error, and 230 have notes
+only or no finding. The table has the new codes, and `model-part-inside-out`, which tests each component alone now.
+
+| Code | Severity | Models |
+|---|---|---|
+| `model-no-lod` | note | 137 (45 %) |
+| `model-no-surface-material` | note / warning | 19 (6 %) / 13 (4 %) |
+| `model-part-inside-out` | note / warning / error | 22 (7 %) / 12 (4 %) / 1 |
+| `model-axis-no-direction` | note / warning | 0 / 0 |
+
+No error or warning of any code is above 10 %. The largest is `model-normals-mixed` with 28 models (9 %). All files
+together take 3 seconds. The profile `vehicle` has notes only, also for these models, of which most are no vehicles.
+
 ## Tag data (plan 1)
 
 `TagData` is the one decoder and encoder for tags. Check, diff, edit and JSON all use it. `inspect` shows for MLOD
