@@ -196,7 +196,7 @@ fn file_names_never_collide() {
             "{name}"
         );
         let (_, hash) = name.rsplit_once('_').unwrap();
-        assert_eq!(hash.len(), 10, "{name}");
+        assert_eq!(hash.len(), 40, "{name}");
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
     }
     // the case of a path does not make a second model
@@ -1184,4 +1184,23 @@ fn long_texts_of_the_config_are_cut_and_say_so() {
         .unwrap();
     let nav = nav.split("</nav>").next().unwrap();
     assert!(!nav.contains(&"f".repeat(200)), "{nav}");
+}
+
+#[test]
+fn two_models_with_one_name_both_have_a_page() {
+    // the names of the pages are those of the paths in lower case
+    let records = [
+        record("dz\\a\\House.p3d", Category::House, (6.0, 3.0)),
+        record("dz\\a\\house.p3d", Category::House, (6.0, 3.0)),
+    ];
+    let files = pages(&records);
+    let found = model_pages(&files);
+    assert_eq!(found.len(), 2);
+    for (path, _) in found {
+        assert!(
+            files["index.html"].contains(&format!("href=\"{path}\"")),
+            "{path}"
+        );
+    }
+    assert_eq!(pages(&records), files);
 }

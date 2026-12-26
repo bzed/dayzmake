@@ -49,6 +49,8 @@ pub struct Pages {
     css: String,
     script: String,
     plans: BTreeSet<String>,
+    /// The names of the pages of the models.
+    names: BTreeSet<String>,
     cards: Vec<Card>,
 }
 
@@ -75,7 +77,7 @@ impl Group {
     fn id(&self) -> String {
         match self {
             Group::Category(category) => category.key().to_string(),
-            Group::Folder(folder) => format!("dir_{}", slug(folder)),
+            Group::Folder(folder) => format!("dir_{}", slug(folder, 0)),
             Group::Excluded => "excluded".to_string(),
         }
     }
@@ -153,6 +155,7 @@ impl Pages {
             css: asset(include_str!("page.css"), "css"),
             script: asset(include_str!("page.js"), "js"),
             plans: BTreeSet::new(),
+            names: BTreeSet::new(),
             cards: Vec::new(),
         }
     }
@@ -173,7 +176,14 @@ impl Pages {
             }
             drawing_of(path, plan)
         });
-        let card = card(record, drawing);
+        // two paths with one name, such as paths that differ only in case, both get a page
+        let mut name = slug(&record.model, 0);
+        let mut again = 0_usize;
+        while !self.names.insert(name.clone()) {
+            again = again.saturating_add(1);
+            name = slug(&record.model, again);
+        }
+        let card = card(record, drawing, name);
         files.push(self.model_page(record, &card));
         self.cards.push(card);
         Ok(files)
@@ -868,7 +878,7 @@ fn no_plan(record: &ModelRecord) -> &'static str {
     }
 }
 
-fn card(record: &ModelRecord, plan: Option<Drawing>) -> Card {
+fn card(record: &ModelRecord, plan: Option<Drawing>, slug: String) -> Card {
     let building = record.building.as_ref();
     let excluded = building.is_some_and(|b| b.excluded);
     let group = match building {
@@ -909,7 +919,7 @@ fn card(record: &ModelRecord, plan: Option<Drawing>) -> Card {
         group,
         area,
         model: record.model.clone(),
-        slug: slug(&record.model),
+        slug,
         classes: classes.join(" "),
         flags,
         plan,
@@ -2046,9 +2056,10 @@ fn file_stem(model: &str) -> &str {
     }
 }
 
-/// The name of the file of a page: the file name with `[a-z0-9_]`, then `_` and the first 10 hex digits of the
-/// SHA-1 of the path in lower case.
-fn slug(path: &str) -> String {
+/// The name of the file of a page: the file name with `[a-z0-9_]`, cut after [`SLUG_STEM`] characters, then `_` and
+/// the 40 hex digits of the SHA-1 of the path in lower case. With `again` above 0, the SHA-1 is also of that
+/// number, for a path whose name another page has.
+fn slug(path: &str, again: usize) -> String {
     let lower = path.to_lowercase();
     let stem: String = file_stem(&lower)
         .chars()
@@ -2061,8 +2072,11 @@ fn slug(path: &str) -> String {
             }
         })
         .collect();
-    let hash = sha1_hex(lower.as_bytes());
-    format!("{stem}_{}", hash.get(..10).unwrap_or(&hash))
+    let hash = match again {
+        0 => sha1_hex(lower.as_bytes()),
+        _ => sha1_hex(format!("{lower}\0{again}").as_bytes()),
+    };
+    format!("{stem}_{hash}")
 }
 
 /// The first `most` characters of the text, with a note when there are more.

@@ -926,6 +926,8 @@ characters is cut and ends with `(cut)`.
 
 The command writes only into a folder that is missing, empty, or has a sheet. A folder with a sheet needs `-f`.
 
+- The page of a model is `m/<name>_<hash>.html`. `<name>` is the start of the file name of the model, and `<hash>`
+  is the SHA-1 of its path in lower case, with 40 hex digits.
 - `sheet.json` lists each file of the sheet with its size, its SHA-1 and its content type. The command writes it
   last.
 - While the command writes, the folder has no `sheet.json`. It has `sheet.partial`, which names the files of the

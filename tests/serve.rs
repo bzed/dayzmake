@@ -27,7 +27,7 @@ const STYLE: &str = "a/0000000000000000000000000000000000000001.css";
 const CODE: &str = "a/0000000000000000000000000000000000000002.js";
 const PICTURE: &str = "img/0000000000000000000000000000000000000003.webp";
 const PLAN: &str = "plan/0000000000000000000000000000000000000004.svg";
-const MODEL: &str = "m/house_0123456789.html";
+const MODEL: &str = "m/house_0123456789012345678901234567890123456789.html";
 const BIG: &str = "img/0000000000000000000000000000000000000005.webp";
 const HOUR: Duration = Duration::from_hours(1);
 /// Far more than the buffers of two sockets hold.

@@ -7,7 +7,7 @@
 //!
 //! A store takes only a folder that is missing, empty, or has `sheet.json` or `sheet.partial`; the last needs
 //! `force`. The content of these two is untrusted. A path in them must be a path that a sheet has: `index.html`,
-//! `a/<sha1>.css` or `.js`, `g/<group>.html`, `m/<name>_<10 hex digits>.html`, `img/<sha1>.webp` or
+//! `a/<sha1>.css` or `.js`, `g/<group>.html`, `m/<name>_<40 hex digits>.html`, `img/<sha1>.webp` or
 //! `plan/<sha1>.svg`, and no folder on the way can be a symbolic link. The store replaces or removes a file only
 //! when the file still has the size and the SHA-1 that one of the two names for it. A file that is missing is no
 //! error.
@@ -583,7 +583,7 @@ pub(crate) fn is_sheet_path(path: &str) -> bool {
         }
         ("m", "html") => stem
             .rsplit_once('_')
-            .is_some_and(|(name, hash)| word(name) && hex_digits(hash, 10)),
+            .is_some_and(|(name, hash)| word(name) && hex_digits(hash, 40)),
         _ => false,
     }
 }

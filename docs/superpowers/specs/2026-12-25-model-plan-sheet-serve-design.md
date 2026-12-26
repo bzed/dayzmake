@@ -215,6 +215,9 @@ A model without a Geometry LOD has no plan. `model plan` then gives an error, an
   plus pages. A file that neither the current nor the last version names is deleted.
 - **`sheet <folder>`** writes only into a folder that is missing, empty, or has the manifest of an earlier sheet; the last
   needs `-f`. It deletes only files that the earlier manifest names. It writes the manifest last.
+- **Names of pages.** A page of a model is named by its file name and all 40 hex digits of the SHA-1 of its path, so
+  that a mod cannot make two paths with one name. Two paths that still get one name, such as paths that differ only
+  in case, get two pages: the second name has a SHA-1 of the path and a count.
 - **Failures.** A model that cannot be read or drawn has a card with the reason. When a whole run fails (the game is not there
   during an update), the server keeps the last version and the command prints why.
 - Output has no timestamps. The page shows the build of the game and the names of the mods.

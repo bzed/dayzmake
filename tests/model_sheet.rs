@@ -393,7 +393,9 @@ fn the_manifest_is_written_last() {
     let mut store = Store::open(&out, false).expect("open");
     assert!(!out.exists(), "open changes nothing");
     store.write(page("index.html")).expect("write");
-    store.write(page("m/a_0000000000.html")).expect("write");
+    store
+        .write(page("m/a_0000000000000000000000000000000000000000.html"))
+        .expect("write");
     assert!(!out.join("sheet.json").exists());
     let made = store.finish().expect("finish");
     assert_eq!(made, manifest(&out));
@@ -401,7 +403,9 @@ fn the_manifest_is_written_last() {
     // the old manifest goes before the first file of the next sheet
     let mut store = Store::open(&out, true).expect("open");
     assert!(out.join("sheet.json").exists(), "open changes nothing");
-    store.write(page("m/b_0000000000.html")).expect("write");
+    store
+        .write(page("m/b_0000000000000000000000000000000000000000.html"))
+        .expect("write");
     assert!(!out.join("sheet.json").exists());
     drop(store);
 
@@ -784,6 +788,7 @@ fn only_the_paths_of_a_sheet_are_taken() {
         "docs/x.odt",
         "m/own.html",
         "m/a_000000000.html",
+        "m/a_0123456789.html",
         "img/a.webp",
         "plan/a.svg",
         "a/a.js",
@@ -798,8 +803,8 @@ fn only_the_paths_of_a_sheet_are_taken() {
         "index.html",
         "g/house.html",
         "g/special-2.html",
-        "g/dir_dz_gear_0123456789.html",
-        "m/a_0123456789.html",
+        "g/dir_dz_gear_0123456789012345678901234567890123456789.html",
+        "m/a_0123456789012345678901234567890123456789.html",
         &format!("img/{hash}.webp"),
         &format!("plan/{hash}.svg"),
         &format!("a/{hash}.js"),
