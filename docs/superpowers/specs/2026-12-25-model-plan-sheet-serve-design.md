@@ -3,6 +3,17 @@
 Status: approved 2026-12-25, with the corrections and their tools. Issue: <https://github.com/bzed/dayzmake/issues/200>. Approach A was picked by the
 maintainer on 2026-12-25.
 
+State 2026-12-26: all six parts of *Sequence of the work* are made. The text below is the design as approved. The
+program differs from it in these points:
+
+- A version of `serve` is a folder with hard links to the pictures, not only a manifest and pages.
+- `serve` keeps more than the current and the last version. It also keeps the newest complete version, and for 10
+  minutes the complete version before that one, so that open pages do not lose their pictures.
+- `serve` keeps the records of all models in memory while it draws. With `--all`, its peak memory is 1.7 GB, more
+  than the 1.1 GB of `sheet --all`.
+- `sheet` replaces and removes a file only when its size and SHA-1 are those of the earlier sheet. It writes
+  `sheet.partial` during a run.
+
 ## Intent
 
 A person who makes a map chooses buildings by eye. For that the person needs the floor plan, pictures from all sides, the

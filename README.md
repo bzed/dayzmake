@@ -886,7 +886,8 @@ files of that sheet.
 `model serve` serves the same catalogue at `http://127.0.0.1:8765/` (`--listen`) and keeps it current. It checks the
 files of the game and of the mods every 60 s (`--interval`). A first version has the stored pictures only; the others
 follow while it draws them. The server only reads. It has no TLS and no login, so put a reverse proxy in front of it
-if others are to see it.
+if others are to see it. The guide [A catalogue of models](https://bzed.github.io/dayzmake/guides/model-catalogue.html)
+shows how to run it as a service, how to publish it and how much disk and memory it needs.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.
