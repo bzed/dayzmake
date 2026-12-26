@@ -123,8 +123,11 @@ Answer these questions:
 1. Does each arrow stand in a real way in, and does it point out of the building?
 2. Is a way in missing? Compare the plan with the four side pictures.
 3. Are the category, the style and the number of storeys right? See below.
-4. Is the model no building to use? Then write `exclude = true`. These are rubble, wrecks and heaps, a second copy of
-   another model, and things in the folders of buildings such as machines, open frames and stores in the open.
+4. Is the model no building to use? Then write `exclude = true`. These are rubble, wrecks and heaps, and a second
+   copy of another model that no class uses. Look at the pictures first: a name does not show that a model is a ruin.
+   A `_nolc` model is no copy, because it stays level where the other one follows the slope. Do not leave out intact
+   things in the folders of buildings such as silos, masts, machines, open frames and stores in the open. They are
+   `special`.
 
 ### What a way in is
 
