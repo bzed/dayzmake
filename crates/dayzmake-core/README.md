@@ -116,6 +116,7 @@ The `sheet` module needs the features `index` and `render`. It gives the data of
   `SheetOptions` has the number of threads, the options of the plan and the filter of the buildings.
 
 A model that cannot be read has a record that says why, and the warning `sheet-model`.
+A model file that changed after `index::load` also has such a record, without a plan, a building or pictures.
 
 With `SheetOptions::pictures`, each record also has six pictures of its model: front, right, back, left and two
 angled views, as lossless WebP files of 400 pixels in a folder of the caller (`PictureOptions`). The pictures show

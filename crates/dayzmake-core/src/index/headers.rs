@@ -97,18 +97,23 @@ struct Header {
     /// The length and the time of the file whose header this is.
     stamp: Stamp,
     cost: usize,
+    /// [`PboHeaders::clock`] at the last use.
+    used: u64,
     places: Result<Places, String>,
 }
 
 /// Reads single entries and parses the header of each PBO once.
 ///
-/// A PBO whose length or time changes is parsed again. The kept headers take at most `limit` bytes; the entries
-/// of a PBO whose header does not fit any more are errors.
+/// A PBO whose length or time changes is parsed again. The kept headers take at most `limit` bytes: the headers
+/// that were used longest ago are dropped to make room. The entries of a PBO whose header alone does not fit are
+/// errors. So the result of a read does not depend on the reads before it.
 #[derive(Debug)]
 pub(crate) struct PboHeaders {
     headers: BTreeMap<PathBuf, Header>,
     held: usize,
     limit: usize,
+    /// Counts the uses of the headers.
+    clock: u64,
 }
 
 impl Default for PboHeaders {
@@ -117,6 +122,7 @@ impl Default for PboHeaders {
             headers: BTreeMap::new(),
             held: 0,
             limit: MAX_HEADER_BYTES,
+            clock: 0,
         }
     }
 }
@@ -136,11 +142,7 @@ impl PboHeaders {
     pub(crate) fn locate(&mut self, root: &Path, entry: &FileEntry) -> Option<Located> {
         let path = root.join(safe_relative_path(&entry.pbo.pbo)?);
         let stamp = stamp(&std::fs::metadata(&path).ok()?);
-        if self
-            .headers
-            .get(&path)
-            .is_none_or(|kept| kept.stamp != stamp)
-        {
+        if !self.touch(&path, stamp) {
             let mut file = File::open(&path).ok()?;
             self.keep(&path, &mut file, stamp);
         }
@@ -148,6 +150,34 @@ impl PboHeaders {
         let name = inner_name(places.prefix.as_deref(), &entry.path)?;
         let place = places.entries.get(&separators(&name))?;
         Some(located(stamp, place))
+    }
+
+    /// Marks the kept header of the PBO at `path` as used now. False without one for this `stamp`.
+    fn touch(&mut self, path: &Path, stamp: Stamp) -> bool {
+        self.clock = self.clock.wrapping_add(1);
+        match self.headers.get_mut(path) {
+            Some(kept) if kept.stamp == stamp => {
+                kept.used = self.clock;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Drops the headers that were used longest ago until `cost` more bytes fit.
+    fn make_room(&mut self, cost: usize) {
+        while cost > self.limit.saturating_sub(self.held) {
+            let oldest = self
+                .headers
+                .iter()
+                .filter(|(_, header)| header.cost > 0)
+                .min_by_key(|(_, header)| header.used)
+                .map(|(path, _)| path.clone());
+            let Some(header) = oldest.and_then(|path| self.headers.remove(&path)) else {
+                return;
+            };
+            self.held = self.held.saturating_sub(header.cost);
+        }
     }
 
     /// Parses the header of the open PBO at `path` and keeps it.
@@ -178,11 +208,7 @@ impl PboHeaders {
         let mut file = File::open(&path).map_err(|why| failed(&why))?;
         let metadata = file.metadata().map_err(|why| failed(&why))?;
         let stamp = stamp(&metadata);
-        if self
-            .headers
-            .get(&path)
-            .is_none_or(|kept| kept.stamp != stamp)
-        {
+        if !self.touch(&path, stamp) {
             self.keep(&path, &mut file, stamp);
         }
         let places = self
@@ -247,11 +273,13 @@ impl PboHeaders {
         Ok((data, located(stamp, &place)))
     }
 
-    /// The header of the open PBO `file`, if it fits in what is left of the limit.
-    fn parse(&self, file: &mut File, stamp: Stamp) -> Header {
+    /// The header of the open PBO `file`, if it fits in the limit; older headers make room for it.
+    fn parse(&mut self, file: &mut File, stamp: Stamp) -> Header {
+        let used = self.clock;
         let refused = |why: String| Header {
             stamp,
             cost: 0,
+            used,
             places: Err(why),
         };
         let index = match read_index(file) {
@@ -261,12 +289,13 @@ impl PboHeaders {
         let cost = index.entries.iter().fold(0_usize, |sum, entry| {
             sum.saturating_add(header_cost(entry.name.len()))
         });
-        if cost > self.limit.saturating_sub(self.held) {
+        if cost > self.limit {
             return refused(format!(
                 "The headers of the PBOs that are read need more than {} bytes.",
                 self.limit
             ));
         }
+        self.make_room(cost);
         let mut entries = BTreeMap::new();
         for entry in index.entries {
             // the first of two entries with one name, as the reading of many entries takes it
@@ -280,6 +309,7 @@ impl PboHeaders {
         Header {
             stamp,
             cost,
+            used,
             places: Ok(Places {
                 prefix: trim_prefix(index.prefix.as_deref()),
                 entries,
@@ -432,14 +462,20 @@ mod tests {
             limit: header_cost("one.txt".len()),
             ..PboHeaders::default()
         };
-        assert_eq!(headers.read(tmp.path(), first, 10).unwrap(), b"one");
-        let why = headers
-            .read(tmp.path(), second, 10)
-            .unwrap_err()
-            .to_string();
-        assert!(why.contains("headers of the PBOs"), "{why}");
-        // what is kept still reads
-        assert_eq!(headers.read(tmp.path(), first, 10).unwrap(), b"one");
+        // the header that was used longest ago makes room, so that no read depends on the reads before it
+        for entry in [first, second, second, first] {
+            assert_eq!(headers.read(tmp.path(), entry, 10).unwrap(), b"one");
+            assert!(headers.held <= headers.limit, "{}", headers.held);
+        }
+        // a header that does not fit alone is refused, and the kept one stays
+        let mut small = PboHeaders {
+            limit: header_cost("one.txt".len()) - 1,
+            ..PboHeaders::default()
+        };
+        for _ in 0..2 {
+            let why = small.read(tmp.path(), second, 10).unwrap_err().to_string();
+            assert!(why.contains("headers of the PBOs"), "{why}");
+        }
         // a file over the limit of the caller is not read
         let why = headers.read(tmp.path(), first, 2).unwrap_err().to_string();
         assert!(why.contains("byte limit"), "{why}");
