@@ -344,6 +344,9 @@ fn a_picture_folder_that_others_can_write_is_refused() {
         .env("STEAM_ROOT", world.tmp.path().join("nosteam"))
         .env("DAYZMAKE_CACHE", &world.cache)
         .env("HOME", &world.home)
+        .env("XDG_CONFIG_HOME", world.home.join("config"))
+        .env("XDG_CACHE_HOME", world.home.join("cache"))
+        .env("XDG_DATA_HOME", world.home.join("data"))
         .current_dir(&world.home)
         .output()
         .expect("run");

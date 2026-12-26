@@ -293,7 +293,9 @@ impl Store {
         let shared = earlier
             .filter(|(_, manifest)| manifest.files.get(&path) == Some(&entry))
             .map(|(dir, _)| dir.join(&path));
+        // the bytes, not only the size: the earlier version can have been changed since
         if let Some(source) = shared
+            && fs::read(&source).is_ok_and(|there| there == body)
             && self.link(&path, &source, entry.clone())?
         {
             return Ok(());
@@ -698,7 +700,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Manifest, ManifestFile, Store, fs};
+    use super::{GeneratedFile, Manifest, ManifestFile, Store, fs};
 
     #[test]
     fn a_file_in_the_way_of_a_link_is_not_taken_over() {
@@ -723,5 +725,25 @@ mod tests {
         let store = Store::open(&out, true).expect("open");
         store.finish().expect("finish");
         assert_eq!(fs::read(out.join("index.html")).expect("read"), b"same");
+    }
+
+    #[test]
+    fn a_changed_file_of_the_earlier_version_is_not_shared() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let page = || GeneratedFile::new("index.html", b"right".to_vec(), "text/html");
+        let first = tmp.path().join("1");
+        let mut store = Store::open(&first, false).expect("open").sharing(None);
+        store.write(page()).expect("write");
+        let earlier = store.finish().expect("finish");
+        // other bytes of the same size
+        fs::write(first.join("index.html"), b"wrong").expect("change");
+        let second = tmp.path().join("2");
+        let mut store = Store::open(&second, false)
+            .expect("open")
+            .sharing(Some((&first, &earlier)));
+        store.write(page()).expect("write");
+        store.finish().expect("finish");
+        assert_eq!(fs::read(second.join("index.html")).expect("read"), b"right");
+        assert_eq!(fs::read(first.join("index.html")).expect("read"), b"wrong");
     }
 }
