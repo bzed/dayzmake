@@ -1922,6 +1922,89 @@ fn lopsided() -> Vec<u8> {
     build_lods_with(knobs, &[(1.0, visual), (1.0e15, memory)])
 }
 
+/// An MLOD model with a Memory LOD whose selection `door_axis` has the points (0.25, 0.5, 3) and
+/// (0.25, 1.5, 3).
+fn mlod_axis() -> Vec<u8> {
+    let mut memory = LOD::new(1.0e15);
+    for coords in [(0.25, 0.5, 3.0), (0.25, 1.5, 3.0)] {
+        let mut point = Point::new();
+        point.coords = coords;
+        memory.points.push(point);
+    }
+    memory.taggs.push(Tagg::new(1, "door_axis", vec![1, 1]));
+    let mut model = P3D::new(0x101);
+    model.lods.push(memory);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A binarized model with an axis in its Memory LOD: the points (0.25, 0.5, 3) and (0.25, 1.5, 3).
+fn odol_axis() -> Vec<u8> {
+    let visual = [[0.5, -1.0, 1.0], [2.0, 1.0, 4.0]];
+    let visual = Mesh {
+        positions: &visual,
+        faces: &[&[0, 1, 1]],
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    let memory = Mesh {
+        positions: &[[0.25, 0.5, 3.0], [0.25, 1.5, 3.0]],
+        selections: &[("door_axis", &[0, 1])],
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    build_lods_with(
+        Knobs {
+            empty_class_damage: true,
+            ..Knobs::default()
+        },
+        &[(1.0, visual), (1.0e15, memory)],
+    )
+}
+
+#[test]
+fn info_lists_every_point_of_a_memory_selection() {
+    let world = World::new();
+    let axis = "  door_axis  (0.25, 0.50, 3.00), (0.25, 1.50, 3.00)\n";
+    for (file, bytes) in [("axis2.p3d", mlod_axis()), ("axis2odol.p3d", odol_axis())] {
+        write(&world.home.join(file), &bytes);
+        let out = world.model("info", &[file]);
+        assert!(out.contains(axis), "{file}: {out}");
+        let json = world.json("info", &[file]);
+        let point = &json["entries"][0]["memory_points"][0];
+        assert_eq!(point["name"], "door_axis", "{file}");
+        // x, y and z stay the first point, for the callers that know no `points`
+        assert_eq!(point["x"], 0.25, "{file}");
+        assert_eq!(point["y"], 0.5, "{file}");
+        assert_eq!(point["z"], 3.0, "{file}");
+        let points = point["points"].as_array().expect("points");
+        assert_eq!(points.len(), 2, "{file}");
+        assert_eq!(points[1]["x"], 0.25, "{file}");
+        assert_eq!(points[1]["y"], 1.5, "{file}");
+        assert_eq!(points[1]["z"], 3.0, "{file}");
+        assert_eq!(json["entries"][0]["truncated"], 0, "{file}");
+    }
+}
+
+#[test]
+fn max_limits_the_points_of_one_memory_selection() {
+    let world = World::new();
+    write(&world.home.join("axis2.p3d"), &mlod_axis());
+    let out = world.model("info", &["--max", "1", "axis2.p3d"]);
+    assert!(
+        out.contains("  door_axis  (0.25, 0.50, 3.00) ... 1 more (raise --max)\n"),
+        "{out}"
+    );
+    let json = world.json("info", &["--max", "1", "axis2.p3d"]);
+    let entry = &json["entries"][0];
+    assert_eq!(
+        entry["memory_points"][0]["points"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(entry["truncated"], 1);
+}
+
 #[test]
 fn a_turned_class_shows_the_axes_of_the_game() {
     let world = World::new();
@@ -2004,6 +2087,40 @@ fn a_turned_class_shows_the_axes_of_the_game() {
 const TURNED_NOTE: &str = "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1); x \
                            and z are the game's.\n            An object in the world file or placed by its model \
                            path has the axes of the model.\n";
+
+#[test]
+fn a_turned_class_turns_every_point_of_a_memory_selection() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/axis.pbo"),
+        &support::raw_pbo(
+            &[
+                (
+                    "config.cpp",
+                    br#"class CfgPatches { class T { requiredAddons[] = {}; }; };
+                    class CfgVehicles {
+                        class Land_Axis { scope = 2; model = "\dz\axis\a.p3d"; reversed = 1; };
+                    };"#,
+                ),
+                ("a.p3d", &mlod_axis()),
+            ],
+            &[("prefix", "dz\\axis")],
+        ),
+    );
+    // x and z have the other sign for each point of the axis
+    let out = world.model("info", &["Land_Axis"]);
+    assert!(
+        out.contains("  door_axis  (-0.25, 0.50, -3.00), (-0.25, 1.50, -3.00)\n"),
+        "{out}"
+    );
+    let json = world.json("info", &["Land_Axis"]);
+    let points = json["entries"][0]["memory_points"][0]["points"]
+        .as_array()
+        .expect("points");
+    assert_eq!(points.len(), 2);
+    assert_eq!(points[0]["x"], -0.25);
+    assert_eq!(points[1]["z"], -3.0);
+}
 
 #[test]
 fn the_picture_of_a_turned_class_has_the_axes_of_the_game() {

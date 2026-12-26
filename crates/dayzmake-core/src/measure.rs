@@ -67,6 +67,9 @@ const MAX_HULL_POINTS: usize = 1024;
 const MAX_HULL_WORK: usize = 1 << 24;
 /// Most Roadway heights of a shape; a surface with a slope has a height for each centimetre.
 const MAX_ROADWAY_HEIGHTS: usize = 32;
+/// Most memory points of a shape. A binary model can name 65,536 points in one selection, and a damaged file can
+/// name that many in each of many selections. Past this number, each selection keeps only its first point.
+const MAX_MEMORY_POINTS: usize = 65_536;
 /// A model whose zero is this far above its lowest point, or less, stands on its zero: the rest is rounding
 /// of the coordinates.
 const SINK_THRESHOLD: f32 = 0.001;
@@ -359,8 +362,12 @@ pub struct ModelShape {
     pub land_contact: bool,
     /// The heights of the vertices of the Roadway LOD, in steps of 1 cm, ascending; the lowest 32.
     pub roadway_heights: Vec<f32>,
-    /// The named selections of the memory LOD with their first vertex; lower-case, sorted by name.
-    pub memory_points: Vec<(String, [f32; 3])>,
+    /// The named selections of the memory LOD with the positions of their vertices, in file order; the names are
+    /// lower-case and the list is sorted by name.
+    ///
+    /// A point that is not finite does not count, and a selection without a point is not in the list. When the
+    /// selections have more than 65,536 points together, each of them keeps only its first point.
+    pub memory_points: Vec<(String, Vec<[f32; 3]>)>,
     /// The proxies of the first visual LOD, in file order.
     pub proxies: Vec<ShapeProxy>,
     /// The animation classes as (name, source), in file order; empty for MLOD.
@@ -736,9 +743,12 @@ impl ModelShape {
             shape.roadway_heights = heights(mesh.positions.iter().copied());
         }
         if let Some(mesh) = memory {
-            shape.memory_points = sorted_points(mesh.selections.iter().filter_map(|selection| {
-                let first = usize::try_from(*selection.vertices.first()?).ok()?;
-                Some((selection.name.as_str(), *mesh.positions.get(first)?))
+            shape.memory_points = sorted_point_lists(mesh.selections.iter().map(|selection| {
+                let points = selection.vertices.iter().filter_map(|&index| {
+                    // the reader rejects a selection that names a missing vertex
+                    Some(*mesh.positions.get(usize::try_from(index).ok()?)?)
+                });
+                (selection.name.as_str(), points)
             }));
         }
         Ok(shape)
@@ -782,17 +792,20 @@ impl ModelShape {
             shape.roadway_heights = heights(lod.points.iter().map(position));
         }
         if let Some(lod) = lod(needed.memory) {
-            shape.memory_points = sorted_points(
+            shape.memory_points = sorted_point_lists(
                 lod.taggs
                     .iter()
                     .filter(|tagg| tagg.active != 0 && tagg.is_selection())
-                    .filter_map(|tagg| {
-                        let first = tagg
+                    .map(|tagg| {
+                        let points = tagg
                             .data
                             .iter()
                             .take(lod.points.len())
-                            .position(|weight| *weight != 0)?;
-                        Some((tagg.name.as_str(), position(lod.points.get(first)?)))
+                            .enumerate()
+                            .filter(|&(_, weight)| *weight != 0)
+                            .filter_map(|(index, _)| lod.points.get(index))
+                            .map(position);
+                        (tagg.name.as_str(), points)
                     }),
             );
         }
@@ -1443,14 +1456,72 @@ fn heights(points: impl Iterator<Item = [f32; 3]>) -> Vec<f32> {
     heights
 }
 
-/// The memory points of (selection name, first vertex) pairs: lower-case and sorted by name.
-fn sorted_points<'a>(points: impl Iterator<Item = (&'a str, [f32; 3])>) -> Vec<(String, [f32; 3])> {
-    let mut points: Vec<(String, [f32; 3])> = points
-        .filter(|(_, point)| point.iter().all(|value| value.is_finite()))
-        .map(|(name, point)| (name.to_ascii_lowercase(), point))
-        .collect();
-    points.sort_by(|a, b| a.0.cmp(&b.0));
-    points
+/// Whether `point` is a position that counts.
+fn is_position(point: &[f32; 3]) -> bool {
+    point.iter().all(|value| value.is_finite())
+}
+
+/// The memory points of (selection name, positions) pairs: the name in lower case and the list sorted by name.
+///
+/// A point that is not finite and a selection without a point are left out. When the selections have more
+/// than [`MAX_MEMORY_POINTS`] points together, each selection keeps only its first point, and the points that were
+/// read before are dropped at once. Thus a file with many full selections costs at most the limit and one point for
+/// each selection, not a copy of all points of the file.
+fn sorted_point_lists<'a, I>(
+    selections: impl Iterator<Item = (&'a str, I)>,
+) -> Vec<(String, Vec<[f32; 3]>)>
+where
+    I: Iterator<Item = [f32; 3]>,
+{
+    let mut lists: Vec<(String, Vec<[f32; 3]>)> = Vec::new();
+    let mut total = 0;
+    let mut full = false;
+    for (name, points) in selections {
+        let name = name.to_ascii_lowercase();
+        if full {
+            // only the first point of each later selection, and no list for a selection without one
+            if let Some(point) = points.into_iter().find(is_position) {
+                lists.push((name, vec![point]));
+            }
+            continue;
+        }
+        let mut kept: Vec<[f32; 3]> = Vec::new();
+        let mut first: Option<[f32; 3]> = None;
+        for point in points {
+            if !is_position(&point) {
+                continue;
+            }
+            first.get_or_insert(point);
+            if total + kept.len() >= MAX_MEMORY_POINTS {
+                // one point more is over the limit, so each selection keeps only its first point
+                full = true;
+                break;
+            }
+            kept.push(point);
+        }
+        if full {
+            keep_first(&mut lists);
+            if let Some(point) = first {
+                lists.push((name, vec![point]));
+            }
+            continue;
+        }
+        total += kept.len();
+        if !kept.is_empty() {
+            lists.push((name, kept));
+        }
+    }
+    lists.sort_by(|a, b| a.0.cmp(&b.0));
+    lists
+}
+
+/// Drops all points of each list except its first, and the memory of the dropped ones.
+fn keep_first(lists: &mut [(String, Vec<[f32; 3]>)]) {
+    for (_, points) in lists.iter_mut() {
+        if let Some(&first) = points.first() {
+            *points = vec![first];
+        }
+    }
 }
 
 /// One value for each property name of the LODs, given as (resolution, properties); see

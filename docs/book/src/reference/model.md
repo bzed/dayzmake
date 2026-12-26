@@ -579,7 +579,7 @@ dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 | `--dayz <dir>` | the Steam install | A DayZ client or server folder (`<dir>/dta/scripts.pbo`). |
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods (see [`api`](api.md)). |
 | `--refresh` | off | Read all models and configs again. |
-| `--max <n>` | 120 | Show at most `n` items of each list. `0` shows none. |
+| `--max <n>` | 120 | Show at most `n` items of each list, and at most `n` points of one memory point name. `0` shows none. |
 | `--json` | off | Print JSON instead of text. |
 
 `<name>` is one of these:
@@ -666,6 +666,18 @@ To place:   world file or class name (SetPosition, spawner, .dze):
 | Lists | Roadway heights, memory points, animations (doors and other), proxies and, for a model path, classes. |
 
 A class is measured in its start state. A model path or a file is measured as a whole, with every part.
+
+A memory point name shows one point for each vertex of its selection, as `dayzmake inspect` does:
+
+```text
+Memory points (2):
+  door_axis  (0.00, 0.00, 0.00), (0.00, 1.00, 0.00)
+  pos center  (0.00, 0.00, 0.00)
+```
+
+An axis is such a selection of two points, and a caller that reads only the first point gets one end of it.
+`--max` also limits the points of one name; the line then says how many it leaves out. When the
+names of a model have more than 65,536 points together, each name shows only its first point.
 
 ### Turned classes
 
@@ -793,11 +805,11 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. Only ways with exactly equal heights share an item. The text also merges heights that show the same. |
 | `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
-| `memory_points` | A list of `{name, x, y, z}`. |
+| `memory_points` | A list of `{name, x, y, z, points}`. `points` is a list of `{x, y, z}` with every point of the selection, in the order of the file. `x`, `y` and `z` are the first of them, for callers that read one point. |
 | `animations` | A list of `{name, source}`. |
 | `proxies` | A list of `{model, count, slot, seat}`. `slot` marks an attachment slot and `seat` a seat of a vehicle. Both are `null` for a file. |
 | `classes` | For a model path: a list of `{class, source, placeable}`. |
-| `truncated` | The number of list items that `--max` left out. |
+| `truncated` | The number of list items that `--max` left out, the points of a memory point name included. |
 
 ## dayzmake model render
 
@@ -1107,7 +1119,7 @@ same files. The pages have no time and no path of your computer.
 The side list of a page shows at most 200 folders of other models, those around the current folder. A line such as
 `350 more folders after` goes to a list of all folders, with 200 folders on a page. A list with more than 20 pages
 names only the first, the last and some of the other pages. A name or description of a class with more than 500
-characters is cut and ends with `(cut)`.
+characters is cut and ends with `(cut)`. A memory point name shows at most 20 points, then `... N more`.
 
 The pictures of one model have a limit of work: the samples of the triangles in all six pictures together. It is
 about five times what the largest model of the game needs. A model above the limit has no pictures, and its page says

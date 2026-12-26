@@ -198,6 +198,10 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `measure::ModelShape::memory_points` is a breaking change: each selection now has all its points, in the order of
+  the file, where it had the first one. When the selections of a model have
+  more than 65,536 points together, each selection keeps only its first point.
+- The shape index of a mod or of the game is built again once, because `index::catalogue::SHAPES_FORMAT` is 7.
 - New: `p3d::LOD::set_memory_points` sets all points of a selection, such as the two points of an axis, and returns
   their indices. `p3d::LOD::set_memory_point` calls it with one position.
 - `p3d::LOD::set_memory_point` is a breaking change: it refuses a selection with more than one point, where it

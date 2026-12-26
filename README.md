@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- Bug fix: `model info` (MCP tool `model_info`) showed only the first point of a memory point selection, so the
+  second point of an axis was missing without a word. It now gives every point of the selection, in the text and in
+  the new JSON field `points` (#204).
 - Bug fix: `model edit --memory-point` (MCP tool `model_edit`, argument `memory_points`) set only the first point of
   a selection that has several, so it dropped the other points without a word. The value now takes one position for
   each point, separated by `;`, as in `--memory-point "door_axis=0,0,0;0,1,0"`, and it is an error to give fewer

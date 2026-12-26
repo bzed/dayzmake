@@ -392,8 +392,8 @@ fn memory_points_properties_and_animations_are_listed() {
     assert_eq!(
         shape.memory_points,
         [
-            ("axis".to_string(), [1.0, 2.0, 3.0]),
-            ("zed".to_string(), [4.0, 5.0, 6.0]),
+            ("axis".to_string(), vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+            ("zed".to_string(), vec![[4.0, 5.0, 6.0], [1.0, 2.0, 3.0]]),
         ]
     );
     let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
@@ -593,6 +593,129 @@ fn an_mlod_has_no_centre() {
     assert_eq!(result.collision, None);
     // the selection `start` of the fixture selects no point
     assert_eq!(shape.memory_points, []);
+}
+
+#[test]
+fn a_memory_selection_keeps_every_finite_point_in_the_order_of_the_file() {
+    let memory = Mesh {
+        positions: &[[1.0, 2.0, 3.0], [f32::NAN, 0.0, 0.0], [4.0, 5.0, 6.0]],
+        selections: &[("Zed", &[2, 0, 1]), ("bad", &[1]), ("none", &[])],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let shape = shape(&build_lods(&[(RESOLUTION_MEMORY, memory)]));
+    // the point that is not finite is left out, and so are the selections without a point
+    assert_eq!(
+        shape.memory_points,
+        [("zed".to_string(), vec![[4.0, 5.0, 6.0], [1.0, 2.0, 3.0]])]
+    );
+}
+
+#[test]
+fn a_model_keeps_at_most_65536_memory_points() {
+    // exactly the limit: one selection keeps all its points
+    let all: Vec<u16> = (0..=u16::MAX).collect();
+    let positions: Vec<[f32; 3]> = (0..=u16::MAX).map(|n| [f32::from(n), 0.0, 0.0]).collect();
+    let memory = Mesh {
+        positions: &positions,
+        selections: &[("axis", &all)],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let full = shape(&build_lods(&[(RESOLUTION_MEMORY, memory)]));
+    assert_eq!(full.memory_points.len(), 1);
+    assert_eq!(full.memory_points[0].1.len(), 65_536);
+
+    // past the limit: each selection keeps only its first point
+    let some: Vec<u16> = (0..40_000).collect();
+    let positions: Vec<[f32; 3]> = (0..40_000u16).map(|n| [f32::from(n), 0.0, 0.0]).collect();
+    let memory = Mesh {
+        positions: &positions,
+        selections: &[("one", &some), ("two", &some)],
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    let cut = shape(&build_lods(&[(RESOLUTION_MEMORY, memory)]));
+    assert_eq!(
+        cut.memory_points,
+        [
+            ("one".to_string(), vec![[0.0, 0.0, 0.0]]),
+            ("two".to_string(), vec![[0.0, 0.0, 0.0]]),
+        ]
+    );
+}
+
+/// An MLOD model with one Memory LOD of `positions` and the selections `(name, point indices)`.
+fn mlod_memory(positions: &[[f32; 3]], selections: &[(&str, &[u32])]) -> ModelShape {
+    let mut memory = lod_of(RESOLUTION_MEMORY, positions);
+    for &(name, points) in selections {
+        let mut data = vec![0; positions.len()];
+        for &point in points {
+            if let Some(byte) = data.get_mut(usize::try_from(point).unwrap()) {
+                *byte = 1;
+            }
+        }
+        memory.taggs.push(Tagg::new(1, name, data));
+    }
+    mlod(vec![memory])
+}
+
+/// An ODOL model with one Memory LOD of `positions` and the selections `(name, point indices)`.
+fn odol_memory(positions: &[[f32; 3]], selections: &[(&str, &[u16])]) -> ModelShape {
+    let memory = Mesh {
+        positions,
+        selections,
+        properties: NO_PROPERTIES,
+        ..Mesh::default()
+    };
+    shape(&build_lods(&[(RESOLUTION_MEMORY, memory)]))
+}
+
+#[test]
+fn a_later_selection_crosses_the_point_limit() {
+    // 65,536 points, and three selections: one point, all points, one point. The three are 65,538, so the model
+    // is above the limit, and each selection keeps its first point in the order of its own indices.
+    let positions: Vec<[f32; 3]> = (0..=u16::MAX)
+        .map(|n| match n {
+            0 => [1.0, 0.0, 0.0],
+            1 => [2.0, 0.0, 0.0],
+            2 => [3.0, 0.0, 0.0],
+            _ => [9.0, 9.0, 9.0],
+        })
+        .collect();
+    let all: Vec<u16> = (0..=u16::MAX).collect();
+    let want = [
+        ("a".to_string(), vec![[2.0, 0.0, 0.0]]),
+        ("b".to_string(), vec![[1.0, 0.0, 0.0]]),
+        ("c".to_string(), vec![[3.0, 0.0, 0.0]]),
+    ];
+    let odol = odol_memory(&positions, &[("a", &[1]), ("b", &all), ("c", &[2])]);
+    assert_eq!(odol.memory_points, want);
+
+    let all: Vec<u32> = (0..=u32::from(u16::MAX)).collect();
+    let mlod = mlod_memory(&positions, &[("a", &[1]), ("b", &all), ("c", &[2])]);
+    assert_eq!(mlod.memory_points, want);
+}
+
+#[test]
+fn one_memory_selection_alone_can_be_above_the_limit() {
+    // An MLOD selection costs one byte for each point in the file, so one selection can name more points than the
+    // shape keeps. Only its first point is read past the limit.
+    let positions: Vec<[f32; 3]> = (0..70_000u32)
+        .map(|n| {
+            if n == 0 {
+                [1.0, 0.0, 0.0]
+            } else {
+                [9.0, 9.0, 9.0]
+            }
+        })
+        .collect();
+    let all: Vec<u32> = (0..70_000).collect();
+    let shape = mlod_memory(&positions, &[("big", &all)]);
+    assert_eq!(
+        shape.memory_points,
+        [("big".to_string(), vec![[1.0, 0.0, 0.0]])]
+    );
 }
 
 #[test]
