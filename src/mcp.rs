@@ -722,7 +722,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_edit",
-            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, remove and set named properties, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, remove_properties, properties, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 (
@@ -747,6 +747,21 @@ fn tools() -> Value {
                     "Give each face of the visual LODs a twin. A second call on its result adds twins again."
                 ),
                 ("triangulate", 'b', "Split the quads of all LODs."),
+                (
+                    "remove_properties",
+                    'a',
+                    "Property names to remove from the LODs of property_lod, or else from the Geometry LOD."
+                ),
+                (
+                    "properties",
+                    'a',
+                    "Properties to set, each as name=value, in the LODs of property_lod, or else in the Geometry LOD. A name and a value have at most 62 bytes."
+                ),
+                (
+                    "property_lod",
+                    's',
+                    "The LODs of properties and remove_properties, by index, name or kind; the Geometry LOD without it."
+                ),
                 (
                     "mass",
                     'n',
@@ -1551,6 +1566,9 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
         remove_proxies: strs_arg(args, "remove_proxies")?,
         double_sided: bool_arg(args, "double_sided")?,
         triangulate: bool_arg(args, "triangulate")?,
+        properties: strs_arg(args, "properties")?,
+        remove_properties: strs_arg(args, "remove_properties")?,
+        property_lod: opt_str(args, "property_lod")?,
         mass: num_or_str_arg(args, "mass")?,
         memory_points: strs_arg(args, "memory_points")?,
         add_proxies: strs_arg(args, "add_proxies")?,

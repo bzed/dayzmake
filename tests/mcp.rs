@@ -2796,6 +2796,52 @@ fn mcp_model_edit() {
 }
 
 #[test]
+fn mcp_model_edit_sets_and_removes_properties() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"p.p3d",
+                    "properties":["autocenter=0","class=house"]}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"p.p3d","target":"q.p3d","properties":["class=vehicle"],
+                    "remove_properties":["class"],"property_lod":"geometry"}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"r.p3d","properties":["a=\u{0}"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "property: \"autocenter\" = \"0\" in LOD 0 (Geometry)\n\
+         property: \"class\" = \"house\" in LOD 0 (Geometry)"
+    );
+    assert_eq!(
+        text(&r.replies[1]),
+        "remove-property: \"class\" removed from LOD 0 (Geometry)\n\
+         property: \"class\" = \"vehicle\" in LOD 0 (Geometry)"
+    );
+    // core refuses the NUL in a name or a value
+    assert!(is_error(&r.replies[2]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[2]).contains("contains a NUL"),
+        "{}",
+        text(&r.replies[2])
+    );
+    assert!(!tmp.path().join("r.p3d").exists());
+}
+
+#[test]
 fn mcp_export_and_import() {
     let tmp = tempfile::tempdir().expect("tmp");
     let model = model_without_component();

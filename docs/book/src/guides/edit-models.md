@@ -111,6 +111,40 @@ triangulate: 18 quads split in 2 LODs
 
 Run `--double-sided` one time only. A second run adds twins again.
 
+## A property that the engine reads
+
+The engine can move a model so that its centre is at the origin. Then the object is not where the model puts it. The
+property `autocenter` = `0` of the Geometry LOD stops this. `model check -v` shows that this shelf has no
+such property:
+
+```text
+$ dayzmake model check -v shelf.p3d
+shelf.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-autocenter]
+checked 1 model: 0 errors, 0 warnings, 1 note
+```
+
+`--property` sets the property. Without `--property-lod`, the command changes the Geometry LOD.
+
+```text
+$ dayzmake model edit --property autocenter=0 shelf.p3d shelf_fixed.p3d
+property: "autocenter" = "0" in LOD 1 (Geometry)
+$ dayzmake model check -v shelf_fixed.p3d
+checked 1 model: 0 errors, 0 warnings, 0 notes
+```
+
+`--property` splits its value at the first `=`, so the value can have one: `--property note=a=b` sets `note` to
+`a=b`. The name and the value have at most 62 bytes. Other tools cut a longer one (see
+[`model-long-property`](../reference/warnings.md#model-long-property)). The engine reads other properties too, for
+example `class` = `vehicle` for a vehicle (see [`model-vehicle-class`](../reference/warnings.md#model-vehicle-class)).
+
+`--property-lod` changes another LOD, or several LODs: `visual`, `view-geometry`, or an index of the file.
+`--remove-property` removes a property.
+
+```text
+$ dayzmake model edit --property lodnoshadow=1 --property-lod visual shelf.p3d shelf_a.p3d
+property: "lodnoshadow" = "1" in LOD 0 (Resolution 1)
+```
+
 ## When an edit fails
 
 A failed edit writes nothing, and all other edits of the call are lost too.

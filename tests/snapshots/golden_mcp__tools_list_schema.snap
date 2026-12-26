@@ -621,7 +621,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_diff"
   },
   {
-    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, remove and set named properties, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, remove_properties, properties, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
     "inputSchema": {
       "properties": {
         "add_proxies": {
@@ -652,6 +652,24 @@ expression: "r.result(2)[\"tools\"]"
         },
         "memory_points": {
           "description": "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "properties": {
+          "description": "Properties to set, each as name=value, in the LODs of property_lod, or else in the Geometry LOD. A name and a value have at most 62 bytes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "property_lod": {
+          "description": "The LODs of properties and remove_properties, by index, name or kind; the Geometry LOD without it.",
+          "type": "string"
+        },
+        "remove_properties": {
+          "description": "Property names to remove from the LODs of property_lod, or else from the Geometry LOD.",
           "items": {
             "type": "string"
           },

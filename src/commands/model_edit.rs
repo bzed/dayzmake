@@ -1,5 +1,7 @@
 //! `dayzmake model edit`: changes an MLOD model with the edits of `dayzmake_core::p3d`.
 
+mod values;
+
 use std::collections::BTreeSet;
 use std::io::{Error, Write};
 use std::path::Path;
@@ -8,6 +10,7 @@ use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::p3d::{LOD, LodKind, P3D, ProxyPlacement};
 
+use self::values::{number, placed, property, property_name};
 use super::model_check::{ModelFile, binarized, read_model};
 use crate::cli_io::AtomicTarget;
 
@@ -26,37 +29,18 @@ pub struct Edits {
     pub double_sided: bool,
     /// Split the quads of all LODs.
     pub triangulate: bool,
+    /// The properties to set, each as `name=value`.
+    pub properties: Vec<String>,
+    /// The names of the properties to remove.
+    pub remove_properties: Vec<String>,
+    /// The LOD of the property edits, by index, name or kind; the Geometry LOD without it.
+    pub property_lod: Option<String>,
     /// The mass of the Geometry LOD in kg.
     pub mass: Option<String>,
     /// The memory points, each as `name=x,y,z`.
     pub memory_points: Vec<String>,
     /// The new proxies, each as `model=x,y,z`.
     pub add_proxies: Vec<String>,
-}
-
-/// A name with a position.
-type Placed<'a> = (&'a str, [f32; 3]);
-
-/// A number that is finite as an `f32`.
-fn number(value: &str) -> Option<f32> {
-    value.trim().parse::<f32>().ok().filter(|n| n.is_finite())
-}
-
-/// Splits `name=x,y,z` at the last `=`.
-fn placed<'a>(value: &'a str, argument: &str) -> Result<Placed<'a>, Error> {
-    value
-        .rsplit_once('=')
-        .and_then(|(name, position)| {
-            let mut numbers = position.split(',').map(number);
-            let position = [numbers.next()??, numbers.next()??, numbers.next()??];
-            numbers.next().is_none().then_some((name, position))
-        })
-        .ok_or_else(|| {
-            error!(
-                "{argument} must be a name, \"=\" and three numbers x,y,z, not \"{}\"",
-                printable(value)
-            )
-        })
 }
 
 fn plural(count: usize, one: &str) -> String {
@@ -66,6 +50,14 @@ fn plural(count: usize, one: &str) -> String {
 
 fn lod_text(index: usize, lod: &LOD) -> String {
     format!("LOD {index} ({})", printable(&lod.name()))
+}
+
+/// The LODs with these indices, as `LOD 0 (Resolution 1), LOD 1 (Geometry)`.
+fn lod_list(model: &P3D, lods: &[usize]) -> String {
+    lods.iter()
+        .filter_map(|&index| model.lods.get(index).map(|lod| lod_text(index, lod)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn is_visual(lod: &LOD) -> bool {
@@ -102,6 +94,63 @@ fn remove_proxy(model: &mut P3D, name: &str) -> Result<String, Error> {
         "remove-proxy: \"{}\" removed from {}",
         printable(name),
         lods.join(", ")
+    ))
+}
+
+/// The LODs that a property edit changes: the LODs that `--property-lod` names, by index, name or
+/// kind, or else the Geometry LOD.
+fn property_lods(model: &P3D, argument: &str, wanted: Option<&str>) -> Result<Vec<usize>, Error> {
+    let Some(wanted) = wanted else {
+        let geometry = model
+            .lods
+            .iter()
+            .position(|lod| lod.kind() == Some(LodKind::Geometry))
+            .ok_or_else(|| error!("{argument}: the model has no Geometry LOD"))?;
+        return Ok(vec![geometry]);
+    };
+    let lods = model.find_lods(wanted);
+    if lods.is_empty() {
+        return Err(error!(
+            "--property-lod: the model has no LOD \"{}\"",
+            printable(wanted)
+        ));
+    }
+    Ok(lods)
+}
+
+fn set_property(model: &mut P3D, lods: &[usize], name: &str, value: &str) -> Result<String, Error> {
+    for (index, lod) in model.lods.iter_mut().enumerate() {
+        if lods.contains(&index) {
+            lod.set_property(name, value)?;
+        }
+    }
+    Ok(format!(
+        "property: \"{}\" = \"{}\" in {}",
+        printable(name),
+        printable(value),
+        lod_list(model, lods)
+    ))
+}
+
+fn remove_property(model: &mut P3D, lods: &[usize], name: &str) -> Result<String, Error> {
+    let mut removed = Vec::new();
+    for (index, lod) in model.lods.iter_mut().enumerate() {
+        if lods.contains(&index) && lod.remove_property(name) {
+            removed.push(index);
+        }
+    }
+    if removed.is_empty() {
+        let have = if lods.len() == 1 { "has" } else { "have" };
+        return Err(error!(
+            "{} {have} no property \"{}\"",
+            lod_list(model, lods),
+            printable(name)
+        ));
+    }
+    Ok(format!(
+        "remove-property: \"{}\" removed from {}",
+        printable(name),
+        lod_list(model, &removed)
     ))
 }
 
@@ -209,6 +258,31 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
         .iter()
         .map(|value| placed(value, "--add-proxy"))
         .collect::<Result<Vec<_>, _>>()?;
+    let properties = edits
+        .properties
+        .iter()
+        .map(|value| property(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let remove_properties = edits
+        .remove_properties
+        .iter()
+        .map(|value| property_name(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    if edits.property_lod.is_some() && properties.is_empty() && remove_properties.is_empty() {
+        return Err(error!(
+            "--property-lod needs --property or --remove-property"
+        ));
+    }
+    let set_lods = if properties.is_empty() {
+        Vec::new()
+    } else {
+        property_lods(model, "--property", edits.property_lod.as_deref())?
+    };
+    let remove_lods = if remove_properties.is_empty() {
+        Vec::new()
+    } else {
+        property_lods(model, "--remove-property", edits.property_lod.as_deref())?
+    };
 
     let mut lines = Vec::new();
     if edits.from_blender {
@@ -247,6 +321,12 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
             plural(lods, "LOD")
         ));
     }
+    for &name in &remove_properties {
+        lines.push(remove_property(model, &remove_lods, name)?);
+    }
+    for &(name, value) in &properties {
+        lines.push(set_property(model, &set_lods, name, value)?);
+    }
     if let Some(kg) = mass {
         lines.push(set_mass(model, kg)?);
     }
@@ -277,6 +357,8 @@ pub fn cmd_edit(
         || edits.triangulate
         || edits.mass.is_some()
         || !edits.remove_proxies.is_empty()
+        || !edits.properties.is_empty()
+        || !edits.remove_properties.is_empty()
         || !edits.memory_points.is_empty()
         || !edits.add_proxies.is_empty());
     if none {

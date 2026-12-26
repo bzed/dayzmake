@@ -33,7 +33,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -114,6 +114,12 @@ Options:
     --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
     --double-sided              model edit: give each face of the visual LODs a twin.
     --triangulate               model edit: split the quads of all LODs into triangles.
+    --remove-property <name>    model edit: remove this property from the LODs of --property-lod,
+                                or else from the Geometry LOD.
+    --property <name=value>     model edit: set the property in the LODs of --property-lod, or else in
+                                the Geometry LOD.
+    --property-lod <lod>        model edit: the LODs of --property and --remove-property, by index, name
+                                or kind; the Geometry LOD without it.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.

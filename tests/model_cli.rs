@@ -2747,10 +2747,182 @@ fn edit_puts_memory_points_in_a_new_memory_lod() {
     assert!(err.contains("--add-proxy"), "{err}");
 }
 
+/// A property tag of a LOD, as `model check` reads it.
+fn property_tag(lod: &mut LOD, name: &str, value: &str) {
+    let mut data = name.as_bytes().to_vec();
+    data.resize(64, 0);
+    data.extend_from_slice(value.as_bytes());
+    data.resize(128, 0);
+    lod.taggs.push(Tagg::new(1, "#Property#", data));
+}
+
+#[test]
+fn edit_sets_and_removes_properties() {
+    let world = Edit::new();
+    // without --property-lod the Geometry LOD
+    let (out, model) = world.edit(&["--property", "autocenter=0", "--property", "note=a=b"]);
+    assert_eq!(
+        out,
+        "property: \"autocenter\" = \"0\" in LOD 2 (Geometry)\n\
+         property: \"note\" = \"a=b\" in LOD 2 (Geometry)\n"
+    );
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        model.lods[2].properties(),
+        [pair("autocenter", "0"), pair("note", "a=b")]
+    );
+    // with --property-lod, all LODs with that name or kind
+    let (out, model) = world.edit(&["--property", "lodnoshadow=1", "--property-lod", "visual"]);
+    assert_eq!(
+        out,
+        "property: \"lodnoshadow\" = \"1\" in LOD 0 (Resolution 1), LOD 1 (Resolution 2)\n"
+    );
+    assert!(
+        model.lods[2].properties().is_empty(),
+        "the visual LODs got it"
+    );
+
+    let long = format!("a={}", "x".repeat(63));
+    for (args, wanted) in [
+        (
+            vec!["--property", "=0"],
+            "--property must be a name, \"=\" and a value",
+        ),
+        (
+            vec!["--property", "class"],
+            "--property must be a name, \"=\" and a value",
+        ),
+        (
+            vec!["--property", long.as_str()],
+            "has 63 bytes; other tools cut a name or a value of more than 62",
+        ),
+        (
+            vec!["--remove-property", "class"],
+            "LOD 2 (Geometry) has no property \"class\"",
+        ),
+        (
+            vec!["--property", "a=1", "--property-lod", "memory"],
+            "--property-lod: the model has no LOD \"memory\"",
+        ),
+        (
+            vec!["--mass", "1", "--property-lod", "0"],
+            "--property-lod needs --property or --remove-property",
+        ),
+    ] {
+        let err = world.fail(&args);
+        assert!(err.contains(wanted), "{args:?}: {err}");
+    }
+
+    // an empty name is no property name
+    assert!(
+        world
+            .fail(&["--remove-property", ""])
+            .contains("--remove-property")
+    );
+}
+
+#[test]
+fn edit_sets_a_property_once_a_lod_has_it_twice() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    property_tag(&mut model.lods[2], "Class", "house");
+    property_tag(&mut model.lods[2], "class", "vehicle");
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let (out, model) = world.edit(&["--property", "class=house"]);
+    assert_eq!(out, "property: \"class\" = \"house\" in LOD 2 (Geometry)\n");
+    assert_eq!(
+        model.lods[2].properties(),
+        [("class".to_string(), "house".to_string())]
+    );
+}
+
+#[test]
+fn edit_removes_a_property_before_it_sets_one() {
+    let world = Edit::new();
+    let (out, _) = world.edit(&["--property", "class=house"]);
+    assert_eq!(out, "property: \"class\" = \"house\" in LOD 2 (Geometry)\n");
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    // the options are given in the reverse of the order in which they run
+    let (out, model) = world.edit(&["--property", "class=vehicle", "--remove-property", "class"]);
+    assert_eq!(
+        out,
+        "remove-property: \"class\" removed from LOD 2 (Geometry)\n\
+         property: \"class\" = \"vehicle\" in LOD 2 (Geometry)\n"
+    );
+    assert_eq!(
+        model.lods[2].properties(),
+        [("class".to_string(), "vehicle".to_string())]
+    );
+}
+
+#[test]
+fn edit_removes_a_property_from_the_lods_that_have_it() {
+    let world = Edit::new();
+    let (out, _) = world.edit(&["--property", "lodnoshadow=1", "--property-lod", "visual"]);
+    assert_eq!(
+        out,
+        "property: \"lodnoshadow\" = \"1\" in LOD 0 (Resolution 1), LOD 1 (Resolution 2)\n"
+    );
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    // no --property-lod: the Geometry LOD, which has no property
+    let err = world.fail(&["--remove-property", "lodnoshadow"]);
+    assert!(
+        err.contains("LOD 2 (Geometry) has no property \"lodnoshadow\""),
+        "{err}"
+    );
+    let (out, model) = world.edit(&[
+        "--remove-property",
+        "lodnoshadow",
+        "--property-lod",
+        "visual",
+    ]);
+    assert_eq!(
+        out,
+        "remove-property: \"lodnoshadow\" removed from LOD 0 (Resolution 1), LOD 1 (Resolution 2)\n"
+    );
+    assert!(model.lods[0].properties().is_empty(), "{out}");
+    assert!(model.lods[1].properties().is_empty(), "{out}");
+    // several LODs, and none of them has the property
+    let err = world.fail(&["--remove-property", "x", "--property-lod", "visual"]);
+    assert!(
+        err.contains("LOD 0 (Resolution 1), LOD 1 (Resolution 2) have no property \"x\""),
+        "{err}"
+    );
+}
+
+#[test]
+fn edit_properties_need_a_geometry_lod() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods.pop();
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let err = world.fail(&["--property", "a=1"]);
+    assert!(
+        err.contains("--property: the model has no Geometry LOD"),
+        "{err}"
+    );
+    let err = world.fail(&["--remove-property", "a"]);
+    assert!(
+        err.contains("--remove-property: the model has no Geometry LOD"),
+        "{err}"
+    );
+    // --property-lod names the LOD, so a Geometry LOD is not necessary
+    let (out, model) = world.edit(&["--property", "a=1", "--property-lod", "0"]);
+    assert_eq!(out, "property: \"a\" = \"1\" in LOD 0 (Resolution 1)\n");
+    assert_eq!(
+        model.lods[0].properties(),
+        [("a".to_string(), "1".to_string())]
+    );
+}
+
 #[test]
 fn edits_run_in_the_documented_order() {
     let world = Edit::new();
-    let (_, _) = world.edit(&["--add-proxy", "x=9,9,9"]);
+    let (_, _) = world.edit(&["--add-proxy", "x=9,9,9", "--property", "class=house"]);
     fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
     // the options are given in the reverse of the order in which they run
     let (out, model) = world.edit(&[
@@ -2760,6 +2932,10 @@ fn edits_run_in_the_documented_order() {
         "m=1,2,3",
         "--mass",
         "8",
+        "--property",
+        "class=vehicle",
+        "--remove-property",
+        "class",
         "--triangulate",
         "--double-sided",
         "--remove-proxy",
@@ -2777,10 +2953,16 @@ fn edits_run_in_the_documented_order() {
             "remove-proxy",
             "double-sided",
             "triangulate",
+            "remove-property",
+            "property",
             "mass",
             "memory point",
             "add-proxy"
         ]
+    );
+    assert_eq!(
+        model.lods[2].properties(),
+        [("class".to_string(), "vehicle".to_string())]
     );
     // the positions on the command line are not converted
     assert_eq!(

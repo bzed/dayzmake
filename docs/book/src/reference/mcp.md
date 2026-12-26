@@ -381,6 +381,9 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `remove_proxies` | array of strings | no | Selection names of the proxies to remove from all LODs. |
 | `double_sided` | boolean | no | Give each face of the visual LODs a twin. A second call on its result adds twins again. |
 | `triangulate` | boolean | no | Split the quads of all LODs. |
+| `remove_properties` | array of strings | no | Names of the properties to remove from the LODs of `property_lod`, or else from the Geometry LOD. |
+| `properties` | array of strings | no | Properties to set, each as `name=value`, in the LODs of `property_lod`, or else in the Geometry LOD. A name and a value have at most 62 bytes. |
+| `property_lod` | string | no | The LODs of `properties` and `remove_properties`, by index, name or kind. Without it they use the Geometry LOD. |
 | `mass` | number or string | no | The mass of the Geometry LOD in kg. |
 | `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. |
 | `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`. |

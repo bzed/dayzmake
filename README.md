@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model edit` sets and removes named properties (options `--property` and `--remove-property`, MCP arguments
+  `properties` and `remove_properties`). Option `--property-lod` (MCP argument `property_lod`) selects their LODs;
+  the Geometry LOD without it. The command refuses a name and a value of more than 62 bytes (#213).
 - `model check` has a profile for the models that a player can drive or sit in: the option `--profile vehicle` (MCP
   argument `profile`). A missing property `class` = `vehicle`, a missing point of a get-in and a missing selection of
   a seat are notes (`model-vehicle-class`, `model-vehicle-get-in`, `model-vehicle-seat`). An axle
@@ -625,7 +628,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -706,6 +709,12 @@ Options:
     --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
     --double-sided              model edit: give each face of the visual LODs a twin.
     --triangulate               model edit: split the quads of all LODs into triangles.
+    --remove-property <name>    model edit: remove this property from the LODs of --property-lod,
+                                or else from the Geometry LOD.
+    --property <name=value>     model edit: set the property in the LODs of --property-lod, or else in
+                                the Geometry LOD.
+    --property-lod <lod>        model edit: the LODs of --property and --remove-property, by index, name
+                                or kind; the Geometry LOD without it.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
@@ -942,7 +951,8 @@ Tools:
   is no LOD kind, or a name in `profile` that is no profile, does.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
-  `double_sided`, `triangulate`, `mass`, `memory_points` and `add_proxies`.
+  `double_sided`, `triangulate`, `remove_properties`, `properties`, `property_lod`, `mass`, `memory_points` and
+  `add_proxies`.
 - `model_export`: `dayzmake model export`. It takes `source`, `target` and `force`. Without `target`, the JSON is the
   result, and a JSON text of more than 200 000 bytes is an error.
 - `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.
@@ -1007,8 +1017,9 @@ cannot be read.
 
 `dayzmake model edit <source> <target>` changes an MLOD model. Its options convert the axes of Blender
 (`--from-blender`), add and remove proxies (`--add-proxy`, `--remove-proxy`), make faces double-sided
-(`--double-sided`), split quads (`--triangulate`), and set the mass (`--mass`) and memory points (`--memory-point`).
-The edits run in the order of the usage line. A failed edit writes nothing.
+(`--double-sided`), split quads (`--triangulate`), remove and set named properties (`--remove-property`,
+`--property`), and set the mass (`--mass`) and memory points (`--memory-point`). `--property-lod` names the LODs of
+the property edits. The edits run in the order of the usage line. A failed edit writes nothing.
 
 `dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
 scripts in any language. `dayzmake model import <source> <target>` makes a model from this JSON again. An unchanged

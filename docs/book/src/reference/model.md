@@ -277,7 +277,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -290,14 +290,17 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--dou
 | `--remove-proxy <name>` | | Remove the proxy with this selection name from all LODs that have it. |
 | `--double-sided` | off | Give each face of the visual LODs a twin that looks to the other side. |
 | `--triangulate` | off | Split the quads of all LODs into triangles. |
+| `--remove-property <name>` | | Remove the property with this name. |
+| `--property <name=value>` | | Set the property. |
+| `--property-lod <lod>` | the Geometry LOD | The LODs of `--remove-property` and `--property`, by index, name or kind. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
 | `--memory-point <name=x,y,z>` | | Set a memory point. |
 | `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs. |
 | `-v`, `--verbose` | off | No effect on this command. |
 
 The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
-`--memory-point` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
-them. You must give at least one edit.
+`--remove-property`, `--property`, `--memory-point` and `--add-proxy` can occur more than one time. The same options
+run in the order in which you write them. You must give at least one edit.
 
 The output has one line for each edit:
 
@@ -321,6 +324,10 @@ error: Target file "crate_blender.p3d" already exists. Use --force to overwrite.
 `--memory-point` and `--add-proxy` split their value at the last `=`, so the name can have a `=`. The three numbers
 are the position in the model, in metres: x, y (up) and z. A number must be finite and must fit in 32 bits.
 
+`--property` splits its value at the first `=`. The name is before it, and the value is the rest, so the value can
+have a `=`. The value can be empty. The name and the value have at most 62 bytes each. Other tools cut a longer name
+or value, so the command refuses it.
+
 ### The edits
 
 - `--from-blender` swaps y and z of each point, and maps and negates the normals. The order of the corners stays.
@@ -332,6 +339,13 @@ are the position in the model, in metres: x, y (up) and z. A number must be fini
 - `--double-sided` adds a twin for each face of each visual LOD. A proxy triangle gets no twin. If you run it two
   times on one model, the second run adds twins again, also for the first twins.
 - `--triangulate` splits each quad of each LOD. UVs, textures and selections stay with their corners and faces.
+- `--remove-property` removes the property with this name, without regard to the case of the name. It lists the LODs
+  that had the property. It is an error when the LODs of `--property-lod` do not have it.
+- `--property` sets the property, without regard to the case of the name. A LOD that has this property two times has
+  it one time after the edit. The new property takes the place of the first.
+- `--property-lod` names the LODs of `--remove-property` and `--property`: an index of the file, a name such as
+  `Resolution 1`, or a kind such as `visual` or `view-geometry`. A kind can name several LODs. Without it the edits
+  use the Geometry LOD. It needs one of the two property edits.
 - `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
   all other LODs. It is an error without a Geometry LOD.
 - `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
