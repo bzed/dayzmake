@@ -878,6 +878,9 @@ fn close_new_files() {
 /// Makes the catalogue and serves it until the process ends. The lines of the address and of the versions go to
 /// `out`.
 ///
+/// On Unix, it first takes the write permission of all other users from the umask of the whole process, and it does
+/// not give it back.
+///
 /// # Errors
 ///
 /// The errors of [`Serving::open`], and those of the first run when no version is there to serve. After that, a

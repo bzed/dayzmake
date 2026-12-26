@@ -1049,8 +1049,8 @@ free. It deletes the versions that it does not keep, and the pictures that no ke
 
 You can delete the cache while the command runs. The next check says so and makes the catalogue again.
 
-The folder of a catalogue, its `versions` folder and its `serve.lock` cannot be symbolic links. To put the cache on
-another disk, set `DAYZMAKE_CACHE`.
+The folder `sheet`, the folder of a catalogue, its `versions` folder and its `serve.lock` cannot be symbolic links.
+To put the cache on another disk, set `DAYZMAKE_CACHE`.
 
 Only one `model serve` can use a catalogue at a time. A second one with the same game, mods and selection ends with
 an error.
