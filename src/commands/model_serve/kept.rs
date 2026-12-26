@@ -159,11 +159,13 @@ impl Kept {
         kept.retired = complete.next().map(|version| (version, now + stay));
         drop(complete);
         remove_others(versions, &kept.folders());
-        // above all that stays, also an entry that is no version: nothing is written over it
+        // above all that stays, also an entry that is no version; a number near the largest one does not count, so
+        // that there is room for the next versions
         let next = match fs::read_dir(versions) {
             Ok(entries) => entries
                 .flatten()
                 .filter_map(|entry| number_of(&entry.file_name()))
+                .filter(|number| *number < LAST / 2)
                 .max()
                 .map_or(1, |n| n + 1),
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => 1,

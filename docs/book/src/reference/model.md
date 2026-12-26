@@ -999,10 +999,10 @@ Notes and warnings go to standard error. The command gives each warning only onc
    its pictures changed.
 
 A run that fails keeps the last version, and the command says why in one line. It says the same reason once, until
-a check finds all in order. Examples are a game that an update
-removed, a full disk and a name that has no model. The command tries again at the next check. An error before the
-first version ends the command. A file that changes during a run also ends that run, so that no version has mixed
-files. A mod that you install later is found when another file changes, or at the next start.
+a check finds all in order. Examples are a game that an update removed, a full disk and a name that has no model.
+The command tries again at the next check. An error before the first version ends the command. A file that changes
+during a run also ends that run, so that no version has mixed files. A mod that you install later is found when
+another file changes, or at the next start.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
 once.

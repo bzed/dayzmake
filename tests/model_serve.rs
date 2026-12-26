@@ -1057,6 +1057,44 @@ fn a_game_that_moves_is_found_again() {
 }
 
 #[test]
+fn a_leftover_folder_of_the_next_version_stops_nothing() {
+    let Some(world) = isolated("a_leftover_folder_of_the_next_version_stops_nothing") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    run.take();
+    // what a failed run left when it could not remove its folder
+    let left = world.catalogues()[0].join("versions/3");
+    write(&left.join("index.html"), b"half");
+    world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.25)]);
+    run.check();
+    run.check();
+    assert_eq!(
+        run.take(),
+        [
+            "Version 4: 2 models, 0 of 12 pictures",
+            "Version 5: 2 models, 12 of 12 pictures",
+        ]
+    );
+    assert!(!left.exists());
+}
+
+#[test]
+fn an_entry_with_the_largest_number_leaves_room() {
+    let Some(world) = isolated("an_entry_with_the_largest_number_leaves_room") else {
+        return;
+    };
+    drop(Run::open(&world, &[], Settings::default()));
+    let odd = format!("versions/{}", (1_u64 << 62) - 1);
+    write(&world.catalogues()[0].join(odd), b"mine");
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.take();
+    run.update();
+    assert_eq!(run.take()[0], "Version 1: 2 models, 0 of 12 pictures");
+}
+
+#[test]
 fn a_number_without_room_is_left_alone() {
     let Some(world) = isolated("a_number_without_room_is_left_alone") else {
         return;

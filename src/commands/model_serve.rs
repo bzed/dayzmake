@@ -703,18 +703,25 @@ impl Serving {
                 "the cache of the catalogue was removed during the run"
             ));
         }
-        let number = self.next;
         let versions = self.folder.join(VERSIONS);
         own_folder(&versions)?;
-        let folder = versions.join(number.to_string());
-        // the folder is new: the next number is above each one that is there
         fs::create_dir_all(&versions)
-            .and_then(|()| fs::create_dir(&folder))
-            .map_err(|why| error!("cannot make {}: {why}", shown(&folder)))?;
+            .map_err(|why| error!("cannot make {}: {why}", shown(&versions)))?;
+        // a failed run can have left the folder of the next number: a version is always written into a new folder
+        let (number, folder) = loop {
+            let folder = versions.join(self.next.to_string());
+            match fs::create_dir(&folder) {
+                Ok(()) => break (self.next, folder),
+                Err(why) if why.kind() == ErrorKind::AlreadyExists => {
+                    self.next = self.next.saturating_add(1);
+                }
+                Err(why) => return Err(error!("cannot make {}: {why}", shown(&folder))),
+            }
+        };
         let manifest = self
             .write_version(&folder, source, records, complete)
             .inspect_err(|_| {
-                // what stays is removed at the next start
+                // what stays is removed after the next version
                 let _ = fs::remove_dir_all(&folder);
             })?;
         let drawn = records.iter().map(|r| r.pictures.len()).sum();
