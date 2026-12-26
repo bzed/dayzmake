@@ -95,7 +95,9 @@ You can delete cache files at any time. `--refresh` rebuilds them. `api update` 
 
 Do not put the cache in a folder where other users can write. They can prepare files that dayzmake then reads and
 serves. On Linux and macOS, `model sheet` and `model serve` stop with an error for a folder of a catalogue that
-another user owns, or that all users can write to. A folder that the group can write to is accepted. This check is
+another user owns, or that all users can write to. A folder that the group can write to is accepted. `model serve` also takes the write permission of all
+users from each file and folder that it makes, whatever your umask is. The folder of a `model sheet` follows your
+umask. This check is
 only for the folders of the catalogues and of their versions.
 
 ## Network

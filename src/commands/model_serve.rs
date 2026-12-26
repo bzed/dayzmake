@@ -863,6 +863,18 @@ impl WarningSink for Silent {
     fn warn(&mut self, _: Warning) {}
 }
 
+/// Takes the write bit of all users from each file and folder that this process makes from now on: they are what
+/// the server gives to its visitors, so no other user must change them, whatever the umask of the caller is. The
+/// other bits of the umask stay.
+fn close_new_files() {
+    #[cfg(unix)]
+    {
+        use rustix::fs::Mode;
+        let old = rustix::process::umask(Mode::WOTH);
+        rustix::process::umask(old | Mode::WOTH);
+    }
+}
+
 /// Makes the catalogue and serves it until the process ends. The lines of the address and of the versions go to
 /// `out`.
 ///
@@ -876,6 +888,7 @@ pub fn cmd_serve(
     out: &mut dyn FnMut(String),
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
+    close_new_files();
     let mut serving = Serving::open(ctx, args, Settings::default(), out, warnings)?;
     if let Err(why) = serving.update(out, warnings) {
         if !serving.has_version() {

@@ -221,7 +221,9 @@ pub(super) fn catalogue_folder<'a>(
             add(root.as_os_str().as_encoded_bytes());
         }
     }
-    let folder = sheet_dir()?.join(hex(&hash.finalize()));
+    let sheets = sheet_dir()?;
+    make_own_folder(&sheets)?;
+    let folder = sheets.join(hex(&hash.finalize()));
     make_own_folder(&folder)?;
     Ok(folder)
 }

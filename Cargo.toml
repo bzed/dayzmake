@@ -65,7 +65,7 @@ winapi-util = "0.1.11"
 winreg = "0.52"
 
 [target."cfg(unix)".dependencies]
-rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "fs"] }
 
 [dev-dependencies]
 tempfile = "3.27"

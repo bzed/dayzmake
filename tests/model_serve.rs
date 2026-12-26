@@ -1176,7 +1176,8 @@ fn a_cache_folder_that_others_can_write_is_refused() {
             &mut Warnings::new(),
         )
     };
-    for prepared in [&folder, &versions, &version] {
+    let sheets = world.cache.join("sheet");
+    for prepared in [&sheets, &folder, &versions, &version] {
         read_only(prepared, 0o777);
         let error = open().err().expect("others can write").to_string();
         assert!(error.contains("others can write to"), "{error}");
@@ -1346,4 +1347,100 @@ fn each_run_names_its_new_warnings_and_the_number_of_the_others() {
     assert_eq!(of_models(&third), 11, "{third}");
     assert!(third.contains("d12.p3d"), "{third}");
     assert_eq!(suppressed(&third).len(), 1, "{third}");
+}
+
+/// The files and folders below `dir` that all users can write to.
+fn open_for_all(dir: &Path) -> Vec<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(path) = todo.pop() {
+        let meta = fs::symlink_metadata(&path).expect("metadata");
+        if meta.permissions().mode() & 0o002 != 0 {
+            found.push(path.clone());
+        }
+        if meta.is_dir() {
+            todo.extend(
+                fs::read_dir(&path)
+                    .expect("folder")
+                    .map(|e| e.expect("entry").path()),
+            );
+        }
+    }
+    found
+}
+
+#[test]
+fn serve_makes_nothing_that_all_users_can_write_to() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let world = World::new(tmp.path());
+    let names: Vec<String> = (0..12).map(|at| format!("d{at:02}.p3d")).collect();
+    let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"ODOL"[..])).collect();
+    write(
+        &world.game.join("Addons/damaged.pbo"),
+        &support::raw_pbo(&entries, &[("prefix", "dz\\structures\\bad")]),
+    );
+    let serve = world.serve_command(&["--listen", "127.0.0.1:0"]);
+    // the same command, started with a umask that takes no bit
+    let mut command = world.command(Path::new("sh"));
+    command
+        .args(["-c", "umask 0; exec \"$0\" \"$@\""])
+        .arg(serve.get_program())
+        .args(serve.get_args())
+        .stdin(Stdio::null());
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run");
+    let stdout = child.stdout.take().expect("stdout");
+    let stderr = child.stderr.take().expect("stderr");
+    let served = Served::new(child, stdout);
+    assert!(served.line().starts_with("Serving "));
+    assert!(served.line().starts_with("Version 1: "));
+    assert!(served.line().starts_with("Version 2: "));
+    // the run says at its end how many warnings it did not give: the server gives each run its own limit
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        let line = lines.recv_timeout(HANG).expect("the number of the others");
+        if line.contains("2 warnings of type \"sheet-model\" were suppressed") {
+            break;
+        }
+    }
+    assert_eq!(open_for_all(&world.cache), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_stored_picture_that_all_can_write_to_is_closed_for_a_version() {
+    let Some(world) = isolated("a_stored_picture_that_all_can_write_to_is_closed_for_a_version")
+    else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    drop(run);
+    let folder = world.catalogues()[0].clone();
+    let pictures = fs::read_dir(&folder).expect("folder");
+    let pictures: Vec<PathBuf> = pictures
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "webp"))
+        .collect();
+    assert_ne!(pictures, Vec::<PathBuf>::new());
+    for picture in pictures {
+        read_only(&picture, 0o666);
+    }
+    fs::remove_dir_all(folder.join("versions")).expect("remove");
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    assert_eq!(
+        open_for_all(&folder.join("versions")),
+        Vec::<PathBuf>::new()
+    );
 }
