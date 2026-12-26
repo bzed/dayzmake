@@ -607,6 +607,38 @@ fn a_failed_run_keeps_the_last_version() {
 }
 
 #[test]
+fn a_version_of_mixed_files_is_not_published() {
+    let Some(world) = isolated("a_version_of_mixed_files_is_not_published") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.take();
+    let mut lines = Vec::new();
+    run.serving
+        .update(
+            &mut |line| {
+                // after the first version, before the pictures
+                world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.25)]);
+                lines.push(line);
+            },
+            &mut run.warnings,
+        )
+        .expect("update");
+    assert_eq!(lines, ["Version 1: 2 models, 0 of 12 pictures"]);
+    assert!(
+        run.notes().contains("changed during the run"),
+        "{}",
+        run.notes()
+    );
+    run.check();
+    run.check();
+    assert_eq!(
+        run.take().last().map(String::as_str),
+        Some("Version 3: 2 models, 12 of 12 pictures")
+    );
+}
+
+#[test]
 fn the_last_version_stays_served() {
     let Some(world) = isolated("the_last_version_stays_served") else {
         return;
