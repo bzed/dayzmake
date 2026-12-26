@@ -180,6 +180,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `render::LookupAssets`: in 0.7.3, the files of a PBO whose header did not fit any more in the 256 MiB of the kept
+  headers were errors. Now the headers that were used longest ago are dropped to make room.
 - New module `index::load` (#200):
   - `load` gives the catalogue of a game folder and of mod folders, with the files, the config, the folder of each
     source and the stamps of the PBOs (`Inputs`, with `current` for the stamps of now). `LoadOptions` has the

@@ -11,7 +11,6 @@ use super::select::{Candidates, is_short};
 use crate::building::{BuildingFilter, BuildingShape, Kind, KindOptions, Meshes, kind};
 use crate::error::printable;
 use crate::index::catalogue::{CatalogueEntry, Whole, model_key};
-use crate::index::config::PboRef;
 use crate::index::headers::Located;
 use crate::index::load::Loaded;
 use crate::measure::{Anchor, Measurement, ModelShape, Placement, placement_height};
@@ -341,7 +340,7 @@ pub fn sheet(
                 let class = textured.get(&model_key(&record.model)).copied();
                 let (made, whole) =
                     pictures::guarded(&mut record, &mut raised, |record, warnings| {
-                        pictures::make(loaded, record, class, options, assets, warnings)
+                        pictures::make(loaded, record, class, options, &indexed, assets, warnings)
                     });
                 if !whole {
                     *assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
@@ -371,7 +370,7 @@ pub fn sheet(
     )
 }
 
-/// The classes that use each model, by the key of the model, in the order of the catalogue.
+/// The classes that use each model, by the key of the model, in the order of [`class_order`].
 fn classes(loaded: &Loaded) -> BTreeMap<String, Vec<ClassUse>> {
     let mut classes: BTreeMap<String, Vec<ClassUse>> = BTreeMap::new();
     for entry in loaded.catalogue.entries() {
@@ -414,6 +413,9 @@ fn first_placeable(loaded: &Loaded) -> BTreeMap<String, &CatalogueEntry> {
     first
 }
 
+/// The problem of a model whose file is not the one of the index.
+pub(super) const CHANGED: &str = "the model file changed after it was indexed";
+
 /// Adds a problem to the record and raises its warning. `detail` is what only the warning says.
 pub(super) fn problem(
     record: &mut ModelRecord,
@@ -430,19 +432,25 @@ pub(super) fn problem(
 }
 
 /// The size and the time of each PBO as [`index::load`](crate::index::load::load) saw it.
-type Indexed = BTreeMap<PathBuf, (u64, u128)>;
+pub(super) type Indexed = BTreeMap<PathBuf, (u64, u128)>;
 
-fn indexed(loaded: &Loaded) -> Indexed {
+pub(super) fn indexed(loaded: &Loaded) -> Indexed {
     let stamps = loaded.inputs.stamps().into_iter();
     stamps.map(|s| (s.path, (s.size, s.mtime_ns))).collect()
 }
 
 /// Whether the PBO that a file was read from, at `at`, is the one that was indexed.
-fn is_indexed(loaded: &Loaded, indexed: &Indexed, pbo: &PboRef, at: Located) -> bool {
+pub(super) fn is_indexed(
+    loaded: &Loaded,
+    indexed: &Indexed,
+    source: &str,
+    pbo: &str,
+    at: Located,
+) -> bool {
     let path = loaded
         .roots
-        .get(&pbo.source)
-        .zip(safe_relative_path(&pbo.pbo))
+        .get(source)
+        .zip(safe_relative_path(pbo))
         .map(|(root, pbo)| root.join(pbo));
     path.and_then(|path| indexed.get(&path)) == Some(&(at.size, at.mtime_ns))
 }
@@ -479,10 +487,11 @@ fn record_of(
     }
     let mut changed = false;
     match assets.read_located(&record.model) {
-        Some((file, Ok((_, at)))) if !is_indexed(loaded, indexed, &file.pbo, at) => {
+        Some((file, Ok((_, at))))
+            if !is_indexed(loaded, indexed, &file.pbo.source, &file.pbo.pbo, at) =>
+        {
             changed = true;
-            let text = "the model file changed after it was indexed";
-            problem(&mut record, text, None, warnings);
+            problem(&mut record, CHANGED, None, warnings);
         }
         Some((_, Ok((bytes, _)))) => {
             if let Err(why) = draw(&mut record, &bytes, &options.plan) {

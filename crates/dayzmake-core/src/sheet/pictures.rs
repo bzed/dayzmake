@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use super::record::{ModelRecord, problem};
+use super::record::{CHANGED, Indexed, ModelRecord, is_indexed, problem};
 use crate::error::printable;
 use crate::image::ImageFormat;
 use crate::index::cache::write_unsynced;
@@ -424,6 +424,19 @@ impl List {
             })
     }
 
+    /// Whether the model file of the drawing is the indexed one. True when it was not read: the list says why.
+    fn model_is_indexed(&self, loaded: &Loaded, indexed: &Indexed) -> bool {
+        match self.files.get(&model_key(&self.model)) {
+            Some(Asked::File {
+                source,
+                pbo,
+                at: Some(at),
+                ..
+            }) => is_indexed(loaded, indexed, source, pbo, *at),
+            _ => true,
+        }
+    }
+
     /// The pictures of the list in `dir`; [`None`] when one is missing or damaged, or they are not those of
     /// `options`. A picture with another time and the same bytes gets this time in the list, and the flag is true.
     fn stored_pictures(&mut self, options: &PictureOptions) -> Option<(Vec<Picture>, bool)> {
@@ -623,6 +636,7 @@ fn finish(
     record: &mut ModelRecord,
     drawn: Drawn,
     options: &PictureOptions,
+    indexed: &Indexed,
     assets: &mut LookupAssets<'_>,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
@@ -635,6 +649,11 @@ fn finish(
         let text =
             "no pictures: a file of the model could not be read or changed while it was drawn";
         problem(record, text, detail.as_deref(), warnings);
+        return Ok(());
+    }
+    // the PBO can be replaced between the reading for the record and that for the drawing
+    if !list.model_is_indexed(loaded, indexed) {
+        problem(record, CHANGED, None, warnings);
         return Ok(());
     }
     let dir = &options.dir;
@@ -760,6 +779,7 @@ pub(super) fn make(
     record: &mut ModelRecord,
     class: Option<&CatalogueEntry>,
     options: &PictureOptions,
+    indexed: &Indexed,
     assets: &mut LookupAssets<'_>,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
@@ -789,6 +809,13 @@ pub(super) fn make(
                     && model_key(&list.model) == model_key(&record.model)
                     && list.inputs_current(loaded, assets)
             });
+        // another run can have stored the pictures of a newer file than the record has
+        if let Some(list) = &list
+            && !list.model_is_indexed(loaded, indexed)
+        {
+            problem(record, CHANGED, None, warnings);
+            return Ok(());
+        }
         if let Some(mut list) = list
             && let Some((pictures, retimed)) = list.stored_pictures(options)
             && let Some(noted) = list
@@ -815,13 +842,14 @@ pub(super) fn make(
         return Ok(());
     }
     let drawn = draw(assets, &scene, options, key, warnings);
-    finish(loaded, record, drawn, options, assets, warnings)
+    finish(loaded, record, drawn, options, indexed, assets, warnings)
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
 
+    use super::super::record::indexed;
     use super::*;
     use crate::index::cache::CacheOptions;
     use crate::index::load::{LoadOptions, load};
@@ -915,6 +943,7 @@ mod tests {
             &mut record,
             drawn,
             &options,
+            &indexed(&loaded),
             &mut assets,
             &mut warnings,
         )
@@ -973,6 +1002,7 @@ mod tests {
             &mut record,
             drawn,
             &options,
+            &indexed(&loaded),
             &mut assets,
             &mut warnings,
         )
@@ -991,5 +1021,69 @@ mod tests {
         // the other file is repaired
         write("b.pbo", "dz\\b", "b.paa", b"repaired now");
         assert!(!current(&reload()));
+    }
+
+    #[test]
+    fn a_model_file_that_is_not_the_indexed_one_gives_no_pictures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        fs::create_dir_all(game.join("addons")).unwrap();
+        fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        let write = |name: &str, prefix: &str, entry: &str, data: &[u8]| {
+            let mut file = PBO::new();
+            file.set_header_extension("prefix", prefix);
+            file.insert_entry(entry, data.to_vec()).unwrap();
+            file.write(&mut File::create(game.join("addons").join(name)).unwrap())
+                .unwrap();
+        };
+        write(
+            "config.pbo",
+            "dz\\cfg",
+            "config.cpp",
+            b"class CfgVehicles {};",
+        );
+        let mut p3d = P3D::new(257);
+        p3d.lods.push(LOD::new(1.0));
+        let mut model = Vec::new();
+        p3d.write(&mut model).unwrap();
+        write("a.pbo", "dz\\a", "a.p3d", &model);
+        let cache = CacheOptions::new(tmp.path().join("cache"), "test");
+        let load_options = LoadOptions::new(cache, Branch::Stable, "1");
+        let reload = || load(&game, &[], &load_options, &mut Warnings::new()).unwrap();
+        let old = reload();
+        // replaced after the load, and after the plan of the record was made
+        File::options()
+            .append(true)
+            .open(game.join("addons/a.pbo"))
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        let options = PictureOptions::new(tmp.path().join("pictures"), "test");
+        options.prepare().unwrap();
+        let pictures_of = |loaded: &Loaded| {
+            let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+            let mut record = ModelRecord::new("dz\\a\\a.p3d");
+            let mut warnings = Warnings::new();
+            make(
+                loaded,
+                &mut record,
+                None,
+                &options,
+                &indexed(loaded),
+                &mut assets,
+                &mut warnings,
+            )
+            .unwrap();
+            (record.pictures.len(), record.problems)
+        };
+        let changed = (
+            0,
+            vec!["the model file changed after it was indexed".to_owned()],
+        );
+        // drawn
+        assert_eq!(pictures_of(&old), changed);
+        // stored by a run that knows the new file
+        assert_eq!(pictures_of(&reload()), (6, Vec::new()));
+        assert_eq!(pictures_of(&old), changed);
     }
 }
