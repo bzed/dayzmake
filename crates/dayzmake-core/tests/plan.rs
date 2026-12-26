@@ -7,7 +7,7 @@
 )]
 
 use dayzmake_core::building::{
-    BuildingShape, Entrance, EntranceKind, InnerDoor, Mesh, Meshes, Rect, building_shape,
+    BuildingShape, Entrance, EntranceKind, InnerDoor, Mesh, Meshes, Rect, Selection, building_shape,
 };
 use dayzmake_core::plan::{Mark, MarkKind, Plan, PlanOptions, marks_of};
 
@@ -236,6 +236,43 @@ fn vertices_without_a_triangle_do_not_count() {
         plan.to_svg()
     };
     assert_eq!(svg(&stray), svg(&meshes));
+}
+
+#[test]
+fn a_proxy_triangle_is_no_wall_and_no_floor() {
+    // a wall and a floor, both in a `proxy:` selection of the model that stands there
+    let proxy = r"proxy:\dz\structures\misc\barrel.p3d";
+    let mut walls = collision(&[Block([-0.1, -1.0, -0.1], [6.1, 3.0, 0.1])], &[]);
+    for selection in &mut walls.selections {
+        selection.name = proxy.to_string();
+    }
+    let mut road = floors(&[[0.0, 0.2, 6.0, 3.0, 0.1]]);
+    road.selections
+        .push(Selection::new(proxy, Vec::new(), (0..2).collect()));
+    let meshes = Meshes::new(walls, Some(road), 0.0);
+
+    let svg = Plan::new(&meshes, None, &[], &PlanOptions::default())
+        .unwrap()
+        .to_svg();
+    assert!(!svg.contains("class=\"edges\""), "{svg}");
+    assert!(!svg.contains("class=\"walls\""), "{svg}");
+    assert!(!svg.contains("class=\"floor"), "{svg}");
+
+    // the same model, with the selections named as parts, draws them
+    let mut plain = meshes.clone();
+    for selection in &mut plain.collision.selections {
+        selection.name = "Component01".to_string();
+    }
+    if let Some(mesh) = &mut plain.roadway {
+        for selection in &mut mesh.selections {
+            selection.name = "Component01".to_string();
+        }
+    }
+    let drawn = Plan::new(&plain, None, &[], &PlanOptions::default())
+        .unwrap()
+        .to_svg();
+    assert!(drawn.contains("class=\"edges\""), "{drawn}");
+    assert!(drawn.contains("class=\"floor"), "{drawn}");
 }
 
 #[test]

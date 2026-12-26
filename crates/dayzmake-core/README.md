@@ -211,6 +211,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 - The module `building` has the same result on every machine. It calls `libm` for the lengths and angles of the
   shape, and not the functions of `f64` whose last bit Rust does not specify (#217).
+- `building`: the height and the depth of a shape come from the corners of the triangles that count. A point that no
+  face uses does not count, and a triangle of a `proxy:` selection counts nowhere: not in a component, not in the
+  height, the depth or the grid, and not as a floor. `plan` draws no wall and no floor of a `proxy:` triangle (#201).
+- `building::Mesh::has_components` follows the same rule: a selection without a triangle list has the triangles
+  whose corners are all in its points, and the triangles of a `proxy:` selection are no part (#201).
 - `p3d::glb::to_glb` (#215) writes one LOD of an MLOD model as a GLB file (binary glTF 2.0), which a 3D editor or a
   viewer opens. `p3d::glb::GlbOptions` names the LOD, and it leaves the proxies out. The file holds the triangles of
   the LOD with their normals and their textures as materials; it has no selection, no other LOD and no LOD number.

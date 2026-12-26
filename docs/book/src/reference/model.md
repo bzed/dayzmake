@@ -1113,6 +1113,7 @@ at the zero of the author.
 | Filled areas, darker when higher | The floors (Roadway LOD) up to 2 m over the zero. |
 | Thin lines | All sides of the triangles of the collision mesh. |
 | Thick lines | The walls: the collision mesh cut at `--cut`. |
+| Nothing | A triangle of a `proxy:` selection only marks where the attached model stands. It is no wall and no floor. |
 | Dashed rectangle | The smallest rectangle around the body of a building. |
 | Cross | The zero of the author. |
 | Solid bar with a filled arrow | An outside door. The arrow points outwards. |
@@ -1148,11 +1149,15 @@ Corrected:  category, style. The shipped correction is for another version of th
 
 The command searches doors and openings only in a building. A building here meets all of these conditions:
 
-- Its Geometry LOD has selections `Component01`, `Component02`, and so on, with faces.
+- Its Geometry LOD has selections `Component01`, `Component02`, and so on, with triangles. A selection that lists
+  no triangle has the triangles whose corners are all in its points, so a part of points also counts.
 - Its body is what these components have between 0.3 and 2.5 m over the zero of the author, without the doors. The
   body covers at least 9 m<sup>2</sup>.
 - The model reaches at least 1.8 m over the zero.
 - The model is not longer, wider or higher than 300 m.
+
+The height and the depth come from the corners of triangles. A point that no face uses does not count. A triangle
+of a `proxy:` selection counts nowhere. So a model with a proxy of a lamp over its roof has the height of its roof.
 
 A plan of another model has no doors, openings and rectangle, and the command says why in a `No doors:` line. A model
 without the selections gets this line:

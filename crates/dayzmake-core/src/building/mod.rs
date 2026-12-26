@@ -7,6 +7,16 @@
 //!    A model under 9 m2 or 1.8 m high is no building.
 //! 4. [`kind`] gives the category, the style and the number of storeys by rules.
 //!
+//! # The rule of a selection
+//!
+//! A [`Selection`] holds the triangles that it lists, or, when it lists none, the triangles whose corners are all in
+//! its vertices. This is the rule of [`measure`](crate::measure), and the shapes of an MLOD and of the binarized
+//! model of the same data agree because of it.
+//!
+//! A triangle of a `proxy:` selection only marks where the attached model stands. It is no part of a component, it
+//! counts in no height, depth or grid, and it is no floor of the Roadway LOD. A point that no triangle uses does not
+//! count either: the height and the depth of a building come from the corners of triangles.
+//!
 //! Lengths are metres; x and z are the plane, y is up, and zero is the zero of the author of the model. A [`Point`]
 //! is (x, z). The same input gives the same result. A limit on the work stops a model that would take too long.
 //!
@@ -67,4 +77,5 @@ pub(crate) use meshes::{MAX_COORDINATE_M, sane};
 pub use meshes::{Mesh, Meshes, Selection};
 pub use plane::{Point, Rect};
 pub use rules::{Category, Kind, KindOptions, Style, kind};
+pub(crate) use shape::proxy_triangles;
 pub use shape::{BuildingShape, Entrance, EntranceKind, InnerDoor, building_shape};
