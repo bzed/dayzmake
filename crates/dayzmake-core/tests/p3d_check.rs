@@ -373,6 +373,7 @@ fn codes_are_the_ones_of_the_spec() {
         [
             "model-absolute-path",
             "model-axis-empty-selection",
+            "model-axis-no-direction",
             "model-axis-points",
             "model-axis-short",
             "model-axis-without-selection",
@@ -401,7 +402,7 @@ fn codes_are_the_ones_of_the_spec() {
             "model-unknown-lod",
         ]
     );
-    assert_eq!(codes().len(), 28);
+    assert_eq!(codes().len(), 29);
 }
 
 const VIEW_GEOMETRY: f32 = 6.0e15;
@@ -1387,10 +1388,11 @@ fn an_axis_selection_in_the_second_visual_lod_counts() {
 #[test]
 fn many_axes_and_selections_are_checked_in_a_short_time() {
     let mut first = triangles(1, 1);
-    let mut second = memory(&[CENTER]);
+    // The axes need two points at different places.
+    let mut second = memory(&[("pos center", &[0.0, 1.0])]);
     for index in 0..100_000 {
         select(&mut first, &format!("s{index}"), &[0], &[]);
-        select(&mut second, &format!("s{index}_axis"), &[0], &[]);
+        select(&mut second, &format!("s{index}_axis"), &[0, 1], &[]);
     }
     assert_eq!(model(vec![first, second]).check(&CheckOptions::new()), []);
 }
@@ -1435,6 +1437,118 @@ fn a_flag_mast_axis_with_a_height_that_is_not_finite_warns() {
             );
         }
     }
+}
+
+#[test]
+fn an_axis_needs_two_different_points() {
+    let code = "model-axis-no-direction";
+    let findings = |points: &[f32]| {
+        check(memory(&[("pos center", &[0.0]), ("Door_Axis", points)]))
+            .into_iter()
+            .map(|f| (f.code, f.severity, f.message))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(findings(&[0.0, 1.0]), []);
+    assert_eq!(findings(&[0.0, 0.0, 1.0]), []);
+    assert_eq!(
+        findings(&[0.5]),
+        [(
+            code,
+            Severity::Note,
+            "1 axis has fewer than two points; the first is \"Door_Axis\"".into()
+        )]
+    );
+    // A selection without a point is an axis without a point.
+    assert_eq!(
+        findings(&[]),
+        [(
+            code,
+            Severity::Note,
+            "1 axis has fewer than two points; the first is \"Door_Axis\"".into()
+        )]
+    );
+    // The two points are at one place, because -0.0 is 0.0.
+    assert_eq!(
+        findings(&[0.0, -0.0]),
+        [(
+            code,
+            Severity::Warning,
+            "1 axis has all points at one place; the first is \"Door_Axis\"".into()
+        )]
+    );
+    // This axis has rules of its own.
+    let flag = check(memory(&[
+        ("pos center", &[0.0]),
+        ("flag_mast_axis", &[1.0, 1.0]),
+    ]));
+    assert_eq!(
+        flag.iter().map(|f| f.code).collect::<Vec<_>>(),
+        ["model-axis-short"]
+    );
+
+    // The LOD counts the axes of each severity, and names the first of them in the file.
+    let axes = |selections: &[(&str, &[f32])]| {
+        check(memory(selections))
+            .into_iter()
+            .map(|f| (f.code, f.severity, f.message))
+            .collect::<Vec<_>>()
+    };
+    let center = ("pos center", &[0.0][..]);
+    assert_eq!(
+        axes(&[center, ("Door_Axis", &[0.5]), ("Hood_Axis", &[0.5])]),
+        [(
+            code,
+            Severity::Note,
+            "2 axes have fewer than two points; the first is \"Door_Axis\"".into()
+        )]
+    );
+    assert_eq!(
+        axes(&[
+            center,
+            ("Door_Axis", &[0.0, -0.0]),
+            ("Hood_Axis", &[1.0, 1.0])
+        ]),
+        [(
+            code,
+            Severity::Warning,
+            "2 axes have all points at one place; the first is \"Door_Axis\"".into()
+        )]
+    );
+    // A LOD has one finding of each severity.
+    assert_eq!(
+        axes(&[center, ("Door_Axis", &[0.5]), ("Hood_Axis", &[1.0, 1.0])]),
+        [
+            (
+                code,
+                Severity::Note,
+                "1 axis has fewer than two points; the first is \"Door_Axis\"".into()
+            ),
+            (
+                code,
+                Severity::Warning,
+                "1 axis has all points at one place; the first is \"Hood_Axis\"".into()
+            ),
+        ]
+    );
+    // Of two selections with one name, the one with points counts.
+    assert_eq!(
+        axes(&[center, ("door_axis", &[]), ("Door_Axis", &[0.0, 1.0])]),
+        []
+    );
+    // The rule runs without a visual LOD, and the names compare without regard to case.
+    assert_eq!(
+        axes(&[
+            center,
+            ("door_axis", &[0.5]),
+            ("DOOR_AXIS", &[0.5]),
+            ("hood_axis", &[0.5])
+        ]),
+        [(
+            code,
+            Severity::Note,
+            "2 axes have fewer than two points; the first is \"door_axis\"".into()
+        )]
+    );
 }
 
 #[test]

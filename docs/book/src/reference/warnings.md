@@ -432,6 +432,35 @@ To correct it, add the points of the moving part to the selection `<name>` in th
 box.p3d: warning: LOD 1 (Memory): 1 axis has a selection without points in the visual LODs; the first is "doors_axis" [model-axis-empty-selection]
 ```
 
+## model-axis-no-direction
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: note or warning. The Memory LOD has a selection `<name>_axis` with fewer than two points, or all of its
+points are at the same place. The case of the letters does not count. A model without a visual LOD gets this finding
+too. The selection `flag_mast_axis` has a rule of its own, see [model-axis-points](#model-axis-points).
+
+An axis without two points at two different places has no direction. The animation that uses the axis cannot move
+the part.
+
+The character models of the game have such axes on purpose: `head_axis`, `aiming_axis` and others. For that reason,
+an axis with fewer than two points is a note, and `build --check-models` never raises it. An empty selection is an
+axis without a point.
+
+```text
+box.p3d: note: LOD 1 (Memory): 1 axis has fewer than two points; the first is "door_axis" [model-axis-no-direction]
+```
+
+All points at the same place are a warning, because such an axis is probably a mistake.
+
+```text
+box.p3d: warning: LOD 1 (Memory): 1 axis has all points at one place; the first is "door_axis" [model-axis-no-direction]
+```
+
+`model check` counts all axes of each kind and names the first of them in the file.
+
+To correct it, give the selection two points at two different places, one at each end of the axis.
+
 ## model-axis-points
 
 Raised by: `model check`, `build --check-models`.

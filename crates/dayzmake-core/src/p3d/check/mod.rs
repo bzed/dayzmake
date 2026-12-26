@@ -44,6 +44,7 @@ pub(super) mod parts;
 const CODES: &[&str] = &[
     "model-absolute-path",
     "model-axis-empty-selection",
+    "model-axis-no-direction",
     "model-axis-points",
     "model-axis-short",
     "model-axis-without-selection",

@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model check` and `build --check-models` report an axis of the Memory LOD that has no direction. An axis with fewer
+  than two points is a note, because the character models of the game have some on purpose. All points of an axis at
+  one place are a warning (#207).
 - `model check` and `build --check-models` test each closed part of a component of a collision LOD alone, so a
   turned part that touches a healthy one is found. The finding `model-part-inside-out` names the component of the
   first turned part (#206).

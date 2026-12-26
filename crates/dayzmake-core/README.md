@@ -200,6 +200,9 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   "Geometry" or "view-geometry", without regard to case. `p3d::LodKind::resolution` gives the number
   of a named LOD. `p3d::P3D::find_lods` gives the LODs of a model with an index, a name or a kind,
   in file order.
+- `p3d::check` (#207): the new code `model-axis-no-direction` finds an axis of the Memory LOD without a direction.
+  Fewer than two points is a note, and all points of the axis at one place are a warning. The axis `flag_mast_axis`
+  keeps its own rules.
 - `p3d::check` (#206): a collision LOD tests each closed part of a component alone for the direction of its faces,
   and each closed part that no component holds. Before, the volume of the whole mesh hid a turned part that touches a
   healthy one. The finding `model-part-inside-out` names the component of the first turned part.
