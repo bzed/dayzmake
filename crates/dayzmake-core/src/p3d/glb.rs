@@ -172,7 +172,7 @@ pub fn to_glb(model: &P3D, options: &GlbOptions) -> Result<Vec<u8>, Error> {
         limit: MAX_JSON_BYTES,
     };
     serde_json::to_writer(&mut text, &document).map_err(Error::from)?;
-    container(text.text, binary)
+    container(text.text, &binary)
 }
 
 /// The mesh of a LOD: its primitives, its materials and the data of its buffer.
@@ -327,16 +327,11 @@ fn add_face(
     let mut positions = Vec::new();
     let mut texcoords = Vec::new();
     for (corner, vertex) in face.vertices.iter().enumerate() {
+        // `validate` refused a corner without a point before, with the numbers in its error.
         let point = usize::try_from(vertex.point_index)
             .ok()
-            .and_then(|at| lod.points.get(at));
-        let Some(point) = point else {
-            return Err(invalid(format!(
-                "{label}: face {number} corner {corner} has the point {} but there are {} points",
-                vertex.point_index,
-                lod.points.len()
-            )));
-        };
+            .and_then(|at| lod.points.get(at))
+            .ok_or_else(|| invalid(format!("{label}: face {number} has no point {corner}")))?;
         let (px, py, pz) = point.coords;
         let (pu, pv) = vertex.uv;
         if ![px, py, pz, pu, pv].into_iter().all(f32::is_finite) {
@@ -519,14 +514,11 @@ fn to_u32(value: usize) -> Result<u32, Error> {
 }
 
 /// The GLB container of a JSON chunk and a binary chunk.
-fn container(mut json: Vec<u8>, mut binary: Vec<u8>) -> Result<Vec<u8>, Error> {
-    // Each chunk starts at a multiple of 4 and ends at one: the JSON is padded with spaces and
-    // the binary chunk with zeros.
+fn container(mut json: Vec<u8>, binary: &[u8]) -> Result<Vec<u8>, Error> {
+    // Each chunk starts at a multiple of 4 and ends at one. The JSON is padded with spaces, and the
+    // binary chunk has only values of 4 bytes, so it needs no padding.
     while !json.len().is_multiple_of(4) {
         json.push(b' ');
-    }
-    while !binary.len().is_multiple_of(4) {
-        binary.push(0);
     }
     let json_length = to_u32(json.len())?;
     let binary_length = to_u32(binary.len())?;
@@ -546,7 +538,7 @@ fn container(mut json: Vec<u8>, mut binary: Vec<u8>) -> Result<Vec<u8>, Error> {
     glb.extend_from_slice(&json);
     glb.extend_from_slice(&binary_length.to_le_bytes());
     glb.extend_from_slice(b"BIN\0");
-    glb.extend_from_slice(&binary);
+    glb.extend_from_slice(binary);
     Ok(glb)
 }
 

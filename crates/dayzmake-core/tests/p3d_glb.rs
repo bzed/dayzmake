@@ -550,7 +550,7 @@ fn corners_with_equal_values_share_a_vertex() {
 fn the_same_model_gives_the_same_bytes() {
     let model = one_lod(box_lod([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]));
     let first = to_glb(&model, &GlbOptions::new()).expect("to GLB");
-    let second = to_glb(&model, &GlbOptions::new()).expect("to GLB");
+    let second = to_glb(&model, &GlbOptions::default()).expect("to GLB");
     assert_eq!(first, second);
     // A model that a file gives again gives the same bytes.
     let mut bytes = Vec::new();

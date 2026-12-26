@@ -1101,19 +1101,17 @@ impl LOD {
             if tagg.active == 0 || kept_tags.get(index) == Some(&false) {
                 continue;
             }
-            // `#Selected#`, `#Lock#` and `#Hide#` are no selections here
-            if tagg.is_selection() {
-                let Data::Typed(TagData::Weights(weights)) = data else {
-                    continue;
-                };
-                weights.point_indices().for_each(&mut mark);
-            } else if tagg.name == "#SharpEdges#" {
-                let Data::Typed(TagData::SharpEdges(edges)) = data else {
-                    continue;
-                };
-                for &point in edges.iter().flatten() {
-                    mark(usize::try_from(point).unwrap_or(usize::MAX));
+            match data {
+                // `#Selected#`, `#Lock#` and `#Hide#` are no selections here
+                Data::Typed(TagData::Weights(weights)) if tagg.is_selection() => {
+                    weights.point_indices().for_each(&mut mark);
                 }
+                Data::Typed(TagData::SharpEdges(edges)) => {
+                    for &point in edges.iter().flatten() {
+                        mark(usize::try_from(point).unwrap_or(usize::MAX));
+                    }
+                }
+                _ => {}
             }
         }
         let numbers = point_numbers(&keep);
