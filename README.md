@@ -29,6 +29,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- A floor plan has the same bytes on every platform. dayzmake-core uses `libm` for the lengths and angles of the
+  building finder, and not the functions of `f64` whose last bit Rust does not specify (#217).
 - `model export` writes a GLB file (binary glTF 2.0) when the target ends with `.glb`, in any case of the letters.
   The file holds one LOD of the model with its normals, its UV and its textures as materials, and a 3D editor or a
   viewer opens it. `--lod` names the LOD; without it the command writes the first visual LOD. A GLB file has one

@@ -209,6 +209,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- The module `building` has the same result on every machine. It calls `libm` for the lengths and angles of the
+  shape, and not the functions of `f64` whose last bit Rust does not specify (#217).
 - `p3d::glb::to_glb` (#215) writes one LOD of an MLOD model as a GLB file (binary glTF 2.0), which a 3D editor or a
   viewer opens. `p3d::glb::GlbOptions` names the LOD, and it leaves the proxies out. The file holds the triangles of
   the LOD with their normals and their textures as materials; it has no selection, no other LOD and no LOD number.

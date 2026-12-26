@@ -1077,8 +1077,9 @@ can be editable (MLOD) or binarized, and it needs no DayZ install. So you can ch
 A class name that names classes with different models is an error.
 
 The extension of `<target>` selects the format: `.svg` or `.png`. `--size` and `--background` with an `.svg` target
-are errors. An SVG plan has 12 px for 1 m, and it has light and dark colours of its own. The command keeps an
-existing target when you do not give `-f`, and also when the command fails.
+are errors. An SVG plan has 12 px for 1 m, and it has light and dark colours of its own. One model gives the same
+bytes on every platform. The command keeps an existing target when you do not give `-f`, and also when the command
+fails.
 
 A model without a Geometry LOD has no plan:
 

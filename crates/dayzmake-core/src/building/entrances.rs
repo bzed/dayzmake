@@ -572,7 +572,7 @@ impl Model<'_> {
         Ok(offsets().any(|dx| {
             offsets().any(|dz| {
                 let p = (entrance.at.0 + dx, entrance.at.1 + dz);
-                dx.hypot(dz) <= STAIRS_WITHIN_M
+                libm::hypot(dx, dz) <= STAIRS_WITHIN_M
                     && dot((dx, dz), entrance.dir) > 0.0
                     && self.is_in(outside, p)
                     && near

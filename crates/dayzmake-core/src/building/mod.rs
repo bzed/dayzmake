@@ -10,6 +10,10 @@
 //! Lengths are metres; x and z are the plane, y is up, and zero is the zero of the author of the model. A [`Point`]
 //! is (x, z). The same input gives the same result. A limit on the work stops a model that would take too long.
 //!
+//! The result is also the same on every machine: the module calls the functions of `libm`, and not those of `f64`
+//! whose last bit Rust does not specify. A floor plan promises the same bytes on every machine, and its rectangle
+//! comes from these numbers.
+//!
 //! [`KindOptions`] has what you know besides the path and the shape. Its `map` is the property `map` of the model. For
 //! a binarized model, [`Odol::geometry_properties`](crate::odol::Odol::geometry_properties) gives it. For an MLOD
 //! model, it is in a `#Property#` tag of the Geometry LOD, which [`Tagg::property`](crate::p3d::Tagg::property)

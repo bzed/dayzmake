@@ -234,16 +234,16 @@ fn main_direction(polygons: &[Vec<Point>], else_to: Point) -> Point {
     for polygon in polygons {
         for (a, b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
             let (x, z) = (b.0 - a.0, b.1 - a.1);
-            let length = x.hypot(z);
-            let (sin, cos) = (4.0 * z.atan2(x)).sin_cos();
+            let length = libm::hypot(x, z);
+            let (sin, cos) = libm::sincos(4.0 * libm::atan2(z, x));
             sum = (sum.0 + length * cos, sum.1 + length * sin);
             whole += length;
         }
     }
-    if sum.0.hypot(sum.1) < CLEAR_DIRECTION * whole {
+    if libm::hypot(sum.0, sum.1) < CLEAR_DIRECTION * whole {
         return else_to;
     }
-    let (sin, cos) = (sum.1.atan2(sum.0) / 4.0).sin_cos();
+    let (sin, cos) = libm::sincos(libm::atan2(sum.1, sum.0) / 4.0);
     (cos, sin)
 }
 
@@ -455,7 +455,7 @@ impl Tread {
 
     pub(super) fn is_level(&self) -> bool {
         let [x, y, z] = self.normal;
-        y.abs() > LEVEL_NORMAL * x.hypot(y).hypot(z)
+        y.abs() > LEVEL_NORMAL * libm::hypot(libm::hypot(x, y), z)
     }
 }
 

@@ -9,8 +9,9 @@
 //! - the rectangle around the body, the zero, and the marks of doors and openings.
 //!
 //! [`Plan::to_svg`] writes it as an SVG picture with 12 px for 1 m, so that all plans have one scale. The picture has
-//! its own style, with light and dark colours. The same input gives the same bytes. The order of the triangles does
-//! not change them. With the feature `render`, `render::render_plan` draws the same plan as a picture of pixels.
+//! its own style, with light and dark colours. The same input gives the same bytes on every machine. The order of the
+//! triangles does not change them. With the feature `render`, `render::render_plan` draws the same plan as a picture
+//! of pixels.
 //!
 //! The rules of the drawing come from the contact sheet of the buildings in Náves.
 //!

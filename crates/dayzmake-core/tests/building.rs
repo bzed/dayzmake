@@ -1921,6 +1921,42 @@ fn an_index_past_the_mesh_is_an_error() {
     assert!(error.contains("Component01"), "{error}");
 }
 
+/// The methods of `f64` whose result is not specified to the last bit: `building` calls `libm` instead, so that
+/// its result is the same on every platform.
+const UNSPECIFIED: [&str; 5] = [".hypot(", ".atan2(", ".sin_cos(", ".sin()", ".cos()"];
+
+#[test]
+fn the_building_finder_uses_no_function_of_unspecified_precision() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("building");
+    let mut sources: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(std::ffi::OsStr::to_str) == Some("rs"))
+        .collect();
+    sources.sort();
+    // every file, so that a new one is read too
+    assert!(sources.len() > 5, "{sources:?}");
+
+    let mut found = Vec::new();
+    for path in &sources {
+        let text = std::fs::read_to_string(path).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            for method in UNSPECIFIED {
+                if line.contains(method) {
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    found.push(format!("{}:{}: {method}", name, number + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "the shape of a building must have the same bits on every platform: {found:#?}"
+    );
+}
+
 /// Category, style, storeys and the path filter of buildings.
 mod kinds {
     use dayzmake_core::building::{

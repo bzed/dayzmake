@@ -159,7 +159,7 @@ impl<'a> Exits<'a> {
             let way = way.filter(|way| is_exit && length(way.cost) <= MAX_BARE_M)?;
             let at = grid.centre(cell);
             let out = (way.from.0 - at.0, way.from.1 - at.1);
-            let far = out.0.hypot(out.1);
+            let far = libm::hypot(out.0, out.1);
             // A strip that is open to both sides has no way out that is the nearest.
             (far > grid.step / 2.0).then(|| Exit {
                 cell,
@@ -397,7 +397,7 @@ fn angles() -> impl Iterator<Item = (Point, f64)> {
     let axes = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
     let slanted = (0..DIRECTIONS).filter(|i| i % (DIRECTIONS / 4) != 0);
     let slanted = slanted.map(|i| {
-        let (sin, cos) = (f64::from(i) * std::f64::consts::TAU / f64::from(DIRECTIONS)).sin_cos();
+        let (sin, cos) = libm::sincos(f64::from(i) * std::f64::consts::TAU / f64::from(DIRECTIONS));
         ((cos, sin), SLANTED)
     });
     axes.map(|dir| (dir, 1.0)).into_iter().chain(slanted)
