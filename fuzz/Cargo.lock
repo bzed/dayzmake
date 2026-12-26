@@ -259,6 +259,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "libm",
  "regex",
  "rustix",
  "serde",
