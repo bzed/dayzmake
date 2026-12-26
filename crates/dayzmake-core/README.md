@@ -51,6 +51,11 @@ that comes back gives the same bytes. The limits are 256 MiB of MLOD data and 51
 documentation](https://docs.rs/dayzmake-core) of the module gives the format. The commands `dayzmake model export` and
 `dayzmake model import` use these functions.
 
+`p3d::json::to_json_with` writes the LODs and the proxies that a `p3d::json::ExportOptions` names, so a script can
+read one LOD of a large model, or a model without its proxies. Such an export is partial: its text has
+`"partial": true` and the `index` of each LOD, and `from_json` refuses it. `p3d::LOD::without_proxies` gives the copy
+of a LOD without its well-formed proxies.
+
 ## Pictures of models
 
 The `render` feature draws a `render::Scene` into an image. Without a view, the picture is a sheet of four: front,
@@ -198,6 +203,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::LOD::without_proxies` (#216) gives a copy of a LOD without its well-formed proxies: their faces, their
+  selections, and the points that nothing else uses. A point stays if another face, a sharp edge or another selection
+  uses it, and the normals stay. `p3d::json::to_json_with` and the new
+  `p3d::json::ExportOptions` write some LODs, or a model without its proxies, which is a partial export that
+  `p3d::json::from_json` refuses.
 - `p3d::ProxyPlacement::facing` (#211) gives the placement of a proxy from two directions of the attached model:
   the forward direction becomes its z axis, and its y axis is as near to the up direction as possible. It refuses a
   direction that is not finite or has no length, and two directions with an angle below 0.1 degree or above 179.9

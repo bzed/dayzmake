@@ -762,11 +762,22 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_edit"
   },
   {
-    "description": "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+    "description": "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target or select LODs with lods. lods and no_proxies write some of the model, which is a partial export that model_import refuses. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
     "inputSchema": {
       "properties": {
         "force": {
           "description": "Overwrite existing target files.",
+          "type": "boolean"
+        },
+        "lods": {
+          "description": "The LODs to write, by index, name or kind; all LODs without it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "no_proxies": {
+          "description": "Leave out the proxies; the export is then partial.",
           "type": "boolean"
         },
         "source": {

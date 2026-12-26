@@ -2,6 +2,7 @@
 //!
 //! [`LOD`] has the edits of one LOD, also of its proxies: the selections, the properties, the mass,
 //! the memory points, the quads, the twins of the faces, the proxies and the boxes.
+//! [`LOD::without_proxies`] gives a copy of a LOD without all its proxies.
 //! [`P3D::apply_movement`] moves, turns and scales the LODs of a [`Movement`]: all of them, some of
 //! them, or the points of a selection. [`P3D::transform`] and [`P3D::convert_from_blender`] change
 //! all LODs of a model.
@@ -293,19 +294,19 @@ impl Tags {
         }
     }
 
-    /// Removes the three points `removed`, and renumbers the sharp edges. No sharp edge may use
-    /// a removed point.
-    fn remove_points(&mut self, removed: &[usize; 3]) {
+    /// Removes the points whose flag in `keep` is `false`, and gives each sharp edge the number of
+    /// its point in `numbers`.
+    ///
+    /// No sharp edge may use a removed point: the edits keep such a point, or refuse the edit.
+    fn remove_points(&mut self, keep: &[bool], numbers: &[Option<u32>]) {
         for entry in &mut self.entries {
             match &mut entry.data {
-                Data::Typed(TagData::Mass(masses)) => remove_indices(masses, removed),
-                Data::Typed(TagData::Weights(weights)) => {
-                    remove_indices(&mut weights.points, removed);
-                }
-                Data::Typed(TagData::Animation { points, .. }) => remove_indices(points, removed),
+                Data::Typed(TagData::Mass(masses)) => retained(masses, keep),
+                Data::Typed(TagData::Weights(weights)) => retained(&mut weights.points, keep),
+                Data::Typed(TagData::Animation { points, .. }) => retained(points, keep),
                 Data::Typed(TagData::SharpEdges(edges)) => {
                     for point in edges.iter_mut().flatten() {
-                        *point = renumbered(*point, removed);
+                        *point = renumbered(*point, numbers);
                     }
                 }
                 _ => continue,
@@ -343,24 +344,43 @@ impl Tags {
     }
 }
 
-/// Removes the values at the three indices `removed`.
-fn remove_indices<T>(values: &mut Vec<T>, removed: &[usize; 3]) {
+/// Removes the values whose flag in `keep` is `false`.
+fn retained<T>(values: &mut Vec<T>, keep: &[bool]) {
     let mut index = 0usize;
     values.retain(|_| {
-        let keep = !removed.contains(&index);
+        let stays = keep.get(index).copied().unwrap_or(false);
         index = index.saturating_add(1);
-        keep
+        stays
     });
 }
 
-/// The index of the point `point` after the removal of the three points `removed`. The cost does
-/// not depend on the number of points of the LOD.
-fn renumbered(point: u32, removed: &[usize; 3]) -> u32 {
-    let at = usize::try_from(point).unwrap_or(usize::MAX);
-    (0u32..)
-        .zip(removed)
-        .filter(|&(_, &gone)| gone < at)
-        .fold(point, |point, _| point.saturating_sub(1))
+/// One flag for each of `count` points: `false` for each point of `removed`.
+fn kept_points(count: usize, removed: &[usize; 3]) -> Vec<bool> {
+    (0..count).map(|at| !removed.contains(&at)).collect()
+}
+
+/// The new index of each old point: `None` for a point that goes. The cost does not depend on the
+/// number of removed points.
+fn point_numbers(keep: &[bool]) -> Vec<Option<u32>> {
+    let mut next = 0u32;
+    keep.iter()
+        .map(|&stays| {
+            stays.then(|| {
+                let at = next;
+                next = next.saturating_add(1);
+                at
+            })
+        })
+        .collect()
+}
+
+/// The index of the point `point` after a removal, see [`point_numbers`]. A removed point keeps its
+/// number, because no edit gives a face or a sharp edge a point that goes.
+fn renumbered(point: u32, numbers: &[Option<u32>]) -> u32 {
+    usize::try_from(point)
+        .ok()
+        .and_then(|at| numbers.get(at).copied().flatten())
+        .unwrap_or(point)
 }
 
 /// The new faces of `picks`, each with the flags, texture and material of its old face.
@@ -1003,15 +1023,121 @@ impl LOD {
         if let Some(own) = tags.position(selection) {
             tags.entries.remove(own);
         }
+        let keep = kept_points(self.points.len(), &points);
+        let numbers = point_numbers(&keep);
         tags.pick_faces(&picks);
-        tags.remove_points(&points);
+        tags.remove_points(&keep, &numbers);
         tags.write(self)?;
         self.faces = picked_faces(&self.faces, &picks);
         for vertex in self.faces.iter_mut().flat_map(|face| &mut face.vertices) {
-            vertex.point_index = renumbered(vertex.point_index, &points);
+            vertex.point_index = renumbered(vertex.point_index, &numbers);
         }
-        remove_indices(&mut self.points, &points);
+        retained(&mut self.points, &keep);
         Ok(())
+    }
+
+    /// A copy without the well-formed proxies: their faces, their selections, and the points
+    /// that nothing else uses.
+    ///
+    /// A proxy is well-formed if [`LOD::proxies`] lists it. A selection that is not one stays,
+    /// also a `proxy:` selection that is off or has no triangle. Two selections can name the
+    /// same triangle: then both go, and the face goes one time.
+    ///
+    /// A point of a removed proxy stays if a face that stays, a sharp edge or a selection that
+    /// stays uses it. `#Selected#`, `#Lock#` and `#Hide#` do not count, and a mass does not keep
+    /// a point. The points and faces that stay keep their order, and the normals stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidData` if the LOD has a proxy to remove and a tag that
+    /// this edit cannot keep: a tag that depends on the counts and does not decode, or an
+    /// unknown `#...#` tag. The message names the LOD and the tag. A LOD without a proxy gives
+    /// an equal copy, also one with such a tag.
+    pub fn without_proxies(&self) -> Result<LOD, Error> {
+        let proxies = self.proxies_with_selections();
+        if proxies.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut tags = Tags::read(self, Touch::Counts)?;
+        let mut gone_faces = vec![false; self.faces.len()];
+        let mut kept_tags = vec![true; tags.entries.len()];
+        for &(tag, face) in &proxies {
+            if let Some(slot) = gone_faces.get_mut(face) {
+                *slot = true;
+            }
+            if let Some(slot) = kept_tags.get_mut(tag) {
+                *slot = false;
+            }
+        }
+        // Only the points of the removed faces can go: a loose point stays.
+        let mut keep = vec![true; self.points.len()];
+        for (face, _) in self
+            .faces
+            .iter()
+            .zip(&gone_faces)
+            .filter(|(_, gone)| **gone)
+        {
+            for vertex in &face.vertices {
+                let point = usize::try_from(vertex.point_index).unwrap_or(usize::MAX);
+                if let Some(slot) = keep.get_mut(point) {
+                    *slot = false;
+                }
+            }
+        }
+        let mut mark = |point: usize| {
+            if let Some(slot) = keep.get_mut(point) {
+                *slot = true;
+            }
+        };
+        for (index, face) in self.faces.iter().enumerate() {
+            if gone_faces.get(index) == Some(&true) {
+                continue;
+            }
+            for vertex in &face.vertices {
+                mark(usize::try_from(vertex.point_index).unwrap_or(usize::MAX));
+            }
+        }
+        for (index, Entry { tagg, data, .. }) in tags.entries.iter().enumerate() {
+            if tagg.active == 0 || kept_tags.get(index) == Some(&false) {
+                continue;
+            }
+            // `#Selected#`, `#Lock#` and `#Hide#` are no selections here
+            if tagg.is_selection() {
+                let Data::Typed(TagData::Weights(weights)) = data else {
+                    continue;
+                };
+                weights.point_indices().for_each(&mut mark);
+            } else if tagg.name == "#SharpEdges#" {
+                let Data::Typed(TagData::SharpEdges(edges)) = data else {
+                    continue;
+                };
+                for &point in edges.iter().flatten() {
+                    mark(usize::try_from(point).unwrap_or(usize::MAX));
+                }
+            }
+        }
+        let numbers = point_numbers(&keep);
+        let picks: Vec<Pick> = self
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| gone_faces.get(index) != Some(&true))
+            .map(|(face, old)| Pick {
+                face,
+                corners: (0..old.vertices.len()).collect(),
+            })
+            .collect();
+        retained(&mut tags.entries, &kept_tags);
+        tags.pick_faces(&picks);
+        tags.remove_points(&keep, &numbers);
+        let mut copy = self.clone();
+        tags.write(&mut copy)?;
+        copy.faces = picked_faces(&self.faces, &picks);
+        for vertex in copy.faces.iter_mut().flat_map(|face| &mut face.vertices) {
+            vertex.point_index = renumbered(vertex.point_index, &numbers);
+        }
+        retained(&mut copy.points, &keep);
+        Ok(copy)
     }
 }
 

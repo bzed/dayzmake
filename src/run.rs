@@ -55,7 +55,7 @@ Usage:
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
-    dayzmake model export [-v] [-f] <source> [<target>]
+    dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
@@ -168,6 +168,10 @@ Options:
     --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs, with the axes of
                                 the model or with two directions after the position:
                                 model=x,y,z;fx,fy,fz;ux,uy,uz.
+    --lod <lod>                 model export: the LODs to write, by index, name or kind; all LODs
+                                without it. A value that names no LOD is an error.
+    --no-proxies                model export: leave out the proxies. The export is then partial, and
+                                `model import` refuses it.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
                                 visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,
@@ -284,6 +288,8 @@ pub struct Args {
     cmd_edit: bool,
     cmd_export: bool,
     cmd_import: bool,
+    flag_lod: Vec<String>,
+    flag_no_proxies: bool,
     flag_from_blender: bool,
     flag_remove_proxy: Vec<String>,
     flag_scale: Option<String>,
@@ -843,7 +849,16 @@ fn run_edit(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
 /// `dayzmake model export`: the JSON goes to the target, or to the output without one.
 fn run_export(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
     let target = args.arg_target.as_ref().map(PathBuf::from);
-    let text = model_json::cmd_export(&required_source(args)?, target.as_deref(), args.flag_force)?;
+    let export = model_json::ExportArgs {
+        lods: args.flag_lod.clone(),
+        no_proxies: args.flag_no_proxies,
+    };
+    let text = model_json::cmd_export(
+        &required_source(args)?,
+        target.as_deref(),
+        args.flag_force,
+        &export,
+    )?;
     if let Some(text) = text {
         out.write_all(text.as_bytes())?;
         out.flush()?;

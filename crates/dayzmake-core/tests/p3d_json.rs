@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 
-use dayzmake_core::p3d::json::{MAX_JSON_BYTES, from_json, to_json};
+use dayzmake_core::p3d::json::{ExportOptions, MAX_JSON_BYTES, from_json, to_json, to_json_with};
 use dayzmake_core::p3d::{Face, LOD, P3D, Point, TagData, Tagg, Vertex, Weights};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{Rng, SeedableRng};
@@ -153,6 +153,110 @@ fn the_round_trip_gives_the_same_bytes() {
     }
     assert_round_trip(&every_kind());
     assert_round_trip(&P3D::new(0));
+}
+
+/// [`every_kind`] with a third LOD.
+fn three_lods() -> P3D {
+    let mut model = every_kind();
+    model.lods.push(LOD::new(1.0e15));
+    model
+}
+
+#[test]
+fn a_partial_export_is_marked() {
+    let model = three_lods();
+    let full: Value = serde_json::from_str(&to_json(&model).expect("to JSON")).expect("JSON");
+
+    let mut options = ExportOptions::new();
+    options.lods = Some(vec![2, 0]);
+    let text = to_json_with(&model, &options).expect("to JSON");
+    assert!(
+        text.starts_with(
+            "{\"format\":\"dayzmake-mlod\",\"format_version\":1,\"version\":257,\"partial\":true,\"lods\":["
+        ),
+        "{text}"
+    );
+    // The LODs go in the order of the file, each with its index in front.
+    assert!(text.contains("{\"index\":0,\"resolution\":"), "{text}");
+    assert!(text.contains("{\"index\":2,\"resolution\":"), "{text}");
+    let value: Value = serde_json::from_str(&text).expect("JSON");
+    let lods = value["lods"].as_array().expect("LODs");
+    assert_eq!(lods.len(), 2);
+    for (lod, index) in lods.iter().zip([0, 2]) {
+        let mut wanted = full["lods"][index].clone();
+        wanted
+            .as_object_mut()
+            .expect("a LOD is an object")
+            .insert("index".to_string(), json!(index));
+        assert_eq!(*lod, wanted, "LOD {index}");
+    }
+
+    // A proxy that is left out is a partial export too, with all LODs.
+    let mut options = ExportOptions::new();
+    options.proxies = false;
+    let text = to_json_with(&model, &options).expect("to JSON");
+    assert!(text.contains("\"partial\":true,"), "{text}");
+    let value: Value = serde_json::from_str(&text).expect("JSON");
+    let lods = value["lods"].as_array().expect("LODs");
+    assert_eq!(lods.len(), model.lods.len());
+    for (index, lod) in lods.iter().enumerate() {
+        assert_eq!(lod["index"], index);
+    }
+
+    // Without a LOD the text has none.
+    options.lods = Some(Vec::new());
+    let text = to_json_with(&model, &options).expect("to JSON");
+    assert_eq!(
+        text,
+        "{\"format\":\"dayzmake-mlod\",\"format_version\":1,\"version\":257,\"partial\":true,\"lods\":[]}\n"
+    );
+
+    // An index that the model has not is an error of the caller.
+    options.lods = Some(vec![3]);
+    let error = to_json_with(&model, &options).expect_err("no LOD 3");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+}
+
+#[test]
+fn a_full_export_has_the_same_text() {
+    let model = three_lods();
+    let text = to_json(&model).expect("to JSON");
+    for options in [ExportOptions::new(), ExportOptions::default()] {
+        assert_eq!(to_json_with(&model, &options).expect("to JSON"), text);
+    }
+    assert!(
+        !text.contains("\"partial\"") && !text.contains("\"index\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn import_refuses_a_partial_export() {
+    let model = three_lods();
+    let mut options = ExportOptions::new();
+    options.lods = Some(vec![0]);
+    let text = to_json_with(&model, &options).expect("to JSON");
+    let error = from_json(&text).expect_err("a partial export");
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert!(
+        error
+            .to_string()
+            .contains("this is a partial export; import needs an export with all LODs and proxies"),
+        "{error}"
+    );
+
+    // `false` and an index are accepted, and import ignores the index.
+    let full = to_json(&model).expect("to JSON");
+    let text = full
+        .replace("\"version\":257,", "\"version\":257,\"partial\":false,")
+        .replace("{\"resolution\":", "{\"index\":0,\"resolution\":");
+    assert_eq!(bytes(&from_json(&text).expect("from JSON")), bytes(&model));
+
+    // Only a boolean is a partial export.
+    let text = full.replace("\"version\":257,", "\"version\":257,\"partial\":1,");
+    let error = from_json(&text).expect_err("partial is not a boolean");
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert!(!error.to_string().contains("partial export"), "{error}");
 }
 
 #[test]

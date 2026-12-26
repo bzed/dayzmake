@@ -466,7 +466,7 @@ Write an editable (MLOD) model as JSON, for scripts in any language. The command
 <div class="synopsis">
 
 ```text
-dayzmake model export [-v] [-f] <source> [<target>]
+dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
 ```
 
 </div>
@@ -475,13 +475,31 @@ dayzmake model export [-v] [-f] <source> [<target>]
 |---|---|---|
 | `<source>` | | The model to read. |
 | `<target>` | standard output | The JSON file to write. |
+| `--lod <lod>` | all LODs | Write only the LODs that this value names, by index, name or kind. The option can occur more than one time. |
+| `--no-proxies` | off | Leave out the proxies of the LODs. |
 | `-f`, `--force` | off | Overwrite the target. |
 | `-v`, `--verbose` | off | No effect on this command. |
 
-The exit status is 1 when the source is not a readable MLOD model, and when the target exists without `-f`. The
-command then writes nothing. A binarized (ODOL) model is not an MLOD model.
+The exit status is 1 when the source is not a readable MLOD model, when a value of `--lod` names no LOD, and when
+the target exists without `-f`. The command then writes nothing. A binarized (ODOL) model is not an MLOD model.
 
-The limits are 256 MiB of MLOD data and 512 MiB of JSON text. The command refuses a larger model or text.
+A value of `--lod` is an index of the file, the name of a LOD, or the kind of a LOD, as `model edit --only-lod` takes
+them. The command writes the LODs in the order of the file, and an index that occurs two times is written one time. A
+value that names no LOD is an error, also when another value names a LOD. The error lists the LODs of the model:
+
+```text
+$ dayzmake model export --lod 9 crate.p3d
+error: crate.p3d: the model has no LOD "9"; it has 0 (Resolution 1), 1 (Geometry), 2 (Memory)
+```
+
+`--no-proxies` leaves out the proxies of each LOD: their faces, their selections, and the points that nothing else
+uses. A point stays if another face, a sharp edge or another selection uses it. The normals stay too.
+
+An export of some LODs, or without the proxies, is **partial**. Its text has `"partial": true`, and each LOD has its
+`index`. Run [`model import`](#dayzmake-model-import) on a whole export only: a model needs all its LODs.
+
+The limits are 256 MiB of MLOD data and 512 MiB of JSON text. Only the LODs that the export writes count for them.
+The command refuses a larger model or text.
 
 ### The JSON format
 
@@ -502,6 +520,9 @@ The limits are 256 MiB of MLOD data and 512 MiB of JSON text. The command refuse
 - `spare` is the unused fourth corner of a triangle. It can be missing.
 - `name` of a LOD helps you to find the LOD. `import` ignores it, so a change of `name` has no effect. It can be
   missing.
+- `index` is the index of the LOD in the whole model. Only a partial export has it, and `import` ignores it.
+- `partial` says that the text is a partial export, see `--lod` and `--no-proxies`. Only such a text has it, and
+  `import` refuses it.
 - An entry of a selection is an index and its weight byte. The tags `#Selected#`, `#Lock#` and `#Hide#` are
   selections too.
 - A tag has a typed form only if it is active and if the typed form gives the same bytes. Each other tag is `raw`,
@@ -533,6 +554,14 @@ An unchanged JSON file gives the same model as the one that `export` read. It gi
 no bytes after its last LOD, because `export` does not keep them. The command checks the indexes and the
 sizes that the file format needs, but not the model itself. Run [`model check`](#dayzmake-model-check) on the result.
 The command ignores a byte order mark at the start of the file, which some Windows tools write.
+
+The command refuses a partial export, because a model needs all its LODs:
+
+```text
+$ dayzmake model export --lod memory crate.p3d crate_memory.json
+$ dayzmake model import crate_memory.json crate_memory.p3d
+error: crate_memory.json: invalid model JSON: this is a partial export; import needs an export with all LODs and proxies at line 1 column 73
+```
 
 The exit status is 1 when the JSON is not correct, when the model is too large, and when the target exists without
 `-f`. The command then writes nothing. An error in the JSON names the place:

@@ -3930,6 +3930,164 @@ fn export_of_a_binarized_model_fails() {
     assert!(!world.0.home.join("a.json").exists());
 }
 
+/// A model with `count` LODs, each of them a triangle with the name `Resolution <resolution>`.
+fn many_lods(count: usize) -> Vec<u8> {
+    let mut model = P3D::new(0x101);
+    for index in 0..count {
+        let resolution = f32::from(u16::try_from(index).expect("a small count"));
+        let mut lod = LOD::new(1.0 + resolution);
+        lod.points = vec![Point::new(); 3];
+        lod.points[1].coords = (1.0, 0.0, 0.0);
+        lod.points[2].coords = (0.0, 1.0, 0.0);
+        lod.face_normals.push((0.0, 0.0, -1.0));
+        let mut face = Face::new();
+        face.vertices = (0..3)
+            .map(|point| {
+                let mut vertex = Vertex::new();
+                vertex.point_index = point;
+                vertex
+            })
+            .collect();
+        lod.faces.push(face);
+        model.lods.push(lod);
+    }
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A model with two visual LODs of the resolution 1, a Memory LOD, and a Resolution 2 LOD with a
+/// proxy.
+fn two_visuals() -> Vec<u8> {
+    let mut model = P3D::read(&mut std::io::Cursor::new(many_lods(4))).expect("read MLOD");
+    model.lods[1].resolution = 1.0;
+    model.lods[2].resolution = 1.0e15;
+    model.lods[3]
+        .add_proxy("dz\\x", 1, &ProxyPlacement::at([0.0; 3]))
+        .expect("add the proxy");
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// The indexes of the LODs of an export that is partial.
+fn partial_indexes(text: &str) -> Vec<Value> {
+    let value: Value = serde_json::from_str(text).expect("the JSON");
+    assert_eq!(value["partial"], serde_json::json!(true), "{text}");
+    value["lods"]
+        .as_array()
+        .expect("LODs")
+        .iter()
+        .map(|lod| lod["index"].clone())
+        .collect()
+}
+
+#[test]
+fn export_writes_the_lods_that_lod_names() {
+    let world = World::new();
+    write(&world.home.join("v.p3d"), &two_visuals());
+
+    // A kind and an index, in the order of the file.
+    let (code, out, err) =
+        world.run(&["model", "export", "--lod", "memory", "--lod", "0", "v.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}{err}");
+    assert_eq!(
+        partial_indexes(&out),
+        [serde_json::json!(0), serde_json::json!(2)]
+    );
+    // A name that two LODs have gives both.
+    let (code, out, err) = world.run(&["model", "export", "--lod", "Resolution 1", "v.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}{err}");
+    assert_eq!(
+        partial_indexes(&out),
+        [serde_json::json!(0), serde_json::json!(1)]
+    );
+    // An index gives one LOD.
+    let (code, out, err) = world.run(&["model", "export", "--lod", "1", "v.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}{err}");
+    assert_eq!(partial_indexes(&out), [serde_json::json!(1)]);
+    // An index that is named twice counts one time.
+    let (code, out, err) = world.run(&["model", "export", "--lod", "1", "--lod", "1", "v.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}{err}");
+    assert_eq!(partial_indexes(&out), [serde_json::json!(1)]);
+
+    // Without --lod the text has all LODs and no mark of a partial export.
+    let (code, out, err) = world.run(&["model", "export", "v.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{err}");
+    assert!(!out.contains("\"partial\""), "{out}");
+    assert!(!out.contains("\"index\""), "{out}");
+    assert!(out.contains("proxy:dz"), "{out}");
+
+    // --no-proxies leaves the proxy out, also when it gives all LODs.
+    let (code, out, err) = world.run(&["model", "export", "--no-proxies", "v.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{err}");
+    assert!(!out.contains("proxy:"), "{out}");
+    assert_eq!(
+        partial_indexes(&out),
+        [0, 1, 2, 3].map(|index| serde_json::json!(index))
+    );
+}
+
+#[test]
+fn export_refuses_a_lod_value_that_finds_no_lod() {
+    let world = Edit::new();
+    let (code, out, err) = world
+        .0
+        .run(&["model", "export", "--lod", "9", "a.p3d", "a.json"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(
+        err,
+        "error: a.p3d: the model has no LOD \"9\"; it has 0 (Resolution 1), 1 (Resolution 2), \
+         2 (Geometry)\n"
+    );
+    assert!(!world.0.home.join("a.json").exists());
+
+    // Also when another value finds a LOD.
+    let (code, _, err) = world
+        .0
+        .run(&["model", "export", "--lod", "0", "--lod", "9", "a.p3d"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("the model has no LOD \"9\""), "{err}");
+
+    // The list ends after 20 LODs.
+    write(&world.0.home.join("b.p3d"), &many_lods(21));
+    let (code, _, err) = world.0.run(&["model", "export", "--lod", "x", "b.p3d"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("19 (Resolution 20), and 1 more"), "{err}");
+    assert!(!err.contains("20 (Resolution 21)"), "{err}");
+
+    // A model without LODs.
+    let model = P3D::new(0x101);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("c.p3d"), &bytes);
+    let (code, _, err) = world.0.run(&["model", "export", "--lod", "0", "c.p3d"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("the model has no LOD \"0\"; it has no LODs"),
+        "{err}"
+    );
+}
+
+#[test]
+fn import_refuses_a_partial_export() {
+    let world = Edit::new();
+    let (code, _, err) = world
+        .0
+        .run(&["model", "export", "--lod", "0", "a.p3d", "a.json"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = world.0.run(&["model", "import", "a.json", "b.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(
+        err.contains(
+            "a.json: invalid model JSON: this is a partial export; import needs an export with \
+             all LODs and proxies"
+        ),
+        "{err}"
+    );
+    assert!(!world.0.home.join("b.p3d").exists(), "{err}");
+}
+
 /// #192: the cache does not keep the warnings of the folder walk. Its key has only the PBOs, so such a warning
 /// would stay after the folder can be read again.
 #[test]

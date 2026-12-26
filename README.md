@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model export` writes some LODs of a model and leaves out the proxies (options `--lod` and `--no-proxies`, MCP
+  arguments `lods` and `no_proxies`). Such an export is partial: its text has `"partial": true` and the `index` of
+  each LOD, and `model import` refuses it (#216).
 - `model edit` moves and turns a proxy in each LOD that has it (options `--move-proxy` and `--turn-proxy`, MCP
   arguments `move_proxies` and `turn_proxies`). The move keeps the axes and the size of the proxy. The turn keeps
   its position and its size, and sets its axes from two directions of the attached model. `--add-proxy` (MCP
@@ -643,7 +646,7 @@ Usage:
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
-    dayzmake model export [-v] [-f] <source> [<target>]
+    dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
@@ -756,6 +759,10 @@ Options:
     --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs, with the axes of
                                 the model or with two directions after the position:
                                 model=x,y,z;fx,fy,fz;ux,uy,uz.
+    --lod <lod>                 model export: the LODs to write, by index, name or kind; all LODs
+                                without it. A value that names no LOD is an error.
+    --no-proxies                model export: leave out the proxies. The export is then partial, and
+                                `model import` refuses it.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
                                 visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,
@@ -991,8 +998,9 @@ Tools:
   `scale`, `rotate`, `move`, `only_lods`, `only_selection`, `weighted`, `double_sided`, `triangulate`,
   `remove_properties`, `properties`, `property_lod`, `add_boxes`, `box_material`, `mass`, `memory_points`,
   `move_proxies`, `turn_proxies` and `add_proxies`.
-- `model_export`: `dayzmake model export`. It takes `source`, `target` and `force`. Without `target`, the JSON is the
-  result, and a JSON text of more than 200 000 bytes is an error.
+- `model_export`: `dayzmake model export`. It takes `source`, `target`, `force`, `lods` and `no_proxies`. Without
+  `target`, the JSON is the result, and a JSON text of more than 200 000 bytes is an error. `lods` and `no_proxies`
+  write a partial export.
 - `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `turn`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
@@ -1061,9 +1069,11 @@ memory points (`--memory-point`). `--property-lod` names the LODs of the propert
 of the usage line. A failed edit writes nothing.
 
 `dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
-scripts in any language. `dayzmake model import <source> <target>` makes a model from this JSON again. An unchanged
-JSON file gives the same model. It gives the same bytes if the source has no bytes after its last LOD, because the
-export does not keep them. The JSON text of a model can have at most 512 MiB. A failed import writes nothing.
+scripts in any language. `--lod` writes the named LODs only, and `--no-proxies` leaves out the proxies. Such an export
+is partial, and `dayzmake model import` refuses it. `dayzmake model import <source> <target>` makes a model from a
+whole JSON file again. An unchanged JSON file gives the same model. It gives the same bytes if the source has no bytes
+after its last LOD, because the export does not keep them. The JSON text of a model can have at most 512 MiB. A
+failed import writes nothing.
 
 ## Navigation meshes
 

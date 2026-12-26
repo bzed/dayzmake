@@ -264,6 +264,9 @@ To see what an edit changed, compare the two files with [`model diff`](../refere
 For a change that `model edit` does not have, write the model as JSON, change the JSON and make the model again. You
 can use each language that reads JSON. [`model export`](../reference/model.md#the-json-format) gives the format.
 
+`model export --lod` writes some LODs only, which marks the text as partial. Use such a text to read one LOD of a
+large model, not to make a model again: `model import` refuses it.
+
 This Python script gives all faces of the visual LODs one texture. It uses only the standard library. Save it as
 `set_texture.py`.
 

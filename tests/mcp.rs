@@ -3026,6 +3026,20 @@ fn mcp_export_and_import() {
     let point = large.lods[0].points[0].clone();
     large.lods[0].points.resize(20_000, point);
     large.lods[0].taggs.clear();
+    // a Memory LOD, whose JSON text is short
+    let mut memory = LOD::new(1.0e15);
+    memory.points = vec![Point::new(); 3];
+    memory.face_normals.push((0.0, 0.0, 0.0));
+    let mut face = Face::new();
+    face.vertices = (0..3)
+        .map(|index| {
+            let mut vertex = Vertex::new();
+            vertex.point_index = index;
+            vertex
+        })
+        .collect();
+    memory.faces.push(face);
+    large.lods.push(memory);
     let mut bytes = Vec::new();
     large.write(&mut bytes).expect("write MLOD");
     fs::write(tmp.path().join("large.p3d"), bytes).expect("write");
@@ -3061,6 +3075,16 @@ fn mcp_export_and_import() {
                 "model_export",
                 &json!({"source":"large.p3d","target":"large.json"}),
             ),
+            call(
+                11,
+                "model_export",
+                &json!({"source":"large.p3d","lods":["memory"]}),
+            ),
+            call(
+                12,
+                "model_export",
+                &json!({"source":"large.p3d","no_proxies":true}),
+            ),
         ],
         tmp.path(),
     );
@@ -3078,9 +3102,19 @@ fn mcp_export_and_import() {
     assert!(!tmp.path().join("c.p3d").exists());
     assert!(is_error(&r.replies[8]));
     assert!(
-        text(&r.replies[8]).contains("more than 200000 bytes; give a target"),
+        text(&r.replies[8])
+            .contains("more than 200000 bytes; give a target, or select LODs with lods"),
         "{}",
         text(&r.replies[8])
     );
     assert!(!is_error(&r.replies[9]), "{}", text(&r.replies[9]));
+    // A text of some LODs is short enough for the answer, and it says that it is partial.
+    assert!(!is_error(&r.replies[10]), "{}", text(&r.replies[10]));
+    let partial: Value = serde_json::from_str(text(&r.replies[10])).expect("JSON");
+    assert_eq!(partial["partial"], json!(true));
+    assert_eq!(partial["lods"].as_array().expect("LODs").len(), 1);
+    assert_eq!(partial["lods"][0]["index"], json!(1));
+    assert_eq!(partial["lods"][0]["resolution"], json!(1.0e15));
+    // The many points of the other LOD are the error, also without the proxies.
+    assert!(is_error(&r.replies[11]), "{}", text(&r.replies[11]));
 }

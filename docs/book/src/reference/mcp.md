@@ -54,7 +54,8 @@ output. [`model_render`](#model_render) and [`model_plan`](#model_plan) add a co
   `[truncated: showing bytes A-B of N; call again with offset=B]`. The `offset` and `length` arguments exist on
   `pbo_cat`, `api_source`, `model_check` and `model_diff`. The other tools have no such arguments. Their output is
   usually short.
-  `model_export` without `target` does not cut its JSON text. A longer text is an error.
+  `model_export` without `target` does not cut its JSON text. A longer text is an error, which tells you to give a
+  `target` or to select LODs with `lods`.
 - The server catches a panic in a tool and reports it as `internal error: the tool "<name>" panicked`.
 
 Protocol errors are JSON-RPC errors:
@@ -426,10 +427,14 @@ Convert an editable (MLOD) model to JSON. It needs no DayZ install.
 |---|---|---|---|
 | `source` | string | yes | The model file on disk. |
 | `target` | string | no | The JSON file to write. |
+| `lods` | array of strings | no | The LODs to write, by index, name or kind; all of them without it. |
+| `no_proxies` | boolean | no | Leave out the proxies; the export is then partial. |
 | `force` | boolean | no | Overwrite existing target files. |
 
 Result: Without `target`, the JSON text of [`dayzmake model export`](model.md#dayzmake-model-export). A text of more
-than 200000 bytes is an error, which tells you to give a `target`. With `target`, `exported <source> to <target>`.
+than 200000 bytes is an error, which tells you to give a `target` or to select LODs with `lods`. With `target`,
+`exported <source> to <target>`. `lods` and `no_proxies` write a partial export, which [`model_import`](#model_import)
+refuses.
 
 ### model_import
 

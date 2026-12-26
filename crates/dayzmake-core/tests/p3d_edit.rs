@@ -51,12 +51,23 @@ fn uv_set(set: u16, corners: u16) -> Vec<u8> {
 
 /// Weights of a LOD with 9 points and 3 faces.
 fn weights(points: &[(usize, u8)], faces: &[(usize, u8)]) -> Vec<u8> {
-    let mut data = vec![0; 12];
-    for &(index, byte) in points {
+    weights_of(9, 3, points, faces)
+}
+
+/// Weights of a LOD with this many points and faces.
+fn weights_of(
+    points: usize,
+    faces: usize,
+    in_points: &[(usize, u8)],
+    in_faces: &[(usize, u8)],
+) -> Vec<u8> {
+    let mut data = vec![0; points];
+    for &(index, byte) in in_points {
         data[index] = byte;
     }
-    for &(index, byte) in faces {
-        data[9 + index] = byte;
+    data.resize(points + faces, 0);
+    for &(index, byte) in in_faces {
+        data[points + index] = byte;
     }
     data
 }
@@ -1216,6 +1227,242 @@ fn remove_proxy_takes_linear_time() {
         [629_997, 629_998, 629_999]
     );
     assert_eq!(l.sharp_edges().unwrap().last(), Some(&[629_998, 629_999]));
+}
+
+const PROXY_A: &str = "proxy:dz\\a.001";
+const PROXY_B: &str = "proxy:dz\\b.002";
+/// A second selection with the triangle of [`PROXY_B`].
+const PROXY_C: &str = "proxy:dz\\c.003";
+/// A `proxy:` selection whose face is a quad, so it is not a proxy.
+const PROXY_BAD: &str = "proxy:bad.004";
+
+/// A LOD with two proxies between the other faces: a quad, a proxy, a triangle, a proxy and a
+/// second quad. The triangle and the sharp edges use points of the first proxy and the selection
+/// `door` uses one of them too. `#Selected#` uses a point of the second proxy, and a mass covers
+/// all points.
+fn proxies_between() -> LOD {
+    const COORDS: [(f32, f32, f32); 11] = [
+        (0.0, 0.0, 0.0),
+        (1.0, 0.0, 0.0),
+        (1.0, 1.0, 0.0),
+        (0.0, 1.0, 0.0),
+        // The first proxy. Point 4 is also in the triangle, point 5 in a sharp edge and point 6
+        // in the selection `door`.
+        (2.0, 0.0, 0.0),
+        (2.0, 0.1, 0.0),
+        (2.0, 0.0, 0.2),
+        // The second proxy, which only `#Selected#` uses.
+        (4.0, 0.0, 0.0),
+        (4.0, 0.1, 0.0),
+        (4.0, 0.0, 0.2),
+        // A point that only the selection `free` uses.
+        (5.0, 5.0, 5.0),
+    ];
+    let mut l = LOD::new(1.0);
+    for coords in COORDS {
+        let mut point = Point::new();
+        point.coords = coords;
+        l.points.push(point);
+    }
+    l.face_normals = vec![(0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)];
+    let faces: [(u32, &[u32]); 5] = [
+        (0, &[0, 1, 2, 3]),
+        (1, &[4, 5, 6]),
+        (0, &[0, 1, 4]),
+        (1, &[7, 8, 9]),
+        (0, &[0, 1, 2, 3]),
+    ];
+    for (normal, points) in faces {
+        let mut face = Face::new();
+        for &point in points {
+            let mut vertex = Vertex::new();
+            vertex.point_index = point;
+            vertex.normal_index = normal;
+            face.vertices.push(vertex);
+        }
+        l.faces.push(face);
+    }
+    let animation: Vec<f32> = COORDS
+        .iter()
+        .flat_map(|&(x, y, z)| [x + 10.0, y, z])
+        .collect();
+    let mut frame = 0.5f32.to_le_bytes().to_vec();
+    frame.extend(floats(&animation));
+    let masses = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0];
+    let tags: Vec<(&str, Vec<u8>)> = vec![
+        ("#SharpEdges#", indices(&[5, 0, 10, 6])),
+        ("#Property#", property("autocenter", "0")),
+        ("#Mass#", floats(&masses)),
+        ("#UVSet#", uv_set(0, 17)),
+        ("#Animation#", frame),
+        ("#Selected#", weights_of(11, 5, &[(7, 1)], &[])),
+        ("door", weights_of(11, 5, &[(6, 1)], &[])),
+        ("free", weights_of(11, 5, &[(10, 1)], &[])),
+        (
+            PROXY_A,
+            weights_of(11, 5, &[(4, 1), (5, 1), (6, 1)], &[(1, 1)]),
+        ),
+        (
+            PROXY_B,
+            weights_of(11, 5, &[(7, 1), (8, 1), (9, 1)], &[(3, 1)]),
+        ),
+        (
+            PROXY_C,
+            weights_of(11, 5, &[(7, 1), (8, 1), (9, 1)], &[(3, 1)]),
+        ),
+        (
+            PROXY_BAD,
+            weights_of(11, 5, &[(0, 1), (1, 1), (2, 1), (3, 1)], &[(4, 1)]),
+        ),
+    ];
+    l.taggs = tags
+        .into_iter()
+        .map(|(name, data)| Tagg::new(1, name, data))
+        .collect();
+    l
+}
+
+#[test]
+fn without_proxies_removes_faces_points_and_selections() {
+    let before = proxies_between();
+    let l = before.without_proxies().unwrap();
+    healthy(&l);
+
+    // No well-formed proxy is left, and each selection that is not one stays.
+    assert!(l.proxies().is_empty(), "{:?}", names(&l));
+    let kept = names(&l);
+    for name in [PROXY_BAD, "door", "free", "#Selected#", "#SharpEdges#"] {
+        assert!(kept.contains(&name), "{name}: {kept:?}");
+    }
+    for name in [PROXY_A, PROXY_B, PROXY_C] {
+        assert!(!kept.contains(&name), "{name}: {kept:?}");
+    }
+
+    // The faces that stay keep their order, and the face that two selections name goes once.
+    let faces: Vec<Vec<u32>> = l.faces.iter().map(points_of).collect();
+    assert_eq!(faces, [vec![0, 1, 2, 3], vec![0, 1, 4], vec![0, 1, 2, 3]]);
+
+    // The points that stay keep their order. Point 4 of the first proxy stays because the
+    // triangle uses it, point 5 because a sharp edge uses it and point 6 because `door` does.
+    // Point 10 stays because `free` and a sharp edge use it.
+    let stayed = [0, 1, 2, 3, 4, 5, 6, 10];
+    assert_eq!(l.points.len(), stayed.len());
+    for (at, &old) in stayed.iter().enumerate() {
+        let new = u32::try_from(at).unwrap();
+        assert_eq!(coords(&l, new), coords(&before, old), "point {new}");
+    }
+
+    assert_eq!(
+        l.masses().unwrap().unwrap(),
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 11.0]
+    );
+    // The sharp edges follow their points. A mass alone does not keep a point.
+    assert_eq!(l.sharp_edges().unwrap(), [[5, 0], [7, 6]]);
+    let pairs = before.uv_sets().unwrap();
+    let uvs: Vec<(f32, f32)> = [0, 1, 2, 3, 7, 8, 9, 13, 14, 15, 16]
+        .iter()
+        .map(|&corner| pairs[0].1[corner])
+        .collect();
+    assert_eq!(l.uv_sets().unwrap()[0].1, uvs);
+    let frame = frame_of(&before);
+    let animation: Vec<(f32, f32, f32)> = stayed
+        .iter()
+        .map(|&old| frame[usize::try_from(old).unwrap()])
+        .collect();
+    assert_eq!(frame_of(&l), animation);
+
+    // The selections follow their points.
+    let weights = |name: &str| l.selection(name).unwrap().unwrap();
+    let points = |ones: &[usize]| {
+        let mut bytes = vec![0; 8];
+        for &at in ones {
+            bytes[at] = 1;
+        }
+        bytes
+    };
+    assert_eq!(weights("door").points, points(&[6]));
+    assert_eq!(weights("free").points, points(&[7]));
+    assert_eq!(l.selected().unwrap().unwrap().points, points(&[]));
+    // The malformed proxy keeps its points and its face.
+    assert_eq!(weights(PROXY_BAD).points, points(&[0, 1, 2, 3]));
+    assert_eq!(weights(PROXY_BAD).faces, [0, 0, 1]);
+
+    // The normals stay.
+    assert_eq!(l.face_normals, before.face_normals);
+}
+
+#[test]
+fn without_proxies_keeps_a_point_that_was_in_no_proxy() {
+    let mut l = LOD::new(1.0e15);
+    // no face and no selection uses the first point
+    let mut loose = Point::new();
+    loose.coords = (1.0, 2.0, 3.0);
+    l.points.push(loose);
+    l.add_proxy("a", 1, &ProxyPlacement::at([0.0; 3])).unwrap();
+    let copy = l.without_proxies().unwrap();
+    healthy(&copy);
+    assert_eq!(copy.points.len(), 1);
+    assert_eq!(coords(&copy, 0), (1.0, 2.0, 3.0));
+    assert_eq!(copy.faces.len(), 0);
+}
+
+#[test]
+fn without_proxies_needs_a_tag_that_it_can_keep() {
+    // Without a well-formed proxy the LOD does not change, also with a tag that no edit can keep.
+    let mut l = lod();
+    l.remove_selection(PROXY);
+    l.taggs.push(Tagg::new(1, "#New#", vec![0]));
+    assert_eq!(l.without_proxies().unwrap(), l);
+
+    // With one, such a tag is an error.
+    let mut l = proxies_between();
+    l.taggs.push(Tagg::new(1, "#New#", vec![0]));
+    let error = l.without_proxies().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    assert!(error.to_string().contains("#New#"), "{error}");
+}
+
+#[test]
+fn without_proxies_takes_linear_time() {
+    let mut l = LOD::new(1.0);
+    let first = l.add_proxy("a", 1, &ProxyPlacement::at([0.0; 3])).unwrap();
+    let second = l.add_proxy("b", 2, &ProxyPlacement::at([0.0; 3])).unwrap();
+    let count = 630_000u32;
+    l.taggs.clear();
+    for _ in 0..count {
+        l.points.push(Point::new());
+    }
+    for start in (6..count + 6).step_by(3) {
+        let mut face = Face::new();
+        for point in start..start + 3 {
+            let mut vertex = Vertex::new();
+            vertex.point_index = point;
+            face.vertices.push(vertex);
+        }
+        l.faces.push(face);
+    }
+    let edges: Vec<u32> = (6..count + 6).collect();
+    l.taggs.push(Tagg::new(1, "#SharpEdges#", indices(&edges)));
+    for (name, points, face) in [(&first, 0..3, 0), (&second, 3..6, 1)] {
+        let mut data = vec![0; l.points.len() + l.faces.len()];
+        for point in points {
+            data[point] = 1;
+        }
+        data[l.points.len() + face] = 1;
+        l.taggs.push(Tagg::new(1, name, data));
+    }
+    let copy = l.without_proxies().unwrap();
+    assert_eq!(copy.proxies().len(), 0);
+    assert_eq!(copy.points.len(), 630_000);
+    assert_eq!(copy.faces.len(), 210_000);
+    assert_eq!(
+        points_of(copy.faces.last().unwrap()),
+        [629_997, 629_998, 629_999]
+    );
+    assert_eq!(
+        copy.sharp_edges().unwrap().last(),
+        Some(&[629_998, 629_999])
+    );
 }
 
 /// A unit box as a component. Its faces and normals point into it, or out of it.
