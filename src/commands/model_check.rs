@@ -12,7 +12,7 @@ use dayzmake_core::error::printable;
 use dayzmake_core::measure::read_model_file;
 use dayzmake_core::p3d::LodKind;
 use dayzmake_core::p3d::P3D;
-use dayzmake_core::p3d::check::{CheckOptions, Finding, Severity};
+use dayzmake_core::p3d::check::{CheckOptions, Finding, Profile, Severity};
 
 /// The version of the JSON output.
 const SCHEMA: u32 = 1;
@@ -35,6 +35,9 @@ const LOD_NAMES: &[(&str, LodKind)] = &[
     ("fire-geometry", LodKind::FireGeometry),
 ];
 
+/// The names of the profiles of a model, in the order of the message about a wrong name.
+const PROFILE_NAMES: &[&str] = &["vehicle"];
+
 /// The options of [`cmd_check`].
 #[derive(Debug, Clone)]
 pub struct CheckArgs {
@@ -44,6 +47,8 @@ pub struct CheckArgs {
     pub notes: bool,
     /// The LODs that a model must have, as the names that the caller gave.
     pub require_lods: Vec<String>,
+    /// The kind of model, as the caller gave it.
+    pub profile: Option<String>,
 }
 
 /// `a`, `a or b` or `a, b or c`.
@@ -78,6 +83,24 @@ pub fn parse_lods(names: &[String], name: &str) -> Result<Vec<LodKind>, Error> {
                 })
         })
         .collect()
+}
+
+/// Reads the name of the profile of a model, or no profile. `name` is the name of the argument in
+/// the message about a wrong name.
+///
+/// # Errors
+///
+/// Fails when the name is none of the profiles of `PROFILE_NAMES`.
+pub fn parse_profile(name: Option<&str>, argument: &str) -> Result<Option<Profile>, Error> {
+    name.map_or(Ok(None), |value| {
+        Profile::from_name(value).map(Some).ok_or_else(|| {
+            error!(
+                "{argument} must be {}, not \"{}\"",
+                or_list(PROFILE_NAMES),
+                printable(value)
+            )
+        })
+    })
 }
 
 /// The answer of a check.
@@ -259,11 +282,13 @@ fn write_summary(text: &mut String, checked: usize, answer: &Answer) {
 ///
 /// # Errors
 ///
-/// Fails when a name of `options.require_lods` is no LOD kind, before it reads a model, and when the
-/// answer cannot be made into JSON. A file that cannot be read is part of the answer.
+/// Fails when a name of `options.require_lods` is no LOD kind or the name of `options.profile` is no
+/// profile, before it reads a model, and when the answer cannot be made into JSON. A file that
+/// cannot be read is part of the answer.
 pub fn cmd_check(models: &[PathBuf], options: &CheckArgs) -> Result<CheckReport, Error> {
     let mut check_options = CheckOptions::new();
     check_options.required_lods = parse_lods(&options.require_lods, "--require-lod")?;
+    check_options.profile = parse_profile(options.profile.as_deref(), "--profile")?;
     let targets = models.iter().flat_map(|path| {
         if path.is_dir() {
             search(path)

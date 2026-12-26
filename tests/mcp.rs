@@ -2605,6 +2605,41 @@ fn mcp_model_check_require_lods_makes_a_missing_lod_an_error() {
 }
 
 #[test]
+fn mcp_model_check_profile_with_a_wrong_name_is_an_error() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_check",
+                &json!({"paths":["a.p3d"], "profile":"boat"}),
+            ),
+            call(
+                2,
+                "model_check",
+                &json!({"paths":["a.p3d"], "profile":"vehicle", "notes": true}),
+            ),
+        ],
+        tmp.path(),
+    );
+    // The findings of the profile never make the call fail.
+    assert!(!is_error(&r.replies[1]), "{}", r.stdout);
+    let found = text(&r.replies[1]);
+    assert!(
+        found.contains("the LOD has no property \"class\" = \"vehicle\" [model-vehicle-class]"),
+        "{found}"
+    );
+    // A wrong name is a usage error, before a model is read, and it names the argument of the tool.
+    assert!(is_error(&r.replies[0]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[0]).starts_with("profile must be vehicle, not \"boat\""),
+        "{}",
+        text(&r.replies[0])
+    );
+}
+
+#[test]
 fn mcp_model_check_fails_when_a_named_path_was_not_checked() {
     let tmp = tempfile::tempdir().expect("tmp");
     fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");

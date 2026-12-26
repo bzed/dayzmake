@@ -41,7 +41,7 @@ check when you build a PBO, use [`build --check-models`](pbo.md#model-checks-of-
 <div class="synopsis">
 
 ```text
-dayzmake model check [-v] [--json] [--require-lod <lod>]... <model>...
+dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
 ```
 
 </div>
@@ -52,6 +52,7 @@ dayzmake model check [-v] [--json] [--require-lod <lod>]... <model>...
 | `-v`, `--verbose` | off | Also print the findings of the severity `note`. |
 | `--json` | off | Print JSON. |
 | `--require-lod <lod>` | | A LOD that each model must have. A missing one is an error. Repeat the option for more LODs. |
+| `--profile <profile>` | | The kind of model, for the rules of that kind: `vehicle`. See [The profile vehicle](#the-profile-vehicle). |
 
 The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
 any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
@@ -112,7 +113,7 @@ The exit status is 1 in these cases, and 0 in all other cases:
 
 - A model has a finding of the severity `error`, also a LOD that `--require-lod` names and that is missing.
 - A file or a folder cannot be read, or a named file is binarized.
-- A name of `--require-lod` is no LOD kind.
+- A name of `--require-lod` is no LOD kind, or a name of `--profile` is no profile.
 - There was no model to check (`no models to check`).
 
 A warning does not change the status.
@@ -133,6 +134,40 @@ $ dayzmake model check --json mod/lamp.p3d
 | `findings` | A list of `{severity, code, lod, lod_name, message}`. `lod` is the index of the LOD in the file, from 0. |
 | `skipped_binarized` | The number of binarized models in folders that were left out. |
 | `errors`, `warnings`, `notes` | The numbers of the summary. `errors` also counts the files with an error. |
+
+### The profile vehicle
+
+`--profile vehicle` (MCP argument `profile`) adds the rules for a model that a player can drive or sit in. They
+test the names that the vehicles of the game have. All three findings are notes, because the names depend on the
+config of the vehicle: a vehicle can use other names.
+
+| Finding | The rule |
+|---|---|
+| `model-vehicle-class` | The Geometry LOD has the property `class` = `vehicle`. |
+| `model-vehicle-get-in` | The Memory LOD has the points `pos_driver`, `pos_driver_dir`, `pos_codriver` and `pos_codriver_dir`. |
+| `model-vehicle-seat` | A View Geometry LOD or the Geometry LOD has the selections `seat_driver` and `seat_codriver`. |
+
+The case of the letters does not count. A selection counts only when it has a point, and one finding names all names
+that are missing. The finding about the seats is about the model, so it has no LOD. A name in one LOD of a kind counts
+for all LODs of that kind. A model without a View Geometry LOD and without a Geometry LOD has no finding about a seat.
+
+The profile also makes an axle `wheel_<n>_<n>_axis` with fewer than two points a warning, because the wheel turns
+around it. Without the profile, this is a note, as for each other axis.
+
+Of the 12 vanilla vehicles that a player can drive, all have `class` = `vehicle`, the four points of the get-in and
+`seat_driver`. 10 have `seat_codriver`: the two buses do not. 11 have an axle `wheel_<n>_<n>_axis` with two different
+points; `offroad_02` has none. A missing name is therefore a note, and no axle is no finding.
+
+```text
+mod/offroad.p3d: note: no selection "seat_codriver" in View Geometry or Geometry [model-vehicle-seat]
+```
+
+A name that is no profile is a usage error, like a wrong LOD name. The command does not read a model then:
+
+```text
+$ dayzmake model check --profile boat mod/offroad.p3d
+error: --profile must be vehicle, not "boat"
+```
 
 ## dayzmake model diff
 

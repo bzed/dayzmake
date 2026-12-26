@@ -559,6 +559,10 @@ expression: "r.result(2)[\"tools\"]"
           },
           "type": "array"
         },
+        "profile": {
+          "description": "The kind of model, to also use the rules for that kind. A missing name of a vehicle is a note; an axle of a wheel with fewer than two points is a warning. Use \"vehicle\" for a model that a player can drive or sit in.",
+          "type": "string"
+        },
         "require_lods": {
           "description": "The LODs that each model must have; a missing one is an error: visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or fire-geometry.",
           "items": {

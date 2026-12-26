@@ -693,6 +693,11 @@ fn tools() -> Value {
                     'a',
                     "The LODs that each model must have; a missing one is an error: visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or fire-geometry."
                 ),
+                (
+                    "profile",
+                    's',
+                    "The kind of model, to also use the rules for that kind. A missing name of a vehicle is a note; an axle of a wheel with fewer than two points is a warning. Use \"vehicle\" for a model that a player can drive or sit in."
+                ),
                 OFFSET_ARG,
                 LENGTH_ARG,
             ],
@@ -1511,9 +1516,11 @@ fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
         json,
         notes: bool_arg(args, "notes")?,
         require_lods: strs_arg(args, "require_lods")?,
+        profile: opt_str(args, "profile")?,
     };
     // the check names the argument of the command, so a wrong name is a usage error of the tool here
     model_check::parse_lods(&options.require_lods, "require_lods")?;
+    model_check::parse_profile(options.profile.as_deref(), "profile")?;
     let report = model_check::cmd_check(&paths, &options)?;
     let mut text = report.text;
     if let Some(why) = report.failed.filter(|_| !json) {

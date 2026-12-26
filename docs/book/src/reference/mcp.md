@@ -329,6 +329,7 @@ Find the faults of editable (MLOD) models. It needs no DayZ install.
 | `json` | boolean | no | Return JSON instead of text. |
 | `notes` | boolean | no | Also show the findings of the severity `note`. The summary and the JSON always have them. |
 | `require_lods` | array of strings | no | The LODs that each model must have. A missing one is an error. The names are those of `--require-lod` of the command. |
+| `profile` | string | no | The kind of model, for the rules of that kind: `vehicle`. The name is that of `--profile` of the command. See [The profile vehicle](model.md#the-profile-vehicle). |
 | `offset` | integer (&ge; 0) | no | Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest. |
 | `length` | integer (&ge; 0) | no | Return at most this many bytes (default and maximum 200000). |
 
@@ -337,13 +338,14 @@ fail. A missing LOD is a finding, so it does not fail the call either. When the 
 the last line of the text gives the reason, for example `the check found 1 error` or `no models to check`. With
 `json`, the result is the JSON only.
 
-The call sets `isError: true` in three cases:
+The call sets `isError: true` in four cases:
 
 - It checked no model. A folder without `.p3d` files, or a folder that holds only binarized models, is such a case.
 - It did not check a path that you named: a missing file, a file that it cannot read, a binarized model file, or a
   folder that it cannot read. A bad file that the search of a folder finds is not such a case. That file is a finding
   of the folder, and the call does not fail when it checked another model.
 - A name in `require_lods` is no LOD kind. This is a usage error, and the text starts with `require_lods must be`.
+- A name in `profile` is no profile. This is a usage error, and the text starts with `profile must be`.
 
 The summary and the reason are at the end of the output. For a cut result, call again with `offset` to read them. Each
 call checks the models again.

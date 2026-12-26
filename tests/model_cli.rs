@@ -2348,6 +2348,30 @@ fn check_require_lod_makes_a_missing_lod_an_error() {
 }
 
 #[test]
+fn check_profile_names_the_kind_of_model() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(true, true));
+    // A wrong name is a usage error, before a model is read: none.p3d does not exist.
+    let (code, out, err) = world.run(&["model", "check", "--profile", "boat", "none.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert_eq!(err, "error: --profile must be vehicle, not \"boat\"\n");
+    // The findings of the profile are notes, so they change no status.
+    let (code, out, err) = world.run(&["model", "check", "-v", "--profile", "vehicle", "box.p3d"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("the LOD has no property \"class\" = \"vehicle\" [model-vehicle-class]"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "no selection \"seat_driver\", \"seat_codriver\" in View Geometry or \
+                      Geometry [model-vehicle-seat]"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
 fn check_with_warnings_only_ends_with_0() {
     let world = World::new();
     let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read");

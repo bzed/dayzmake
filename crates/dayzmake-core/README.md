@@ -33,7 +33,8 @@ by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
-the Memory LOD of such a model, and tells which LODs it does not have. The command `dayzmake model check` uses it.
+the Memory LOD of such a model, and tells which LODs it does not have. With the profile of a kind of model, it also
+tests the names of that kind. The command `dayzmake model check` uses it.
 `p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
 both models give the same bytes.
 Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces and proxies. `p3d::P3D::transform`
@@ -196,6 +197,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::check` (#210): the new enum `p3d::check::Profile` tells which kind of model the check tests, and
+  `p3d::check::CheckOptions::profile` adds the rules of that kind. The profile `Profile::Vehicle` adds the codes
+  `model-vehicle-class`, `model-vehicle-get-in` and `model-vehicle-seat`, which are notes about the names of a
+  vehicle, and it makes an axle `wheel_<n>_<n>_axis` with fewer than two points a warning.
+  Without a profile the findings do not change.
 - `p3d::check` (#209): the new code `model-no-surface-material` finds faces of a collision LOD without a material.
   In a Fire Geometry LOD this is a warning. In a Geometry LOD or a View Geometry LOD it is a note, and only when no
   Fire Geometry LOD of the model has a face.

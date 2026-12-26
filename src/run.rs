@@ -52,7 +52,7 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
-    dayzmake model check [-v] [--json] [--require-lod <lod>]... <model>...
+    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
@@ -144,6 +144,7 @@ Options:
                                 visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,
                                 memory, land-contact, roadway, paths, hit-points, view-geometry or
                                 fire-geometry.
+    --profile <profile>         model check: also use the rules for a kind of model: vehicle.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -249,6 +250,7 @@ pub struct Args {
     flag_cut: Option<String>,
     cmd_check: bool,
     flag_require_lod: Vec<String>,
+    flag_profile: Option<String>,
     cmd_diff: bool,
     cmd_edit: bool,
     cmd_export: bool,
@@ -738,6 +740,7 @@ fn run_check(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
         json: args.flag_json,
         notes: args.flag_verbose,
         require_lods: args.flag_require_lod.clone(),
+        profile: args.flag_profile.clone(),
     };
     let report = model_check::cmd_check(&models, &options)?;
     writeln!(out, "{}", report.text)?;

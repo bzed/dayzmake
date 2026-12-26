@@ -6,7 +6,7 @@
     reason = "the helpers of the tests work on their own data"
 )]
 
-use dayzmake_core::p3d::check::{CheckOptions, Finding, Severity, codes};
+use dayzmake_core::p3d::check::{CheckOptions, Finding, Profile, Severity, codes};
 use dayzmake_core::p3d::{Face, LOD, LodKind, P3D, Point, Tagg, Vertex};
 
 const GEOMETRY: f32 = 1.0e13;
@@ -482,9 +482,12 @@ fn codes_are_the_ones_of_the_spec() {
             "model-part-without-component",
             "model-thin-face",
             "model-unknown-lod",
+            "model-vehicle-class",
+            "model-vehicle-get-in",
+            "model-vehicle-seat",
         ]
     );
-    assert_eq!(codes().len(), 31);
+    assert_eq!(codes().len(), 34);
 }
 
 const VIEW_GEOMETRY: f32 = 6.0e15;
@@ -2196,6 +2199,317 @@ fn the_work_limit_is_the_sum_of_all_lods() {
         [
             (Some(1), Severity::Note, note),
             (Some(2), Severity::Note, note)
+        ]
+    );
+}
+
+/// The default options with the profile `vehicle`.
+fn vehicle() -> CheckOptions {
+    let mut options = CheckOptions::new();
+    options.profile = Some(Profile::Vehicle);
+    options
+}
+
+/// The findings of a model whose code starts with `model-vehicle-`.
+fn vehicle_findings(model: &P3D, options: &CheckOptions) -> Vec<Finding> {
+    model
+        .check(options)
+        .into_iter()
+        .filter(|finding| finding.code.starts_with("model-vehicle-"))
+        .collect()
+}
+
+/// A View Geometry LOD with one point for each of these seats, and a selection of the point.
+fn seats(names: &[&str]) -> LOD {
+    let mut lod = LOD::new(VIEW_GEOMETRY);
+    for index in 0..names.len() {
+        let x = f32::from(u16::try_from(index).unwrap());
+        lod.points.push(point([x, 0.0, 0.0]));
+    }
+    for (index, name) in names.iter().enumerate() {
+        select(&mut lod, name, &[index], &[]);
+    }
+    lod
+}
+
+/// A vehicle as the game has it: a visual LOD with the selection of the axle, a Geometry LOD with the
+/// property `class` = `vehicle` and `autocenter`, a Memory LOD with `pos center`, the four points of a
+/// get-in and the axle `wheel_1_1_axis`, and a View Geometry LOD with the two seats.
+fn car() -> P3D {
+    let mut visual = triangles(1, 1);
+    select(&mut visual, "wheel_1_1", &[0], &[]);
+    let mut geometry = LOD::new(GEOMETRY);
+    geometry.taggs.push(property(b"class", b"vehicle"));
+    geometry.taggs.push(property(b"autocenter", b"0"));
+    model(vec![
+        visual,
+        geometry,
+        memory(&[
+            CENTER,
+            ("pos_driver", &[0.4]),
+            ("pos_driver_dir", &[0.4]),
+            ("pos_codriver", &[0.4]),
+            ("pos_codriver_dir", &[0.4]),
+            ("wheel_1_1_axis", &[0.0, 0.4]),
+        ]),
+        seats(&["seat_driver", "seat_codriver"]),
+    ])
+}
+
+#[test]
+fn a_whole_car_has_no_vehicle_finding() {
+    let car = car();
+    assert_eq!(car.check(&vehicle()), Vec::new());
+    // The profile is the only source of these codes.
+    assert_eq!(car.check(&CheckOptions::new()), Vec::new());
+}
+
+#[test]
+fn the_profile_is_the_source_of_the_vehicle_codes() {
+    let mut car = car();
+    // Remove every name that the profile reads.
+    car.lods[1].taggs.clear();
+    car.lods[2] = memory(&[]);
+    car.lods[3].taggs.clear();
+    let found: Vec<(&str, Option<usize>)> = vehicle_findings(&car, &vehicle())
+        .iter()
+        .map(|finding| (finding.code, finding.lod))
+        .collect();
+    // The seat finding is about the model, so it comes first.
+    assert_eq!(
+        found,
+        [
+            ("model-vehicle-seat", None),
+            ("model-vehicle-class", Some(1)),
+            ("model-vehicle-get-in", Some(2)),
+        ]
+    );
+    assert_eq!(vehicle_findings(&car, &CheckOptions::new()), Vec::new());
+}
+
+#[test]
+fn a_profile_has_its_name() {
+    for name in ["vehicle", "Vehicle", "VEHICLE"] {
+        assert_eq!(Profile::from_name(name), Some(Profile::Vehicle), "{name}");
+    }
+    for name in ["boat", "vehicles", "", " vehicle"] {
+        assert_eq!(Profile::from_name(name), None, "{name}");
+    }
+}
+
+#[test]
+fn the_geometry_lod_of_a_vehicle_says_its_class() {
+    let with = |class: Option<&[u8]>| {
+        let mut car = car();
+        car.lods[1].taggs.retain(|tagg| tagg.name != "#Property#");
+        if let Some(value) = class {
+            car.lods[1].taggs.push(property(b"class", value));
+        }
+        vehicle_findings(&car, &vehicle())
+    };
+    for class in [None, Some(&b"House"[..]), Some(&b""[..])] {
+        let findings = with(class);
+        assert_eq!(findings.len(), 1, "{class:?}: {findings:?}");
+        assert_eq!(findings[0].code, "model-vehicle-class");
+        assert_eq!(findings[0].severity, Severity::Note);
+        assert_eq!(findings[0].lod, Some(1));
+        assert_eq!(
+            findings[0].message,
+            "the LOD has no property \"class\" = \"vehicle\""
+        );
+    }
+    // The case of the name and the case of the value do not count.
+    assert_eq!(with(Some(b"VEHICLE")), Vec::new());
+    let mut car = car();
+    car.lods[1].taggs.retain(|tagg| tagg.name != "#Property#");
+    car.lods[1].taggs.push(property(b"Class", b"Vehicle"));
+    assert_eq!(vehicle_findings(&car, &vehicle()), Vec::new());
+}
+
+#[test]
+fn a_vehicle_without_the_points_of_a_get_in_names_them() {
+    let mut car = car();
+    car.lods[2] = memory(&[CENTER, ("pos_driver", &[0.4]), ("Pos_Codriver_Dir", &[0.4])]);
+    let findings = vehicle_findings(&car, &vehicle());
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].code, "model-vehicle-get-in");
+    assert_eq!(findings[0].severity, Severity::Note);
+    assert_eq!(findings[0].lod, Some(2));
+    assert_eq!(
+        findings[0].message,
+        "the LOD has no point \"pos_driver_dir\", \"pos_codriver\""
+    );
+    // A point with its name in another case counts.
+    car.lods[2] = memory(&[
+        CENTER,
+        ("Pos_Driver", &[0.4]),
+        ("POS_DRIVER_DIR", &[0.4]),
+        ("pos_codriver", &[0.4]),
+        ("Pos_Codriver_Dir", &[0.4]),
+    ]);
+    assert_eq!(vehicle_findings(&car, &vehicle()), Vec::new());
+    // A selection without a point is no point.
+    car.lods[2] = memory(&[CENTER, ("pos_driver", &[])]);
+    let findings = vehicle_findings(&car, &vehicle());
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        findings[0].message,
+        "the LOD has no point \"pos_driver\", \"pos_driver_dir\", \"pos_codriver\", \"pos_codriver_dir\""
+    );
+}
+
+/// A car without the selection `seat_codriver` in the View Geometry LOD.
+fn car_without_codriver() -> P3D {
+    let mut car = car();
+    car.lods[3]
+        .taggs
+        .retain(|tagg| tagg.name != "seat_codriver");
+    car
+}
+
+#[test]
+fn a_seat_needs_a_point_in_a_view_geometry_or_in_the_geometry_lod() {
+    let expected = "no selection \"seat_codriver\" in View Geometry or Geometry";
+    // A point of the seat in the Geometry LOD counts, and its name in another case too.
+    let mut car = car_without_codriver();
+    car.lods[1].points.push(point([0.0, 0.4, 0.0]));
+    select(&mut car.lods[1], "Seat_Codriver", &[0], &[]);
+    assert_eq!(vehicle_findings(&car, &vehicle()), Vec::new());
+    // A selection without a point counts not, and the finding is about the model.
+    for empty in [true, false] {
+        let mut car = car_without_codriver();
+        if empty {
+            select(&mut car.lods[3], "seat_codriver", &[], &[]);
+        }
+        let findings = vehicle_findings(&car, &vehicle());
+        assert_eq!(findings.len(), 1, "empty {empty}: {findings:?}");
+        assert_eq!(findings[0].code, "model-vehicle-seat");
+        assert_eq!(findings[0].severity, Severity::Note);
+        assert_eq!(findings[0].lod, None);
+        assert_eq!(findings[0].lod_name, None);
+        assert_eq!(findings[0].message, expected);
+    }
+}
+
+#[test]
+fn the_seat_finding_needs_a_view_geometry_or_a_geometry_lod() {
+    let mut car = car();
+    car.lods
+        .retain(|lod| !matches!(lod.kind(), Some(LodKind::ViewGeometry | LodKind::Geometry)));
+    let found: Vec<&str> = vehicle_findings(&car, &vehicle())
+        .iter()
+        .map(|finding| finding.code)
+        .collect();
+    assert!(!found.contains(&"model-vehicle-seat"), "{found:?}");
+}
+
+#[test]
+fn a_seat_in_another_lod_of_the_kind_counts() {
+    let mut car = car_without_codriver();
+    car.lods.push(seats(&["seat_codriver"]));
+    assert_eq!(vehicle_findings(&car, &vehicle()), Vec::new());
+}
+
+#[test]
+fn one_finding_names_all_seats_that_are_missing() {
+    let mut car = car();
+    car.lods[3].taggs.clear();
+    let findings = vehicle_findings(&car, &vehicle());
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(
+        findings[0].message,
+        "no selection \"seat_driver\", \"seat_codriver\" in View Geometry or Geometry"
+    );
+}
+
+#[test]
+fn a_wheel_axis_with_fewer_than_two_points_warns_with_the_profile() {
+    let axis = |name: &str, heights: &[f32], options: &CheckOptions| {
+        without_no_lod(model(vec![memory(&[CENTER, (name, heights)])]).check(options))
+            .into_iter()
+            .filter(|finding| finding.code == "model-axis-no-direction")
+            .map(|finding| (finding.severity, finding.message))
+            .collect::<Vec<_>>()
+    };
+    let few = "1 axis has fewer than two points";
+    let one_point = [(
+        Severity::Warning,
+        format!("{few}; the first is \"wheel_1_1_axis\""),
+    )];
+    assert_eq!(axis("wheel_1_1_axis", &[0.0], &vehicle()), one_point);
+    // Without the profile it is a note.
+    assert_eq!(
+        axis("wheel_1_1_axis", &[0.0], &CheckOptions::new()),
+        [(
+            Severity::Note,
+            format!("{few}; the first is \"wheel_1_1_axis\"")
+        )]
+    );
+    // An axis of another name stays a note.
+    assert_eq!(
+        axis("door_axis", &[0.0], &vehicle()),
+        [(Severity::Note, format!("{few}; the first is \"door_axis\""))]
+    );
+    // The name of a wheel axis is `wheel_<digits>_<digits>_axis`, without regard to case.
+    for name in ["Wheel_1_1_Axis", "wheel_12_3_axis"] {
+        let findings = axis(name, &[0.0], &vehicle());
+        assert_eq!(findings.len(), 1, "{name}: {findings:?}");
+        assert_eq!(findings[0].0, Severity::Warning, "{name}");
+    }
+    for name in [
+        "wheel_axis",
+        "wheel_1_axis",
+        "wheel_1_1_2_axis",
+        "wheel_a_1_axis",
+        "wheel1_1_axis",
+        "wheel__axis",
+        "axle_1_1_axis",
+    ] {
+        let findings = axis(name, &[0.0], &vehicle());
+        assert_eq!(findings.len(), 1, "{name}: {findings:?}");
+        assert_eq!(findings[0].0, Severity::Note, "{name}");
+    }
+    // A wheel axis with two points at two places has a direction.
+    assert_eq!(axis("wheel_1_1_axis", &[0.0, 0.4], &vehicle()), []);
+    // No wheel axis is no finding.
+    let findings = without_no_lod(model(vec![memory(&[CENTER])]).check(&vehicle()));
+    let no_axis = findings
+        .iter()
+        .all(|finding| finding.code != "model-axis-no-direction");
+    assert!(no_axis, "{findings:?}");
+}
+
+#[test]
+fn a_memory_lod_has_one_note_and_two_warnings_at_most() {
+    let findings = without_no_lod(
+        model(vec![memory(&[
+            CENTER,
+            ("door_axis", &[0.0]),
+            ("wheel_1_1_axis", &[0.0]),
+            ("hatch_axis", &[0.0, 0.0]),
+        ])])
+        .check(&vehicle()),
+    );
+    let found: Vec<(Severity, &str)> = findings
+        .iter()
+        .filter(|finding| finding.code == "model-axis-no-direction")
+        .map(|finding| (finding.severity, finding.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                Severity::Note,
+                "1 axis has fewer than two points; the first is \"door_axis\""
+            ),
+            (
+                Severity::Warning,
+                "1 axis has fewer than two points; the first is \"wheel_1_1_axis\""
+            ),
+            (
+                Severity::Warning,
+                "1 axis has all points at one place; the first is \"hatch_axis\""
+            ),
         ]
     );
 }

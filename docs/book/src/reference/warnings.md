@@ -457,6 +457,15 @@ All points at the same place are a warning, because such an axis is probably a m
 box.p3d: warning: LOD 1 (Memory): 1 axis has all points at one place; the first is "door_axis" [model-axis-no-direction]
 ```
 
+The profile `vehicle` makes an axle with fewer than two points a warning too. An axle is a selection
+`wheel_<n>_<n>_axis`, with one or more digits for each number, and the case of the letters does not count. A wheel of
+the game turns around its axle, so an axle without a direction is wrong there. The warning is apart from the note, so
+one Memory LOD can have one note and two warnings of this name.
+
+```text
+car.p3d: warning: LOD 2 (Memory): 1 axis has fewer than two points; the first is "wheel_1_1_axis" [model-axis-no-direction]
+```
+
 `model check` counts all axes of each kind and names the first of them in the file.
 
 To correct it, give the selection two points at two different places, one at each end of the axis.
@@ -957,6 +966,58 @@ With a `$NOBIN$` file, the build checks no textures. Then only `--check-models` 
 
 ```text
 In file data/broken.p3d: warning: Cannot check textures and materials: not an MLOD model [model-unreadable]
+```
+
+## model-vehicle-class
+
+Raised by: `model check --profile vehicle`.
+
+Severity: note. The Geometry LOD has no property `class` with the value `vehicle`. The case of the name and the case
+of the value do not count.
+
+All vehicles of the game that a player can drive have this property.
+
+To correct it, add the property `class` = `vehicle` to the Geometry LOD in Object Builder.
+
+```text
+car.p3d: note: LOD 1 (Geometry): the LOD has no property "class" = "vehicle" [model-vehicle-class]
+```
+
+## model-vehicle-get-in
+
+Raised by: `model check --profile vehicle`.
+
+Severity: note. The Memory LOD has no point `pos_driver`, `pos_driver_dir`, `pos_codriver` or `pos_codriver_dir`.
+One finding names all of them that are missing. The case of the letters does not count, and an empty selection is no
+point.
+
+The vehicles of the game use these points for the places where a player gets in: at the driver seat and at the seat
+beside it. The config of a vehicle can use other names. Then you can ignore this finding.
+
+To correct it, add the four points to the Memory LOD in Object Builder. A pair of a name and the same name with
+`_dir` is a place and its direction.
+
+```text
+car.p3d: note: LOD 2 (Memory): the LOD has no point "pos_driver_dir", "pos_codriver" [model-vehicle-get-in]
+```
+
+## model-vehicle-seat
+
+Raised by: `model check --profile vehicle`.
+
+Severity: note. No View Geometry LOD and no Geometry LOD of the model has the selection `seat_driver` or
+`seat_codriver` with a point. The finding is about the model, so it has no LOD. One finding names all seats that are
+missing, and a name in one LOD of a kind counts for all LODs of that kind. The case of the letters does not count, and
+a selection without a point is no seat. A model without a View Geometry LOD and without a Geometry LOD has no such
+finding.
+
+The vehicles of the game use these selections for the seats. A seat can be absent without a fault: the two buses of
+the game have no `seat_codriver`. The config of a vehicle can also use other names. Then you can ignore this finding.
+
+To correct it, give the part of the seat in the View Geometry LOD the selection.
+
+```text
+car.p3d: note: no selection "seat_codriver" in View Geometry or Geometry [model-vehicle-seat]
 ```
 
 ## navmesh-seed
