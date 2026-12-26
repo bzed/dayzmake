@@ -824,7 +824,7 @@ fn a_download_runs_through_the_swaps() {
     assert_eq!(rest[body..], vec![7; SIZE]);
 }
 
-fn read_only(folder: &Path, mode: u32) {
+fn set_mode(folder: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
     fs::set_permissions(folder, fs::Permissions::from_mode(mode)).expect("chmod");
 }
@@ -840,12 +840,24 @@ fn a_run_that_fails_while_drawing_keeps_the_complete_version() {
     let folder = world.catalogues()[0].clone();
     let complete = pictures_of(&folder.join("versions/2"));
     world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.75)]);
-    // no picture can be stored; the folder of the versions can still be written
-    read_only(&folder, 0o555);
+    // No picture can be stored: a folder is in the place of the list of each model. File modes would not do, because
+    // the tests also run as root.
+    let lists: Vec<PathBuf> = fs::read_dir(&folder)
+        .expect("folder")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    assert_eq!(lists.len(), 2);
+    for list in &lists {
+        fs::remove_file(list).expect("remove");
+        fs::create_dir(list).expect("folder");
+    }
     for _ in 0..6 {
         run.check();
     }
-    read_only(&folder, 0o755);
+    for list in &lists {
+        fs::remove_dir(list).expect("remove");
+    }
     assert_eq!(run.take(), ["Version 3: 2 models, 0 of 12 pictures"]);
     assert_eq!(names(&folder.join("versions")), ["2", "3"]);
     assert!(complete.iter().all(|p| run.get(p).0 == 200));
@@ -968,13 +980,14 @@ fn a_warning_is_not_said_for_each_version() {
     assert_eq!(count(&run), 1, "{}", run.notes());
 }
 
-/// A Steam library with the workshop folder of an alias mod that has no addons.
+/// A Steam library with the workshop folder of an alias mod that cannot be read.
 fn broken_alias(world: &World) {
     let apps = world.root.join("nosteam/steamapps");
     write(&apps.join("appmanifest_221100.acf"), b"\"AppState\" {}\n");
     let folder = apps.join("workshop/content/221100/1559212036");
-    fs::create_dir_all(&folder).expect("mod");
-    read_only(&folder, 0);
+    fs::create_dir_all(folder.parent().expect("parent")).expect("workshop");
+    // a link to itself: not even root can read it
+    std::os::unix::fs::symlink(&folder, &folder).expect("link");
 }
 
 #[test]
@@ -1178,12 +1191,12 @@ fn a_cache_folder_that_others_can_write_is_refused() {
     };
     let sheets = world.cache.join("sheet");
     for prepared in [&sheets, &folder, &versions, &version] {
-        read_only(prepared, 0o777);
+        set_mode(prepared, 0o777);
         let error = open().err().expect("others can write").to_string();
         assert!(error.contains("others can write to"), "{error}");
         assert!(prepared.exists());
         // a group, as with a umask of 002, is fine
-        read_only(prepared, 0o775);
+        set_mode(prepared, 0o775);
         drop(open().expect("the group can write"));
     }
 }
@@ -1434,7 +1447,7 @@ fn a_stored_picture_that_all_can_write_to_is_closed_for_a_version() {
         .collect();
     assert_ne!(pictures, Vec::<PathBuf>::new());
     for picture in pictures {
-        read_only(&picture, 0o666);
+        set_mode(&picture, 0o666);
     }
     fs::remove_dir_all(folder.join("versions")).expect("remove");
     let mut run = Run::open(&world, &[], Settings::default());
