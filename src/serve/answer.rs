@@ -173,35 +173,57 @@ fn read_part(file: &mut File, size: u64, left: &mut u64) -> Result<Vec<u8>, Erro
     Ok(part)
 }
 
+/// Why the server gives no file for an entry.
+enum Refusal {
+    /// The file is not there as the table says.
+    Missing,
+    /// The system did not let the server look at the file or open it; the next request can succeed.
+    Unavailable,
+}
+
+impl From<Error> for Refusal {
+    fn from(error: Error) -> Self {
+        if error.kind() == ErrorKind::NotFound {
+            Refusal::Missing
+        } else {
+            Refusal::Unavailable
+        }
+    }
+}
+
 /// The file of an entry, when it is there as the table says: a file of this size, and neither it nor a folder
 /// below the folder of the sheet is a symbolic link.
-fn open(entry: &Entry) -> Option<File> {
+fn open(entry: &Entry) -> Result<File, Refusal> {
     let mut path = PathBuf::from(&*entry.folder);
     let mut parts = entry.path.split('/').peekable();
     let mut found = None;
     while let Some(part) = parts.next() {
         path.push(part);
-        let meta = fs::symlink_metadata(&path).ok()?;
+        let meta = fs::symlink_metadata(&path)?;
         if parts.peek().is_some() {
             if !meta.is_dir() {
-                return None;
+                return Err(Refusal::Missing);
             }
         } else if meta.is_file() && meta.len() == entry.size {
             found = Some(meta);
         }
     }
-    let found = found?;
-    let file = File::open(&path).ok()?;
-    let opened = file.metadata().ok()?;
+    let found = found.ok_or(Refusal::Missing)?;
+    let file = File::open(&path)?;
+    let opened = file.metadata()?;
     // the path can have changed between the check and the open
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
         if (opened.dev(), opened.ino()) != (found.dev(), found.ino()) {
-            return None;
+            return Err(Refusal::Missing);
         }
     }
-    (opened.is_file() && opened.len() == found.len()).then_some(file)
+    if opened.is_file() && opened.len() == found.len() {
+        Ok(file)
+    } else {
+        Err(Refusal::Missing)
+    }
 }
 
 /// Whether the `If-None-Match` of a request names `etag`.
@@ -264,9 +286,13 @@ fn found<B>(version: &Version, request: &Request<B>) -> Response<Body> {
         response.headers_mut().insert(header::ALLOW, allow);
         return response;
     }
-    let entry = version.entry(request.uri().path());
-    let Some((entry, file)) = entry.and_then(|entry| Some((entry, open(entry)?))) else {
-        return refusal(StatusCode::NOT_FOUND, "not found\n", head);
+    let entry = version.entry(request.uri().path()).ok_or(Refusal::Missing);
+    let (entry, file) = match entry.and_then(|entry| Ok((entry, open(entry)?))) {
+        Ok(found) => found,
+        Err(Refusal::Missing) => return refusal(StatusCode::NOT_FOUND, "not found\n", head),
+        Err(Refusal::Unavailable) => {
+            return refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable\n", head);
+        }
     };
     let unchanged = has_etag(request, &entry.etag);
     let body = if head || unchanged {

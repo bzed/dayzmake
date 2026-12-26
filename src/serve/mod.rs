@@ -3,12 +3,17 @@
 //! [`serve`] answers `GET` and `HEAD` for the files of the current [`Version`], a table that is in memory. No part
 //! of a request becomes a part of a file path, a header, a body or a message; the query and the `Host` of a
 //! request are ignored. All other paths are 404 and all other methods are 405. A file is opened when it is
-//! requested. A file that is missing, is a symbolic link or has another size than the table says is 404. The
-//! server writes nothing, reads no body of a request and has no TLS: put a reverse proxy in front of it for that.
+//! requested. A file that is missing, is a symbolic link or has another size than the table says is 404. A file
+//! that cannot be opened for another reason, such as no free file descriptor, is 503. The server writes nothing, reads no body of a request and has no TLS: put a reverse proxy in front of it for that.
 //!
 //! [`Limits`] bound the number of connections, the size of the head of a request, the time for it and the time
-//! without progress. A connection over the limit of connections is closed at once. A client must also take an
-//! answer at 1 KiB per second or more.
+//! without progress. A connection over the limit of connections is closed at once. While the server waits for a
+//! client to take an answer, the client must also take 1 KiB for each second after [`Limits::idle_time`].
+//!
+//! A slow client can lose a large answer, also when it reads all the time. The server does not see each byte that
+//! the client takes: the system says that it takes more bytes only when a large part of its send buffer is free.
+//! On Linux, with the default limits, clients that read 20 kB per second lost an answer of 16 MiB. A reverse proxy
+//! in front of the server takes the answers fast and avoids this.
 //!
 //! The server answers a head that it cannot read with a bare status line (400, 414 or 431) without the headers of
 //! its other answers, and without a body. The HTTP library makes these answers.
@@ -38,7 +43,7 @@ pub use answer::Version;
 const HEAD: std::ops::RangeInclusive<usize> = 8 * 1024..=1024 * 1024;
 /// The longest time of a limit, so that no time overflows.
 const LONGEST: Duration = Duration::from_hours(24);
-/// The bytes per second that a client must take when the server waits for it.
+/// The bytes per second that a client must take, as far as the system shows it, when the server waits for it.
 const SLOWEST: u64 = 1024;
 /// The pause after an error of `accept`, such as no free file descriptor, so that the server does not spin.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
@@ -113,7 +118,7 @@ pub fn serve(
     let thread = std::thread::Builder::new()
         .name("serve".to_string())
         .spawn(move || {
-            runtime.spawn(accept(listener, current, limits));
+            runtime.spawn(accept(listener, current, limits, ACCEPT_PAUSE));
             // an error says that the sender is gone, which is the signal to stop
             let _ = runtime.block_on(stopped);
             // the drop of the runtime drops the listener and all connections
@@ -124,23 +129,36 @@ pub fn serve(
     })
 }
 
+/// Where the server gets its connections: its listener, or a test.
+trait Connections: Send + 'static {
+    fn next(&mut self) -> impl Future<Output = Result<TcpStream, Error>> + Send;
+}
+
+impl Connections for tokio::net::TcpListener {
+    async fn next(&mut self) -> Result<TcpStream, Error> {
+        self.accept().await.map(|(stream, _)| stream)
+    }
+}
+
+/// Gives each connection its task. After an error it waits for `pause` and goes on.
 async fn accept(
-    listener: tokio::net::TcpListener,
+    mut connections: impl Connections,
     current: Arc<Mutex<Arc<Version>>>,
     limits: Limits,
+    pause: Duration,
 ) {
     let places = Arc::new(Semaphore::new(
         limits.connections.min(Semaphore::MAX_PERMITS),
     ));
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
+        match connections.next().await {
+            Ok(stream) => {
                 // without a free place, the drop of the stream closes the connection
                 if let Ok(place) = Arc::clone(&places).try_acquire_owned() {
                     tokio::spawn(connection(stream, Arc::clone(&current), limits, place));
                 }
             }
-            Err(_) => tokio::time::sleep(ACCEPT_PAUSE).await,
+            Err(_) => tokio::time::sleep(pause).await,
         }
     }
 }
@@ -201,8 +219,7 @@ impl Timed {
     fn expired<T>(&mut self, cx: &mut Context<'_>) -> Poll<Result<T, Error>> {
         let at = deadline(self.last, self.blocked, self.idle);
         self.timer.as_mut().reset(at);
-        std::future::Future::poll(self.timer.as_mut(), cx)
-            .map(|()| Err(std::io::ErrorKind::TimedOut.into()))
+        Future::poll(self.timer.as_mut(), cx).map(|()| Err(std::io::ErrorKind::TimedOut.into()))
     }
 
     fn written(
@@ -283,7 +300,74 @@ impl AsyncWrite for Timed {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read as _, Write as _};
+
     use super::*;
+
+    /// Gives some errors, then the connections of its listener.
+    struct Failing {
+        errors: u32,
+        listener: tokio::net::TcpListener,
+    }
+
+    impl Connections for Failing {
+        async fn next(&mut self) -> Result<TcpStream, Error> {
+            if self.errors > 0 {
+                self.errors -= 1;
+                return Err(Error::other("no free file descriptor"));
+            }
+            self.listener.next().await
+        }
+    }
+
+    #[test]
+    fn an_error_of_accept_does_not_stop_the_server_and_does_not_spin() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let listener = {
+            let _inside = runtime.enter();
+            tokio::net::TcpListener::from_std(listener).unwrap()
+        };
+        let version = Version::new(
+            std::path::Path::new(""),
+            &crate::sheet::Manifest::default(),
+            None,
+        );
+        let current = Arc::new(Mutex::new(Arc::new(version)));
+        let connections = Failing {
+            errors: 3,
+            listener,
+        };
+        let pause = Duration::from_millis(20);
+        let (done, wait) = oneshot::channel();
+        let started = std::time::Instant::now();
+        runtime.spawn(accept(connections, current, Limits::default(), pause));
+        let client = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(address).unwrap();
+            let limit = Some(Duration::from_secs(20));
+            stream.set_read_timeout(limit).unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            // the runtime waits for this; it is gone only when the test failed already
+            let _ = done.send(());
+            answer
+        });
+        // an error says that the client failed, which the join shows
+        let _ = runtime.block_on(wait);
+        let answer = client.join().unwrap();
+        assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+        // a lower bound only, so a slow machine cannot fail it
+        assert!(started.elapsed() >= pause * 3);
+    }
 
     #[test]
     fn a_client_must_take_an_answer_at_a_least_rate() {

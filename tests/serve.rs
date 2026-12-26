@@ -7,7 +7,7 @@
 )]
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -29,6 +29,7 @@ const PICTURE: &str = "img/0000000000000000000000000000000000000003.webp";
 const PLAN: &str = "plan/0000000000000000000000000000000000000004.svg";
 const MODEL: &str = "m/house_0123456789.html";
 const BIG: &str = "img/0000000000000000000000000000000000000005.webp";
+const HOUR: Duration = Duration::from_hours(1);
 /// Far more than the buffers of two sockets hold.
 const BIG_SIZE: usize = 64 * 1024 * 1024;
 
@@ -191,7 +192,7 @@ fn read_rest(stream: &mut TcpStream) -> Vec<u8> {
     let mut bytes = Vec::new();
     match stream.read_to_end(&mut bytes) {
         Ok(_) => {}
-        Err(why) => assert_eq!(why.kind(), std::io::ErrorKind::ConnectionReset, "{why}"),
+        Err(why) => assert_eq!(why.kind(), ErrorKind::ConnectionReset, "{why}"),
     }
     bytes
 }
@@ -209,7 +210,8 @@ fn wait_for_a_place(address: SocketAddr) {
         }
         assert_eq!(bytes, b"");
         assert!(Instant::now() < until, "no place becomes free");
-        std::thread::yield_now();
+        // a pause between the tries, so that they do not use up the ports
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -372,6 +374,8 @@ fn a_long_head_is_refused() {
 fn a_slow_head_is_closed() {
     let mut limits = Limits::default();
     limits.head_time = Duration::from_millis(50);
+    // far above the time that the client waits, so that only the time for the head can close
+    limits.idle_time = HOUR;
     let site = start_with(limits);
     assert_eq!(exchange(site.address, b"GET / HT"), b"");
 }
@@ -379,16 +383,25 @@ fn a_slow_head_is_closed() {
 #[test]
 fn the_time_for_a_head_does_not_cut_an_answer() {
     let mut limits = Limits::default();
-    limits.head_time = Duration::from_millis(20);
+    limits.head_time = Duration::from_secs(2);
     let site = start_on("127.0.0.1:0", limits, &[big()]);
-    let answer = ask(site.address, &format!("/{BIG}"));
-    assert_eq!(answer.body.len(), BIG_SIZE);
+    let mut stream = connect(site.address);
+    let request = format!("GET /{BIG} HTTP/1.1\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut bytes = vec![0; 1024];
+    stream.read_exact(&mut bytes).unwrap();
+    // this is what the client does, not a wait for the server: it stops for longer than the time for a head
+    std::thread::sleep(limits.head_time + Duration::from_secs(1));
+    stream.read_to_end(&mut bytes).unwrap();
+    assert_eq!(parse(&bytes).body.len(), BIG_SIZE);
 }
 
 #[test]
 fn a_silent_connection_is_closed() {
     let mut limits = Limits::default();
     limits.idle_time = Duration::from_millis(50);
+    // far above the time that the client waits, so that only the time without bytes can close
+    limits.head_time = HOUR;
     let site = start_with(limits);
     assert_eq!(exchange(site.address, b""), b"");
 }
@@ -397,7 +410,8 @@ fn a_silent_connection_is_closed() {
 fn a_client_that_never_reads_loses_its_place() {
     let mut limits = Limits::default();
     limits.connections = 1;
-    limits.idle_time = Duration::from_millis(200);
+    // long enough that a slow machine does not end the connection before the client reads the first bytes
+    limits.idle_time = Duration::from_secs(2);
     let site = start_on("127.0.0.1:0", limits, &[big()]);
     let mut stream = connect(site.address);
     // with a second request behind the first, the server does not wait for bytes from the client, so the wait
@@ -574,6 +588,60 @@ fn a_file_that_shrinks_during_a_download_closes_the_connection() {
 }
 
 #[test]
+fn a_file_that_grows_during_a_download_closes_the_connection() {
+    let site = start_on("127.0.0.1:0", Limits::default(), &[big()]);
+    let mut stream = connect(site.address);
+    let request = format!("GET /{BIG} HTTP/1.1\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut bytes = vec![0; 1024];
+    stream.read_exact(&mut bytes).unwrap();
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(site.folder().join(BIG))
+        .unwrap();
+    file.write_all(&[7]).unwrap();
+    bytes.extend(read_rest(&mut stream));
+    assert!(parse(&bytes).body.len() < BIG_SIZE);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_opened_is_503() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let site = start();
+    let folder = site.folder();
+    let allow = |path: &str, mode| {
+        fs::set_permissions(folder.join(path), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow("index.html", 0);
+    // the user root opens all files, so there is nothing to test
+    if fs::File::open(folder.join("index.html")).is_ok() {
+        return;
+    }
+    // a folder that cannot be searched, so the server cannot look at the file
+    allow("m", 0);
+    let answers = [
+        ask(site.address, "/"),
+        ask(site.address, &format!("/{MODEL}")),
+        ask_with(site.address, "HEAD", "/", ""),
+    ];
+    // so that the temporary folder can be removed
+    allow("m", 0o700);
+    for answer in &answers {
+        assert_eq!(answer.status, 503);
+        assert_eq!(answer.header("content-security-policy"), Some(POLICY));
+        assert_eq!(answer.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(answer.header("referrer-policy"), Some("no-referrer"));
+        assert_eq!(answer.header("cache-control"), Some("no-cache"));
+        assert_eq!(answer.header("etag"), None);
+    }
+    assert_eq!(answers[0].body, b"unavailable\n");
+    assert_eq!(answers[2].body, b"");
+    allow("index.html", 0o600);
+    assert_eq!(ask(site.address, "/").status, 200);
+}
+
+#[test]
 fn a_broken_request_does_not_stop_the_server() {
     let site = start();
     for request in [
@@ -614,6 +682,10 @@ fn drop_stops_the_server_with_open_connections() {
 
 #[test]
 fn an_ipv6_listener_works() {
+    // a machine without IPv6 has no such address
+    if TcpListener::bind("[::1]:0").is_err_and(|e| e.kind() == ErrorKind::AddrNotAvailable) {
+        return;
+    }
     let site = start_on("[::1]:0", Limits::default(), &[]);
     assert_eq!(ask(site.address, "/").status, 200);
 }
