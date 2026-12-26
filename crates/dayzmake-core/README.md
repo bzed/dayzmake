@@ -33,7 +33,7 @@ by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
-the Memory LOD of such a model. The command `dayzmake model check` uses it.
+the Memory LOD of such a model, and tells which LODs it does not have. The command `dayzmake model check` uses it.
 `p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
 both models give the same bytes.
 Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces and proxies. `p3d::P3D::transform`
@@ -196,6 +196,9 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::check` (#208): the new code `model-no-lod` tells which LODs a model does not have. A missing visual
+  LOD, Geometry LOD or Memory LOD is a note for the model, and it comes before the findings of the LODs.
+  `p3d::check::CheckOptions::required_lods` names the LODs that a model must have, and a missing one of them is an error.
 - `p3d`: find LODs by name (#208). `p3d::LodKind::from_name` gives the kind of a name: "visual",
   "Geometry" or "view-geometry", without regard to case. `p3d::LodKind::resolution` gives the number
   of a named LOD. `p3d::P3D::find_lods` gives the LODs of a model with an index, a name or a kind,

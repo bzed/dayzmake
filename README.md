@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model check` tells which LODs a model does not have (`model-no-lod`): a visual LOD, a Geometry LOD or a Memory
+  LOD. A missing one of them is a note for the model. The new option `--require-lod` (MCP argument `require_lods`)
+  names the LODs that each model must have, and a missing one of them is an error (#208).
 - `model check` and `build --check-models` report an axis of the Memory LOD that has no direction. An axis with fewer
   than two points is a note, because the character models of the game have some on purpose. All points of an axis at
   one place are a warning (#207).
@@ -613,7 +616,7 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
-    dayzmake model check [-v] [--json] <model>...
+    dayzmake model check [-v] [--json] [--require-lod <lod>]... <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
@@ -701,6 +704,10 @@ Options:
     --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
     --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
+    --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
+                                visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,
+                                memory, land-contact, roadway, paths, hit-points, view-geometry or
+                                fire-geometry.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -922,8 +929,9 @@ Tools:
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
 - `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
-  `offset` and `length`. It fails when it checked no model, or when it did not check a file or a folder that you
-  named.
+  `require_lods`, `offset` and `length`. It fails when it checked no model, or when it did not check a file or a
+  folder that you named. A missing LOD is a finding, so it does not fail the call; a name in `require_lods` that is
+  no LOD kind does.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
   `double_sided`, `triangulate`, `mass`, `memory_points` and `add_proxies`.
@@ -974,10 +982,11 @@ the build, and the PBO is the same with and without the option. With a `$NOBIN$`
 models, but not their textures.
 
 `dayzmake model check <model>...` finds faults of MLOD models that DayZ does not report: in the structure, the names,
-the collision components, the normals and the Memory LOD. A `<model>` is a file, or a folder that it searches for
-`.p3d` files. It prints a line for each error and warning, and `-v` also prints the notes. The status is 1 when a
-model has an error, when a file cannot be read, and when there is no model to check. `--json` gives all findings.
-The book describes each rule.
+the collision components, the normals and the Memory LOD. It also tells which LODs a model does not have: a
+missing visual LOD, Geometry LOD or Memory LOD is a note. `--require-lod` names the LODs that each model must have, and a missing one of them is an error. A `<model>` is a file, or a folder that it searches
+for `.p3d` files. It prints a line for each error and warning, and `-v` also prints the notes. The status is 1 when a
+model has an error, when a name of `--require-lod` is no LOD kind, when a file cannot be read, and when there is no
+model to check. `--json` gives all findings. The book describes each rule.
 
 `dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference.
 `--tolerance` (0.00001 without it) applies to points, normals, UVs, masses and the points of animation frames. Two

@@ -8,6 +8,10 @@
 //! a face. A *part* is the faces that share corner positions, and a *component* is a selection
 //! `Component` and a number.
 //!
+//! The first finding is about the model: `model-no-lod` tells which LODs the model does not have.
+//! A missing visual LOD, Geometry LOD or Memory LOD is a note. [`CheckOptions::required_lods`]
+//! names the LODs that a model must have, and a missing one of them is an error.
+//!
 //! Two faces that run a shared edge the same way are a warning in a collision LOD. In a visual LOD
 //! they are only a note, because sheets that share points do this without a fault.
 //!
@@ -35,6 +39,7 @@ use parts::Mesh;
 mod collision;
 mod components;
 mod convex;
+mod lods;
 mod memory;
 mod names;
 mod normals;
@@ -61,6 +66,7 @@ const CODES: &[&str] = &[
     "model-memory-faces",
     "model-no-autocenter",
     "model-no-component",
+    "model-no-lod",
     "model-no-pos-center",
     "model-normals-against-winding",
     "model-normals-budget",
@@ -149,6 +155,9 @@ impl fmt::Display for Finding {
 pub struct CheckOptions {
     /// The largest number of normals of a LOD without a finding. The default is 32768.
     pub normals_budget: usize,
+    /// The LOD kinds that a model must have. A missing one is an error. The default is empty: then
+    /// only a missing visual LOD, Geometry LOD or Memory LOD gives a note.
+    pub required_lods: Vec<LodKind>,
 }
 
 impl CheckOptions {
@@ -157,6 +166,7 @@ impl CheckOptions {
     pub fn new() -> CheckOptions {
         CheckOptions {
             normals_budget: 32768,
+            required_lods: Vec::new(),
         }
     }
 }
@@ -197,13 +207,19 @@ impl Report<'_> {
 impl P3D {
     /// The faults of the model, in the order of the LODs in the file.
     ///
+    /// A finding that has no LOD is about the model: `model-no-lod` comes first. It tells which LODs
+    /// the model does not have. A LOD of [`CheckOptions::required_lods`] that is missing is an
+    /// error, and a missing visual LOD, Geometry LOD or Memory LOD is a note.
+    ///
     /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
-    /// a LOD. The exception is `model-part-not-convex`, which gives one for each component that is
-    /// not convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets
-    /// only `model-inconsistent`.
+    /// a LOD, with two exceptions. `model-part-not-convex` gives one for each component that is not
+    /// convex and one note for all that it did not test. `model-axis-no-direction` gives at most one
+    /// note and one warning. A LOD that [`P3D::write`] would refuse gets only `model-inconsistent`.
     #[must_use]
     pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {
         let mut findings = Vec::new();
+        // the LODs of the model come before the LODs
+        lods::check(self, options, &mut findings);
         let visuals = memory::Visuals::new(self);
         let mut work = convex::Work::default();
         for (index, lod) in self.lods.iter().enumerate() {

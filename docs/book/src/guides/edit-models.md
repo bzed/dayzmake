@@ -18,7 +18,7 @@ inside out.
    $ dayzmake model check crate_blender.p3d
    crate_blender.p3d: warning: LOD 0 (Resolution 1): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
    crate_blender.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first, in "Component01", has face 0 [model-part-inside-out]
-   checked 1 model: 1 error, 1 warning, 0 notes
+   checked 1 model: 1 error, 1 warning, 1 note
    error: the check found 1 error
    ```
 

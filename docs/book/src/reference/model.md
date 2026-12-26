@@ -41,7 +41,7 @@ check when you build a PBO, use [`build --check-models`](pbo.md#model-checks-of-
 <div class="synopsis">
 
 ```text
-dayzmake model check [-v] [--json] <model>...
+dayzmake model check [-v] [--json] [--require-lod <lod>]... <model>...
 ```
 
 </div>
@@ -51,6 +51,7 @@ dayzmake model check [-v] [--json] <model>...
 | `<model>` | | A model file, or a folder. |
 | `-v`, `--verbose` | off | Also print the findings of the severity `note`. |
 | `--json` | off | Print JSON. |
+| `--require-lod <lod>` | | A LOD that each model must have. A missing one is an error. Repeat the option for more LODs. |
 
 The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
 any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
@@ -59,6 +60,26 @@ its folder, is checked and counted two times.
 
 Each finding is one line: the file, the severity, the LOD, the text and the name of the rule. [Warnings](warnings.md)
 describes each rule. A summary is the last line.
+
+The first finding of a model has no LOD, because it is about the model: it tells which LODs the model does not have.
+A missing visual LOD, Geometry LOD or Memory LOD is a note, because some models do not need all of them. The option
+`--require-lod` names the LODs that each model must have, and a missing one of them is an error. The value is `visual`, `view-gunner`,
+`view-pilot`, `view-cargo`, `shadow-volume`, `geometry`, `memory`, `land-contact`, `roadway`, `paths`, `hit-points`,
+`view-geometry` or `fire-geometry`.
+
+```text
+$ dayzmake model check --require-lod fire-geometry mod/lamp.p3d
+mod/lamp.p3d: error: the model has no Fire Geometry LOD, which must be there [model-no-lod]
+checked 1 model: 1 error, 0 warnings, 1 note
+error: the check found 1 error
+```
+
+A name that is none of these is a usage error. The command does not read a model then:
+
+```text
+$ dayzmake model check --require-lod geo mod/lamp.p3d
+error: --require-lod must be visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or fire-geometry, not "geo"
+```
 
 ```text
 $ dayzmake model check mod
@@ -89,8 +110,9 @@ that the command cannot read has an error line.
 
 The exit status is 1 in these cases, and 0 in all other cases:
 
-- A model has a finding of the severity `error`.
+- A model has a finding of the severity `error`, also a LOD that `--require-lod` names and that is missing.
 - A file or a folder cannot be read, or a named file is binarized.
+- A name of `--require-lod` is no LOD kind.
 - There was no model to check (`no models to check`).
 
 A warning does not change the status.

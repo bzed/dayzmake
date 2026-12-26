@@ -2111,6 +2111,9 @@ const NO_COMPONENT: &str = "error: LOD 0 (Geometry): 6 faces and no selection \"
                             \"Component02\" and so on [model-no-component]";
 const NO_AUTOCENTER: &str =
     "note: LOD 0 (Geometry): the LOD has no property \"autocenter\" [model-no-autocenter]";
+/// [`mlod_box`] has a Geometry LOD only.
+const NO_LOD: &str = "note: the model has no visual LOD (nothing to see) and no Memory LOD (no \
+                      axes and named points) [model-no-lod]";
 
 #[test]
 fn check_prints_findings_and_ends_with_1() {
@@ -2120,7 +2123,7 @@ fn check_prints_findings_and_ends_with_1() {
     assert_eq!(code, 1, "{out}{err}");
     assert_eq!(
         out,
-        format!("box.p3d: {NO_COMPONENT}\nchecked 1 model: 1 error, 0 warnings, 0 notes\n")
+        format!("box.p3d: {NO_COMPONENT}\nchecked 1 model: 1 error, 0 warnings, 1 note\n")
     );
     assert!(err.contains("the check found 1 error"), "{err}");
 }
@@ -2131,7 +2134,7 @@ fn check_of_a_healthy_model_ends_with_0() {
     write(&world.home.join("box.p3d"), &mlod_box(true, true));
     let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
-    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 0 notes\n");
+    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 1 note\n");
     assert!(!world.cache.exists(), "a check builds no index");
 }
 
@@ -2168,7 +2171,7 @@ fn check_searches_a_folder_in_order() {
         writeln!(expected, "{name}: {NO_COMPONENT}").expect("string");
     }
     expected
-        .push_str("checked 6 models: 6 errors, 0 warnings, 0 notes (1 binarized model left out)\n");
+        .push_str("checked 6 models: 6 errors, 0 warnings, 6 notes (1 binarized model left out)\n");
     assert_eq!(out, expected);
 }
 
@@ -2179,7 +2182,7 @@ fn check_follows_a_named_link_to_a_folder() {
     symlink("real", world.home.join("link")).expect("link");
     let (code, out, err) = world.run(&["model", "check", "link"]);
     assert_eq!(code, 0, "{out}{err}");
-    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 0 notes\n");
+    assert_eq!(out, "checked 1 model: 0 errors, 0 warnings, 1 note\n");
 }
 
 #[test]
@@ -2240,7 +2243,7 @@ fn check_goes_on_after_an_unreadable_file() {
     assert_eq!(lines[2], "mod/c.p3d: error: not a regular file");
     if denied {
         assert!(lines[3].starts_with("mod/locked: error: "), "{out}");
-        assert_eq!(lines[4], "checked 1 model: 4 errors, 0 warnings, 0 notes");
+        assert_eq!(lines[4], "checked 1 model: 4 errors, 0 warnings, 1 note");
     }
 }
 
@@ -2253,7 +2256,7 @@ fn check_goes_on_after_a_missing_file() {
     let lines: Vec<&str> = out.lines().collect();
     assert!(lines[0].starts_with("gone.p3d: error: "), "{out}");
     assert_eq!(lines[1], format!("box.p3d: {NO_COMPONENT}"));
-    assert_eq!(lines[2], "checked 1 model: 2 errors, 0 warnings, 0 notes");
+    assert_eq!(lines[2], "checked 1 model: 2 errors, 0 warnings, 1 note");
     assert!(err.contains("the check found 2 errors"), "{err}");
 }
 
@@ -2273,6 +2276,8 @@ fn check_json_has_the_schema() {
             "schema": 1,
             "models": [
                 {"path": "mod/box.p3d", "error": null, "findings": [
+                    {"severity": "note", "code": "model-no-lod", "lod": null, "lod_name": null,
+                     "message": "the model has no visual LOD (nothing to see) and no Memory LOD (no axes and named points)"},
                     {"severity": "note", "code": "model-no-autocenter", "lod": 0, "lod_name": "Geometry",
                      "message": "the LOD has no property \"autocenter\""},
                     {"severity": "error", "code": "model-no-component", "lod": 0, "lod_name": "Geometry",
@@ -2283,7 +2288,7 @@ fn check_json_has_the_schema() {
             "skipped_binarized": 1,
             "errors": 2,
             "warnings": 0,
-            "notes": 1,
+            "notes": 2,
         })
     );
     let empty = world.home.join("empty");
@@ -2298,13 +2303,47 @@ fn check_json_has_the_schema() {
 fn notes_print_with_verbose_only() {
     let world = World::new();
     write(&world.home.join("box.p3d"), &mlod_box(true, false));
-    let summary = "checked 1 model: 0 errors, 0 warnings, 1 note\n";
+    let summary = "checked 1 model: 0 errors, 0 warnings, 2 notes\n";
     let (code, out, err) = world.run(&["model", "check", "box.p3d"]);
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(out, summary);
     let (code, out, err) = world.run(&["model", "check", "-v", "box.p3d"]);
     assert_eq!(code, 0, "{out}{err}");
-    assert_eq!(out, format!("box.p3d: {NO_AUTOCENTER}\n{summary}"));
+    assert_eq!(
+        out,
+        format!("box.p3d: {NO_LOD}\nbox.p3d: {NO_AUTOCENTER}\n{summary}")
+    );
+}
+
+#[test]
+fn check_require_lod_makes_a_missing_lod_an_error() {
+    let world = World::new();
+    write(&world.home.join("box.p3d"), &mlod_box(true, true));
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--require-lod",
+        "fire-geometry",
+        "--require-lod",
+        "memory",
+        "box.p3d",
+    ]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "box.p3d: error: the model has no Memory LOD and no Fire Geometry LOD, which must be there \
+         [model-no-lod]\nchecked 1 model: 1 error, 0 warnings, 1 note\n"
+    );
+    assert!(err.contains("the check found 1 error"), "{err}");
+    // a wrong name is a usage error, before a model is read
+    let (code, out, err) = world.run(&["model", "check", "--require-lod", "geo", "box.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert_eq!(
+        err,
+        "error: --require-lod must be visual, view-gunner, view-pilot, view-cargo, shadow-volume, \
+         geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or fire-geometry, \
+         not \"geo\"\n"
+    );
 }
 
 #[test]
@@ -2325,7 +2364,7 @@ fn check_with_warnings_only_ends_with_0() {
         out,
         "box.p3d: warning: LOD 0 (Geometry): 1 property has a name or a value that other tools cut; \
          the first is \"class\": the value has 63 bytes [model-long-property]\nchecked 1 model: \
-         0 errors, 1 warning, 0 notes\n"
+         0 errors, 1 warning, 1 note\n"
     );
 }
 

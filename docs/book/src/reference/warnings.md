@@ -710,6 +710,35 @@ Builder, use "Find components".
 box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]
 ```
 
+## model-no-lod
+
+Raised by: `model check`.
+
+Severity: note or error. The model does not have a LOD that most models have. This is a note for a visual LOD, a
+Geometry LOD and a Memory LOD, because some models do not have one of them on purpose. The option `--require-lod` of
+[`model check`](model.md#dayzmake-model-check) names more LODs; a missing one of them is an error.
+
+A model without a visual LOD is not visible. A model without a Geometry LOD has no collision, so the player goes
+through the object. A model without a Memory LOD has no axes and no named points for animations and scripts.
+
+The command gives one finding for the model, not one for each LOD. The finding has no LOD, and it comes before the
+findings of the LODs. It names the LODs that are not there.
+
+```text
+box.p3d: note: the model has no Geometry LOD (no collision) and no Memory LOD (no axes and named points) [model-no-lod]
+```
+
+A LOD that `--require-lod` names and that is missing is in the error only, not in the note as well.
+
+```text
+box.p3d: error: the model has no Fire Geometry LOD, which must be there [model-no-lod]
+```
+
+To correct it, add the LOD in your 3D program or in Object Builder. You can ignore the note when the model does not
+need the LOD.
+
+`build --check-models` uses the default options and leaves out the notes, so it never raises this finding.
+
 ## model-no-pos-center
 
 Raised by: `model check`.

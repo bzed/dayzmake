@@ -7,7 +7,7 @@
 )]
 
 use dayzmake_core::p3d::check::{CheckOptions, Finding, Severity, codes};
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, LodKind, P3D, Point, Tagg, Vertex};
 
 const GEOMETRY: f32 = 1.0e13;
 const NONE: [&str; 0] = [];
@@ -35,8 +35,19 @@ fn model(lods: Vec<LOD>) -> P3D {
     p3d
 }
 
+/// The findings of a check, without the finding about the LODs that the model has not: the tests
+/// about one rule give a model that has not the three LODs that every model needs.
+fn without_no_lod(findings: Vec<Finding>) -> Vec<Finding> {
+    findings
+        .into_iter()
+        .filter(|finding| finding.code != "model-no-lod")
+        .collect()
+}
+
+/// The findings of a model with this one LOD, without the finding about the LODs that it has not:
+/// every model of these tests has one LOD.
 fn check(lod: LOD) -> Vec<Finding> {
-    model(vec![lod]).check(&CheckOptions::new())
+    without_no_lod(model(vec![lod]).check(&CheckOptions::new()))
 }
 
 fn found(lod: LOD) -> Vec<&'static str> {
@@ -74,11 +85,73 @@ fn geometry() -> LOD {
 }
 
 #[test]
-fn an_empty_model_and_an_empty_lod_have_no_finding() {
-    assert_eq!(model(Vec::new()).check(&CheckOptions::new()), Vec::new());
+fn an_empty_model_has_no_lod() {
+    assert_eq!(
+        model(Vec::new()).check(&CheckOptions::new()),
+        [Finding::new(
+            Severity::Note,
+            "model-no-lod",
+            "the model has no visual LOD (nothing to see), no Geometry LOD (no collision) and no \
+             Memory LOD (no axes and named points)"
+        )]
+    );
+}
+
+#[test]
+fn an_empty_lod_has_no_finding() {
     assert_eq!(check(LOD::new(1.0)), Vec::new());
     assert_eq!(check(geometry()), Vec::new());
     assert_eq!(check(triangle(1.0)), Vec::new());
+}
+
+#[test]
+fn missing_lods_are_one_note() {
+    let of = |resolutions: &[f32], options: &CheckOptions| {
+        model(resolutions.iter().map(|&r| LOD::new(r)).collect())
+            .check(options)
+            .into_iter()
+            .filter(|f| f.code == "model-no-lod")
+            .map(|f| (f.severity, f.lod, f.message))
+            .collect::<Vec<_>>()
+    };
+    let default = CheckOptions::new();
+    assert_eq!(of(&[1.0, 1.0e13, 1.0e15], &default), Vec::new());
+    assert_eq!(
+        of(&[1.0], &default),
+        [(
+            Severity::Note,
+            None,
+            "the model has no Geometry LOD (no collision) and no Memory LOD (no axes and named \
+             points)"
+                .into()
+        )]
+    );
+    assert_eq!(
+        of(&[1.0e13, 1.0e15], &default),
+        [(
+            Severity::Note,
+            None,
+            "the model has no visual LOD (nothing to see)".into()
+        )]
+    );
+    let mut options = CheckOptions::new();
+    options.required_lods = vec![LodKind::FireGeometry, LodKind::Geometry];
+    assert_eq!(
+        of(&[1.0], &options),
+        [
+            (
+                Severity::Error,
+                None,
+                "the model has no Geometry LOD and no Fire Geometry LOD, which must be there"
+                    .into()
+            ),
+            (
+                Severity::Note,
+                None,
+                "the model has no Memory LOD (no axes and named points)".into()
+            ),
+        ]
+    );
 }
 
 #[test]
@@ -88,7 +161,7 @@ fn an_out_of_range_index_stops_the_other_checks_of_that_lod_only() {
     bad.faces[0].texture = "P:\\x".into();
     let mut other = triangle(1.0);
     other.faces[0].texture = "P:\\x".into();
-    let findings = model(vec![bad, other]).check(&CheckOptions::new());
+    let findings = without_no_lod(model(vec![bad, other]).check(&CheckOptions::new()));
     assert_eq!(findings.len(), 2, "{findings:?}");
     assert_eq!(findings[0].code, "model-inconsistent");
     assert_eq!(findings[0].severity, Severity::Error);
@@ -252,9 +325,12 @@ fn more_normals_than_the_budget_warn() {
     assert_eq!(CheckOptions::default().normals_budget, 32768);
     options.normals_budget = 1;
     let mut lod = triangle(1.0);
-    assert_eq!(model(vec![triangle(1.0)]).check(&options), []);
+    assert_eq!(
+        without_no_lod(model(vec![triangle(1.0)]).check(&options)),
+        []
+    );
     lod.face_normals.push((0.0, 0.0, 0.0));
-    let findings = model(vec![lod]).check(&options);
+    let findings = without_no_lod(model(vec![lod]).check(&options));
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].code, "model-normals-budget");
     assert_eq!(findings[0].severity, Severity::Warning);
@@ -328,6 +404,8 @@ fn the_rules_run_in_the_order_of_the_table() {
     assert_eq!(
         codes,
         [
+            // the findings of the model come before those of the LODs
+            "model-no-lod",
             "model-bad-tag",
             "model-unknown-lod",
             "model-mass-outside-geometry",
@@ -340,7 +418,8 @@ fn the_rules_run_in_the_order_of_the_table() {
 
 #[test]
 fn the_display_names_lod_and_code() {
-    let findings = model(vec![LOD::new(1.0), LOD::new(GEOMETRY)]).check(&CheckOptions::new());
+    let findings =
+        without_no_lod(model(vec![LOD::new(1.0), LOD::new(GEOMETRY)]).check(&CheckOptions::new()));
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].lod_name.as_deref(), Some("Geometry"));
     assert_eq!(
@@ -390,6 +469,7 @@ fn codes_are_the_ones_of_the_spec() {
             "model-memory-faces",
             "model-no-autocenter",
             "model-no-component",
+            "model-no-lod",
             "model-no-pos-center",
             "model-normals-against-winding",
             "model-normals-budget",
@@ -402,7 +482,7 @@ fn codes_are_the_ones_of_the_spec() {
             "model-unknown-lod",
         ]
     );
-    assert_eq!(codes().len(), 29);
+    assert_eq!(codes().len(), 30);
 }
 
 const VIEW_GEOMETRY: f32 = 6.0e15;
@@ -539,7 +619,7 @@ fn a_box_without_component_is_an_error_in_each_collision_lod() {
         boxed(1.0),
         boxed(3.0e15),
     ];
-    let findings = model(lods).check(&CheckOptions::new());
+    let findings = without_no_lod(model(lods).check(&CheckOptions::new()));
     assert_eq!(findings.len(), 3, "{findings:?}");
     for (index, finding) in findings.iter().enumerate() {
         assert_eq!(finding.code, "model-no-component");
@@ -1345,7 +1425,7 @@ fn memory_with_faces_warns() {
 fn axis(name: &str, visuals: Vec<LOD>) -> Vec<Finding> {
     let mut lods = visuals;
     lods.push(memory(&[CENTER, (name, &[0.0, 1.0])]));
-    model(lods).check(&CheckOptions::new())
+    without_no_lod(model(lods).check(&CheckOptions::new()))
 }
 
 #[test]
@@ -1394,7 +1474,10 @@ fn many_axes_and_selections_are_checked_in_a_short_time() {
         select(&mut first, &format!("s{index}"), &[0], &[]);
         select(&mut second, &format!("s{index}_axis"), &[0, 1], &[]);
     }
-    assert_eq!(model(vec![first, second]).check(&CheckOptions::new()), []);
+    assert_eq!(
+        without_no_lod(model(vec![first, second]).check(&CheckOptions::new())),
+        []
+    );
 }
 
 #[test]
@@ -2006,8 +2089,9 @@ fn the_work_limit_is_the_sum_of_all_lods() {
     };
     let mut small = component_box();
     small.resolution = FIRE_GEOMETRY;
-    let findings =
-        model(vec![hull(GEOMETRY), hull(VIEW_GEOMETRY), small]).check(&CheckOptions::new());
+    let findings = without_no_lod(
+        model(vec![hull(GEOMETRY), hull(VIEW_GEOMETRY), small]).check(&CheckOptions::new()),
+    );
     let found: Vec<_> = findings
         .iter()
         .map(|f| (f.lod, f.severity, f.message.as_str()))

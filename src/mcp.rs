@@ -679,7 +679,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_check",
-            "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
+            "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. A missing LOD is only a note, unless require_lods names it. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
             &[
                 ("paths", 'a', "Model files or folders on disk."),
                 JSON_ARG,
@@ -687,6 +687,11 @@ fn tools() -> Value {
                     "notes",
                     'b',
                     "Also show the notes. The summary and the JSON always have them."
+                ),
+                (
+                    "require_lods",
+                    'a',
+                    "The LODs that each model must have; a missing one is an error: visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or fire-geometry."
                 ),
                 OFFSET_ARG,
                 LENGTH_ARG,
@@ -1502,7 +1507,14 @@ fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
         .map(PathBuf::from)
         .collect();
     let json = bool_arg(args, "json")?;
-    let report = model_check::cmd_check(&paths, json, bool_arg(args, "notes")?)?;
+    let options = model_check::CheckArgs {
+        json,
+        notes: bool_arg(args, "notes")?,
+        require_lods: strs_arg(args, "require_lods")?,
+    };
+    // the check names the argument of the command, so a wrong name is a usage error of the tool here
+    model_check::parse_lods(&options.require_lods, "require_lods")?;
+    let report = model_check::cmd_check(&paths, &options)?;
     let mut text = report.text;
     if let Some(why) = report.failed.filter(|_| !json) {
         text.push('\n');

@@ -2564,6 +2564,47 @@ fn mcp_model_check_needs_no_install() {
 }
 
 #[test]
+fn mcp_model_check_require_lods_makes_a_missing_lod_an_error() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_check",
+                &json!({"paths":["a.p3d"], "require_lods":["fire-geometry", "memory"]}),
+            ),
+            call(
+                2,
+                "model_check",
+                &json!({"paths":["a.p3d"], "require_lods":["geo"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let found = text(&r.replies[0]);
+    // a missing LOD is a finding, not a failure of the tool
+    assert!(!is_error(&r.replies[0]), "{found}");
+    assert!(
+        found.lines().any(|line| line
+            == "a.p3d: error: the model has no Memory LOD and no Fire Geometry LOD, which must be \
+                there [model-no-lod]"),
+        "{found}"
+    );
+    // a wrong name is a usage error, before a model is read
+    assert!(is_error(&r.replies[1]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[1]).starts_with(
+            "require_lods must be visual, view-gunner, view-pilot, view-cargo, shadow-volume, \
+             geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or \
+             fire-geometry, not \"geo\""
+        ),
+        "{}",
+        text(&r.replies[1])
+    );
+}
+
+#[test]
 fn mcp_model_check_fails_when_a_named_path_was_not_checked() {
     let tmp = tempfile::tempdir().expect("tmp");
     fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
