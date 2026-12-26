@@ -249,20 +249,34 @@ impl KindOptions {
 ///   room (a church, a barn, a shed, ...) has 1.
 #[must_use]
 pub fn kind(path: &str, shape: &BuildingShape, options: &KindOptions) -> Kind {
+    kind_with(path, shape, options, None, None)
+}
+
+/// [`kind`] with a category and a style that a person knows. The storeys of a hall follow the category that is
+/// given.
+pub(super) fn kind_with(
+    path: &str,
+    shape: &BuildingShape,
+    options: &KindOptions,
+    known_category: Option<Category>,
+    known_style: Option<Style>,
+) -> Kind {
     let path = normalized(path);
     let file = path.rsplit('\\').next().unwrap_or(&path);
     let stem = file.strip_suffix(".p3d").unwrap_or(file);
     let known = options.storeys.map(|storeys| storeys.max(1));
     let by_rule = storeys_of(stem, shape.height);
-    let category = category(
-        &path,
-        options.map.as_deref(),
-        area(&shape.outline),
-        known.unwrap_or(by_rule),
-    );
+    let category = known_category.unwrap_or_else(|| {
+        category(
+            &path,
+            options.map.as_deref(),
+            area(&shape.outline),
+            known.unwrap_or(by_rule),
+        )
+    });
     Kind {
         category,
-        style: style(&path, &options.usage),
+        style: known_style.unwrap_or_else(|| style(&path, &options.usage)),
         storeys: known.unwrap_or(if category.is_hall() { 1 } else { by_rule }),
     }
 }

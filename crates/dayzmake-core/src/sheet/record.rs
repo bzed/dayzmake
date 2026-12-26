@@ -8,14 +8,17 @@ use std::sync::atomic::AtomicBool;
 use super::pictures::{self, Picture, PictureOptions};
 use super::pool;
 use super::select::{Candidates, is_short};
-use crate::building::{BuildingFilter, BuildingShape, Kind, KindOptions, Meshes, kind};
+use crate::building::{
+    Building, BuildingFilter, CorrectionOptions, Corrections, KindOptions, Meshes,
+    apply_correction, building_shape, fingerprint,
+};
 use crate::error::printable;
 use crate::index::catalogue::{CatalogueEntry, Whole, model_key};
 use crate::index::headers::Located;
 use crate::index::load::Loaded;
 use crate::measure::{Anchor, Measurement, ModelShape, Placement, placement_height};
 use crate::pbo::safe_relative_path;
-use crate::plan::{Plan, PlanOptions};
+use crate::plan::{Plan, PlanOptions, marks_of};
 use crate::render::LookupAssets;
 use crate::warning::{Warning, WarningSink, Warnings};
 
@@ -88,24 +91,6 @@ impl ClassUse {
     pub fn with_all_parts_hidden(mut self, all_parts_hidden: bool) -> Self {
         self.all_parts_hidden = all_parts_hidden;
         self
-    }
-}
-
-/// The building shape of a model and its kind.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct Building {
-    /// The outline, the foundation, the floor and the doors.
-    pub shape: BuildingShape,
-    /// The category, the style and the storeys, from the path, the shape and the property `map` of the model.
-    pub kind: Kind,
-}
-
-impl Building {
-    /// A building of this shape and kind.
-    #[must_use]
-    pub fn new(shape: BuildingShape, kind: Kind) -> Self {
-        Self { shape, kind }
     }
 }
 
@@ -183,13 +168,15 @@ pub struct ModelRecord {
     /// The proxies by model, sorted.
     pub proxies: Vec<ProxyUse>,
     /// The building shape and its kind; [`None`] when [`building_shape`](crate::building::building_shape) finds
-    /// no building, whatever the path says.
+    /// no building, whatever the path says. It has the corrected and the computed values.
     pub building: Option<Building>,
     /// The model is one of the buildings: a candidate of
     /// [`Selection::Buildings`](super::Selection::Buildings) with the filter of [`SheetOptions::buildings`], with a
-    /// [`ModelRecord::building`] that is not longer than 150 m.
+    /// [`ModelRecord::building`] that is not longer than 150 m. It stays true for a model that a correction
+    /// excludes: see [`Building::excluded`].
     pub is_building: bool,
-    /// The floor plan; [`None`] without a Geometry LOD, or with a problem.
+    /// The floor plan; [`None`] without a Geometry LOD, or with a problem. Its doors and openings are those of the
+    /// corrected shape.
     pub plan: Option<Plan>,
     /// Why parts of the record are missing. The texts name paths in the game only.
     pub problems: Vec<String>,
@@ -233,17 +220,21 @@ pub struct SheetOptions {
     pub plan: PlanOptions,
     /// Draws pictures of each model, or takes the stored ones; [`None`] for records without pictures.
     pub pictures: Option<PictureOptions>,
+    /// The corrections of the building models; [`None`] for the computed values only.
+    pub corrections: Option<Corrections>,
 }
 
 impl Default for SheetOptions {
-    /// 4 threads, or the number of processors when that is smaller, the default plan, the default filter and no
-    /// pictures.
+    /// 4 threads, or the number of processors when that is smaller, the default plan, the default filter, no
+    /// pictures and the shipped corrections ([`Corrections::shipped`]).
     fn default() -> Self {
         Self {
             threads: pool::default_threads(),
             buildings: BuildingFilter::default(),
             plan: PlanOptions::default(),
             pictures: None,
+            // a test of the crate reads the shipped file, so there is no error to lose
+            corrections: Corrections::shipped().ok(),
         }
     }
 }
@@ -267,6 +258,13 @@ impl SheetOptions {
     #[must_use]
     pub fn with_pictures(mut self, pictures: PictureOptions) -> Self {
         self.pictures = Some(pictures);
+        self
+    }
+
+    /// Corrects the buildings by these corrections, or not at all.
+    #[must_use]
+    pub fn with_corrections(mut self, corrections: Option<Corrections>) -> Self {
+        self.corrections = corrections;
         self
     }
 
@@ -503,7 +501,7 @@ fn record_of(
             file_changed(&mut record, warnings);
         }
         Some((_, Ok((bytes, _)))) => {
-            if let Err(why) = draw(&mut record, &bytes, &options.plan) {
+            if let Err(why) = draw(&mut record, &bytes, options) {
                 let why = why.to_string();
                 // the reason why the model does not read is there already
                 if !record.problems.iter().any(|known| known.ends_with(&why)) {
@@ -528,21 +526,28 @@ fn record_of(
 }
 
 /// The plan and the building of the model in `bytes`. The property `map` is that of the shape of the record.
-fn draw(record: &mut ModelRecord, bytes: &[u8], options: &PlanOptions) -> Result<(), Error> {
+fn draw(record: &mut ModelRecord, bytes: &[u8], options: &SheetOptions) -> Result<(), Error> {
     let Some(meshes) = Meshes::read(bytes)? else {
         return Ok(());
     };
-    let (plan, shape) = Plan::of_building(&meshes, options)?;
-    record.plan = Some(plan);
-    record.building = shape.map(|shape| {
+    let building = building_shape(&meshes)?.map(|shape| {
         let mut known = KindOptions::default();
         let map = record.shape.as_ref().map(|model| model.property("map"));
         if let Some(map) = map.filter(|map| !map.is_empty()) {
             known = known.with_map(map.to_string());
         }
-        let kind = kind(&record.model, &shape, &known);
-        Building::new(shape, kind)
+        let mut applied = CorrectionOptions::new(known);
+        let corrections = options.corrections.as_ref();
+        if let Some(correction) = corrections.and_then(|all| all.get(&record.model)) {
+            applied = applied.with_correction(correction, fingerprint(&meshes));
+        }
+        apply_correction(&record.model, shape, &applied)
     });
+    let shape = building.as_ref().map(|building| &building.shape);
+    let marks = shape.map_or_else(Vec::new, |shape| marks_of(shape, options.plan.cut));
+    let rect = shape.map(|shape| &shape.rect);
+    record.plan = Some(Plan::new(&meshes, rect, &marks, &options.plan)?);
+    record.building = building;
     Ok(())
 }
 

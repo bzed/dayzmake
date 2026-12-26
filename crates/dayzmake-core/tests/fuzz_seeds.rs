@@ -237,6 +237,25 @@ fn building_shape_seeds() -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "index")]
+#[test]
+fn corrections_parse_seeds() -> io::Result<()> {
+    use dayzmake_core::building::Corrections;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/corrections_parse");
+    let read = |name: &str| fs::read_to_string(dir.join(name));
+    assert_eq!(Corrections::parse(&read("all_keys")?)?.iter().count(), 1);
+    for name in ["no_made_for", "cut_short", "deep"] {
+        assert!(Corrections::parse(&read(name)?).is_err(), "seed {name}");
+    }
+    for data in seeds("corrections_parse")? {
+        if let Ok(text) = String::from_utf8(data) {
+            let _ = Corrections::parse(&text);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(feature = "render")]
 #[test]
 fn render_model_seeds() -> io::Result<()> {

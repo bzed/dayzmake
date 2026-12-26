@@ -15,8 +15,16 @@
 //! model, it is in a `#Property#` tag of the Geometry LOD, which [`Tagg::property`](crate::p3d::Tagg::property)
 //! reads. A model does not contain the loot usages. Without them, the style comes from the path only.
 //!
-//! With the feature `index`, the types of this module have the `serde` traits, but not the meshes ([`Meshes`],
-//! [`Mesh`] and [`Selection`]).
+//! With the feature `index`, the types of the filter, the shape and the kind have the `serde` traits, but not the
+//! meshes ([`Meshes`], [`Mesh`] and [`Selection`]) and not the corrections.
+//!
+//! # Corrections
+//!
+//! The rules are not always right. With the feature `index`, `Corrections` has what a person corrects for a model:
+//! the category, the style, the storeys, the entrances, or that the model is left out. `Corrections::shipped` gives
+//! those of this crate for models of the game. `fingerprint` ties a correction to a version of its model: the
+//! entrances and the storeys of a correction count only for that version. `apply_correction` is the rule; `sheet`
+//! calls it.
 //!
 //! # Example
 //!
@@ -34,6 +42,8 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 
+#[cfg(feature = "index")]
+mod corrections;
 mod entrances;
 mod filter;
 mod grid;
@@ -43,6 +53,11 @@ mod plane;
 mod rules;
 mod shape;
 
+#[cfg(feature = "index")]
+pub use corrections::{
+    Building, Computed, Correction, CorrectionOptions, CorrectionState, Corrections, Field,
+    Fingerprint, MadeFor, apply_correction, fingerprint,
+};
 pub use filter::BuildingFilter;
 pub(crate) use meshes::{MAX_COORDINATE_M, sane};
 pub use meshes::{Mesh, Meshes, Selection};

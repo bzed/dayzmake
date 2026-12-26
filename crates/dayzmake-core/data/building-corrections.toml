@@ -1,0 +1,582 @@
+# Corrections of the building models of the game: what the rules and the finder of dayzmake-core get wrong.
+# It has model paths and our own judgement, and no game data. docs/building-corrections.md says how to work on it.
+#
+# One table for each corrected model, keyed by its path in lower case:
+#
+#   [model.'dz\structures\...\name.p3d']
+#   made_for = [{ fingerprint = "1:...", build = "stable 27408730" }]   # the versions of the model, one or more
+#   category = "house"    # house, row_house, apartment, shop, office, hotel, church, chapel, school, hospital,
+#                         # fire_station, police, barn, stable, greenhouse, workshop, warehouse, industrial,
+#                         # garage, shed, hut, station, special
+#   style = "village"     # city, village, rural, any
+#   storeys = 2           # 1 to 100
+#   exclude = true        # no building to use
+#   entrances = [{ at = [x, z], dir = [x, z], width = 1.0, sill = 0.1, stairs = false, kind = "door" }]
+#
+# `entrances` replaces the ones found in the model; `[]` means there is no way in. `kind` is "door" or "opening".
+# `dir` points out of the building and has the length 1.
+#
+# The entrances and storeys of an entry count only for a model with one of its fingerprints. Category, style and
+# exclusion count also for a changed model.
+#
+# The table [reviewed] at the end lists the models that a person looked at and that need no correction:
+#
+#   'dz\structures\...\other.p3d' = [{ fingerprint = "1:...", build = "stable 27408730" }]
+
+# Left out: rubble, wrecks and heaps.
+
+[model.'dz\structures_bliss\industrial\construction\construction_hopper.p3d']
+made_for = [{ fingerprint = "1:51e0f3b8c2b24ff2c27a875d83e9585081d3a41b", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures_bliss\industrial\smokestacks\smokestack_big_ruin_bottom.p3d']
+made_for = [{ fingerprint = "1:2d11111ce3cecfd4a3743e2f52aa721640165c73", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\residential\misc\misc_barricade.p3d']
+made_for = [{ fingerprint = "1:28691c6e4bb4fec06104796141835c9dbe66d1a1", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\specific\hotel\hotel_damaged.p3d']
+made_for = [{ fingerprint = "1:bea797e92557d98246573777e2c97b9ce2184e78", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\specific\hotel\hotel_damaged_airplane_back.p3d']
+made_for = [{ fingerprint = "1:5a0aa749be71d68c75281e2cc5c222b5a56346a2", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\specific\hotel\hotel_damaged_airplane_wing.p3d']
+made_for = [{ fingerprint = "1:8ae868952474818cc31c55f391ec7872a8c96a79", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\specific\hotel\hotel_damaged_rubble.p3d']
+made_for = [{ fingerprint = "1:010f4156fb2dff8af38ad0de2a7a7ad62beb0728", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures_bliss\specific\towers\tower_tc5.p3d']
+made_for = [{ fingerprint = "1:f76c5e48159267defbac8818064d9afede002090", build = "stable 27408730" }]
+exclude = true
+
+# Left out: a second copy of another model.
+
+[model.'dz\structures_bliss\industrial\power\power_vhv_tower_corner_noproxy.p3d']
+made_for = [{ fingerprint = "1:d28a9136d8976863ed77e230470f138cafde8261", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures_bliss\industrial\power\power_vhv_tower_noproxy.p3d']
+made_for = [{ fingerprint = "1:ebbf49b60ca348748a33666601d188c61a779030", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\industrial\mines\mine_hopper_build_nolc.p3d']
+made_for = [{ fingerprint = "1:1c92a629e1652eca4cf6994b7add5a5a6a1f9dad", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\specific\castles\castle_bastion_nolc.p3d']
+made_for = [{ fingerprint = "1:e6410cc235574d757e1aeead2b7f9ead08ac0d9f", build = "stable 27408730" }]
+exclude = true
+
+[model.'dz\structures\specific\statues\modelmonument_mig21.p3d']
+made_for = [{ fingerprint = "1:c2a522d5b1fa2daa492fd76484c40ab7b85836cb", build = "stable 27408730" }]
+exclude = true
+
+# Things in the folders of buildings that are none, or no closed one: machines, open frames, stores in the open.
+
+[model.'dz\structures_bliss\industrial\dieselpowerplant\dieselpowerplant_cooling.p3d']
+made_for = [{ fingerprint = "1:b3200514ed8ff6231699e41988b18a71d6e0424d", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures_bliss\industrial\dieselpowerplant\dieselpowerplant_transformer.p3d']
+made_for = [{ fingerprint = "1:61fe80468e32169bb1e8a58d9a1b6d19ec4fd7b1", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures_bliss\industrial\farms\farm_silagestorage.p3d']
+made_for = [{ fingerprint = "1:9ad15aff091fb0774c33863961fa0da06719f037", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures_bliss\industrial\misc\misc_haybale_packed_stack.p3d']
+made_for = [{ fingerprint = "1:a017107b7e839e7a52a174acda093cce985d844a", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures_bliss\industrial\misc\misc_transformer.p3d']
+made_for = [{ fingerprint = "1:32323f23fa69a37fca7e2f5b139ae9948b03fb1d", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures_bliss\industrial\power\power_vhv_end.p3d']
+made_for = [{ fingerprint = "1:99286f7f967a3abc2b93a1d7e62e76d80d9e939d", build = "stable 27408730" }]
+category = "special"
+
+# A pipe bridge.
+[model.'dz\structures\industrial\cementworks\cementworks_expeditionb.p3d']
+made_for = [{ fingerprint = "1:895628994c6851976c9f837067476ad692be6fc1", build = "stable 27408730" }]
+category = "special"
+
+# A loading ramp under a roof.
+[model.'dz\structures\industrial\cementworks\cementworks_expeditionc.p3d']
+made_for = [{ fingerprint = "1:56659302a57da44007d7f9b7a63c9f1186490758", build = "stable 27408730" }]
+category = "special"
+
+# An open tower of the mill.
+[model.'dz\structures\industrial\cementworks\cementworks_milla.p3d']
+made_for = [{ fingerprint = "1:197fa86c41f64e1908a8c101af8f121e55775b8b", build = "stable 27408730" }]
+category = "special"
+
+# A hall without end walls that is put to another one.
+[model.'dz\structures\industrial\cementworks\cementworks_milld.p3d']
+made_for = [{ fingerprint = "1:36e25e89ad410d0e67a5025791bb1d91b8f99c9f", build = "stable 27408730" }]
+category = "special"
+
+# The kiln, open below.
+[model.'dz\structures\industrial\cementworks\cementworks_rotfurnace.p3d']
+made_for = [{ fingerprint = "1:d4bda1a8e78f0c89245758fd9f065778ef84ed7e", build = "stable 27408730" }]
+category = "special"
+
+# Shells of houses that were never finished: this one and the next two.
+[model.'dz\structures\industrial\construction\construction_building.p3d']
+made_for = [{ fingerprint = "1:f3c9897971786450a15682d4defcf8a9c0d82ae7", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\construction\construction_house1.p3d']
+made_for = [{ fingerprint = "1:2cdc670ad50bcfb22b800ef3b299818fafa8e2e9", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\construction\construction_house2.p3d']
+made_for = [{ fingerprint = "1:ab6d4ba943dda3c96a88784cd572ba2a6765087d", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\farms\farm_strawstack.p3d']
+made_for = [{ fingerprint = "1:025314a16a2cb278062942a409da0f1ac7643e25", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\harbour\lighthouse.p3d']
+made_for = [{ fingerprint = "1:7aff51b66b8ea54a6f8aa4542af516c7270db406", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\mines\mine_tunnel.p3d']
+made_for = [{ fingerprint = "1:7816ba905ccc053cce19399ba69955bcba052672", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\misc\misc_coil.p3d']
+made_for = [{ fingerprint = "1:5145ec679b797f692927293926bde825de83c009", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\misc\misc_timbers2.p3d']
+made_for = [{ fingerprint = "1:1dec79576ae1b79d826ba4565933f80618d9d3c7", build = "stable 27408730" }]
+category = "special"
+
+# A tower of 3 m x 3 m.
+[model.'dz\structures\industrial\power\power_transformer_build.p3d']
+made_for = [{ fingerprint = "1:396f2b2d84a67ab6a73265cd21d71f250bfdc5ef", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\power\power_transformerstation_big.p3d']
+made_for = [{ fingerprint = "1:7391f8406f6e571659d8b6a567a10020f821ef3c", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures\industrial\quarry\quarry_hammermill.p3d']
+made_for = [{ fingerprint = "1:bfde8ed8ccb437fa6b4010eac0d7f248751c5ec1", build = "stable 27408730" }]
+category = "special"
+
+# A roof to put against a wall.
+[model.'dz\structures\industrial\sheds\shed_open_sideroof.p3d']
+made_for = [{ fingerprint = "1:43aedfad4ad51da964a5a4aa4a97bd7a822cf339", build = "stable 27408730" }]
+category = "special"
+
+# A trailer on wheels.
+[model.'dz\structures\residential\sheds\shed_m2.p3d']
+made_for = [{ fingerprint = "1:253ac93c70f64184e387f4b98b65e5a0ce3d3470", build = "stable 27408730" }]
+category = "special"
+
+# The roofs over the pumps: this one and the next.
+[model.'dz\structures\specific\fuelstation\fuelstation_shed.p3d']
+made_for = [{ fingerprint = "1:3855b10e72407706d8d038cf84ae560b235b608c", build = "stable 27408730" }]
+category = "special"
+
+[model.'dz\structures_bliss\specific\fuelstation\fuelstation_shed_enoch.p3d']
+made_for = [{ fingerprint = "1:c8fa7b960d2ebf21ccc199061798f68c9a66e8da", build = "stable 27408730" }]
+category = "special"
+
+# Stands on posts in the water. One comes in from the deck; the gates are for boats.
+[model.'dz\structures\industrial\harbour\boathouse.p3d']
+made_for = [{ fingerprint = "1:d941ada4971b829b1fd1b61b99f63a37e0636f7e", build = "stable 27408730" }]
+category = "special"
+entrances = [
+    { at = [4.35, 7.6], dir = [0, 1], width = 2.1, sill = 1.68, kind = "door" },
+    { at = [6.4, 0.15], dir = [1, 0], width = 1.3, sill = 1.68, kind = "opening" },
+    { at = [-6.4, 0.15], dir = [-1, 0], width = 1.3, sill = 1.68, kind = "opening" },
+]
+
+# Landmarks that would be wrong for nearly every building of their kind.
+
+# The fire station of a base, the same shape as that of the city.
+[model.'dz\structures\residential\firedep\mil_firestation.p3d']
+made_for = [{ fingerprint = "1:e46852d55d80cf5a49ab066a4cf32a12b71ae280", build = "stable 27408730" }]
+category = "special"
+
+# 65 m high.
+[model.'dz\structures\residential\offices\office_municipal2.p3d']
+made_for = [{ fingerprint = "1:b7f39c6f3708fa0fa5ddf3b011ca633e8f77e10d", build = "stable 27408730" }]
+category = "special"
+style = "city"
+
+# A gate with a statue.
+[model.'dz\structures\residential\offices\office_municipal2_archway.p3d']
+made_for = [{ fingerprint = "1:050b3b4aae3c1bc89b59daeeb79040376804e131", build = "stable 27408730" }]
+category = "special"
+
+# 14 storeys, and the only hotel: every inn would become one.
+[model.'dz\structures\specific\hotel\hotel.p3d']
+made_for = [{ fingerprint = "1:45fdd29d24547980a3aec180f7145dbd342f622e", build = "stable 27408730" }]
+category = "special"
+style = "city"
+
+# Blocks of flats. Their door is 2 m up, over stairs that are a model of their own (tenement_*_entry), so they cannot
+# be entered where only the block is placed.
+
+[model.'dz\structures\residential\tenements\tenement_big.p3d']
+made_for = [{ fingerprint = "1:bf529afc0487fc5d34e9ca8362e9e5abc4fda75f", build = "stable 27408730" }]
+category = "special"
+style = "city"
+entrances = [
+    { at = [0, 7.35], dir = [0, 1], width = 2.4, sill = 2.0, kind = "opening" },
+]
+
+[model.'dz\structures\residential\tenements\tenement_small.p3d']
+made_for = [{ fingerprint = "1:5675b1b5c316e3d089add1006e7143bd879868b8", build = "stable 27408730" }]
+category = "special"
+style = "city"
+entrances = [
+    { at = [0, 7.35], dir = [0, 1], width = 2.4, sill = 2.0, kind = "opening" },
+]
+
+# Barns and stables.
+
+# A gate over a ramp on each long side.
+[model.'dz\structures\industrial\farms\barn_metal_big.p3d']
+made_for = [{ fingerprint = "1:cd677be4bd28e3065c41f5aa34a8ae3794a79318", build = "stable 27408730" }]
+entrances = [
+    { at = [11.0, -2.65], dir = [1, 0], width = 5.4, sill = 0.0, kind = "door" },
+    { at = [-11.0, -2.65], dir = [-1, 0], width = 5.4, sill = 0.0, kind = "door" },
+]
+
+[model.'dz\structures\industrial\farms\barn_metal_big_grey.p3d']
+made_for = [{ fingerprint = "1:1141606439a4a9504f855cb8a01eaef7026582b0", build = "stable 27408730" }]
+entrances = [
+    { at = [11.0, -2.65], dir = [1, 0], width = 5.4, sill = 0.0, kind = "door" },
+    { at = [-11.0, -2.65], dir = [-1, 0], width = 5.4, sill = 0.0, kind = "door" },
+]
+
+# A long low cattle shed.
+[model.'dz\structures\industrial\farms\barn_wood1.p3d']
+made_for = [{ fingerprint = "1:54c94c3b6a2eb866a5e2ec525d31eccfe5231e2e", build = "stable 27408730" }]
+category = "stable"
+
+# One cowshed in three broken parts. The two ends can stand alone. Not the pens inside.
+[model.'dz\structures\industrial\farms\farm_cowsheda.p3d']
+made_for = [{ fingerprint = "1:0a0b5ce289d79fa86f242874614856bdec260a28", build = "stable 27408730" }]
+entrances = [
+    { at = [12.32, 6.36], dir = [0, 1], width = 2.4, sill = 0.3, kind = "door" },
+    { at = [24.85, 5.21], dir = [1, 0], width = 1.2, sill = 0.19, kind = "door" },
+    { at = [3.5, -0.55], dir = [-1, 0], width = 8.0, sill = 0.09, kind = "opening" },
+]
+
+# The middle, open at both ends.
+[model.'dz\structures\industrial\farms\farm_cowshedb.p3d']
+made_for = [{ fingerprint = "1:86bcc7390423406ddb9ae9e168f7492121709405", build = "stable 27408730" }]
+category = "special"
+entrances = [
+    { at = [-17.85, -0.6], dir = [-1, 0], width = 8.0, sill = 0.09, kind = "opening" },
+    { at = [3.6, -0.6], dir = [1, 0], width = 8.0, sill = 0.09, kind = "opening" },
+]
+
+[model.'dz\structures\industrial\farms\farm_cowshedc.p3d']
+made_for = [{ fingerprint = "1:203c069050db3c09371310ff815d8f268d191536", build = "stable 27408730" }]
+entrances = [
+    { at = [-17.8, -0.6], dir = [1, 0], width = 8.0, sill = 0.09, kind = "opening" },
+]
+
+# Halls with gates and ramps that are named after something else.
+
+[model.'dz\structures\industrial\cementworks\cementworks_conveyorhall.p3d']
+made_for = [{ fingerprint = "1:2a29f9296d57aa4b85065379e896096590d619f1", build = "stable 27408730" }]
+category = "warehouse"
+
+[model.'dz\structures\industrial\garages\garage_big.p3d']
+made_for = [{ fingerprint = "1:1d6e818f56d97ccfe0dd2531a029f5908d31c8f0", build = "stable 27408730" }]
+category = "warehouse"
+
+[model.'dz\structures\industrial\sheds\shed_closed.p3d']
+made_for = [{ fingerprint = "1:06a7f6266285f3b918149a8d5a8a0e7c36c6a00e", build = "stable 27408730" }]
+category = "warehouse"
+
+[model.'dz\structures_bliss\industrial\sheds\shed_closed2.p3d']
+made_for = [{ fingerprint = "1:d1bc56c52a1b6222ff0320a2bc742f0e386cc6fb", build = "stable 27408730" }]
+category = "warehouse"
+
+# Industrial buildings: only the ways in from outside, not the doors between their rooms.
+
+# A closed block; what was found is the space between its tanks.
+[model.'dz\structures_bliss\industrial\dieselpowerplant\dieselpowerplant_building.p3d']
+made_for = [{ fingerprint = "1:f68d5de7fa21caea6cb783baee655ca388fbfd12", build = "stable 27408730" }]
+entrances = []
+
+[model.'dz\structures\industrial\houses\factory_lathes.p3d']
+made_for = [{ fingerprint = "1:82b6da4c4b6223dc731af2379c8de29af748fba4", build = "stable 27408730" }]
+entrances = [
+    { at = [5.42, -8.43], dir = [0, -1], width = 1.3, sill = 0.61, stairs = true, kind = "door" },
+    { at = [12.75, 1.1], dir = [1, 0], width = 1.6, sill = 0.56, stairs = true, kind = "door" },
+    { at = [-3.8, 7.45], dir = [0, 1], width = 1.4, sill = 0.17, kind = "door" },
+    { at = [-18.84, -8.3], dir = [0, -1], width = 1.3, sill = 0.49, stairs = true, kind = "opening" },
+    { at = [-3.26, -8.29], dir = [0, -1], width = 1.3, sill = 0.45, stairs = true, kind = "opening" },
+    { at = [-22.1, 0.8], dir = [-1, 0], width = 3.6, sill = 0.17, kind = "opening" },
+]
+
+[model.'dz\structures\industrial\houses\factory_small.p3d']
+made_for = [{ fingerprint = "1:14416a5a6baae38f7ccd6112c82da628d0a64806", build = "stable 27408730" }]
+entrances = [
+    { at = [-1.85, 11.48], dir = [0, 1], width = 2.0, sill = 0.01, kind = "door" },
+    { at = [10.04, -4.26], dir = [1, 0], width = 3.1, sill = 1.01, stairs = true, kind = "opening" },
+]
+
+# Not the spaces between the silos.
+[model.'dz\structures\industrial\quarry\quarry_main.p3d']
+made_for = [{ fingerprint = "1:9df6ca536a5eca91f03fa2e500ed092defb11032", build = "stable 27408730" }]
+entrances = [
+    { at = [-5.27, -2.8], dir = [-1, 0], width = 1.1, sill = 0.1, kind = "door" },
+]
+
+# Shops, offices and public buildings.
+
+[model.'dz\structures\residential\houses\village_pub.p3d']
+made_for = [{ fingerprint = "1:568184be0bfc7828360e3f0da0f9c6b5f45e450f", build = "stable 27408730" }]
+storeys = 2
+
+[model.'dz\structures_bliss\residential\stores\village_store_enoch.p3d']
+made_for = [{ fingerprint = "1:beb42ed794d97f83994cbdf5c09ed91bbb5bf545", build = "stable 27408730" }]
+storeys = 1
+
+[model.'dz\structures\residential\stores\village_store.p3d']
+made_for = [{ fingerprint = "1:94e3c31ba1f78869c8ce7a27ec2ae4fdc8895203", build = "stable 27408730" }]
+storeys = 1
+
+[model.'dz\structures\residential\stores\city_store_withstairs.p3d']
+made_for = [{ fingerprint = "1:5ac95f1929fe63645633fb962bd9269668a70f84", build = "stable 27408730" }]
+storeys = 1
+
+# The shop of a petrol station.
+[model.'dz\structures\specific\fuelstation\fuelstation_build.p3d']
+made_for = [{ fingerprint = "1:798de0f6310fd8e12c10a8c48a769bfd2ac00d8b", build = "stable 27408730" }]
+category = "shop"
+
+[model.'dz\structures_bliss\specific\fuelstation\fuelstation_build_enoch.p3d']
+made_for = [{ fingerprint = "1:515c0939f4a4b98f044781bc492eebd8d52b7641", build = "stable 27408730" }]
+category = "shop"
+
+# A narrow brick house of two storeys with rooms, no gate.
+[model.'dz\structures\industrial\garages\garage_office.p3d']
+made_for = [{ fingerprint = "1:5a58d3885e3e7802c1b341526120b671251f01d3", build = "stable 27408730" }]
+category = "office"
+
+[model.'dz\structures\residential\offices\office1.p3d']
+made_for = [{ fingerprint = "1:943b44d9306d435a1ec3641bc0a413e907c26468", build = "stable 27408730" }]
+storeys = 2
+
+[model.'dz\structures\residential\offices\office2.p3d']
+made_for = [{ fingerprint = "1:733bf2fa386168cb883234b0f33d692f8d0cbb4a", build = "stable 27408730" }]
+storeys = 5
+
+# A town hall; the rest of the height is its spire.
+[model.'dz\structures\residential\offices\office_municipal1.p3d']
+made_for = [{ fingerprint = "1:baa24b90ae6e6145afad9660bba5198681f61176", build = "stable 27408730" }]
+style = "city"
+storeys = 3
+
+[model.'dz\structures\specific\radio\radio_building.p3d']
+made_for = [{ fingerprint = "1:fdbf73f3b9bfa05002f74d08ca6986b526e60423", build = "stable 27408730" }]
+category = "office"
+storeys = 1
+
+# The main entrance under its roof, not the broken windows and the doors behind them.
+[model.'dz\structures\residential\medical\city_hospital.p3d']
+made_for = [{ fingerprint = "1:5242ea65bf10170a283d9c52013e0b77d4281a65", build = "stable 27408730" }]
+storeys = 3
+entrances = [
+    { at = [-2.0, -3.05], dir = [0, -1], width = 4.0, sill = 0.16, kind = "opening" },
+]
+
+[model.'dz\structures_bliss\residential\medical\village_healthcare_enoch.p3d']
+made_for = [{ fingerprint = "1:d7cd9e7d83cfa70dd53dad13e302604ef721ab92", build = "stable 27408730" }]
+storeys = 1
+
+[model.'dz\structures\residential\medical\village_healthcare.p3d']
+made_for = [{ fingerprint = "1:eda74d647e0ab00b26d095161489d6c2d161f93b", build = "stable 27408730" }]
+storeys = 1
+
+[model.'dz\structures\residential\schools\city_school.p3d']
+made_for = [{ fingerprint = "1:22ff5ed75757046b9d3bc0cb0f0b7c9c564af816", build = "stable 27408730" }]
+storeys = 3
+
+[model.'dz\structures\residential\firedep\city_firestation.p3d']
+made_for = [{ fingerprint = "1:4c8c97be4100fa3cc2a8ff103736e8d1dd898b32", build = "stable 27408730" }]
+storeys = 3
+
+[model.'dz\structures_bliss\residential\police\city_policestation_enoch.p3d']
+made_for = [{ fingerprint = "1:90cf6cd2e3c0b509590464ef8bae602adf319f6e", build = "stable 27408730" }]
+storeys = 3
+
+[model.'dz\structures\residential\police\city_policestation.p3d']
+made_for = [{ fingerprint = "1:3f3d12d7831b366278f82142a7f249641a08498a", build = "stable 27408730" }]
+storeys = 3
+
+[model.'dz\structures_bliss\residential\police\village_policestation_enoch.p3d']
+made_for = [{ fingerprint = "1:f853748c59a7304e0af9b48b96622101ac7562f8", build = "stable 27408730" }]
+storeys = 2
+
+[model.'dz\structures\residential\police\village_policestation.p3d']
+made_for = [{ fingerprint = "1:77aa8287fc0aab2760adceb659bb9d0890ec3380", build = "stable 27408730" }]
+storeys = 2
+
+# A village church of 17 m, called a chapel in the model.
+[model.'dz\structures\specific\churches\church1_yellow.p3d']
+made_for = [{ fingerprint = "1:82b8f470ed41e1289fb081054517f6ce03d5a894", build = "stable 27408730" }]
+category = "church"
+
+# Small buildings.
+
+[model.'dz\structures\residential\misc\misc_polytunnel.p3d']
+made_for = [{ fingerprint = "1:214c294692cef55827803e71120582fd5eedd4d2", build = "stable 27408730" }]
+category = "greenhouse"
+style = "rural"
+
+[model.'dz\structures\specific\camps\camp_house_brown.p3d']
+made_for = [{ fingerprint = "1:67b27e9e27750137686ea56c2a34cb7b9f2dd06b", build = "stable 27408730" }]
+category = "hut"
+style = "rural"
+
+[model.'dz\structures\specific\camps\camp_house_red.p3d']
+made_for = [{ fingerprint = "1:ff4d91c40f1d40e12211f37e57b9813b5137e8dd", build = "stable 27408730" }]
+category = "hut"
+style = "rural"
+
+[model.'dz\structures\specific\camps\camp_house_white.p3d']
+made_for = [{ fingerprint = "1:99a6d9c5cae9a79d4c3c471b2cab2e450a7fbb2b", build = "stable 27408730" }]
+category = "hut"
+style = "rural"
+
+# Closed sheds of corrugated iron; the other huts of the slum are patchwork and stay special.
+[model.'dz\structures_bliss\residential\slums\slum_house1.p3d']
+made_for = [{ fingerprint = "1:fc172b120cde37b212940add28b806609a23804b", build = "stable 27408730" }]
+category = "shed"
+
+[model.'dz\structures_bliss\residential\slums\slum_house5.p3d']
+made_for = [{ fingerprint = "1:696210821a1ec5310373387ba29e290023534a8b", build = "stable 27408730" }]
+category = "shed"
+
+[model.'dz\structures_bliss\residential\slums\slum_house6.p3d']
+made_for = [{ fingerprint = "1:55087a574bc3d85adea1ff60e2c36e1ed1c94f5b", build = "stable 27408730" }]
+category = "shed"
+
+[model.'dz\structures_bliss\residential\slums\slum_house2.p3d']
+made_for = [{ fingerprint = "1:7a7d3ce608cc047609ba05302f734c227770352a", build = "stable 27408730" }]
+entrances = [
+    { at = [1.07, -1.8], dir = [0, -1], width = 1.4, sill = 0.23, kind = "door" },
+    { at = [-0.9, 1.7], dir = [0, 1], width = 1.4, sill = 0.0, kind = "opening" },
+]
+
+[model.'dz\structures_bliss\residential\slums\slum_house4.p3d']
+made_for = [{ fingerprint = "1:9aae2c5e3280a958909a210e2a4b54d64e5d1f37", build = "stable 27408730" }]
+entrances = [
+    { at = [1.78, -2.0], dir = [0, -1], width = 1.2, sill = 0.18, kind = "door" },
+    { at = [-3.7, -0.65], dir = [-1, 0], width = 1.4, sill = 0.0, kind = "opening" },
+]
+
+# The gate, and the open side door.
+[model.'dz\structures\industrial\garages\garage_small.p3d']
+made_for = [{ fingerprint = "1:cad35e6a87b36b203e5e6e58734df04d85b05a39", build = "stable 27408730" }]
+entrances = [
+    { at = [0.1, -3.35], dir = [0, -1], width = 2.9, sill = 0.11, kind = "door" },
+    { at = [-3.05, 0.01], dir = [-1, 0], width = 1.2, sill = 0.11, kind = "opening" },
+]
+
+# The next three have no floor of their own, so their door was thought to lead nowhere.
+[model.'dz\structures_bliss\industrial\garages\garage_tall.p3d']
+made_for = [{ fingerprint = "1:bea4c94ee6b5f9c976cfb8ae530196093d0d8c55", build = "stable 27408730" }]
+entrances = [
+    { at = [-4.04, 0.43], dir = [-1, 0], width = 4.0, sill = 0.0, kind = "door" },
+]
+
+[model.'dz\structures\residential\sheds\shed_m3.p3d']
+made_for = [{ fingerprint = "1:f2913be8ee66fdd969e23105c660352bd5ee430e", build = "stable 27408730" }]
+entrances = [
+    { at = [0.87, -0.57], dir = [1, 0], width = 1.3, sill = 0.0, kind = "door" },
+]
+
+[model.'dz\structures\residential\sheds\shed_w4.p3d']
+made_for = [{ fingerprint = "1:27f7c4892df07642b67692ca2c2eeac7bc1c7cc8", build = "stable 27408730" }]
+entrances = [
+    { at = [1.26, -0.02], dir = [0, -1], width = 1.3, sill = 0.0, kind = "door" },
+]
+
+[model.'dz\structures\residential\sheds\shed_m4.p3d']
+made_for = [{ fingerprint = "1:cd9508ab1492cc164f8e50b94a2d13763a16947a", build = "stable 27408730" }]
+entrances = [
+    { at = [0.75, -2.95], dir = [0, -1], width = 1.5, sill = 0.0, kind = "opening" },
+]
+
+[model.'dz\structures_bliss\industrial\sheds\shed_closed_small1.p3d']
+made_for = [{ fingerprint = "1:02f6ddee89150221da896e0003d6adc8daf31e04", build = "stable 27408730" }]
+entrances = [
+    { at = [0, 2.1], dir = [0, 1], width = 3.0, sill = 0.0, kind = "opening" },
+]
+
+[model.'dz\structures_bliss\industrial\sheds\shed_closed_small2.p3d']
+made_for = [{ fingerprint = "1:f876956e69265f594ee8074329ca6fd8cdf262ad", build = "stable 27408730" }]
+entrances = [
+    { at = [-2.7, 2.1], dir = [0, 1], width = 3.0, sill = 0.0, kind = "opening" },
+]
+
+# Roofs on posts: open on every side without a wall, no floor of their own.
+
+[model.'dz\structures\industrial\sheds\shed_open_small.p3d']
+made_for = [{ fingerprint = "1:408c0f905d201ef0172a4b72c5691adb905853e1", build = "stable 27408730" }]
+entrances = [
+    { at = [8.0, -0.03], dir = [1, 0], width = 3.7, sill = 0.0, kind = "opening" },
+    { at = [4.1, 1.95], dir = [0, 1], width = 7.5, sill = 0.0, kind = "opening" },
+    { at = [4.1, -2.0], dir = [0, -1], width = 7.5, sill = 0.0, kind = "opening" },
+]
+
+[model.'dz\structures_bliss\industrial\sheds\shed_open_small_complete.p3d']
+made_for = [{ fingerprint = "1:d8b43e1ec0edeeb4bc0935f418677e8e3dd9bc3a", build = "stable 27408730" }]
+entrances = [
+    { at = [8.0, 10.1], dir = [1, 0], width = 23.9, sill = 0.0, kind = "opening" },
+    { at = [4.1, 22.2], dir = [0, 1], width = 7.5, sill = 0.0, kind = "opening" },
+    { at = [4.1, -2.0], dir = [0, -1], width = 7.5, sill = 0.0, kind = "opening" },
+]
+
+[model.'dz\structures\industrial\sheds\shed_open_sawmill.p3d']
+made_for = [{ fingerprint = "1:cbe0a46051ae093141e5c77ddca25c2de4e7f971", build = "stable 27408730" }]
+entrances = [
+    { at = [4.9, 0.0], dir = [1, 0], width = 24.5, sill = 0.0, kind = "opening" },
+    { at = [-4.9, 0.0], dir = [-1, 0], width = 24.5, sill = 0.0, kind = "opening" },
+    { at = [0.0, 12.4], dir = [0, 1], width = 9.5, sill = 0.0, kind = "opening" },
+    { at = [0.0, -12.4], dir = [0, -1], width = 9.5, sill = 0.0, kind = "opening" },
+]
+
+[model.'dz\structures_bliss\industrial\sheds\shed_open_big_complete.p3d']
+made_for = [{ fingerprint = "1:88e4a1acb1d8a91f009687b8c4f9a17c0bbbf957", build = "stable 27408730" }]
+entrances = [
+    { at = [8.0, 10.1], dir = [1, 0], width = 23.9, sill = 0.0, kind = "opening" },
+    { at = [-8.0, 10.1], dir = [-1, 0], width = 23.9, sill = 0.0, kind = "opening" },
+    { at = [0.0, 22.2], dir = [0, 1], width = 15.7, sill = 0.0, kind = "opening" },
+    { at = [0.0, -2.0], dir = [0, -1], width = 15.7, sill = 0.0, kind = "opening" },
+]
+
+[model.'dz\structures_bliss\industrial\sheds\shed_open_big2_complete.p3d']
+made_for = [{ fingerprint = "1:1b954324f9e0c3df3c613bebe15853bf96f1c928", build = "stable 27408730" }]
+entrances = [
+    { at = [9.6, 0.0], dir = [1, 0], width = 34.9, sill = 0.0, kind = "opening" },
+    { at = [-9.6, 0.0], dir = [-1, 0], width = 34.9, sill = 0.0, kind = "opening" },
+    { at = [0.0, 17.6], dir = [0, 1], width = 18.9, sill = 0.0, kind = "opening" },
+    { at = [0.0, -17.6], dir = [0, -1], width = 18.9, sill = 0.0, kind = "opening" },
+]
+
+[reviewed]

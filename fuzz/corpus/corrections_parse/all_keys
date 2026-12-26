@@ -1,0 +1,11 @@
+# a comment
+[model.'dz\structures\a.p3d']
+made_for = [{ fingerprint = "1:0123456789abcdef0123456789abcdef01234567", build = "stable 1" }]
+category = "house"
+style = "village"
+storeys = 2
+exclude = true
+entrances = [{ at = [1.0, -2.0], dir = [0, 1], width = 1.2, sill = 0.1, stairs = true, kind = "opening" }]
+
+[reviewed]
+'dz\structures\b.p3d' = [{ fingerprint = "1:0123456789abcdef0123456789abcdef01234567", build = "stable 1" }]

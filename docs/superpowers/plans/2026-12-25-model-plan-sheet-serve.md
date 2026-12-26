@@ -246,7 +246,7 @@ For each model `dir` has a JSON file with the options, the versions and the list
 
 ```rust
 pub struct Fingerprint(/* "1:" and the SHA-1 in hex digits */);          // Display, FromStr
-pub fn fingerprint(meshes: &Meshes) -> Fingerprint;                      // lift, then positions, triangles, selections of both LODs, each with its length, little endian
+pub fn fingerprint(meshes: &Meshes) -> Fingerprint;                      // lift, then for both LODs: positions, triangles sorted, selections (name, sorted vertices, sorted corners of its triangles)
 pub struct Correction { pub made_for: Vec<MadeFor>, pub category: Option<Category>, pub style: Option<Style>, pub storeys: Option<u8>, pub entrances: Option<Vec<Entrance>>, pub exclude: bool }
 pub struct MadeFor { pub fingerprint: Fingerprint, pub build: String }
 pub struct Corrections; impl Corrections { pub fn shipped() -> Result<Self, Error>; pub fn parse(text: &str) -> Result<Self, Error>; pub fn get(&self, path: &str) -> Option<&Correction>; pub fn reviewed(&self, path: &str) -> Option<&[MadeFor]>; }
@@ -258,7 +258,7 @@ pub struct Computed { pub shape: BuildingShape, pub kind: Kind }
 
 Data format: `[model.'dz\...\x.p3d']` as in Náves without `weight`, plus `made_for = [{ fingerprint = "1:…", build = "stable 27408730" }]`; `[reviewed]` with `'path' = [{ fingerprint, build }]`. `SheetOptions` gets `corrections: Option<Corrections>` (default: the shipped ones).
 
-- [ ] **Step 1:** Compute the fingerprint of all building candidates from the client install and from the server install. Expected: equal. If a model differs, its entry gets both fingerprints, and `docs/building-corrections.md` says so.
+- [ ] **Step 1:** Compute the fingerprint of all building candidates from the client install and from the server install. Result: with the triangles in file order 359 of 660 buildings differ, with sorted triangles none; so the fingerprint does not count the order of the triangles.
 - [ ] **Step 2:** Failing tests: `the_shipped_file_parses_and_each_entry_has_a_fingerprint`, `a_moved_wall_door_or_floor_changes_the_fingerprint`, `the_name_and_the_visible_mesh_do_not`, `a_current_correction_wins`, `an_outdated_correction_keeps_category_style_and_exclusion_only`, `computed_values_are_always_there`, `corrected_storeys_decide_about_the_category_without_a_corrected_one`, `an_empty_entrance_list_is_not_enterable`, `errors_name_the_line`, `limits_of_the_file` (1 MiB, 10,000 entries).
 - [ ] **Step 3:** Run (FAIL). Review `toml`, implement, move the 102 entries (an entry with only `weight` is dropped) with their comments. Write the fingerprints of the install of 2026-12-25 (client build 27408730). If the install has another build by now, stop and ask.
 - [ ] **Step 4:** Run (PASS). Compare with the Náves catalogue: for all its 334 models category, storeys and entrances are equal. Commit `feat(core): corrections of building models, tied to the version of the model (#200)`.
