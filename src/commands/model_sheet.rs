@@ -6,13 +6,12 @@ use std::fs;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use sha1::{Digest, Sha1};
-
 use super::model::LANGUAGE;
 use crate::api::ApiContext;
 use crate::api::cache::sheet_dir;
-use crate::api::models::{Loaded, load_catalogue_with_build, source_names};
-use crate::sheet::{Manifest, PageOptions, Pages, Store, hex, picture_path};
+use crate::api::models::{Catalogue, Loaded, load_catalogue_with_build, source_names};
+use crate::api::{SourceId, catalogue_key};
+use crate::sheet::{Manifest, PageOptions, Pages, Store, picture_path};
 use dayzmake_core::building::BuildingFilter;
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
@@ -53,14 +52,11 @@ pub fn cmd_sheet(
     let mut store = Store::open(folder, args.force)?;
 
     let mut lines = Vec::new();
-    let (loaded, build) = load_catalogue_with_build(ctx, LANGUAGE, verbose, &mut lines, warnings)?;
+    let Catalogue { loaded, build, ids } =
+        load_catalogue_with_build(ctx, LANGUAGE, verbose, &mut lines, warnings)?;
     let chosen = Chosen::new(args.all, args.names, threads);
     let models = select(&loaded, &chosen.selection, &chosen.select)?;
-    let roots = loaded.sources.iter().map(|source| {
-        let root = loaded.roots.get(&source.name).map(PathBuf::as_path);
-        (source.name.as_str(), root)
-    });
-    let pictures = catalogue_folder(ctx, args.all, args.names, roots)?;
+    let pictures = catalogue_folder(ctx, args.all, args.names, &ids)?;
     let options = chosen.sheet.with_pictures(
         PictureOptions::new(pictures.clone(), env!("CARGO_PKG_VERSION")).with_refresh(ctx.refresh),
     );
@@ -193,37 +189,17 @@ pub(super) fn finish_site(mut store: Store, pages: Pages) -> Result<Manifest, Er
     store.finish()
 }
 
-/// The folder of a catalogue in the cache: one for each selection, set of mods and branch of a game. `sources`
-/// are the game and the mods in their order, which says which file wins, with their folders.
-pub(super) fn catalogue_folder<'a>(
+/// The folder of a catalogue in the cache: one for each [`catalogue_key`], which is the branch, the selection and
+/// what identifies the game and the mods in their order.
+pub(super) fn catalogue_folder(
     ctx: &ApiContext,
     all: bool,
     names: &[String],
-    sources: impl IntoIterator<Item = (&'a str, Option<&'a Path>)>,
+    ids: &[SourceId],
 ) -> Result<PathBuf, Error> {
-    let mut hash = Sha1::new();
-    let mut add = |part: &[u8]| {
-        hash.update(part);
-        hash.update([0]);
-    };
-    add(ctx.branch.name().as_bytes());
-    add(if all { b"all" } else { b"" });
-    let mut names: Vec<&String> = names.iter().collect();
-    names.sort();
-    names.dedup();
-    for name in names {
-        add(name.as_bytes());
-    }
-    for (name, root) in sources {
-        add(b"source");
-        add(name.as_bytes());
-        if let Some(root) = root {
-            add(root.as_os_str().as_encoded_bytes());
-        }
-    }
     let sheets = sheet_dir()?;
     make_own_folder(&sheets)?;
-    let folder = sheets.join(hex(&hash.finalize()));
+    let folder = sheets.join(catalogue_key(ctx.branch, all, names, ids));
     make_own_folder(&folder)?;
     Ok(folder)
 }

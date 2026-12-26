@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 use dayzmake::api::ApiContext;
 use dayzmake::api::steam::Branch;
 use dayzmake::commands::model_serve::{Action, ServeArgs, Serving, Settings, Watch};
+use dayzmake::commands::model_sheet::{SheetArgs, cmd_sheet};
 use dayzmake_core::index::cache::InputStamp;
 use dayzmake_core::p3d::P3D;
 use dayzmake_core::warning::Warnings;
@@ -209,13 +210,17 @@ struct Run {
 
 impl Run {
     fn open(world: &World, names: &[String], settings: Settings) -> Run {
+        Self::open_with(world.context(), names, settings)
+    }
+
+    fn open_with(context: ApiContext, names: &[String], settings: Settings) -> Run {
         let mut args = ServeArgs::default();
         args.listen = Some("127.0.0.1:0");
         args.names = names;
         let mut lines = Vec::new();
         let mut warnings = Warnings::new();
         let serving = Serving::open(
-            world.context(),
+            context,
             args,
             settings,
             &mut |line| lines.push(line),
@@ -1084,6 +1089,266 @@ fn a_game_that_moves_and_leaves_its_folder_is_found_again() {
         return;
     };
     serve_a_game_that_moves(&world, true);
+}
+
+/// The manifest of the game, as Steam writes it.
+const MANIFEST: &[u8] = b"\"AppState\"\n{\n\t\"installdir\"\t\"DayZ\"\n\t\"buildid\"\t\"1\"\n}\n";
+
+/// A fake Steam. `first` is `root/nosteam`, the root of [`World::command`], and `second` is `root/library`, which
+/// the `libraryfolders.vdf` of the first names. Both have the manifest of the game.
+struct Steam {
+    first: PathBuf,
+    second: PathBuf,
+}
+
+impl Steam {
+    fn new(world: &World) -> Steam {
+        let first = world.root.join("nosteam");
+        let second = world.root.join("library");
+        for library in [&first, &second] {
+            write(&library.join("steamapps/appmanifest_221100.acf"), MANIFEST);
+            fs::create_dir_all(library.join("steamapps/common")).expect("common");
+        }
+        write(
+            &first.join("steamapps/libraryfolders.vdf"),
+            format!("\"path\"\t\"{}\"\n", second.display()).as_bytes(),
+        );
+        Steam { first, second }
+    }
+
+    /// Puts the game of `world` into the first library, as an install of Steam.
+    fn install(&self, world: &World) {
+        fs::rename(&world.game, self.first.join("steamapps/common/DayZ")).expect("install");
+    }
+
+    /// Moves the game and its manifest to the second library, with the times of the files, as Steam does.
+    fn move_game(&self) {
+        for file in ["steamapps/common/DayZ", "steamapps/appmanifest_221100.acf"] {
+            fs::rename(self.first.join(file), self.second.join(file)).expect("move");
+        }
+    }
+
+    /// The `@cf` workshop mod with the id 1559212036 in the first library: two models at the paths of the game, so
+    /// that the mod wins them.
+    fn workshop_mod(&self) {
+        let addons = self
+            .first
+            .join("steamapps/workshop/content/221100/1559212036/addons");
+        write(
+            &addons.join("models.pbo"),
+            &support::raw_pbo(
+                &[("a.p3d", &model(1.5, "")), ("b.p3d", &model(1.75, ""))],
+                &[("prefix", "dz\\structures\\res")],
+            ),
+        );
+    }
+
+    /// Moves the workshop folder with the times of its files to the second library.
+    fn move_workshop(&self) {
+        fs::rename(
+            self.first.join("steamapps/workshop"),
+            self.second.join("steamapps/workshop"),
+        )
+        .expect("workshop");
+    }
+}
+
+/// A copy of the tree at `from` in `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("mkdir");
+    for entry in fs::read_dir(from).expect("read_dir") {
+        let path = entry.expect("entry").path();
+        let name = path.file_name().expect("name");
+        if path.is_dir() {
+            copy_tree(&path, &to.join(name));
+        } else {
+            fs::copy(&path, to.join(name)).expect("copy");
+        }
+    }
+}
+
+/// The context of a world of a Steam install, where `--dayz` says nothing.
+fn steam_context(world: &World) -> ApiContext {
+    let mut context = world.context();
+    context.dayz = None;
+    context
+}
+
+/// The game moves with its times into the second library of its Steam: the next start finds the stored pictures,
+/// in the same folder of the cache.
+#[test]
+fn a_moved_game_keeps_its_pictures() {
+    let Some(world) = isolated("a_moved_game_keeps_its_pictures") else {
+        return;
+    };
+    let steam = Steam::new(&world);
+    steam.install(&world);
+    let mut run = Run::open_with(steam_context(&world), &[], Settings::default());
+    run.update();
+    let folder = one_catalogue(&world);
+    let pictures = picture_files(&folder);
+    assert!(!pictures.is_empty(), "{pictures:?}");
+    drop(run);
+
+    // the same command again after the move: a start, not a check
+    steam.move_game();
+    let mut run = Run::open_with(steam_context(&world), &[], Settings::default());
+    run.update();
+    let lines = versions(&run.take());
+    // one version, and it has all the pictures: the first version of a start after a move
+    assert_eq!(lines.len(), 1, "{lines:?}\n{}", run.notes());
+    assert!(
+        lines[0].ends_with("12 of 12 pictures"),
+        "{}\n{}",
+        lines[0],
+        run.notes()
+    );
+    assert_eq!(one_catalogue(&world), folder, "the folder of the catalogue");
+    assert_eq!(picture_files(&folder), pictures, "the pictures");
+}
+
+/// Two installs that `--dayz` gives have two folders of the cache, also when their files are the same.
+#[test]
+fn two_dayz_folders_have_two_catalogues() {
+    let Some(world) = isolated("two_dayz_folders_have_two_catalogues") else {
+        return;
+    };
+    let copy = world.root.join("second-game");
+    copy_tree(&world.game, &copy);
+    let mut first = Run::open(&world, &[], Settings::default());
+    first.update();
+    let mut context = world.context();
+    context.dayz = Some(copy);
+    let mut second = Run::open_with(context, &[], Settings::default());
+    second.update();
+    assert_eq!(
+        world.catalogues().len(),
+        2,
+        "{:?}",
+        names(&world.cache.join("sheet"))
+    );
+}
+
+/// The stable and the experimental branch of one game have two folders of the cache.
+#[test]
+fn stable_and_experimental_have_two_catalogues() {
+    let Some(world) = isolated("stable_and_experimental_have_two_catalogues") else {
+        return;
+    };
+    let mut stable = Run::open(&world, &[], Settings::default());
+    stable.update();
+    let mut context = world.context();
+    context.branch = Branch::Experimental;
+    let mut experimental = Run::open_with(context, &[], Settings::default());
+    experimental.update();
+    assert_eq!(
+        world.catalogues().len(),
+        2,
+        "{:?}",
+        names(&world.cache.join("sheet"))
+    );
+}
+
+/// A workshop mod that moves to another library has the same catalogue: its workshop id identifies it, not its
+/// folder.
+#[test]
+fn a_workshop_mod_that_moves_keeps_its_catalogue() {
+    let Some(world) = isolated("a_workshop_mod_that_moves_keeps_its_catalogue") else {
+        return;
+    };
+    let steam = Steam::new(&world);
+    steam.workshop_mod();
+    let mut context = world.context();
+    context.mods = "cf".to_string();
+    let mut run = Run::open_with(context, &[], Settings::default());
+    run.update();
+    assert!(!run.notes().contains("skipping"), "{}", run.notes());
+    let folder = one_catalogue(&world);
+    let pictures = picture_files(&folder);
+    assert!(!pictures.is_empty(), "{pictures:?}");
+    drop(run);
+
+    // the same command again after the move: a start, not a check
+    steam.move_workshop();
+    let mut context = world.context();
+    context.mods = "cf".to_string();
+    let mut run = Run::open_with(context, &[], Settings::default());
+    run.update();
+    let lines = versions(&run.take());
+    assert_eq!(lines.len(), 1, "{lines:?}\n{}", run.notes());
+    assert!(
+        lines[0].ends_with("12 of 12 pictures"),
+        "{}\n{}",
+        lines[0],
+        run.notes()
+    );
+    assert_eq!(one_catalogue(&world), folder, "the folder of the catalogue");
+    assert_eq!(picture_files(&folder), pictures, "the pictures");
+}
+
+/// `model sheet` uses the folder of the pictures that `model serve` uses, so the two commands share their answers
+/// and draw nothing twice.
+#[test]
+fn model_sheet_uses_the_folder_of_model_serve() {
+    let Some(world) = isolated("model_sheet_uses_the_folder_of_model_serve") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    let folder = one_catalogue(&world);
+    let pictures = picture_files(&folder);
+
+    let out = world.root.join("sheet");
+    let mut warnings = Warnings::new();
+    let lines = cmd_sheet(
+        &world.context(),
+        &out,
+        SheetArgs::default(),
+        false,
+        &mut warnings,
+    )
+    .expect("sheet");
+    assert!(
+        lines.iter().any(|line| line.starts_with("Sheet:")),
+        "{lines:?}"
+    );
+    assert_eq!(one_catalogue(&world), folder, "the folder of the catalogue");
+    assert_eq!(picture_files(&folder), pictures, "the pictures");
+}
+
+/// The lines of the versions in `lines`, such as `Version 2: 2 models, 12 of 12 pictures`.
+fn versions(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| line.starts_with("Version "))
+        .cloned()
+        .collect()
+}
+
+/// The names of the pictures of a catalogue, as its folder stores them.
+fn picture_files(folder: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "webp"))
+        .map(|path| {
+            path.file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The only folder of a catalogue in the cache.
+fn one_catalogue(world: &World) -> PathBuf {
+    let mut found = world.catalogues();
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.remove(0)
 }
 
 /// The reads of the free space until [`lose_lock`] removes the lock file; 0 for never.

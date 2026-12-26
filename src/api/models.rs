@@ -10,7 +10,27 @@ use dayzmake_core::index::load::{self, SourceInfo};
 pub use dayzmake_core::index::load::{Inputs, Loaded};
 use dayzmake_core::warning::WarningSink;
 
-use super::{ApiContext, config_lines, load_options, locate_mods};
+use super::{ApiContext, SourceId, config_lines, load_options, locate_mods};
+
+/// A catalogue that [`load_catalogue_with_build`] read, with the build of the game and what identifies its folder.
+pub struct Catalogue {
+    /// The catalogue of the game and of the mods.
+    pub loaded: Loaded,
+    /// What the game is, for example `stable build 123`.
+    pub build: String,
+    /// What identifies the game and the mods, in their order: the game first. See
+    /// [`catalogue_key`](super::catalogue_key).
+    pub ids: Vec<SourceId>,
+}
+
+/// The game and the mods of a context, as a search found them.
+pub struct Sources {
+    /// The folder of the game.
+    pub game: PathBuf,
+    /// What identifies the game, then the mods in their order: the game first. See
+    /// [`catalogue_key`](super::catalogue_key).
+    pub ids: Vec<SourceId>,
+}
 
 /// The names of the sources whose models were read: `vanilla`, then the mods.
 #[must_use]
@@ -55,27 +75,26 @@ pub fn load_catalogue(
     lines: &mut Vec<String>,
     warnings: &mut dyn WarningSink,
 ) -> Result<Loaded, Error> {
-    load_catalogue_with_build(ctx, language, verbose, lines, warnings).map(|(loaded, _)| loaded)
+    load_catalogue_with_build(ctx, language, verbose, lines, warnings)
+        .map(|catalogue| catalogue.loaded)
 }
 
-/// The game folder, as `vanilla`, and the folders of the selected mods, by their names, as [`load_catalogue`]
-/// reads them. It reads no model and no config.
+/// The game and the mods of `ctx`, with what identifies each one for the folder of a catalogue, and the folder of
+/// the game. It reads no model and no config.
 ///
 /// # Errors
 ///
 /// Returns an error when the install or a selected mod is missing.
-pub fn locate_sources(
-    ctx: &ApiContext,
-    warnings: &mut dyn WarningSink,
-) -> Result<Vec<(String, PathBuf)>, Error> {
+pub fn locate_sources(ctx: &ApiContext, warnings: &mut dyn WarningSink) -> Result<Sources, Error> {
     let found = locate_mods(ctx, true, warnings)?;
-    let mods = found.mods.into_iter().map(|m| (m.name, m.dir));
-    Ok(std::iter::once(("vanilla".to_string(), found.game))
-        .chain(mods)
-        .collect())
+    Ok(Sources {
+        game: found.game,
+        ids: found.ids,
+    })
 }
 
-/// As [`load_catalogue`], and the branch and the build of the game, for example `stable build 123`.
+/// As [`load_catalogue`], and the branch and the build of the game, for example `stable build 123`, and what
+/// identifies the folder of the catalogue.
 ///
 /// # Errors
 ///
@@ -86,7 +105,7 @@ pub fn load_catalogue_with_build(
     verbose: bool,
     lines: &mut Vec<String>,
     warnings: &mut dyn WarningSink,
-) -> Result<(Loaded, String), Error> {
+) -> Result<Catalogue, Error> {
     let found = locate_mods(ctx, true, warnings)?;
     let options = load_options(ctx, &found)
         .with_language(language)
@@ -94,5 +113,9 @@ pub fn load_catalogue_with_build(
     let loaded = load::load(&found.game, &found.mods, &options, warnings)?;
     lines.extend(config_lines(&loaded.sources));
     lines.extend(model_lines(&loaded.sources));
-    Ok((loaded, found.build))
+    Ok(Catalogue {
+        loaded,
+        build: found.build,
+        ids: found.ids,
+    })
 }

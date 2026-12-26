@@ -29,6 +29,10 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model sheet` and `model serve` find the pictures of the cache after the game or a mod moves to another Steam
+  library. A catalogue is the branch, the selection, the game and the mods in their order. A mod is its workshop id,
+  else its path below the game folder, else its folder. A start after a move uses the stored pictures, so it draws a
+  model again only when a file of it changed (#228).
 - A floor plan has the same bytes on every platform. dayzmake-core uses `libm` for the lengths and angles of the
   building finder, and not the functions of `f64` whose last bit Rust does not specify (#217).
 - The height and the depth of a building come from the corners of its triangles. A point that no face uses and the

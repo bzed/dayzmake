@@ -35,7 +35,7 @@ use self::kept::{Kept, Published, remove_others};
 use super::model::LANGUAGE;
 use super::model_sheet::{self, Chosen, catalogue_folder, make_own_folder, own_folder};
 use crate::api::ApiContext;
-use crate::api::models::{Loaded, load_catalogue_with_build, locate_sources};
+use crate::api::models::{Catalogue, Loaded, load_catalogue_with_build, locate_sources};
 use crate::serve::{Limits, Server, Version, serve};
 use crate::sheet::{Manifest, Store};
 use dayzmake_core::error;
@@ -380,14 +380,8 @@ impl Serving {
         let sources = locate_sources(&ctx, &mut once);
         once.finish();
         let sources = sources?;
-        let game = sources
-            .first()
-            .map(|(_, root)| root.clone())
-            .unwrap_or_default();
-        let roots = sources
-            .iter()
-            .map(|(name, root)| (name.as_str(), Some(root.as_path())));
-        let folder = catalogue_folder(&ctx, args.all, args.names, roots)?;
+        let game = sources.game.clone();
+        let folder = catalogue_folder(&ctx, args.all, args.names, &sources.ids)?;
         let lock = Lock::take(&folder)?;
         let (kept, next) = restore(&folder, settings.keep_complete)?;
         let table = Arc::new(kept.table());
@@ -486,8 +480,7 @@ impl Serving {
     /// Steam can leave it empty. With `--dayz`, the folder is always the same.
     fn has_moved(&self) -> bool {
         // the warnings of the search come again with the run
-        locate_sources(&self.ctx, &mut Silent)
-            .is_ok_and(|sources| sources.first().is_some_and(|(_, game)| *game != self.game))
+        locate_sources(&self.ctx, &mut Silent).is_ok_and(|sources| sources.game != self.game)
     }
 
     /// Drops the complete version whose time is over at `now`, see [`Settings::keep_complete`].
@@ -590,7 +583,7 @@ impl Serving {
         warnings: &mut dyn WarningSink,
     ) -> Result<bool, Error> {
         let mut lines = Vec::new();
-        let (loaded, build) =
+        let Catalogue { loaded, build, .. } =
             load_catalogue_with_build(&self.ctx, LANGUAGE, self.verbose, &mut lines, warnings)?;
         if self.verbose {
             // standard output has the address and the versions only
