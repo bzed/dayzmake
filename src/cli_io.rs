@@ -321,11 +321,11 @@ impl AtomicTarget {
     }
 
     /// A target that replaces the file or the link at `path` itself: [`commit`](AtomicTarget::commit) never writes
-    /// through a symbolic link there, also not to a device or a FIFO.
+    /// through a symbolic link there. A device or a FIFO is no such target.
     ///
     /// # Errors
     ///
-    /// Returns an error if `path` is a directory, or the temp file cannot be created.
+    /// Returns an error if `path` is a directory, a device or a FIFO, or the temp file cannot be created.
     pub fn create_no_follow(path: &Path) -> io::Result<AtomicTarget> {
         Self::open_target(path, true, false, false, "Failed to open output file:")
     }
@@ -368,6 +368,10 @@ impl AtomicTarget {
         // with `follow`, `metadata` follows links, so `/dev/stdout` onto a pipe is found too
         let special = |m: std::fs::Metadata| !m.is_file() && !m.file_type().is_symlink();
         if device.is_some() || meta(path).is_ok_and(special) {
+            if !follow {
+                // an open by path could follow a link that came after the look at it
+                return Err(error!("Target \"{}\" is no regular file.", path.display()));
+            }
             // no truncate: a device or FIFO has nothing to truncate
             let file = match device {
                 Some(file) => file,
@@ -520,4 +524,24 @@ pub fn open_failure(path: &Path, what: &str) -> String {
 /// Returns an error if the file cannot be opened.
 pub fn open_input(path: &Path, what: &str) -> io::Result<File> {
     File::open(path).prepend_error(open_failure(path, what))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::AtomicTarget;
+
+    #[test]
+    fn a_target_without_following_refuses_a_fifo() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let fifo = tmp.path().join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.expect("mkfifo").success());
+        // both ends are open, so an open for writing would not wait
+        let mut both = std::fs::OpenOptions::new();
+        let _held = both.read(true).write(true).open(&fifo).expect("open");
+        let Err(why) = AtomicTarget::create_no_follow(&fifo) else {
+            panic!("a FIFO is no target");
+        };
+        assert!(why.to_string().contains("is no regular file"), "{why}");
+    }
 }
