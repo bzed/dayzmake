@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use super::record::{ModelRecord, problem};
+use super::record::{CHANGED, Indexed, ModelRecord, is_indexed, problem};
 use crate::error::printable;
 use crate::image::ImageFormat;
 use crate::index::cache::write_unsynced;
@@ -86,6 +86,7 @@ impl Shot {
 /// materials of the class differ, or when an item of the list differs: a file that the drawing asked for is in
 /// another PBO, its PBO has another size or time, its place in the PBO moved, or a file that was not there is
 /// there now. Also when a proxy that was left out is no slot or seat any more, or a drawn proxy is one now. A
+/// drawing that asks for more files than a list can name has no picture, and any change of a PBO draws it again. A
 /// model with a damaged file (the entry is cut, does not decompress, is too large or has an unsafe name) has its
 /// pictures without that file; they are current as long as the PBO does not change. When a file of the model could
 /// not be read for another reason, or changed while it was drawn, no picture is kept, and the next run draws it.
@@ -366,6 +367,8 @@ struct List {
     warnings: Vec<Noted>,
     /// Why there is no picture.
     failed: Option<String>,
+    /// For a failure whose list cannot name its files: the hash of [`inputs_hash`], which stands for them.
+    inputs: Option<String>,
     pictures: Vec<Stored>,
 }
 
@@ -392,6 +395,11 @@ impl List {
     fn inputs_current(&self, loaded: &Loaded, assets: &mut LookupAssets<'_>) -> bool {
         let (slots, seats) = (loaded.catalogue.slots(), loaded.catalogue.seats());
         let left_out = |model: &str| slots.contains(model) || seats.contains(model);
+        if let Some(inputs) = &self.inputs
+            && *inputs != inputs_hash(loaded)
+        {
+            return false;
+        }
         let own = model_key(&self.model);
         self.skipped.iter().all(|model| left_out(model))
             && self.files.iter().all(|(path, asked)| {
@@ -414,6 +422,19 @@ impl List {
                     }),
                 }
             })
+    }
+
+    /// Whether the model file of the drawing is the indexed one. True when it was not read: the list says why.
+    fn model_is_indexed(&self, loaded: &Loaded, indexed: &Indexed) -> bool {
+        match self.files.get(&model_key(&self.model)) {
+            Some(Asked::File {
+                source,
+                pbo,
+                at: Some(at),
+                ..
+            }) => is_indexed(loaded, indexed, source, pbo, *at),
+            _ => true,
+        }
     }
 
     /// The pictures of the list in `dir`; [`None`] when one is missing or damaged, or they are not those of
@@ -452,6 +473,18 @@ impl List {
             .collect::<Option<Vec<_>>>()?;
         Some((pictures, retimed))
     }
+}
+
+/// The SHA-1 of the stamps of all PBOs, as they were when the index was loaded.
+fn inputs_hash(loaded: &Loaded) -> String {
+    let mut hash = Sha1::new();
+    for stamp in loaded.inputs.stamps() {
+        hash.update(stamp.path.as_os_str().as_encoded_bytes());
+        hash.update([0]);
+        hash.update(stamp.size.to_le_bytes());
+        hash.update(stamp.mtime_ns.to_le_bytes());
+    }
+    hex(&hash.finalize())
 }
 
 fn time_of(meta: &fs::Metadata) -> u128 {
@@ -565,6 +598,7 @@ fn draw(
         skipped,
         warnings: sink.kept.warnings,
         failed,
+        inputs: None,
         pictures: Vec::new(),
     };
     Drawn {
@@ -602,6 +636,7 @@ fn finish(
     record: &mut ModelRecord,
     drawn: Drawn,
     options: &PictureOptions,
+    indexed: &Indexed,
     assets: &mut LookupAssets<'_>,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
@@ -614,6 +649,11 @@ fn finish(
         let text =
             "no pictures: a file of the model could not be read or changed while it was drawn";
         problem(record, text, detail.as_deref(), warnings);
+        return Ok(());
+    }
+    // the PBO can be replaced between the reading for the record and that for the drawing
+    if !list.model_is_indexed(loaded, indexed) {
+        problem(record, CHANGED, None, warnings);
         return Ok(());
     }
     let dir = &options.dir;
@@ -631,7 +671,8 @@ fn finish(
         })
         .collect();
     if json(&list)?.len() > usize::try_from(MAX_LIST).unwrap_or(usize::MAX) {
-        // only the model itself stays, so that a change of it draws again
+        // too many files to name them: the hash of all PBOs stands for them, so that a change of any draws again
+        list.inputs = Some(inputs_hash(loaded));
         let own = model_key(&list.model);
         list.files.retain(|path, _| *path == own);
         list.skipped.clear();
@@ -738,6 +779,7 @@ pub(super) fn make(
     record: &mut ModelRecord,
     class: Option<&CatalogueEntry>,
     options: &PictureOptions,
+    indexed: &Indexed,
     assets: &mut LookupAssets<'_>,
     warnings: &mut dyn WarningSink,
 ) -> Result<(), Error> {
@@ -767,6 +809,13 @@ pub(super) fn make(
                     && model_key(&list.model) == model_key(&record.model)
                     && list.inputs_current(loaded, assets)
             });
+        // another run can have stored the pictures of a newer file than the record has
+        if let Some(list) = &list
+            && !list.model_is_indexed(loaded, indexed)
+        {
+            problem(record, CHANGED, None, warnings);
+            return Ok(());
+        }
         if let Some(mut list) = list
             && let Some((pictures, retimed)) = list.stored_pictures(options)
             && let Some(noted) = list
@@ -793,13 +842,14 @@ pub(super) fn make(
         return Ok(());
     }
     let drawn = draw(assets, &scene, options, key, warnings);
-    finish(loaded, record, drawn, options, assets, warnings)
+    finish(loaded, record, drawn, options, indexed, assets, warnings)
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
 
+    use super::super::record::indexed;
     use super::*;
     use crate::index::cache::CacheOptions;
     use crate::index::load::{LoadOptions, load};
@@ -893,6 +943,7 @@ mod tests {
             &mut record,
             drawn,
             &options,
+            &indexed(&loaded),
             &mut assets,
             &mut warnings,
         )
@@ -903,5 +954,136 @@ mod tests {
             ["no pictures: a file of the model could not be read or changed while it was drawn"]
         );
         assert_eq!(fs::read_dir(&options.dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_failure_of_a_list_that_is_too_large_changes_with_the_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        fs::create_dir_all(game.join("addons")).unwrap();
+        fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        let write = |name: &str, prefix: &str, entry: &str, data: &[u8]| {
+            let mut file = PBO::new();
+            file.set_header_extension("prefix", prefix);
+            file.insert_entry(entry, data.to_vec()).unwrap();
+            file.write(&mut File::create(game.join("addons").join(name)).unwrap())
+                .unwrap();
+        };
+        write(
+            "config.pbo",
+            "dz\\cfg",
+            "config.cpp",
+            b"class CfgVehicles {};",
+        );
+        write("a.pbo", "dz\\a", "a.p3d", b"no model");
+        write("b.pbo", "dz\\b", "b.paa", b"damaged");
+        let cache = CacheOptions::new(tmp.path().join("cache"), "test");
+        let load_options = LoadOptions::new(cache, Branch::Stable, "1");
+        let reload = || load(&game, &[], &load_options, &mut Warnings::new()).unwrap();
+        let loaded = reload();
+        let options = PictureOptions::new(tmp.path().join("pictures"), "test");
+        options.prepare().unwrap();
+        let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+        let scene = SceneOptions {
+            model_path: "dz\\a\\a.p3d".to_string(),
+            ..SceneOptions::default()
+        };
+        let mut warnings = Warnings::new();
+        let mut drawn = draw(&mut assets, &scene, &options, "key".into(), &mut warnings);
+        // a drawing that asks for more files than a list can hold
+        let long = "x".repeat(1000);
+        for number in 0..5000 {
+            let path = format!("dz\\{long}{number}.paa");
+            drawn.list.files.insert(path, Asked::NotFound);
+        }
+        let mut record = ModelRecord::new("dz\\a\\a.p3d");
+        finish(
+            &loaded,
+            &mut record,
+            drawn,
+            &options,
+            &indexed(&loaded),
+            &mut assets,
+            &mut warnings,
+        )
+        .unwrap();
+        let path = options.dir.join(list_name("dz\\a\\a.p3d"));
+        let list = List::read(&path).unwrap().unwrap();
+        assert_eq!(
+            list.failed.as_deref(),
+            Some("the drawing asks for too many files to list them")
+        );
+        let current = |loaded: &Loaded| {
+            let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+            list.inputs_current(loaded, &mut assets)
+        };
+        assert!(current(&reload()));
+        // the other file is repaired
+        write("b.pbo", "dz\\b", "b.paa", b"repaired now");
+        assert!(!current(&reload()));
+    }
+
+    #[test]
+    fn a_model_file_that_is_not_the_indexed_one_gives_no_pictures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        fs::create_dir_all(game.join("addons")).unwrap();
+        fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        let write = |name: &str, prefix: &str, entry: &str, data: &[u8]| {
+            let mut file = PBO::new();
+            file.set_header_extension("prefix", prefix);
+            file.insert_entry(entry, data.to_vec()).unwrap();
+            file.write(&mut File::create(game.join("addons").join(name)).unwrap())
+                .unwrap();
+        };
+        write(
+            "config.pbo",
+            "dz\\cfg",
+            "config.cpp",
+            b"class CfgVehicles {};",
+        );
+        let mut p3d = P3D::new(257);
+        p3d.lods.push(LOD::new(1.0));
+        let mut model = Vec::new();
+        p3d.write(&mut model).unwrap();
+        write("a.pbo", "dz\\a", "a.p3d", &model);
+        let cache = CacheOptions::new(tmp.path().join("cache"), "test");
+        let load_options = LoadOptions::new(cache, Branch::Stable, "1");
+        let reload = || load(&game, &[], &load_options, &mut Warnings::new()).unwrap();
+        let old = reload();
+        // replaced after the load, and after the plan of the record was made
+        File::options()
+            .append(true)
+            .open(game.join("addons/a.pbo"))
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        let options = PictureOptions::new(tmp.path().join("pictures"), "test");
+        options.prepare().unwrap();
+        let pictures_of = |loaded: &Loaded| {
+            let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+            let mut record = ModelRecord::new("dz\\a\\a.p3d");
+            let mut warnings = Warnings::new();
+            make(
+                loaded,
+                &mut record,
+                None,
+                &options,
+                &indexed(loaded),
+                &mut assets,
+                &mut warnings,
+            )
+            .unwrap();
+            (record.pictures.len(), record.problems)
+        };
+        let changed = (
+            0,
+            vec!["the model file changed after it was indexed".to_owned()],
+        );
+        // drawn
+        assert_eq!(pictures_of(&old), changed);
+        // stored by a run that knows the new file
+        assert_eq!(pictures_of(&reload()), (6, Vec::new()));
+        assert_eq!(pictures_of(&old), changed);
     }
 }

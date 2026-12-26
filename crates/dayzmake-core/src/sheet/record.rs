@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Error;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use super::pictures::{self, Picture, PictureOptions};
@@ -13,10 +14,12 @@ use crate::building::{
 };
 use crate::error::printable;
 use crate::index::catalogue::{CatalogueEntry, Whole, model_key};
+use crate::index::headers::Located;
 use crate::index::load::Loaded;
 use crate::measure::{Anchor, Measurement, ModelShape, Placement, placement_height};
+use crate::pbo::safe_relative_path;
 use crate::plan::{Plan, PlanOptions, marks_of};
-use crate::render::{Assets, LookupAssets};
+use crate::render::LookupAssets;
 use crate::warning::{Warning, WarningSink, Warnings};
 
 /// A class that uses a model.
@@ -179,7 +182,7 @@ pub struct ModelRecord {
     pub problems: Vec<String>,
     /// The pictures of the model, in the order of [`PictureOptions::shots`]. Empty without
     /// [`SheetOptions::pictures`], with a problem, and with [`PictureOptions::draw`] off when no valid pictures
-    /// are stored.
+    /// are stored. Also empty when the model file changed after it was indexed: see [`sheet`].
     pub pictures: Vec<Picture>,
 }
 
@@ -284,6 +287,11 @@ type Done = (ModelRecord, Vec<Warning>, Result<(), Error>);
 /// [`ModelRecord::problems`], and each problem is also a warning (`sheet-model`). The warning can name the files of
 /// the machine; the problem does not.
 ///
+/// The shape, the measurements and the places of a record are those of the index. When the PBO of the model file
+/// has another size or time than [`index::load`](crate::index::load::load) saw, the file is not the indexed one:
+/// the record has a problem and no plan, building or pictures. Load again to get them. Other files can change too;
+/// [`Inputs::unchanged`](crate::index::load::Inputs::unchanged) after the run tells it.
+///
 /// With [`SheetOptions::pictures`], each record also has the pictures of its model, and the warnings of their
 /// drawing go to `warnings`, also for stored pictures.
 ///
@@ -309,6 +317,7 @@ pub fn sheet(
         .unwrap_or_default();
     let classes = classes(loaded);
     let candidates = Candidates::new(loaded, &options.buildings);
+    let indexed = indexed(loaded);
     let with_classes = |model: &str, mut done: Done| {
         done.0.classes = classes.get(&model_key(model)).cloned().unwrap_or_default();
         done
@@ -321,14 +330,15 @@ pub fn sheet(
         |assets, model| {
             let mut raised = Warnings::new();
             raised.unlimited(); // the sink of the caller has the quota
-            let mut record = record_of(loaded, model, options, assets, &mut raised);
+            let (mut record, changed) =
+                record_of(loaded, model, options, &indexed, assets, &mut raised);
             record.is_building = candidates.contains(&record.model, &record.source)
                 && record.building.as_ref().is_some_and(|b| is_short(&b.shape));
-            let drawn = pictures.map_or(Ok(()), |options| {
+            let drawn = pictures.filter(|_| !changed).map_or(Ok(()), |options| {
                 let class = textured.get(&model_key(&record.model)).copied();
                 let (made, whole) =
                     pictures::guarded(&mut record, &mut raised, |record, warnings| {
-                        pictures::make(loaded, record, class, options, assets, warnings)
+                        pictures::make(loaded, record, class, options, &indexed, assets, warnings)
                     });
                 if !whole {
                     *assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
@@ -358,7 +368,7 @@ pub fn sheet(
     )
 }
 
-/// The classes that use each model, by the key of the model, in the order of the catalogue.
+/// The classes that use each model, by the key of the model, in the order of [`class_order`].
 fn classes(loaded: &Loaded) -> BTreeMap<String, Vec<ClassUse>> {
     let mut classes: BTreeMap<String, Vec<ClassUse>> = BTreeMap::new();
     for entry in loaded.catalogue.entries() {
@@ -372,20 +382,37 @@ fn classes(loaded: &Loaded) -> BTreeMap<String, Vec<ClassUse>> {
             of_model.push(class);
         }
     }
+    for of_model in classes.values_mut() {
+        of_model.sort_by_cached_key(|class| class_order(&class.class));
+    }
     classes
+}
+
+/// The order of the classes of a model: the class path without regard to case.
+fn class_order(class: &str) -> (String, String) {
+    (class.to_lowercase(), class.to_string())
 }
 
 /// The first placeable class of each model that has one, by the key of the model. Its textures are those of the
 /// pictures.
 fn first_placeable(loaded: &Loaded) -> BTreeMap<String, &CatalogueEntry> {
+    let mut placeable: Vec<_> = loaded
+        .catalogue
+        .entries()
+        .iter()
+        .filter(|entry| entry.placeable)
+        .filter_map(|entry| Some((class_order(entry.class.as_deref()?), entry)))
+        .collect();
+    placeable.sort_by(|a, b| a.0.cmp(&b.0));
     let mut first = BTreeMap::new();
-    for entry in loaded.catalogue.entries() {
-        if entry.class.is_some() && entry.placeable {
-            first.entry(model_key(&entry.model)).or_insert(entry);
-        }
+    for (_, entry) in placeable {
+        first.entry(model_key(&entry.model)).or_insert(entry);
     }
     first
 }
+
+/// The problem of a model whose file is not the one of the index.
+pub(super) const CHANGED: &str = "the model file changed after it was indexed";
 
 /// Adds a problem to the record and raises its warning. `detail` is what only the warning says.
 pub(super) fn problem(
@@ -402,18 +429,43 @@ pub(super) fn problem(
     record.problems.push(text.to_string());
 }
 
-/// The record of one model, without its classes.
+/// The size and the time of each PBO as [`index::load`](crate::index::load::load) saw it.
+pub(super) type Indexed = BTreeMap<PathBuf, (u64, u128)>;
+
+pub(super) fn indexed(loaded: &Loaded) -> Indexed {
+    let stamps = loaded.inputs.stamps().into_iter();
+    stamps.map(|s| (s.path, (s.size, s.mtime_ns))).collect()
+}
+
+/// Whether the PBO that a file was read from, at `at`, is the one that was indexed.
+pub(super) fn is_indexed(
+    loaded: &Loaded,
+    indexed: &Indexed,
+    source: &str,
+    pbo: &str,
+    at: Located,
+) -> bool {
+    let path = loaded
+        .roots
+        .get(source)
+        .zip(safe_relative_path(pbo))
+        .map(|(root, pbo)| root.join(pbo));
+    path.and_then(|path| indexed.get(&path)) == Some(&(at.size, at.mtime_ns))
+}
+
+/// The record of one model, without its classes. The flag is true when the model file is not the indexed one.
 fn record_of(
     loaded: &Loaded,
     model: &str,
     options: &SheetOptions,
+    indexed: &Indexed,
     assets: &mut LookupAssets<'_>,
     warnings: &mut dyn WarningSink,
-) -> ModelRecord {
+) -> (ModelRecord, bool) {
     let mut record = ModelRecord::new(model);
     let Some(entry) = loaded.catalogue.model(model) else {
         problem(&mut record, "model not found", None, warnings);
-        return record;
+        return (record, false);
     };
     record.model.clone_from(&entry.model);
     record.source = entry.model_source;
@@ -431,8 +483,15 @@ fn record_of(
             problem(&mut record, &text, None, warnings);
         }
     }
-    match assets.read(&record.model) {
-        Some(Ok(bytes)) => {
+    let mut changed = false;
+    match assets.read_located(&record.model) {
+        Some((file, Ok((_, at))))
+            if !is_indexed(loaded, indexed, &file.pbo.source, &file.pbo.pbo, at) =>
+        {
+            changed = true;
+            problem(&mut record, CHANGED, None, warnings);
+        }
+        Some((_, Ok((bytes, _)))) => {
             if let Err(why) = draw(&mut record, &bytes, options) {
                 let why = why.to_string();
                 // the reason why the model does not read is there already
@@ -443,8 +502,8 @@ fn record_of(
             }
         }
         // the error of a file can name a folder of this machine
-        Some(Err(why)) => {
-            let why = why.to_string();
+        Some((_, Err(failed))) => {
+            let why = failed.why.to_string();
             problem(
                 &mut record,
                 "the model file cannot be read",
@@ -454,7 +513,7 @@ fn record_of(
         }
         None => problem(&mut record, "model not found", None, warnings),
     }
-    record
+    (record, changed)
 }
 
 /// The plan and the building of the model in `bytes`. The property `map` is that of the shape of the record.

@@ -544,3 +544,61 @@ fn one_and_four_threads_select_the_same() {
     .unwrap();
     assert_eq!(one, four);
 }
+
+#[test]
+fn the_classes_are_in_the_order_of_their_class_paths() {
+    let install = Install::new();
+    write_pbo(
+        &install.tmp.path().join("@order"),
+        "order.pbo",
+        "order",
+        &[(
+            "config.cpp",
+            br#"class CfgVehicles {
+                    class alpha { scope = 2; model = "\dz\gear\shed.p3d"; };
+                    class Mike { scope = 2; model = "\dz\gear\shed.p3d"; };
+                };
+                class CfgNonAIVehicles {
+                    class Zulu { scope = 2; model = "\dz\gear\shed.p3d"; };
+                };"#,
+        )],
+    );
+    let record = one(&install.load_mods(&["@order"]), r"dz\gear\shed.p3d");
+    let classes: Vec<_> = record.classes.iter().map(|c| c.class.as_str()).collect();
+    assert_eq!(
+        classes,
+        [
+            "CfgNonAIVehicles/Zulu",
+            "CfgVehicles/alpha",
+            "CfgVehicles/Mike"
+        ]
+    );
+}
+
+#[test]
+fn a_model_that_changed_after_the_load_has_a_problem() {
+    let install = Install::new();
+    let loaded = install.load();
+    // another model at the same path
+    write_pbo(
+        &install.game,
+        "structures.pbo",
+        "dz\\structures",
+        &[("house.p3d", &p3d(&room(), None))],
+    );
+    let models = [r"dz\structures\house.p3d".to_string()];
+    let (list, warnings) = records(&loaded, &models, &SheetOptions::default());
+    let record = &list[0];
+    assert_eq!(
+        record.problems,
+        ["the model file changed after it was indexed"]
+    );
+    assert!(record.plan.is_none() && record.building.is_none() && !record.is_building);
+    // what the index read stays
+    assert!(record.shape.is_some() && record.measurement.is_some());
+    assert_eq!(warnings.len(), 1);
+    // a new load has the new file
+    let record = one(&install.load(), "Land_House");
+    assert_eq!(record.problems, Vec::<String>::new());
+    assert!(record.plan.is_some());
+}

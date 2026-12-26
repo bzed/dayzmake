@@ -384,12 +384,20 @@ fn other_options_or_another_version_draw_again() {
     run(&loaded, &[WALL], install.options());
     let mut other = install.options();
     other.tool_version = "test 2".to_string();
+    install.age_lists();
+    run(&loaded, &[WALL], other);
+    assert_eq!(install.written(), 1);
+    // only the size differs from the stored pictures
+    run(&loaded, &[WALL], install.options());
     let mut small = install.options();
     small.render.width = 200;
-    for options in [other, small] {
-        install.age_lists();
-        run(&loaded, &[WALL], options);
-        assert_eq!(install.written(), 1);
+    small.render.height = 200;
+    install.age_lists();
+    let (records, _) = run(&loaded, &[WALL], small);
+    assert_eq!(install.written(), 1);
+    for picture in &records[WALL].pictures {
+        let image = image::open(&picture.file).unwrap();
+        assert_eq!((image.width(), image.height()), (200, 200));
     }
     let (records, _) = run(
         &loaded,
@@ -507,6 +515,31 @@ fn textures_come_from_the_first_placeable_class() {
     let install = Install::new();
     let (records, _) = run(&install.load(), &[SKIN], install.options());
     assert!(shows(&records[SKIN], 1) && !shows(&records[SKIN], 2));
+}
+
+#[test]
+fn the_first_class_is_by_its_class_path() {
+    let install = Install::new();
+    write_pbo(
+        &install.tmp.path().join("@order"),
+        "order.pbo",
+        "order",
+        &[(
+            "config.cpp",
+            br#"class CfgNonAIVehicles {
+                class Zulu {
+                    scope = 2;
+                    model = "\dz\walls\skin.p3d";
+                    hiddenSelections[] = {"camo"};
+                    hiddenSelectionsTextures[] = {"dz\data\blue_co.paa"};
+                };
+            };"#,
+        )],
+    );
+    let loaded = install.load_mods(&["@order"]);
+    let (records, _) = run(&loaded, &[SKIN], install.options());
+    assert_eq!(records[SKIN].classes[0].class, "CfgNonAIVehicles/Zulu");
+    assert!(shows(&records[SKIN], 2) && !shows(&records[SKIN], 1));
 }
 
 fn mean(columns: &[u32]) -> u32 {

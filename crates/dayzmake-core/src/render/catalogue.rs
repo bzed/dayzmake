@@ -20,8 +20,9 @@ const MAX_SELECTIONS: usize = 1024;
 ///
 /// A file of more than 256 MiB is an error.
 ///
-/// The header of each PBO is parsed once and kept, at most 256 MiB for all the PBOs together. A PBO whose
-/// length or time changes is parsed again. The files of a PBO whose header does not fit are errors.
+/// The header of each PBO is parsed once and kept, at most 256 MiB for all the PBOs together: the headers that
+/// were used longest ago are dropped to make room, and are parsed again when needed. A PBO whose length or time
+/// changes is parsed again. The files of a PBO whose header alone does not fit are errors.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct LookupAssets<'a> {
