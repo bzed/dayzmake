@@ -557,3 +557,41 @@ fn show_takes_a_picture_size_and_a_folder_for_each_path() {
     assert!(args(&["--size", "x", "show", "m"]).is_err());
     assert!(args(&["--size", "640", "status"]).is_err());
 }
+
+#[test]
+fn accept_finds_an_entry_that_is_written_with_slashes() {
+    let install = Install::new(&["a", "b"]);
+    let slashes = |name: &str| path(name).replace('\\', "/");
+    let before = format!(
+        "[model.'{}']\nmade_for = [{{ fingerprint = \"{OTHER}\", build = \"stable 111\" }}]\nexclude = true\n\n\
+         [reviewed]\n'{}' = [{{ fingerprint = \"{OTHER}\", build = \"stable 111\" }}]\n",
+        slashes("a"),
+        slashes("b")
+    );
+    let data = install.data(&before);
+    work::accept(&install.loaded, &data, &[path("a"), path("b")], BUILD).unwrap();
+    // the paths stay as they are written, and no second entry is added
+    let old = format!("fingerprint = \"{OTHER}\", build = \"stable 111\"");
+    let new = format!("fingerprint = \"{}\", build = \"{BUILD}\"", install.print);
+    assert_eq!(
+        fs::read_to_string(&data).unwrap(),
+        before.replace(&old, &new)
+    );
+}
+
+#[test]
+fn the_folder_of_show_is_new_for_each_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let make = || work::new_folder(tmp.path(), &path("a")).unwrap();
+    let (first, second) = (make(), make());
+    assert_ne!(first, second);
+    for folder in [first, second] {
+        assert!(folder.is_dir());
+        assert_eq!(folder.parent(), Some(tmp.path()));
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with(&format!(
+            "building-corrections-{}-",
+            work::folder_name(&path("a"))
+        )));
+    }
+}
