@@ -196,6 +196,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- New: `sheet::PictureOptions::max_work`, the limit of work for all pictures of one model. A model above it has no
+  pictures. There is no limit for a whole run.
+- `error::printable` also escapes the bidirectional control characters, the line and paragraph separators and the
+  characters without a width, so that a name from a mod cannot turn or hide text on a terminal. New:
+  `error::is_deceptive`, the list of these characters.
 - `render::LookupAssets`: in 0.7.3, the files of a PBO whose header did not fit any more in the 256 MiB of the kept
   headers were errors. Now the headers that were used longest ago are dropped to make room.
 - New module `index::load` (#200):

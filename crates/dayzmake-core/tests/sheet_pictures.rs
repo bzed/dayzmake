@@ -20,6 +20,7 @@ use dayzmake_core::index::steam::Branch;
 use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::pbo::PBO;
+use dayzmake_core::render::RenderOptions;
 use dayzmake_core::sheet::{
     ModelRecord, PictureOptions, PictureState, SheetOptions, Shot, UnusedOptions,
     remove_unused_pictures, sheet,
@@ -968,3 +969,37 @@ fn set_mode(path: &Path, mode: u32) {
 
 #[cfg(not(unix))]
 fn set_mode(_path: &Path, _mode: u32) {}
+
+#[test]
+fn a_model_that_needs_too_much_work_has_no_pictures() {
+    let install = Install::new();
+    let loaded = install.load();
+    let options = || PictureOptions::new(install.pictures.clone(), "1");
+    let none = |record: &ModelRecord| {
+        assert_eq!(record.picture_state, PictureState::Failed);
+        assert_eq!(record.pictures, []);
+        assert!(
+            record.problems.iter().any(|p| p.contains("too much work")),
+            "{:?}",
+            record.problems
+        );
+    };
+    let cut = run(&loaded, &[WALL], options().with_max_work(1));
+    none(&cut.0[WALL]);
+    // the failure is stored, and another limit draws again
+    none(&run(&loaded, &[WALL], options().with_max_work(1)).0[WALL]);
+    let drawn = run(&loaded, &[WALL], options());
+    assert_eq!(drawn.0[WALL].pictures.len(), 6);
+    // each picture of this model alone is below the limit: it is for all six together
+    let one = options()
+        .with_shots(vec![Shot::SIX[0]])
+        .with_max_work(200_000);
+    assert_eq!(run(&loaded, &[WALL], one).0[WALL].pictures.len(), 1);
+    none(&run(&loaded, &[WALL], options().with_max_work(200_000)).0[WALL]);
+    // the limit is for pictures of 400 pixels square and grows with larger ones
+    let large = options()
+        .with_shots(vec![Shot::SIX[0]])
+        .with_render(RenderOptions::new(800, 800, None))
+        .with_max_work(200_000);
+    assert_eq!(run(&loaded, &[WALL], large).0[WALL].pictures.len(), 1);
+}

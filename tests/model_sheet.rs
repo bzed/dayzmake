@@ -308,6 +308,62 @@ fn a_bad_number_of_threads_is_an_error() {
 }
 
 #[test]
+fn a_link_in_place_of_the_picture_folder_is_refused() {
+    let world = World::new();
+    world.made(&[], &world.out("first"), &[]);
+    let folder = fs::read_dir(world.cache.join("sheet"))
+        .expect("picture folders")
+        .next()
+        .expect("one")
+        .expect("entry")
+        .path();
+    fs::remove_dir_all(&folder).expect("remove");
+    let theirs = world.out("theirs");
+    write(&theirs.join("note.txt"), b"mine");
+    symlink(&theirs, &folder).expect("link");
+    let out = world.out("sheet");
+    let stderr = world.refused(&[], &out, &[]);
+    assert!(stderr.contains("link"), "{stderr}");
+    assert_eq!(files(&theirs).len(), 1);
+}
+
+#[test]
+fn a_picture_folder_that_others_can_write_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let world = World::new();
+    // with an open umask, the folders that the command makes are still not open for others
+    let out = world.out("first");
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            "umask 0; exec \"$0\" model sheet --dayz \"$1\" \"$2\"",
+        ])
+        .arg(env!("CARGO_BIN_EXE_dayzmake"))
+        .arg(&world.game)
+        .arg(&out)
+        .env("STEAM_ROOT", world.tmp.path().join("nosteam"))
+        .env("DAYZMAKE_CACHE", &world.cache)
+        .env("HOME", &world.home)
+        .current_dir(&world.home)
+        .output()
+        .expect("run");
+    assert!(status.status.success(), "{status:?}");
+    let folder = fs::read_dir(world.cache.join("sheet"))
+        .expect("picture folders")
+        .next()
+        .expect("one")
+        .expect("entry")
+        .path();
+    for made in [world.cache.join("sheet"), folder.clone()] {
+        let mode = fs::metadata(&made).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o002, 0, "{}", made.display());
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o777)).expect("chmod");
+    let stderr = world.refused(&[], &world.out("sheet"), &[]);
+    assert!(stderr.contains("others can write to"), "{stderr}");
+}
+
+#[test]
 fn a_folder_with_other_files_is_refused() {
     let world = World::new();
     let out = world.out("sheet");
@@ -373,7 +429,9 @@ fn the_manifest_is_written_last() {
     let mut store = Store::open(&out, false).expect("open");
     assert!(!out.exists(), "open changes nothing");
     store.write(page("index.html")).expect("write");
-    store.write(page("m/a_0000000000.html")).expect("write");
+    store
+        .write(page("m/a_0000000000000000000000000000000000000000.html"))
+        .expect("write");
     assert!(!out.join("sheet.json").exists());
     let made = store.finish().expect("finish");
     assert_eq!(made, manifest(&out));
@@ -381,7 +439,9 @@ fn the_manifest_is_written_last() {
     // the old manifest goes before the first file of the next sheet
     let mut store = Store::open(&out, true).expect("open");
     assert!(out.join("sheet.json").exists(), "open changes nothing");
-    store.write(page("m/b_0000000000.html")).expect("write");
+    store
+        .write(page("m/b_0000000000000000000000000000000000000000.html"))
+        .expect("write");
     assert!(!out.join("sheet.json").exists());
     drop(store);
 
@@ -764,6 +824,7 @@ fn only_the_paths_of_a_sheet_are_taken() {
         "docs/x.odt",
         "m/own.html",
         "m/a_000000000.html",
+        "m/a_0123456789.html",
         "img/a.webp",
         "plan/a.svg",
         "a/a.js",
@@ -778,8 +839,8 @@ fn only_the_paths_of_a_sheet_are_taken() {
         "index.html",
         "g/house.html",
         "g/special-2.html",
-        "g/dir_dz_gear_0123456789.html",
-        "m/a_0123456789.html",
+        "g/dir_dz_gear_0123456789012345678901234567890123456789.html",
+        "m/a_0123456789012345678901234567890123456789.html",
         &format!("img/{hash}.webp"),
         &format!("plan/{hash}.svg"),
         &format!("a/{hash}.js"),

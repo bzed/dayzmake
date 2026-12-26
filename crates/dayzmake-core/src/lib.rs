@@ -24,7 +24,9 @@
 //!   them to a version of a model.
 //! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
 //! - `sheet`: one record for each model of a selection (the buildings, all models or named models), with its
-//!   measurements, classes, building shape, floor plan and pictures (features `index` and `render`).
+//!   measurements, classes, building shape, floor plan and pictures (features `index` and `render`). The drawing
+//!   work of one model has a limit: a model above `sheet::PictureOptions::max_work` has no pictures. The method
+//!   `with_max_work` sets it.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, and the floor plans of `plan` as pictures, drawn on the
@@ -42,7 +44,8 @@
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton, with the files of the game that a model names.
 //! - [`warning`]: the warnings that library calls raise.
-//! - [`mod@error`]: the `error!` macro and the helpers that add context to an error.
+//! - [`mod@error`]: the `error!` macro, the helpers that add context to an error, and [`error::is_deceptive`],
+//!   which tells whether a character can change how a terminal or a page shows the text around it.
 //!
 //! The library never prints and never exits the process; every reader treats its input as hostile and
 //! returns errors instead of panicking.

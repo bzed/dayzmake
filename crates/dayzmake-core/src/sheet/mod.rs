@@ -28,7 +28,8 @@
 //! changed: see [`PictureOptions`]. With [`PictureOptions::draw`] off, a run draws nothing and gives only the
 //! stored pictures, for a first version of a catalogue. [`ModelRecord::picture_state`] says why a record has no
 //! pictures. One folder is for one selection, one set of mods and one
-//! set of options.
+//! set of options. The drawing work of one model has a limit ([`PictureOptions::max_work`], set with
+//! [`PictureOptions::with_max_work`]). A model above it has no pictures.
 //!
 //! [`remove_unused_pictures`] removes what a complete run does not need: the lists of other models and the pictures
 //! that no list names. Call it only after a complete run. Give it the pictures that you still use

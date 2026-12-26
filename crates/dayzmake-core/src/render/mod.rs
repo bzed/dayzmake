@@ -581,18 +581,23 @@ fn texture_reads(surface: &Surface) -> f64 {
     f64::from(u32::try_from(maps.count()).unwrap_or(u32::MAX).max(1))
 }
 
-fn render_in_bands(
-    scene: &Scene,
-    options: &RenderOptions,
-    band_rows: u32,
-) -> Result<RgbaImage, Error> {
+/// The work of a picture of the scene, without drawing it: the number of reads of maps and of rows of samples.
+///
+/// # Errors
+///
+/// As [`render()`].
+#[cfg(feature = "index")]
+pub(crate) fn work(scene: &Scene, options: &RenderOptions) -> Result<f64, Error> {
     check(scene, options)?;
-    let panels = sheet::panels(scene, options);
-    let triangles = || scene.triangles.iter().filter(|t| raster::drawable(t));
+    work_of(scene, &sheet::panels(scene, options))
+}
 
+/// The work of the panels of a picture, or an error when it is above the limits.
+fn work_of(scene: &Scene, panels: &[sheet::Panel]) -> Result<f64, Error> {
+    let triangles = || scene.triangles.iter().filter(|t| raster::drawable(t));
     let reads: Vec<f64> = scene.surfaces.iter().map(texture_reads).collect();
     let (mut work, mut map_reads) = (0.0, 0.0);
-    for panel in &panels {
+    for panel in panels {
         for triangle in triangles() {
             let (samples, rows) = raster::cost(&panel.frame, panel.plot(), triangle);
             work += samples + rows;
@@ -611,6 +616,17 @@ fn render_in_bands(
             }
         }
     }
+    Ok(map_reads)
+}
+
+fn render_in_bands(
+    scene: &Scene,
+    options: &RenderOptions,
+    band_rows: u32,
+) -> Result<RgbaImage, Error> {
+    check(scene, options)?;
+    let panels = sheet::panels(scene, options);
+    work_of(scene, &panels)?;
 
     let mut mipmaps = raster::Mipmaps::default();
     let paints: Vec<raster::Paint<'_>> = scene
