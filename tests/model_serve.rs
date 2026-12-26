@@ -18,8 +18,9 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use dayzmake::api::ApiContext;
 use dayzmake::api::steam::Branch;
@@ -50,8 +51,8 @@ const CHILD: &str = "DAYZMAKE_SERVE_TEST";
 /// A wait that only a hang reaches.
 const HANG: Duration = Duration::from_mins(2);
 
-/// The synthetic house, stretched by `scale`.
-fn model(scale: f32) -> Vec<u8> {
+/// The synthetic house, stretched by `scale`, whose visual LOD has `texture`.
+fn model(scale: f32, texture: &str) -> Vec<u8> {
     let mut p3d =
         P3D::read(&mut std::io::Cursor::new(house_mlod::mlod(&house::house()))).expect("own MLOD");
     for lod in &mut p3d.lods {
@@ -62,6 +63,9 @@ fn model(scale: f32) -> Vec<u8> {
     let mut visual = p3d.lods[0].clone();
     visual.resolution = 1.0;
     visual.taggs.clear();
+    for face in &mut visual.faces {
+        face.texture = texture.to_string();
+    }
     p3d.lods.insert(0, visual);
     let mut bytes = Vec::new();
     p3d.write(&mut bytes).expect("write MLOD");
@@ -103,9 +107,13 @@ impl World {
     }
 
     fn structures(&self, models: &[(&str, f32)]) {
+        self.structures_with(models, "");
+    }
+
+    fn structures_with(&self, models: &[(&str, f32)], texture: &str) {
         let bytes: Vec<(&str, Vec<u8>)> = models
             .iter()
-            .map(|(name, scale)| (*name, model(*scale)))
+            .map(|(name, scale)| (*name, model(*scale, texture)))
             .collect();
         let entries: Vec<(&str, &[u8])> = bytes.iter().map(|(n, b)| (*n, b.as_slice())).collect();
         write(
@@ -278,13 +286,6 @@ fn get(address: SocketAddr, path: &str) -> (u16, Vec<u8>) {
         .parse()
         .expect("status");
     (status, answer[end + 4..].to_vec())
-}
-
-/// The path of a file of the folder `folder` of the sheet, as the index page of the group names it.
-fn link_of(page: &str, folder: &str) -> String {
-    let start = page.find(&format!("{folder}/")).expect("a link");
-    let end = page[start..].find('"').expect("its end");
-    format!("/{}", &page[start..start + end])
 }
 
 fn stamp(size: u64) -> Vec<InputStamp> {
@@ -472,22 +473,6 @@ fn a_changed_pbo_gives_a_new_version() {
     assert_eq!(run.take(), Vec::<String>::new());
 
     let index = run.page("/");
-    let picture = link_of(&index, "img");
-    let (status, bytes) = run.get(&picture);
-    assert_eq!(status, 200);
-    let last = world.catalogues()[0].join("versions/2");
-    let page = fs::read(last.join("index.html")).expect("page");
-    // a download that runs while the next versions are written
-    let mut download = TcpStream::connect(run.serving.address()).expect("connect");
-    download.set_read_timeout(Some(HANG)).expect("timeout");
-    write!(
-        download,
-        "GET {picture} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
-    )
-    .expect("request");
-    let mut start = [0; 12];
-    download.read_exact(&mut start).expect("start");
-
     world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.25)]);
     run.check();
     assert_eq!(
@@ -495,30 +480,15 @@ fn a_changed_pbo_gives_a_new_version() {
         Vec::<String>::new(),
         "the files can still change"
     );
-    // while the version after version 2 is the current one, a visitor of version 2 still finds its files
-    let address = run.serving.address();
-    let (mut lines, mut found) = (Vec::new(), Vec::new());
-    run.serving.check(
-        &mut |line| {
-            if line.starts_with("Version 3") {
-                found.push((get(address, &picture), get(address, "/").1));
-            }
-            lines.push(line);
-        },
-        &mut run.warnings,
-    );
+    run.check();
     assert_eq!(
-        lines,
+        run.take(),
         [
             "Version 3: 2 models, 0 of 12 pictures",
             "Version 4: 2 models, 12 of 12 pictures",
         ]
     );
-    assert_eq!(found[0].0, (200, bytes.clone()));
-    assert_ne!(found[0].1, page);
-    let mut rest = Vec::new();
-    download.read_to_end(&mut rest).expect("rest");
-    assert!(rest.ends_with(&bytes));
+    assert_ne!(run.page("/"), index);
     run.check();
     assert_eq!(run.take(), Vec::<String>::new());
 }
@@ -539,7 +509,10 @@ fn a_version_is_not_written_into_a_folder_that_is_served() {
         run.take().last().map(String::as_str),
         Some("Version 4: 2 models, 12 of 12 pictures")
     );
-    assert_eq!(folders(&versions), [versions.join("3"), versions.join("4")]);
+    assert_eq!(
+        folders(&versions),
+        [versions.join("2"), versions.join("3"), versions.join("4")]
+    );
     let served_now = tree(&versions.join("4"));
     run.update();
     assert_eq!(
@@ -739,6 +712,458 @@ fn too_little_disk_is_an_error_that_names_both_sizes() {
     assert!(error.contains("500 MB"), "{error}");
     assert!(error.contains("900 kB"), "{error}");
     assert!(error.contains("1.0 GB"), "{error}");
+}
+
+const MINUTE: Duration = Duration::from_mins(1);
+
+/// The paths of the URLs of the pictures of the version in `folder`.
+fn pictures_of(folder: &Path) -> Vec<String> {
+    tree(&folder.join("img"))
+        .keys()
+        .map(|path| format!("/img/{}", path.file_name().expect("name").to_string_lossy()))
+        .collect()
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    folders(dir)
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn an_open_page_keeps_its_pictures() {
+    let Some(world) = isolated("an_open_page_keeps_its_pictures") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    let versions = world.catalogues()[0].join("versions");
+    let open = pictures_of(&versions.join("2"));
+    assert_ne!(open.len(), 0);
+    let found = |run: &Run| open.iter().filter(|p| run.get(p).0 == 200).count();
+
+    world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.75)]);
+    run.check();
+    run.check();
+    assert_eq!(found(&run), open.len(), "after the last version of a run");
+    run.serving.expire(Instant::now() + MINUTE * 9);
+    assert_eq!(found(&run), open.len(), "before its time");
+    run.serving.expire(Instant::now() + MINUTE * 11);
+    assert!(found(&run) < open.len(), "after its time");
+    assert_eq!(names(&versions), ["3", "4"]);
+    assert_eq!(run.get("/").0, 200);
+}
+
+#[test]
+fn a_second_complete_version_replaces_the_oldest() {
+    let Some(world) = isolated("a_second_complete_version_replaces_the_oldest") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    let versions = world.catalogues()[0].join("versions");
+    for scale in [1.5, 2.0] {
+        world.structures(&[("a.p3d", scale), ("b.p3d", 1.25)]);
+        run.check();
+        run.check();
+    }
+    assert_eq!(names(&versions), ["4", "5", "6"]);
+    let before = pictures_of(&versions.join("4"));
+    assert!(before.iter().all(|p| run.get(p).0 == 200));
+
+    // the complete versions are known after a start
+    drop(run);
+    let run = Run::open(&world, &[], Settings::default());
+    assert_eq!(names(&versions), ["4", "5", "6"]);
+    assert!(before.iter().all(|p| run.get(p).0 == 200));
+}
+
+#[test]
+fn a_download_runs_through_the_swaps() {
+    const SIZE: usize = 32 * 1024 * 1024;
+    let Some(world) = isolated("a_download_runs_through_the_swaps") else {
+        return;
+    };
+    drop(Run::open(&world, &[], Settings::default()));
+    // a version of an earlier process with a file that no buffer of a socket holds
+    let version = world.catalogues()[0].join("versions/1");
+    let name = format!("img/{}.webp", "1".repeat(40));
+    write(&version.join(&name), &vec![7; SIZE]);
+    let manifest = format!(
+        r#"{{"files":{{"{name}":{{"size":{SIZE},"sha1":"{}","content_type":"image/webp"}}}}}}"#,
+        "1".repeat(40)
+    );
+    write(&version.join("sheet.json"), manifest.as_bytes());
+    write(&version.join("complete"), b"");
+
+    let settings = Settings::default().with_keep_complete(Duration::ZERO);
+    let mut run = Run::open(&world, &[], settings);
+    let mut download = TcpStream::connect(run.serving.address()).expect("connect");
+    download.set_read_timeout(Some(HANG)).expect("timeout");
+    write!(
+        download,
+        "GET /{name} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+    )
+    .expect("request");
+    let mut start = [0; 12];
+    download.read_exact(&mut start).expect("start");
+    run.update();
+    world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.25)]);
+    run.update();
+    assert!(!version.exists());
+    assert_eq!(run.get(&format!("/{name}")).0, 404);
+    let mut rest = Vec::new();
+    download.read_to_end(&mut rest).expect("rest");
+    let body = rest.len().checked_sub(SIZE).expect("the whole file");
+    assert_eq!(rest[body..], vec![7; SIZE]);
+}
+
+fn read_only(folder: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(folder, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+#[test]
+fn a_run_that_fails_while_drawing_keeps_the_complete_version() {
+    let Some(world) = isolated("a_run_that_fails_while_drawing_keeps_the_complete_version") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    run.take();
+    let folder = world.catalogues()[0].clone();
+    let complete = pictures_of(&folder.join("versions/2"));
+    world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.75)]);
+    // no picture can be stored; the folder of the versions can still be written
+    read_only(&folder, 0o555);
+    for _ in 0..6 {
+        run.check();
+    }
+    read_only(&folder, 0o755);
+    assert_eq!(run.take(), ["Version 3: 2 models, 0 of 12 pictures"]);
+    assert_eq!(names(&folder.join("versions")), ["2", "3"]);
+    assert!(complete.iter().all(|p| run.get(p).0 == 200));
+    let notes = run.notes();
+    assert_eq!(
+        notes.matches("the last version stays").count(),
+        1,
+        "{notes}"
+    );
+    run.check();
+    assert_eq!(run.take(), ["Version 4: 2 models, 12 of 12 pictures"]);
+}
+
+/// The free bytes that [`free`] gives, in the process of one test.
+static FREE: AtomicU64 = AtomicU64::new(1 << 50);
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the type of the function that gives the free space"
+)]
+fn free(_: &Path) -> std::io::Result<u64> {
+    Ok(FREE.load(Ordering::Relaxed))
+}
+
+/// The reads of the free space until one says that the disk is full; 0 for never.
+static FULL_AT: AtomicU64 = AtomicU64::new(0);
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the type of the function that gives the free space"
+)]
+fn full_once(_: &Path) -> std::io::Result<u64> {
+    let left = FULL_AT.load(Ordering::Relaxed);
+    FULL_AT.store(left.saturating_sub(1), Ordering::Relaxed);
+    Ok(if left == 1 { 500_000_000 } else { 1 << 50 })
+}
+
+#[test]
+fn the_disk_is_checked_while_the_pictures_are_drawn() {
+    let Some(world) = isolated("the_disk_is_checked_while_the_pictures_are_drawn") else {
+        return;
+    };
+    let settings = Settings::default()
+        .with_free_space(full_once)
+        .with_disk_check_every(1);
+    let mut run = Run::open(&world, &[], settings);
+    run.take();
+    let lines = &mut run.lines;
+    let error = run
+        .serving
+        .update(
+            &mut |line| {
+                // the second look at the disk after the first version is that of the second model that is
+                // drawn; the version after the drawing would be the third
+                FULL_AT.store(2, Ordering::Relaxed);
+                lines.push(line);
+            },
+            &mut run.warnings,
+        )
+        .expect_err("full");
+    assert!(error.to_string().contains("not enough disk"), "{error}");
+    assert_eq!(run.take(), ["Version 1: 2 models, 0 of 12 pictures"]);
+}
+
+#[test]
+fn a_full_disk_is_said_once() {
+    let Some(world) = isolated("a_full_disk_is_said_once") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default().with_free_space(free));
+    run.update();
+    run.take();
+    world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.75)]);
+    FREE.store(900_000_000, Ordering::Relaxed);
+    run.check();
+    run.check();
+    let after_one = run.warnings.warnings().len();
+    for less in 1..5 {
+        FREE.store(900_000_000 - less * 7_000_000, Ordering::Relaxed);
+        run.check();
+    }
+    assert_eq!(run.warnings.warnings().len(), after_one, "{}", run.notes());
+    assert_eq!(run.take(), Vec::<String>::new());
+}
+
+#[test]
+fn a_second_outage_is_said_again() {
+    let Some(world) = isolated("a_second_outage_is_said_again") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    let gone = world.root.join("gone");
+    for outage in 1..=2 {
+        fs::rename(&world.game, &gone).expect("away");
+        run.check();
+        run.check();
+        fs::rename(&gone, &world.game).expect("back");
+        run.check();
+        let notes = run.notes();
+        assert_eq!(
+            notes.matches("the last version stays").count(),
+            outage,
+            "{notes}"
+        );
+    }
+}
+
+#[test]
+fn a_warning_is_not_said_for_each_version() {
+    let Some(world) = isolated("a_warning_is_not_said_for_each_version") else {
+        return;
+    };
+    world.structures_with(&[("a.p3d", 1.0)], "dz\\gone\\wall_co.paa");
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    let count = |run: &Run| run.notes().matches("render-missing-texture").count();
+    assert_eq!(count(&run), 1, "{}", run.notes());
+    run.update();
+    assert_eq!(count(&run), 1, "{}", run.notes());
+}
+
+/// A Steam library with the workshop folder of an alias mod that has no addons.
+fn broken_alias(world: &World) {
+    let apps = world.root.join("nosteam/steamapps");
+    write(&apps.join("appmanifest_221100.acf"), b"\"AppState\" {}\n");
+    let folder = apps.join("workshop/content/221100/1559212036");
+    fs::create_dir_all(&folder).expect("mod");
+    read_only(&folder, 0);
+}
+
+#[test]
+fn a_skipped_mod_is_said_once() {
+    let Some(world) = isolated("a_skipped_mod_is_said_once") else {
+        return;
+    };
+    broken_alias(&world);
+    let mut context = world.context();
+    context.mods = "aliases".to_string();
+    let mut args = ServeArgs::default();
+    args.listen = Some("127.0.0.1:0");
+    let mut warnings = Warnings::new();
+    let mut serving = Serving::open(
+        context,
+        args,
+        Settings::default(),
+        &mut |_| {},
+        &mut warnings,
+    )
+    .expect("open");
+    serving.update(&mut |_| {}, &mut warnings).expect("update");
+    let notes: Vec<String> = warnings
+        .warnings()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let notes = notes.join("\n");
+    assert_eq!(notes.matches("skipping mod cf").count(), 1, "{notes}");
+}
+
+#[test]
+fn a_game_that_moves_is_found_again() {
+    let Some(world) = isolated("a_game_that_moves_is_found_again") else {
+        return;
+    };
+    let steam = world.root.join("nosteam");
+    let second = world.root.join("library");
+    let manifest = b"\"AppState\"\n{\n\t\"installdir\"\t\"DayZ\"\n\t\"buildid\"\t\"1\"\n}\n";
+    write(
+        &steam.join("steamapps/libraryfolders.vdf"),
+        format!("\"path\"\t\"{}\"\n", second.display()).as_bytes(),
+    );
+    write(&steam.join("steamapps/appmanifest_221100.acf"), manifest);
+    fs::create_dir_all(steam.join("steamapps/common")).expect("common");
+    fs::create_dir_all(second.join("steamapps/common")).expect("common");
+    fs::rename(&world.game, steam.join("steamapps/common/DayZ")).expect("install");
+
+    let mut context = world.context();
+    context.dayz = None;
+    let mut args = ServeArgs::default();
+    args.listen = Some("127.0.0.1:0");
+    let mut warnings = Warnings::new();
+    let mut lines = Vec::new();
+    let mut serving = Serving::open(
+        context,
+        args,
+        Settings::default(),
+        &mut |_| {},
+        &mut warnings,
+    )
+    .expect("open");
+    serving
+        .update(&mut |line| lines.push(line), &mut warnings)
+        .expect("update");
+    lines.clear();
+
+    fs::rename(
+        steam.join("steamapps/common/DayZ"),
+        second.join("steamapps/common/DayZ"),
+    )
+    .expect("move");
+    fs::rename(
+        steam.join("steamapps/appmanifest_221100.acf"),
+        second.join("steamapps/appmanifest_221100.acf"),
+    )
+    .expect("manifest");
+    serving.check(&mut |line| lines.push(line), &mut warnings);
+    assert!(!lines.is_empty(), "{:?}", warnings.warnings());
+}
+
+#[test]
+fn a_number_without_room_is_left_alone() {
+    let Some(world) = isolated("a_number_without_room_is_left_alone") else {
+        return;
+    };
+    drop(Run::open(&world, &[], Settings::default()));
+    let odd = world.catalogues()[0].join(format!("versions/{}", u64::MAX));
+    write(&odd.join("sheet.json"), b"{\"files\":{}}");
+    write(&odd.join("mine"), b"mine");
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    run.update();
+    assert_eq!(run.get("/").0, 200);
+    assert!(odd.join("mine").exists());
+}
+
+#[test]
+fn a_link_in_place_of_the_catalogue_is_refused() {
+    let Some(world) = isolated("a_link_in_place_of_the_catalogue_is_refused") else {
+        return;
+    };
+    drop(Run::open(&world, &[], Settings::default()));
+    let folder = world.catalogues()[0].clone();
+    fs::remove_dir_all(&folder).expect("remove");
+    let theirs = world.root.join("theirs");
+    write(&theirs.join("versions/thesis/text.txt"), b"mine");
+    write(&theirs.join("versions/7/text.txt"), b"mine");
+    std::os::unix::fs::symlink(&theirs, &folder).expect("link");
+    let open = || {
+        let mut args = ServeArgs::default();
+        args.listen = Some("127.0.0.1:0");
+        Serving::open(
+            world.context(),
+            args,
+            Settings::default(),
+            &mut |_| {},
+            &mut Warnings::new(),
+        )
+    };
+    let error = open().err().expect("a link").to_string();
+    assert!(error.contains("link"), "{error}");
+    assert_eq!(tree(&theirs).len(), 2);
+
+    // a link in place of the versions, then of the lock
+    fs::remove_file(&folder).expect("remove");
+    fs::create_dir(&folder).expect("mkdir");
+    std::os::unix::fs::symlink(theirs.join("versions"), folder.join("versions")).expect("link");
+    assert!(open().is_err());
+    assert_eq!(tree(&theirs).len(), 2);
+    fs::remove_file(folder.join("versions")).expect("remove");
+    fs::remove_file(folder.join("serve.lock")).ok();
+    std::os::unix::fs::symlink(world.root.join("outside"), folder.join("serve.lock"))
+        .expect("link");
+    assert!(open().is_err());
+    assert!(!world.root.join("outside").exists());
+}
+
+#[test]
+fn only_versions_are_removed() {
+    let Some(world) = isolated("only_versions_are_removed") else {
+        return;
+    };
+    drop(Run::open(&world, &[], Settings::default()));
+    let versions = world.catalogues()[0].join("versions");
+    let theirs = world.root.join("theirs");
+    write(&theirs.join("text.txt"), b"mine");
+    for name in ["thesis/text.txt", "007/text.txt", "8"] {
+        write(&versions.join(name), b"mine");
+    }
+    std::os::unix::fs::symlink(&theirs, versions.join("9")).expect("link");
+    let mut run = Run::open(&world, &[], Settings::default());
+    for _ in 0..3 {
+        run.update();
+    }
+    for name in ["thesis/text.txt", "007/text.txt", "8", "9/text.txt"] {
+        assert_eq!(fs::read(versions.join(name)).expect(name), b"mine");
+    }
+    assert_eq!(run.get("/").0, 200);
+}
+
+#[test]
+fn a_deleted_cache_is_made_again() {
+    let Some(world) = isolated("a_deleted_cache_is_made_again") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    run.take();
+    fs::remove_dir_all(world.cache.join("sheet")).expect("delete");
+    run.check();
+    assert!(!run.take().is_empty(), "{}", run.notes());
+    assert!(run.notes().contains("removed"), "{}", run.notes());
+    assert_eq!(run.get("/").0, 200);
+
+    // another process takes the catalogue
+    fs::remove_dir_all(world.cache.join("sheet")).expect("delete");
+    let mut other = Run::open(&world, &[], Settings::default());
+    other.update();
+    run.check();
+    run.check();
+    assert_eq!(run.take(), Vec::<String>::new());
+    let notes = run.notes();
+    assert_eq!(notes.matches("serves this catalogue").count(), 1, "{notes}");
+    assert_eq!(other.get("/").0, 200);
+    drop(other);
+    run.check();
+    assert!(!run.take().is_empty(), "{}", run.notes());
+    assert_eq!(run.get("/").0, 200);
 }
 
 /// The lines of the stdout of a serve, with a limit against a hang.

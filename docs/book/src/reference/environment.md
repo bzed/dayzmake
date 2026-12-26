@@ -81,7 +81,7 @@ there).
 | `<cache>/shapes-vanilla-<branch>.json`, `<cache>/shapes-mod-<name>-<branch>-<hash>.json` | The sizes of the models of the game and of one mod (`model`). |
 | `<cache>/pictures/<sha1>.png`, `<sha1>.json` | The pictures of `model render`, at most 256 MiB together. The `.json` file has the warnings of its picture and the number of empty attachment slots. |
 | `<cache>/sheet/<sha1>/` | The pictures of `model sheet` and `model serve`, one folder for each selection, list of mods and branch. It has no size limit. |
-| `<cache>/sheet/<sha1>/versions/<n>/`, `serve.lock` | The versions that `model serve` serves, and the file that it locks. It keeps the last two versions. |
+| `<cache>/sheet/<sha1>/versions/<n>/`, `serve.lock` | The versions that `model serve` serves, and the file that it locks. It keeps the last two versions and the newest complete ones (see [Old pages](model.md#old-pages)). |
 | `<cache>/pictures/.size` | The total size of the pictures and the time when dayzmake last read the folder. All programs that use the folder share it. |
 | `*.biprivatekey`, `*.bikey`, `*.bisign` | Keys and signatures. dayzmake writes private keys with mode `0600`. |
 

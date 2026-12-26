@@ -1,31 +1,41 @@
 //! `dayzmake model serve`: keeps a catalogue of models current and serves it.
 //!
-//! The catalogue is that of `model sheet`. [`Serving`](crate::commands::model_serve::Serving) keeps it in the folder of the catalogue below the `sheet`
-//! folder of the cache: the pictures, and `versions/<n>/`, one complete folder for each version. A version is
-//! never written again. The server gets a new [`Version`](crate::serve::Version) when its folder is finished, so it never gives a file
-//! that is being written. The current version and the one before it stay on the disk; a file that did not change
-//! is a hard link to the file of the version before, or to the picture in the folder of the catalogue.
+//! The catalogue is that of `model sheet`. [`Serving`](crate::commands::model_serve::Serving) keeps it in the folder
+//! of the catalogue below the `sheet` folder of the cache: the pictures, and `versions/<n>/`, one complete folder
+//! for each version. A version is never written again. The server gets a new [`Version`](crate::serve::Version)
+//! when its folder is finished, so it never gives a file that is being written. A file that did not change is a hard
+//! link to the file of the version before, or to the picture in the folder of the catalogue.
 //!
 //! A run makes a first version with the stored pictures only, then draws the others and makes a new version at
-//! most once in [`Settings::publish_every`](crate::commands::model_serve::Settings::publish_every), and one when all are drawn. A run that fails keeps the last version.
-//! A file of the game or of a mod that changes during a run ends the run, so that no version is of mixed files.
+//! most once in [`Settings::publish_every`](crate::commands::model_serve::Settings::publish_every), and one when
+//! all are drawn. A version is complete when no model waits for its pictures. A run that fails keeps the last
+//! version. A file of the game or of a mod that changes during a run ends the run, so that no version is of mixed
+//! files.
 //!
-//! [`Watch`](crate::commands::model_serve::Watch) says from the sizes and times of the PBOs when the catalogue is to be made again.
+//! The current version and the one before it stay, also the newest complete version, and for
+//! [`Settings::keep_complete`](crate::commands::model_serve::Settings::keep_complete) the complete version before
+//! that one.
+//!
+//! [`Watch`](crate::commands::model_serve::Watch) says from the sizes and times of the PBOs when the catalogue is
+//! to be made again.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod kept;
+
+use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
-use std::io::Error;
+use std::io::{Error, ErrorKind};
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use self::kept::{Kept, Published, remove_others};
 use super::model::LANGUAGE;
-use super::model_sheet::{self, Chosen, catalogue_folder};
+use super::model_sheet::{self, Chosen, catalogue_folder, own_folder};
 use crate::api::ApiContext;
 use crate::api::models::{Loaded, load_catalogue_with_build, locate_sources};
 use crate::serve::{Limits, Server, Version, serve};
-use crate::sheet::{Manifest, Store, finished};
+use crate::sheet::{Manifest, Store};
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 use dayzmake_core::index::cache::InputStamp;
@@ -34,13 +44,15 @@ use dayzmake_core::sheet::{
     ModelRecord, PictureOptions, PictureState, Shot, UnusedOptions, remove_unused_pictures, select,
     sheet,
 };
-use dayzmake_core::warning::{Warning, WarningSink};
+use dayzmake_core::warning::{Warning, WarningKind, WarningSink};
 
 /// The address without `--listen`.
 const LISTEN: &str = "127.0.0.1:8765";
 /// The seconds between two checks without `--interval`, and the smallest number.
 const INTERVAL: u64 = 60;
 const SHORTEST_INTERVAL: u64 = 5;
+/// How long the complete version before the newest complete one stays.
+const KEEP_COMPLETE: Duration = Duration::from_mins(10);
 /// The bytes of the disk of the cache that stay free.
 const KEEP_FREE: u64 = 1_000_000_000;
 /// About the bytes of the pictures and pages of one model: of a building, and on the average of all models.
@@ -50,6 +62,8 @@ const PER_MODEL: u64 = 220_000;
 const DISK_CHECK_EVERY: usize = 16;
 /// The most different warnings that are remembered so that they are not said again.
 const MOST_REMEMBERED: usize = 10_000;
+/// The start of the error of a disk that is too full.
+const NO_DISK: &str = "not enough disk";
 /// The name of the lock file in the folder of a catalogue, and of the folder of its versions.
 const LOCK: &str = "serve.lock";
 const VERSIONS: &str = "versions";
@@ -134,6 +148,10 @@ pub struct Settings {
     pub free_space: fn(&Path) -> Result<u64, Error>,
     /// The least time between two versions while pictures are drawn; one minute by default.
     pub publish_every: Duration,
+    /// How long the complete version before the newest complete one stays; 10 minutes by default.
+    pub keep_complete: Duration,
+    /// The models between two looks at the free disk while pictures are drawn; 16 by default.
+    pub disk_check_every: usize,
 }
 
 impl Default for Settings {
@@ -141,6 +159,8 @@ impl Default for Settings {
         Self {
             free_space: |folder| fs4::available_space(folder),
             publish_every: Duration::from_mins(1),
+            keep_complete: KEEP_COMPLETE,
+            disk_check_every: DISK_CHECK_EVERY,
         }
     }
 }
@@ -153,19 +173,26 @@ impl Settings {
         self
     }
 
+    /// Sets [`Settings::keep_complete`].
+    #[must_use]
+    pub fn with_keep_complete(mut self, keep_complete: Duration) -> Self {
+        self.keep_complete = keep_complete;
+        self
+    }
+
+    /// Sets [`Settings::disk_check_every`].
+    #[must_use]
+    pub fn with_disk_check_every(mut self, models: usize) -> Self {
+        self.disk_check_every = models;
+        self
+    }
+
     /// Sets [`Settings::publish_every`].
     #[must_use]
     pub fn with_publish_every(mut self, publish_every: Duration) -> Self {
         self.publish_every = publish_every;
         self
     }
-}
-
-/// A version on the disk.
-struct Published {
-    folder: PathBuf,
-    manifest: Manifest,
-    table: Arc<Version>,
 }
 
 /// What a run needs for each version.
@@ -192,13 +219,18 @@ pub struct Serving {
     folder: PathBuf,
     /// The table that the server reads.
     served: Arc<Mutex<Arc<Version>>>,
-    current: Option<Published>,
-    previous: Option<Published>,
+    kept: Kept,
     /// The number of the next version.
     next: u64,
     watch: Watch,
     /// The files of the last load.
     inputs: Option<Inputs>,
+    /// The game folder of the last load.
+    game: PathBuf,
+    /// The files of the last version that was published.
+    published_for: Option<Vec<InputStamp>>,
+    /// The number of models of the last note about the disk.
+    disk_noted: usize,
     /// Draw all pictures again, until a run did it.
     redraw: bool,
     /// The warnings that were given.
@@ -206,8 +238,8 @@ pub struct Serving {
     /// The failure that was said last.
     failure: Option<String>,
     _server: Server,
-    /// Locked as long as this lives.
-    _lock: File,
+    /// Locked as long as this lives; [`None`] when it was lost and could not be taken again.
+    lock: Option<Lock>,
 }
 
 /// Passes on each warning once, so that a later version does not repeat those of an earlier one.
@@ -218,6 +250,11 @@ struct Once<'a> {
 
 impl WarningSink for Once<'_> {
     fn warn(&mut self, warning: Warning) {
+        // a note can have numbers that change; the caller says each one only when it is news
+        if warning.kind == WarningKind::Note {
+            self.inner.warn(warning);
+            return;
+        }
         let key = format!(
             "{:?} {}{}",
             warning.name,
@@ -272,17 +309,23 @@ impl Serving {
                  the models of the game and the mods."
             )));
         }
-        let sources = locate_sources(&ctx, warnings)?;
+        let mut said = BTreeSet::new();
+        let mut once = Once {
+            inner: warnings,
+            said: &mut said,
+        };
+        let sources = locate_sources(&ctx, &mut once)?;
+        let game = sources
+            .first()
+            .map(|(_, root)| root.clone())
+            .unwrap_or_default();
         let roots = sources
             .iter()
             .map(|(name, root)| (name.as_str(), Some(root.as_path())));
         let folder = catalogue_folder(&ctx, args.all, args.names, roots)?;
-        let lock = lock(&folder)?;
-        let (current, previous, next) = restore(&folder.join(VERSIONS))?;
-        let table = current.as_ref().map_or_else(
-            || Arc::new(Version::new(Path::new(""), &Manifest::default(), None)),
-            |published| Arc::clone(&published.table),
-        );
+        let lock = Lock::take(&folder)?;
+        let (kept, next) = restore(&folder, settings.keep_complete)?;
+        let table = Arc::new(kept.table());
         let served = Arc::new(Mutex::new(table));
         let running = serve(listener, Arc::clone(&served), Limits::default())?;
         out(format!("Serving http://{address}/"));
@@ -298,15 +341,17 @@ impl Serving {
             address,
             folder,
             served,
-            current,
-            previous,
+            kept,
             next,
             watch: Watch::default(),
             inputs: None,
-            said: BTreeSet::new(),
+            game,
+            published_for: None,
+            disk_noted: 0,
+            said,
             failure: None,
             _server: running,
-            _lock: lock,
+            lock: Some(lock),
         })
     }
 
@@ -324,39 +369,104 @@ impl Serving {
 
     /// Whether there is a version to serve.
     fn has_version(&self) -> bool {
-        self.current.is_some()
+        self.kept.current().is_some()
     }
 
     /// One check: when the files of the game or of a mod changed and are still, or the last run failed, makes the
-    /// catalogue again. It gives a line to `out` for each new version. A run that fails gives one note to
-    /// `warnings`, and the same note not again until a run succeeds.
+    /// catalogue again. It does so too when the cache of the catalogue was removed. It gives a line to `out` for each
+    /// new version. A run that fails gives one note to `warnings`, and the same note not again until a check finds
+    /// all in order.
     pub fn check(&mut self, out: &mut dyn FnMut(String), warnings: &mut dyn WarningSink) {
+        self.expire(Instant::now());
+        let removed = match self.hold(warnings) {
+            Ok(removed) => removed,
+            Err(why) => {
+                self.fail(&why, warnings);
+                return;
+            }
+        };
         let action = match &self.inputs {
             // nothing was loaded yet
+            _ if removed => Action::Generate,
             None => Action::Generate,
             Some(inputs) => match inputs.current() {
                 Ok(stamps) => self.watch.observe(Some(stamps)),
                 Err(why) => {
                     self.fail(&why, warnings);
-                    self.watch.observe(None)
+                    if self.has_moved() {
+                        Action::Generate
+                    } else {
+                        self.watch.observe(None)
+                    }
                 }
             },
         };
-        if action == Action::Generate
-            && let Err(why) = self.update(out, warnings)
-        {
-            self.fail(&why, warnings);
+        match action {
+            Action::Nothing => self.failure = None,
+            Action::Generate => {
+                if let Err(why) = self.update(out, warnings) {
+                    self.fail(&why, warnings);
+                }
+            }
+            Action::Wait => {}
         }
+    }
+
+    /// Whether the game folder of the last load is gone and the game is in another one.
+    fn has_moved(&self) -> bool {
+        // the warnings of the search come again with the run
+        !self.game.is_dir()
+            && locate_sources(&self.ctx, &mut Silent)
+                .is_ok_and(|sources| sources.first().is_some_and(|(_, game)| *game != self.game))
+    }
+
+    /// Drops the complete version whose time is over at `now`, see [`Settings::keep_complete`].
+    pub fn expire(&mut self, now: Instant) {
+        if self.lock.as_ref().is_some_and(Lock::is_own) && self.kept.expire(now) {
+            self.serve_kept();
+            remove_others(&self.folder.join(VERSIONS), &self.kept.folders());
+        }
+    }
+
+    /// Makes sure that the lock file and the current version are the own ones. When the cache was removed, takes
+    /// the lock again and reads what is there; true then.
+    fn hold(&mut self, warnings: &mut dyn WarningSink) -> Result<bool, Error> {
+        let own = self.lock.as_ref().is_some_and(Lock::is_own);
+        if own && self.kept.current().is_none_or(Published::is_there) {
+            return Ok(false);
+        }
+        // another process can have written here, so nothing of before is served
+        self.lock = None;
+        self.kept = Kept::default();
+        self.serve_kept();
+        let lock = Lock::take(&self.folder)?;
+        let (kept, next) = restore(&self.folder, self.settings.keep_complete)?;
+        self.lock = Some(lock);
+        self.kept = kept;
+        self.next = self.next.max(next);
+        self.published_for = None;
+        self.watch = Watch::default();
+        self.serve_kept();
+        warnings.warn(Warning::note(
+            "The cache of the catalogue was removed or changed; the catalogue is made again.",
+        ));
+        Ok(true)
+    }
+
+    /// Gives the server the table of the versions that stay.
+    fn serve_kept(&self) {
+        *self.served.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(self.kept.table());
     }
 
     /// Says why the last version stays, once for each reason.
     fn fail(&mut self, why: &Error, warnings: &mut dyn WarningSink) {
         let why = printable(&why.to_string());
-        if self.failure.as_ref() != Some(&why) {
+        let reason = reason_of(&why);
+        if self.failure.as_ref() != Some(&reason) {
             warnings.warn(Warning::note(format!(
                 "The update failed, and the last version stays: {why}"
             )));
-            self.failure = Some(why);
+            self.failure = Some(reason);
         }
     }
 
@@ -372,6 +482,7 @@ impl Serving {
         out: &mut dyn FnMut(String),
         warnings: &mut dyn WarningSink,
     ) -> Result<(), Error> {
+        self.hold(warnings)?;
         // taken out, so that the sink can be used beside `self`
         let mut said = std::mem::take(&mut self.said);
         let mut once = Once {
@@ -415,6 +526,9 @@ impl Serving {
             }
         }
         self.inputs = Some(loaded.inputs.clone());
+        if let Some(game) = loaded.roots.get("vanilla") {
+            self.game.clone_from(game);
+        }
         let stamps = loaded.inputs.stamps();
         // a file that changes from here on is seen at a later check
         self.watch.failed(Some(stamps.clone()));
@@ -455,8 +569,10 @@ impl Serving {
                         .is_some_and(|r| r.picture_state == PictureState::Waiting)
             })
             .collect();
-        self.check_disk(waiting.len(), warnings)?;
-        self.publish(&source, &records, out)?;
+        self.check_disk(waiting.len())?;
+        self.note_disk(waiting.len(), warnings);
+        // a run that is tried again must not replace a version with one that has not more
+        self.publish_if_news(&source, &records, &stamps, waiting.is_empty(), out)?;
 
         if !waiting.is_empty() {
             let todo: Vec<String> = waiting
@@ -476,15 +592,15 @@ impl Serving {
                         *there = record;
                     }
                     done = done.saturating_add(1);
-                    if done % DISK_CHECK_EVERY == 0 {
-                        self.check_disk(0, &mut Silent)?;
+                    if done.is_multiple_of(self.settings.disk_check_every.max(1)) {
+                        self.check_disk(0)?;
                     }
                     if done < todo.len() && published.elapsed() >= self.settings.publish_every {
                         if !loaded.inputs.unchanged() {
                             changed = true;
                             return Err(error!("the files changed"));
                         }
-                        self.publish(&source, &records, out)?;
+                        self.publish_if_news(&source, &records, &stamps, false, out)?;
                         published = Instant::now();
                     }
                     Ok(())
@@ -495,7 +611,7 @@ impl Serving {
                 return Ok(false);
             }
             drawn?;
-            self.publish(&source, &records, out)?;
+            self.publish_if_news(&source, &records, &stamps, true, out)?;
         }
         self.redraw = false;
         self.ctx.refresh = false;
@@ -504,28 +620,30 @@ impl Serving {
         Ok(true)
     }
 
-    /// An error when the disk of the cache has not room for the pictures of `models` models and the space that
-    /// stays free. Says how much the pictures need.
-    fn check_disk(&self, models: usize, warnings: &mut dyn WarningSink) -> Result<(), Error> {
+    /// The bytes that the pictures of `models` models need.
+    fn needed(&self, models: usize) -> u64 {
         let each = if self.all { PER_MODEL } else { PER_BUILDING };
-        let needed = u64::try_from(models)
+        u64::try_from(models)
             .unwrap_or(u64::MAX)
-            .saturating_mul(each);
-        let free = (self.settings.free_space)(&self.folder)
-            .map_err(|why| error!("cannot read the free space of the cache: {why}"))?;
-        if needed > 0 {
-            warnings.warn(Warning::note(format!(
-                "Note: the pictures of {} need about {} of disk; {} are free.",
-                count(models, "model"),
-                size(needed),
-                size(free)
-            )));
-        }
+            .saturating_mul(each)
+    }
+
+    fn free(&self) -> Result<u64, Error> {
+        (self.settings.free_space)(&self.folder)
+            .map_err(|why| error!("cannot read the free space of the cache: {why}"))
+    }
+
+    /// An error when the disk of the cache has not room for the pictures of `models` models and the space that
+    /// stays free.
+    fn check_disk(&self, models: usize) -> Result<(), Error> {
+        let (needed, free) = (self.needed(models), self.free()?);
         if free < needed.saturating_add(KEEP_FREE) {
+            let pictures = match needed {
+                0 => String::new(),
+                _ => format!("the pictures need about {} and ", size(needed)),
+            };
             return Err(error!(
-                "not enough disk: the pictures need about {} and {} stay free, but the disk of the cache has \
-                 only {} free",
-                size(needed),
+                "{NO_DISK}: {pictures}{} stay free, but the disk of the cache has only {} free",
                 size(KEEP_FREE),
                 size(free)
             ));
@@ -533,43 +651,85 @@ impl Serving {
         Ok(())
     }
 
+    /// Says how much disk the pictures of `models` models need, when their number is news.
+    fn note_disk(&mut self, models: usize, warnings: &mut dyn WarningSink) {
+        if models == 0 || models == self.disk_noted {
+            return;
+        }
+        // the check before this one read the free space; a failure now takes only the note
+        let Ok(free) = self.free() else {
+            return;
+        };
+        self.disk_noted = models;
+        warnings.warn(Warning::note(format!(
+            "Note: the pictures of {} need about {} of disk; {} are free.",
+            count(models, "model"),
+            size(self.needed(models)),
+            size(free)
+        )));
+    }
+
+    /// Publishes `records`, unless they were published for the same files before and have not more pictures than
+    /// the current version and still wait for some.
+    fn publish_if_news(
+        &mut self,
+        source: &Source<'_>,
+        records: &[ModelRecord],
+        stamps: &[InputStamp],
+        complete: bool,
+        out: &mut dyn FnMut(String),
+    ) -> Result<(), Error> {
+        let drawn: usize = records.iter().map(|r| r.pictures.len()).sum();
+        let repeated = self.published_for.as_deref() == Some(stamps);
+        let more = self.kept.current().is_none_or(|c| drawn > c.drawn);
+        if complete || !repeated || more {
+            self.publish(source, records, complete, out)?;
+            self.published_for = Some(stamps.to_vec());
+        }
+        Ok(())
+    }
+
     /// Writes the version of `records` into a new folder, gives it to the server and removes the versions that
-    /// are not the last two.
+    /// do not stay.
     fn publish(
         &mut self,
         source: &Source<'_>,
         records: &[ModelRecord],
+        complete: bool,
         out: &mut dyn FnMut(String),
     ) -> Result<(), Error> {
+        if !self.lock.as_ref().is_some_and(Lock::is_own) {
+            return Err(error!(
+                "the cache of the catalogue was removed during the run"
+            ));
+        }
         let number = self.next;
         let versions = self.folder.join(VERSIONS);
+        own_folder(&versions)?;
         let folder = versions.join(number.to_string());
+        // the folder is new: the next number is above each one that is there
+        fs::create_dir_all(&versions)
+            .and_then(|()| fs::create_dir(&folder))
+            .map_err(|why| error!("cannot make {}: {why}", shown(&folder)))?;
         let manifest = self
-            .write_version(&folder, source, records)
+            .write_version(&folder, source, records, complete)
             .inspect_err(|_| {
                 // what stays is removed at the next start
                 let _ = fs::remove_dir_all(&folder);
             })?;
-        let table = Arc::new(Version::new(
-            &folder,
-            &manifest,
-            self.current.as_ref().map(|c| &*c.table),
-        ));
-        *self.served.lock().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&table);
-        self.next = number.saturating_add(1);
-        self.previous = self.current.replace(Published {
+        let drawn = records.iter().map(|r| r.pictures.len()).sum();
+        let version = Published {
             folder,
             manifest,
-            table,
-        });
-        let keep: Vec<&Path> = self
-            .current
-            .iter()
-            .chain(&self.previous)
-            .map(|p| p.folder.as_path())
-            .collect();
-        remove_others(&versions, &keep);
-        let drawn = records.iter().map(|r| r.pictures.len()).sum();
+            complete,
+            drawn,
+        };
+        let now = Instant::now();
+        self.kept.add(version, now, self.settings.keep_complete);
+        self.kept.expire(now);
+        self.serve_kept();
+        self.next = number.saturating_add(1);
+        remove_others(&versions, &self.kept.folders());
         let all = records.len().saturating_mul(Shot::SIX.len());
         out(format!(
             "Version {number}: {}, {} of {} pictures",
@@ -585,31 +745,34 @@ impl Serving {
         folder: &Path,
         source: &Source<'_>,
         records: &[ModelRecord],
+        complete: bool,
     ) -> Result<Manifest, Error> {
-        self.check_disk(0, &mut Silent)?;
-        if folder.exists() {
-            fs::remove_dir_all(folder)
-                .map_err(|why| error!("cannot remove {}: {why}", shown(folder)))?;
-        }
+        self.check_disk(0)?;
         let earlier = self
-            .current
-            .as_ref()
+            .kept
+            .current()
             .map(|c| (c.folder.as_path(), &c.manifest));
         let mut store = Store::open(folder, false)?.sharing(earlier);
         let mut pages = model_sheet::pages(source.loaded, source.title, source.build, source.cut);
         for record in records {
             model_sheet::write_record(&mut store, &mut pages, record)?;
         }
-        model_sheet::finish_site(store, pages)
+        let manifest = model_sheet::finish_site(store, pages)?;
+        if complete {
+            Published::mark_complete(folder)
+                .map_err(|why| error!("cannot write in {}: {why}", shown(folder)))?;
+        }
+        Ok(manifest)
     }
 
-    /// Removes the pictures that the run and the two versions do not use.
+    /// Removes the pictures that the run and the kept versions do not use.
     fn remove_pictures(&self, models: Vec<String>, warnings: &mut dyn WarningSink) {
+        if !self.lock.as_ref().is_some_and(Lock::is_own) {
+            return;
+        }
         let keep = self
-            .current
-            .iter()
-            .chain(&self.previous)
-            .flat_map(|p| p.manifest.files.keys())
+            .kept
+            .files()
             .filter_map(|path| path.strip_prefix("img/")?.strip_suffix(".webp"))
             .map(ToString::to_string);
         let options = UnusedOptions::new(models).with_keep(keep);
@@ -686,86 +849,83 @@ fn shown(path: &Path) -> String {
     printable(&path.display().to_string())
 }
 
-/// The lock of the folder of a catalogue, which no other process holds.
-fn lock(folder: &Path) -> Result<File, Error> {
-    fs::create_dir_all(folder).map_err(|why| error!("cannot make {}: {why}", shown(folder)))?;
-    let path = folder.join(LOCK);
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(|why| error!("cannot open {}: {why}", shown(&path)))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(error!(
-            "another dayzmake serves this catalogue already: {}",
-            shown(folder)
-        )),
-        Err(TryLockError::Error(why)) => Err(error!("cannot lock {}: {why}", shown(&path))),
-    }
+/// The locked lock file of a catalogue.
+struct Lock {
+    file: File,
+    path: PathBuf,
 }
 
-/// The last two finished versions below `versions`, the newest first, and the number of the next one. All else
-/// below it is removed. Call it only with the lock.
-fn restore(versions: &Path) -> Result<(Option<Published>, Option<Published>, u64), Error> {
-    let failed = |why: Error| error!("{}: {why}", shown(versions));
-    match fs::symlink_metadata(versions) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(error!("{} is no folder", shown(versions))),
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok((None, None, 1)),
-        Err(why) => return Err(failed(why)),
+impl Lock {
+    /// The lock of the folder of a catalogue, which no other process holds.
+    fn take(folder: &Path) -> Result<Self, Error> {
+        own_folder(folder)?;
+        fs::create_dir_all(folder).map_err(|why| error!("cannot make {}: {why}", shown(folder)))?;
+        let path = folder.join(LOCK);
+        let mut options = File::options();
+        options.write(true);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => {
+                return Err(error!(
+                    "{} is a symbolic link or no file; remove it",
+                    shown(&path)
+                ));
+            }
+            // fails for a symbolic link that another program makes now
+            Err(why) if why.kind() == ErrorKind::NotFound => {
+                options.create_new(true);
+            }
+            Err(why) => return Err(error!("{}: {why}", shown(&path))),
+        }
+        let file = options
+            .open(&path)
+            .map_err(|why| error!("cannot open {}: {why}", shown(&path)))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self { file, path }),
+            Err(TryLockError::WouldBlock) => Err(error!(
+                "another dayzmake serves this catalogue already: {}",
+                shown(folder)
+            )),
+            Err(TryLockError::Error(why)) => Err(error!("cannot lock {}: {why}", shown(&path))),
+        }
     }
-    let mut found = BTreeMap::new();
-    for entry in fs::read_dir(versions).map_err(failed)? {
-        let entry = entry.map_err(failed)?;
-        let number: Option<u64> = entry.file_name().to_str().and_then(|n| n.parse().ok());
-        if let Some(number) = number
-            && entry.file_type().map_err(failed)?.is_dir()
-            && let Some(manifest) = finished(&entry.path())
+
+    /// Whether the file at the path is still the locked one. Windows does not let another program replace it
+    /// while it is open, so there it only has to be there.
+    fn is_own(&self) -> bool {
+        let Ok(there) = fs::symlink_metadata(&self.path) else {
+            return false;
+        };
+        #[cfg(unix)]
         {
-            found.insert(number, (entry.path(), manifest));
+            use std::os::unix::fs::MetadataExt as _;
+            self.file
+                .metadata()
+                .is_ok_and(|held| (held.dev(), held.ino()) == (there.dev(), there.ino()))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = &self.file;
+            there.is_file()
         }
     }
-    let next = found.keys().next_back().map_or(1, |n| n.saturating_add(1));
-    let mut newest = found.into_values().rev();
-    let (last, before) = (newest.next(), newest.next());
-    let publish = |(folder, manifest): (PathBuf, Manifest), earlier: Option<&Version>| {
-        let table = Arc::new(Version::new(&folder, &manifest, earlier));
-        Published {
-            folder,
-            manifest,
-            table,
-        }
-    };
-    let previous = before.map(|version| publish(version, None));
-    let current = last.map(|version| publish(version, previous.as_ref().map(|p| &*p.table)));
-    let keep: Vec<&Path> = current
-        .iter()
-        .chain(&previous)
-        .map(|p| p.folder.as_path())
-        .collect();
-    remove_others(versions, &keep);
-    Ok((current, previous, next))
 }
 
-/// Removes all that is in `versions` but `keep`. A file that is open on Windows stays until a later start.
-fn remove_others(versions: &Path, keep: &[&Path]) {
-    let Ok(entries) = fs::read_dir(versions) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if keep.contains(&path.as_path()) {
-            continue;
-        }
-        // neither follows a symbolic link; what cannot be removed now is tried again
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            let _ = fs::remove_dir_all(&path);
-        } else {
-            let _ = fs::remove_file(&path);
-        }
+/// The versions that an earlier process left in the folder of a catalogue, see [`Kept::restore`].
+fn restore(folder: &Path, stay: Duration) -> Result<(Kept, u64), Error> {
+    let versions = folder.join(VERSIONS);
+    own_folder(&versions)?;
+    Kept::restore(&versions, Instant::now(), stay)
+        .map_err(|why| error!("{}: {why}", shown(&versions)))
+}
+
+/// What of a failure says whether it is the same as the last one: without the numbers, which can be the time in
+/// a name or the free space of a disk.
+fn reason_of(why: &str) -> String {
+    if why.starts_with(NO_DISK) {
+        return NO_DISK.to_string();
     }
+    why.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
 
 /// `600 models`, `1 model`.

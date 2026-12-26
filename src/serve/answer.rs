@@ -99,6 +99,21 @@ impl Version {
         }
     }
 
+    /// Also gives the files of the version `older` that have the hash of their content in the name, so that a page
+    /// of it still works.
+    #[must_use]
+    pub fn keeping(mut self, older: &Version) -> Self {
+        let older = older.files.iter();
+        for (url, entry) in older
+            .filter(|(url, entry)| entry.content_type != HTML && !self.files.contains_key(*url))
+        {
+            self.earlier
+                .entry(url.clone())
+                .or_insert_with(|| entry.clone());
+        }
+        self
+    }
+
     /// The entry of the path of a URL. The path is only compared; it never becomes a part of a file path.
     fn entry(&self, url: &str) -> Option<&Entry> {
         let url = if url == "/" { "/index.html" } else { url };

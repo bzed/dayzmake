@@ -2,7 +2,8 @@
 //! `dayzmake-core`, the pages from [`crate::sheet`]; this module chooses the models and writes each file when it
 //! is made.
 
-use std::io::Error;
+use std::fs;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use sha1::{Digest, Sha1};
@@ -222,5 +223,22 @@ pub(super) fn catalogue_folder<'a>(
             add(root.as_os_str().as_encoded_bytes());
         }
     }
-    Ok(sheet_dir()?.join(hex(&hash.finalize())))
+    let folder = sheet_dir()?.join(hex(&hash.finalize()));
+    own_folder(&folder)?;
+    Ok(folder)
+}
+
+/// An error when something else than a folder of the cache is at `path`: files in it are replaced and removed, so
+/// a symbolic link must not lead elsewhere.
+pub(super) fn own_folder(path: &Path) -> Result<(), Error> {
+    let shown = || printable(&path.display().to_string());
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(error!(
+            "{} is a symbolic link or no folder; remove it",
+            shown()
+        )),
+        Err(why) if why.kind() == ErrorKind::NotFound => Ok(()),
+        Err(why) => Err(error!("{}: {why}", shown())),
+    }
 }

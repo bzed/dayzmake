@@ -998,24 +998,51 @@ Notes and warnings go to standard error. The command gives each warning only onc
 4. Then it starts again at step 1. It reads the list of the mods again. It draws a model again only when a file of
    its pictures changed.
 
-A run that fails keeps the last version, and the command says why in one line. Examples are a game that an update
+A run that fails keeps the last version, and the command says why in one line. It says the same reason once, until
+a check finds all in order. Examples are a game that an update
 removed, a full disk and a name that has no model. The command tries again at the next check. An error before the
 first version ends the command. A file that changes during a run also ends that run, so that no version has mixed
 files. A mod that you install later is found when another file changes, or at the next start.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
-once. The server keeps the files of the version before the current one, so that a page which a visitor loaded before
-the change still works.
+once.
+
+### Old pages
+
+A visitor loads a picture when he scrolls to it. So a page that he loaded before a change needs files of an older
+version. A version is *complete* when no model waits for its pictures. The server keeps these versions:
+
+- the current version and the one before it;
+- the newest complete version;
+- the complete version before that one, for 10 minutes after the newer one. A still newer complete version ends
+  this time at once.
+
+A page of an older version can miss pictures and plans. Load the page again then. A run that fails does not remove
+the newest complete version.
 
 ### The disk
 
 The pictures and the versions are in the folder `sheet` of the [cache](environment.md). A file that did not change
 is a hard link, so a version needs little disk space. The command says how much disk the missing pictures need. For
 the buildings, that is about 0.3 GB, and with `--all` about 2.2 GB. It stops the run when less than 1 GB would stay
-free. It deletes the versions before the last two, and the pictures that no version uses.
+free. It deletes the versions that it does not keep, and the pictures that no kept version uses.
+
+You can delete the cache while the command runs. The next check says so and makes the catalogue again.
+
+The folder of a catalogue, its `versions` folder and its `serve.lock` cannot be symbolic links. To put the cache on
+another disk, set `DAYZMAKE_CACHE`.
 
 Only one `model serve` can use a catalogue at a time. A second one with the same game, mods and selection ends with
 an error.
+
+### The memory
+
+The command keeps the records of all models in memory while it draws. Measured on one machine, with 3 threads:
+
+| Catalogue | Peak | Between two checks |
+|---|---|---|
+| buildings (660 models) | 1.3 GB | 0.6 GB |
+| `--all` (10,623 models) | 1.7 GB | 1.2 GB |
 
 ### The server
 

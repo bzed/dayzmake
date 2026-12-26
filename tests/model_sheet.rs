@@ -308,6 +308,26 @@ fn a_bad_number_of_threads_is_an_error() {
 }
 
 #[test]
+fn a_link_in_place_of_the_picture_folder_is_refused() {
+    let world = World::new();
+    world.made(&[], &world.out("first"), &[]);
+    let folder = fs::read_dir(world.cache.join("sheet"))
+        .expect("picture folders")
+        .next()
+        .expect("one")
+        .expect("entry")
+        .path();
+    fs::remove_dir_all(&folder).expect("remove");
+    let theirs = world.out("theirs");
+    write(&theirs.join("note.txt"), b"mine");
+    symlink(&theirs, &folder).expect("link");
+    let out = world.out("sheet");
+    let stderr = world.refused(&[], &out, &[]);
+    assert!(stderr.contains("link"), "{stderr}");
+    assert_eq!(files(&theirs).len(), 1);
+}
+
+#[test]
 fn a_folder_with_other_files_is_refused() {
     let world = World::new();
     let out = world.out("sheet");
