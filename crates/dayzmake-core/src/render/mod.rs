@@ -5,6 +5,8 @@
 //! materials and the proxy models from an [`Assets`] of the caller. [`render()`] and [`model_scene`] read no files
 //! themselves. The same scene gives the same bytes on every machine.
 //!
+//! [`render_plan`] draws the floor plan of a model (see [`crate::plan`]) into an image.
+//!
 //! With the feature `index`, the module also has what a program needs to draw an object of an install:
 //! `LookupAssets` reads the files of the game and the mods, `entry_scene_options` gives the options of an entry
 //! of the catalogue, and `PictureCache` keeps the pictures. Many threads and programs can use one folder of pictures.
@@ -207,6 +209,7 @@ mod cache;
 #[cfg(feature = "index")]
 mod catalogue;
 mod glyphs;
+mod plan;
 mod raster;
 mod scene;
 mod sheet;
@@ -218,6 +221,7 @@ mod turn;
 pub use cache::{Drawing, PictureCache, PictureKey};
 #[cfg(feature = "index")]
 pub use catalogue::{LookupAssets, entry_scene_options};
+pub use plan::render_plan;
 pub use scene::{Assets, SceneOptions, model_scene};
 pub use turn::Turn;
 
@@ -423,6 +427,7 @@ pub struct RenderOptions {
     pub theme: Theme,
     /// The colour behind the model, as RGBA with straight alpha. The default is the page colour of
     /// [`Theme::Light`] (236, 238, 242), opaque.
+    /// [`render_plan`] draws the default colour of the theme as the ground colour of the plan.
     pub background: [u8; 4],
     /// The turn of the camera around the vertical axis. The default is 0. Only [`View::Angled`] can have a turn
     /// that is not a multiple of 90 degrees.

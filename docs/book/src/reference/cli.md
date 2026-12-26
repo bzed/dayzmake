@@ -11,7 +11,7 @@ section for each command.
 | Keys and signatures | `keygen`, `sign`, `verify` | [Keys and signatures](signing.md) |
 | Textures | `paa2img`, `img2paa` | [Textures](paa.md) |
 | Script API | `api class`, `api find`, `api sub`, `api enum`, `api chain`, `api src`, `api grep`, `api defines`, `api update`, `api mods` | [Script API](api.md) |
-| Object sizes, pictures and placement | `model info`, `model render`, `model find` | [Models: model](model.md) |
+| Object sizes, pictures, floor plans and placement | `model info`, `model render`, `model plan`, `model find` | [Models: model](model.md) |
 | Faults of editable models | `model check` | [Models: model](model.md#dayzmake-model-check) |
 | Differences of editable models | `model diff` | [Models: model](model.md#dayzmake-model-diff) |
 | Edits of editable models | `model edit` | [Models: model](model.md#dayzmake-model-edit) |

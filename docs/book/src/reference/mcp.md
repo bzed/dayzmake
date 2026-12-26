@@ -45,7 +45,7 @@ See also: [Using dayzmake from an MCP client](../guides/mcp.md), [Script API: ap
 
 A successful `tools/call` returns `{"content": [{"type": "text", "text": "..."}], "isError": false}`. A tool that
 fails returns the same shape with `isError: true` and the error message as the text. The server keeps running.
-[`model_render`](#model_render) adds a content item with the picture.
+[`model_render`](#model_render) and [`model_plan`](#model_plan) add a content item with the picture.
 
 - The warnings of the call come first: `warnings:` and one line for each warning, then a blank line, then the output.
   A cut never removes them. Each call has its own limit of ten warnings for each name.
@@ -284,6 +284,38 @@ The text can have more lines after the first one:
 When the drawing gives warnings, the text starts with `warnings:`, one line for each warning and a blank line (see
 [Results and errors](#results-and-errors)). [`model render`](model.md#dayzmake-model-render) says what the picture
 shows and how to read it.
+
+### model_plan
+
+The floor plan of one model, so that the agent can see where the doors are.
+
+| Argument | Type | Required | Meaning |
+|---|---|---|---|
+| `name` | string | yes | A class name, a model path, or a `.p3d` file on disk. |
+| `target` | string | no | Write the plan to this file. It must end in `.svg` or `.png`. |
+| `cut` | number or string | no | The height at which the walls are cut, as [`--cut`](model.md#dayzmake-model-plan). 1.2 without it. |
+| `background` | string | no | `light` or `dark`. `light` without it. Not with an SVG target. |
+| `size` | integer (&ge; 0) | no | Width and height of the picture, 64 to 4096 pixels; 1024 without it. Not with an SVG target. |
+| `force` | boolean | no | Replace an existing target. |
+| `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
+| `experimental` | boolean | no | Use the experimental branch instead of stable. |
+| `mods` | string | no | Also read these mods, comma separated, as for [api_config](#api_config). Without it only vanilla is read. |
+| `refresh` | boolean | no | Read all models and configs again. |
+
+Result: two content items. The first is a text, the second the plan as a PNG picture in MCP image content. The answer
+has the picture also for an SVG target. A call that fails has only the text.
+
+| Call | Text |
+|---|---|
+| without `target` | `plan of <model> (1024 x 1024 px)` |
+| PNG `target` | `wrote <target> (1024 x 1024 px)` |
+| SVG `target` | `wrote <target>` |
+
+For a turned class, two `Turned:` lines follow. For a model [without doors](model.md#models-without-doors), a `No doors:` line says why.
+[`model plan`](model.md#dayzmake-model-plan) says how to read the plan.
+
+For an SVG `target`, the returned picture is 1024 px and light. The call writes the file before it draws the picture.
+When it cannot draw the picture, the file stays, and the text has a `No picture:` line in place of the picture.
 
 ### model_check
 

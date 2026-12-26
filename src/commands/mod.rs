@@ -17,6 +17,8 @@ pub mod model_diff;
 pub mod model_edit;
 /// `model export` and `model import`: MLOD models as JSON.
 pub mod model_json;
+/// `model plan`: the floor plan of a model.
+pub mod model_plan;
 /// `dayzmake navmesh`.
 pub mod navmesh;
 /// `dayzmake inspect` for models.

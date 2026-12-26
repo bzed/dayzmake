@@ -85,7 +85,7 @@ features:
 	$(CARGO) clippy -p dayzmake-core --no-default-features --features p3d-json --lib $(LOCKED) -- -D warnings
 	$(CARGO) test -p dayzmake-core --features p3d-json --lib --test p3d_json --test fuzz_seeds $(LOCKED)
 	$(CARGO) clippy -p dayzmake-core --all-features --all-targets $(LOCKED) -- -D warnings
-	$(CARGO) test -p dayzmake-core --features render --lib --test render --test render_scene $(LOCKED)
+	$(CARGO) test -p dayzmake-core --features render --lib --test render --test render_plan --test render_scene $(LOCKED)
 	$(CARGO) test -p dayzmake-core --features render --doc $(LOCKED)
 	$(CARGO) test -p dayzmake-core --no-default-features $(LOCKED)
 

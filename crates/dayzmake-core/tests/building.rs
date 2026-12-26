@@ -865,6 +865,16 @@ fn what_is_no_building_has_no_shape() {
 }
 
 #[test]
+fn a_mesh_has_components_when_one_has_a_face() {
+    let mut mesh = house(&walls(false), &[], &[]).collision;
+    assert!(mesh.has_components());
+    for selection in &mut mesh.selections {
+        selection.triangles = vec![u32::MAX];
+    }
+    assert!(!mesh.has_components());
+}
+
+#[test]
 fn a_model_without_a_collision_mesh_is_none() {
     let floor = roadway(&[FLOOR]);
     let bytes = model_bytes_with_meshes(None, floor.as_ref(), [0.0; 3], false);

@@ -20,9 +20,11 @@
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the
 //!   inner doors of a building model (MLOD or ODOL), and its category, style and number of storeys.
+//! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
-//! - `render`: scenes from models and their pictures, drawn on the processor (feature `render`). With `index`,
+//! - `render`: scenes from models and their pictures, and the floor plans of `plan` as pictures, drawn on the
+//!   processor (feature `render`). With `index`,
 //!   also the files and options of an object of an install, and a cache of the pictures.
 //! - [`paa`]: PAA textures, with conversion from and to images (feature `image`).
 //! - [`rvmat`]: `.rvmat` materials: their stages and the colour of a procedural texture.
@@ -59,7 +61,8 @@
 //! - `image` (default): `Paa::from_dynamic_image`, `Paa::to_dynamic_image` and the
 //!   re-exported `image` crate.
 //! - `navmesh` (default): the `navmesh` module.
-//! - `render`: the `render` module. It makes a scene from a model, draws it into an image and enables `image`.
+//! - `render`: the `render` module. It makes a scene from a model, draws it into an image, draws a floor
+//!   plan into an image and enables `image`.
 //!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` too.
 //! - `p3d-json`: the `p3d::json` module, the JSON form of MLOD models. It adds the `serde` and `serde_json`
 //!   dependencies.
@@ -153,6 +156,7 @@ pub mod pbo;
 #[cfg(feature = "no-replace")]
 #[cfg_attr(docsrs, doc(cfg(feature = "no-replace")))]
 pub mod persist;
+pub mod plan;
 pub mod preprocess;
 #[cfg(feature = "render")]
 #[cfg_attr(docsrs, doc(cfg(feature = "render")))]

@@ -127,7 +127,7 @@ The view from above, x to the right and z up, in the axes of the model file, cou
 | zero | a cross |
 | outside door | solid bar as wide as the door, filled arrow outwards, height of the sill |
 | opening | broken bar, hollow arrow outwards, height of the sill |
-| inner door | a bar without an arrow |
+| inner door | a bar without an arrow, with a tick of 0.7 m across the wall at each end |
 
 Doors, openings and inner doors differ in form and not only in colour. The plan has all outside doors and openings, at any
 height, as the Náves sheet has. It has an inner door only when the cut goes through its leaf. The table has all doors. A caller of core can switch each layer off and give its own marks.

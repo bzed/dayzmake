@@ -3,6 +3,7 @@
 # Fixture files are byte-exact test data: never convert line endings or
 # normalize them on any platform (golden tests compare against them).
 tests/fixtures/** -text
+crates/*/tests/fixtures/** -text
 
 # DayZ/Arma file formats are binary, keep git from ever touching them.
 *.bin binary
