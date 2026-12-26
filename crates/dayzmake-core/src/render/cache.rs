@@ -33,9 +33,9 @@ const MAX_NOTES: usize = 64 * 1024;
 /// A temporary file of this age was left by a process that was stopped; a write takes much less.
 const OLD_TEMP: Duration = Duration::from_hours(1);
 /// Version of what the drawing makes of the same inputs. Bump it when a picture changes; it is part of the name.
-const DRAWING_FORMAT: u32 = 3;
+pub(crate) const DRAWING_FORMAT: u32 = 3;
 /// The names of the warnings that the drawing gives. The notes of a picture hold only these.
-const WARNINGS: [&str; 4] = [MISSING_TEXTURE, MISSING_PROXY, TEXTURE_BUDGET, FILE_LIMIT];
+pub(crate) const WARNINGS: [&str; 4] = [MISSING_TEXTURE, MISSING_PROXY, TEXTURE_BUDGET, FILE_LIMIT];
 
 /// A drawn picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,8 +126,8 @@ pub struct PictureCache {
 
 /// The warnings of a drawing, up to [`MAX_NOTES`] bytes of their texts.
 #[derive(Default)]
-struct Budget {
-    warnings: Vec<Noted>,
+pub(crate) struct Budget {
+    pub(crate) warnings: Vec<Noted>,
     /// The bytes of the texts of `warnings`; past [`MAX_NOTES`] no more are kept.
     bytes: usize,
 }
@@ -382,7 +382,7 @@ fn removed(path: &Path) -> bool {
 }
 
 /// `bytes` as hex digits.
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(NAME);
     for byte in bytes {
         let _ = write!(hex, "{byte:02x}"); // writing to a String cannot fail

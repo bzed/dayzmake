@@ -602,7 +602,7 @@ impl<'a> ClassView<'a> {
 
     /// Whether the class at `path`, or one of its base classes, has the name `base`, without regard to case. A
     /// base that the config names but does not have counts too.
-    pub(super) fn derives_from(&mut self, path: &str, base: &str) -> bool {
+    pub(crate) fn derives_from(&mut self, path: &str, base: &str) -> bool {
         let Some(keys) = self.chain_of(path) else {
             return false;
         };

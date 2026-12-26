@@ -47,6 +47,15 @@ impl Turn {
         }))
     }
 
+    /// A turn of a literal number of degrees from 0 up to, but not including, 360.
+    #[cfg_attr(
+        not(feature = "index"),
+        expect(dead_code, reason = "the shots of a sheet use it")
+    )]
+    pub(crate) const fn exact(degrees: f64) -> Self {
+        Self(degrees)
+    }
+
     /// The angle in degrees, from 0 up to, but not including, 360.
     #[must_use]
     pub fn degrees(self) -> f64 {

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use dayzmake_core::error;
 pub use dayzmake_core::index::cache::{CacheOptions, Cacheable, InputStamp, dir_hash, stamps};
 use dayzmake_core::render::PictureCache;
-use dayzmake_core::warning::{Warning, WarningSink};
+use dayzmake_core::warning::WarningSink;
 
 /// The version of this program; a cache of another version is stale.
 const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -75,6 +75,17 @@ pub fn pictures() -> Result<PictureCache, Error> {
     ))
 }
 
+/// The options of the index cache of this program: [`cache_dir`], or no cache with the reason when there is
+/// none.
+#[must_use]
+pub fn options() -> CacheOptions {
+    match cache_dir() {
+        Ok(dir) => CacheOptions::new(dir, TOOL_VERSION),
+        Err(e) => CacheOptions::without_dir(e.to_string(), TOOL_VERSION),
+    }
+    .with_warning_names(WARNINGS)
+}
+
 /// The key must be a plain file stem. The core checks it again; this check keeps a bad key from creating the
 /// cache directory first.
 fn check_key(key: &str) -> Result<(), Error> {
@@ -107,25 +118,7 @@ pub fn cached<T: Cacheable>(
     build: impl FnOnce(&mut dyn WarningSink) -> Result<T, Error>,
 ) -> Result<T, Error> {
     check_key(key)?;
-    let Ok(dir) = cache_dir().inspect_err(|e| {
-        warnings.warn(Warning::new(
-            Some("api-cache"),
-            format!("{e}; the index is built without a cache"),
-        ));
-    }) else {
-        let want = stamps(inputs)?;
-        let mut index = build(warnings)?;
-        index.set_inputs(want);
-        return Ok(index);
-    };
-    dayzmake_core::index::cache::cached(
-        &CacheOptions::new(dir, TOOL_VERSION).with_warning_names(WARNINGS),
-        key,
-        inputs,
-        refresh,
-        warnings,
-        build,
-    )
+    dayzmake_core::index::cache::cached(&options(), key, inputs, refresh, warnings, build)
 }
 
 #[cfg(test)]
