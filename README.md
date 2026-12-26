@@ -29,6 +29,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- The MCP tool `model_check` answers with `isError: true` when it checked no model, or when it did not check a file
+  or a folder that you named (#205). The text and the JSON stay the same.
 - Messages show the bidirectional control characters of names from mods as `\u{202e}` and so on (#200).
 - New command `model serve`: it serves the catalogue of `model sheet` over HTTP, read-only, and makes it again when
   the game or a mod changes (#200).
@@ -914,7 +916,8 @@ Tools:
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
 - `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
-  `offset` and `length`.
+  `offset` and `length`. It fails when it checked no model, or when it did not check a file or a folder that you
+  named.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
   `double_sided`, `triangulate`, `mass`, `memory_points` and `add_proxies`.

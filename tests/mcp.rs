@@ -2556,10 +2556,42 @@ fn mcp_model_check_needs_no_install() {
         &[("STEAM_ROOT", &none), ("HOME", tmp.path())],
         tmp.path(),
     );
-    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    assert!(is_error(&r.replies[0]), "{}", r.stdout);
     assert_eq!(
         text(&r.replies[0]),
         "checked 0 models: 0 errors, 0 warnings, 0 notes\nno models to check"
+    );
+}
+
+#[test]
+fn mcp_model_check_fails_when_a_named_path_was_not_checked() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    fs::create_dir(tmp.path().join("empty")).expect("mkdir");
+    fs::create_dir(tmp.path().join("mixed")).expect("mkdir");
+    fs::write(tmp.path().join("mixed/a.p3d"), model_without_component()).expect("write");
+    fs::write(tmp.path().join("mixed/bad.p3d"), b"MLOD").expect("write");
+    let cases = [
+        (json!({"paths": ["a.p3d"]}), false),
+        (json!({"paths": ["a.p3d", "none.p3d"]}), true),
+        (json!({"paths": ["a.p3d", "none.p3d"], "json": true}), true),
+        (json!({"paths": ["empty"]}), true),
+        (json!({"paths": ["empty"], "json": true}), true),
+        // a bad file in a folder is a finding of the folder
+        (json!({"paths": ["mixed"]}), false),
+    ];
+    let calls: Vec<_> = (1..)
+        .zip(&cases)
+        .map(|(id, (args, _))| call(id, "model_check", args))
+        .collect();
+    let r = run(&calls, tmp.path());
+    for (reply, (args, wanted)) in r.replies.iter().zip(&cases) {
+        assert_eq!(is_error(reply), *wanted, "{args}: {}", text(reply));
+    }
+    assert!(
+        text(&r.replies[1]).contains("[model-no-component]"),
+        "{}",
+        r.stdout
     );
 }
 

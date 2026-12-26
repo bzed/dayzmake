@@ -50,15 +50,21 @@ const INVALID_PARAMS: i64 = -32602;
 
 type Args = Map<String, Value>;
 
-/// What a tool gives back: text, and for a picture the bytes of the PNG.
+/// What a tool gives back: text, and for a picture the bytes of the PNG. `is_error` marks a result
+/// that failed although the tool has an answer.
 struct ToolOutput {
     text: String,
     image: Option<Vec<u8>>,
+    is_error: bool,
 }
 
 impl From<String> for ToolOutput {
     fn from(text: String) -> Self {
-        Self { text, image: None }
+        Self {
+            text,
+            image: None,
+            is_error: false,
+        }
     }
 }
 
@@ -265,7 +271,7 @@ fn run_tool(name: &str, args: &Args, verbose: bool) -> Value {
             image = out.image;
             (
                 with_warnings(&window(&out.text, offset, length), &warnings),
-                false,
+                out.is_error,
             )
         }
         Ok(Err(e)) => (
@@ -1229,6 +1235,9 @@ fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<
     if name == "model_plan" {
         return model_plan_call(args, warnings);
     }
+    if name == "model_check" {
+        return model_check_call(args);
+    }
     text_tool_call(name, args, warnings).map(ToolOutput::from)
 }
 
@@ -1444,10 +1453,7 @@ fn model_tool_call(
     args: &Args,
     warnings: &mut dyn WarningSink,
 ) -> Result<String, Error> {
-    // a check, a diff, an edit and the JSON need no DayZ install
-    if name == "model_check" {
-        return model_check_call(args);
-    }
+    // a diff, an edit and the JSON need no DayZ install
     if name == "model_diff" {
         return model_diff_call(args);
     }
@@ -1484,8 +1490,10 @@ fn model_tool_call(
     Ok(lines.join("\n"))
 }
 
-/// `model_check`: the faults are the answer of the tool, so they are not a tool error.
-fn model_check_call(args: &Args) -> Result<String, Error> {
+/// `model_check`: the faults are the answer of the tool, so they are not a tool error. The call fails
+/// only when its answer is incomplete: no model was checked, or a path that the caller named was not
+/// checked.
+fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
     if matches!(args.get("paths"), None | Some(Value::Null)) {
         return Err(error!("missing required argument \"paths\""));
     }
@@ -1500,7 +1508,11 @@ fn model_check_call(args: &Args) -> Result<String, Error> {
         text.push('\n');
         text.push_str(&why);
     }
-    Ok(text)
+    Ok(ToolOutput {
+        text,
+        image: None,
+        is_error: report.incomplete,
+    })
 }
 
 /// `model_diff`: the differences are the answer of the tool, so they are not a tool error.
@@ -1610,6 +1622,7 @@ fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<Tool
     Ok(ToolOutput {
         text,
         image: Some(picture.png),
+        is_error: false,
     })
 }
 
@@ -1666,7 +1679,11 @@ fn model_plan_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOu
         text.push('\n');
         text.push_str(&line);
     }
-    Ok(ToolOutput { text, image })
+    Ok(ToolOutput {
+        text,
+        image,
+        is_error: false,
+    })
 }
 
 fn api_tool_call(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<String, Error> {

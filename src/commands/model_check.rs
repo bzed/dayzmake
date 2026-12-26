@@ -23,6 +23,8 @@ pub struct CheckReport {
     pub text: String,
     /// Why the status is 1.
     pub failed: Option<String>,
+    /// A path that the caller named cannot be read or is binarized, or no model was checked.
+    pub incomplete: bool,
 }
 
 #[derive(Serialize)]
@@ -67,7 +69,8 @@ impl From<&Finding> for Entry {
 /// A path to check. `error` is set when the folder search cannot read it.
 struct Target {
     path: PathBuf,
-    /// The user gave the path, so a binarized model is an error.
+    /// The user gave the path, so a binarized model is an error and a failure leaves the check
+    /// incomplete.
     named: bool,
     error: Option<Error>,
 }
@@ -79,24 +82,22 @@ enum Outcome {
     Binarized(&'static str),
 }
 
-/// All files with the extension `p3d` below `folder`, in the order of their paths. Links to folders
-/// are not followed, so the search has an end. Links to files count as files.
-fn search(folder: &Path) -> Vec<Target> {
+/// All files with the extension `p3d` below `root`, in the order of their paths. Links to folders
+/// are not followed, so the search has an end. Links to files count as files. Only `root` is named:
+/// it is the folder that the caller gave.
+fn search(root: &Path) -> Vec<Target> {
     let mut found = Vec::new();
-    let mut fail = |path: PathBuf, error: Option<Error>| {
-        found.push(Target {
-            path,
-            named: false,
-            error,
-        });
+    let mut fail = |named: bool, path: PathBuf, error: Option<Error>| {
+        found.push(Target { path, named, error });
     };
     // a list in place of recursion: the depth of the folders has no limit
-    let mut folders = vec![folder.to_path_buf()];
+    let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
+        let named = folder == root;
         let entries = match fs::read_dir(&folder) {
             Ok(entries) => entries,
             Err(error) => {
-                fail(folder, Some(error));
+                fail(named, folder, Some(error));
                 continue;
             }
         };
@@ -104,7 +105,7 @@ fn search(folder: &Path) -> Vec<Target> {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
-                    fail(folder.clone(), Some(error));
+                    fail(named, folder.clone(), Some(error));
                     break;
                 }
             };
@@ -114,9 +115,11 @@ fn search(folder: &Path) -> Vec<Target> {
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("p3d"));
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => folders.push(path),
-                Ok(kind) if is_model && !(kind.is_symlink() && path.is_dir()) => fail(path, None),
+                Ok(kind) if is_model && !(kind.is_symlink() && path.is_dir()) => {
+                    fail(false, path, None);
+                }
                 Ok(_) => {}
-                Err(error) => fail(path, Some(error)),
+                Err(error) => fail(false, path, Some(error)),
             }
         }
     }
@@ -165,7 +168,8 @@ fn count(count: usize, one: &str) -> String {
 }
 
 /// Checks each model: a file, or all files with the extension `p3d` in a folder and its subfolders.
-/// Notes are in the text only with `notes`; the summary and the JSON always have them.
+/// Notes are in the text only with `notes`; the summary and the JSON always have them. The report is
+/// incomplete when a path that the caller named was not checked, or when there was no model to check.
 ///
 /// # Errors
 ///
@@ -191,6 +195,7 @@ pub fn cmd_check(models: &[PathBuf], json: bool, notes: bool) -> Result<CheckRep
         notes: 0,
     };
     let mut checked = 0usize;
+    let mut incomplete = false;
     let mut text = String::new();
     for target in targets {
         let outcome = match target.error {
@@ -229,6 +234,9 @@ pub fn cmd_check(models: &[PathBuf], json: bool, notes: bool) -> Result<CheckRep
             }
             Err(why) => {
                 answer.errors += 1;
+                // a named path that was not checked leaves the answer incomplete; a bad file that
+                // the search found in a named folder is a finding of that folder
+                incomplete |= target.named;
                 // a write to a String does not fail
                 let _ = writeln!(text, "{shown}: error: {}", printable(&why));
                 Model {
@@ -267,5 +275,9 @@ pub fn cmd_check(models: &[PathBuf], json: bool, notes: bool) -> Result<CheckRep
             );
         }
     }
-    Ok(CheckReport { text, failed })
+    Ok(CheckReport {
+        text,
+        failed,
+        incomplete: incomplete || checked == 0,
+    })
 }

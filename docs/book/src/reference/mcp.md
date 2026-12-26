@@ -45,7 +45,8 @@ See also: [Using dayzmake from an MCP client](../guides/mcp.md), [Script API: ap
 
 A successful `tools/call` returns `{"content": [{"type": "text", "text": "..."}], "isError": false}`. A tool that
 fails returns the same shape with `isError: true` and the error message as the text. The server keeps running.
-[`model_render`](#model_render) and [`model_plan`](#model_plan) add a content item with the picture.
+[`model_check`](#model_check) also sets `isError: true` when its answer is incomplete; its text is then its usual
+output. [`model_render`](#model_render) and [`model_plan`](#model_plan) add a content item with the picture.
 
 - The warnings of the call come first: `warnings:` and one line for each warning, then a blank line, then the output.
   A cut never removes them. Each call has its own limit of ten warnings for each name.
@@ -333,6 +334,13 @@ Find the faults of editable (MLOD) models. It needs no DayZ install.
 Result: The text of [`dayzmake model check`](model.md#dayzmake-model-check). Faults in the models do not make the call
 fail. When the command line would end with status 1, the last line of the text gives the reason, for example
 `the check found 1 error` or `no models to check`. With `json`, the result is the JSON only.
+
+The call sets `isError: true` in two cases:
+
+- It checked no model. A folder without `.p3d` files, or a folder that holds only binarized models, is such a case.
+- It did not check a path that you named: a missing file, a file that it cannot read, a binarized model file, or a
+  folder that it cannot read. A bad file that the search of a folder finds is not such a case. That file is a finding
+  of the folder, and the call does not fail when it checked another model.
 
 The summary and the reason are at the end of the output. For a cut result, call again with `offset` to read them. Each
 call checks the models again.
