@@ -21,13 +21,15 @@
 
 mod kept;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::io::{Error, ErrorKind};
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use sha1::{Digest, Sha1};
 
 use self::kept::{Kept, Published, remove_others};
 use super::model::LANGUAGE;
@@ -60,8 +62,10 @@ const PER_BUILDING: u64 = 450_000;
 const PER_MODEL: u64 = 220_000;
 /// The models between two looks at the free disk while pictures are drawn.
 const DISK_CHECK_EVERY: usize = 16;
-/// The most different warnings that are remembered so that they are not said again.
-const MOST_REMEMBERED: usize = 10_000;
+/// The most different warnings that are remembered so that they are not said again: 2 MB of hashes.
+const MOST_REMEMBERED: usize = 100_000;
+/// The most new warnings of one name that a run passes on, without `--verbose`.
+const MOST_OF_A_NAME: u32 = 10;
 /// The start of the error of a disk that is too full.
 const NO_DISK: &str = "not enough disk";
 /// The name of the lock file in the folder of a catalogue, and of the folder of its versions.
@@ -205,6 +209,11 @@ struct Source<'a> {
 
 /// A catalogue that is served: [`Serving::open`], then [`Serving::update`] once and [`Serving::check`] each
 /// interval. The drop stops the server and frees the catalogue.
+///
+/// Each run gives the warnings that no earlier run found, at most ten of one name, and then for each name the number
+/// of the others; with [`ServeArgs::verbose`] it gives all. A run that finds nothing new gives no warning. Give a
+/// sink without a limit of its own, such as [`Warnings::unlimited`](dayzmake_core::warning::Warnings::unlimited): a
+/// limit of the sink would count for the life of the server.
 #[non_exhaustive]
 pub struct Serving {
     ctx: ApiContext,
@@ -233,8 +242,8 @@ pub struct Serving {
     disk_noted: usize,
     /// Draw all pictures again, until a run did it.
     redraw: bool,
-    /// The warnings that were given.
-    said: BTreeSet<String>,
+    /// The warnings that were found, see [`Once`].
+    said: BTreeSet<[u8; 20]>,
     /// The failure that was said last.
     failure: Option<String>,
     _server: Server,
@@ -242,10 +251,55 @@ pub struct Serving {
     lock: Option<Lock>,
 }
 
-/// Passes on each warning once, so that a later version does not repeat those of an earlier one.
+/// Passes on the new warnings of one run: each warning once, so that a later version does not repeat those of an
+/// earlier one, and at most [`MOST_OF_A_NAME`] of one name. [`Once::finish`] says how many of a name it did not
+/// pass on. Those count as said too, so that a run that finds nothing new says nothing.
 struct Once<'a> {
     inner: &'a mut dyn WarningSink,
-    said: &'a mut BTreeSet<String>,
+    /// A SHA-1 of each warning that was found.
+    said: &'a mut BTreeSet<[u8; 20]>,
+    /// The number of new warnings of each name in this run.
+    found: BTreeMap<&'static str, u32>,
+    /// The most of one name that are passed on.
+    most: u32,
+}
+
+impl<'a> Once<'a> {
+    fn new(
+        inner: &'a mut dyn WarningSink,
+        said: &'a mut BTreeSet<[u8; 20]>,
+        verbose: bool,
+    ) -> Self {
+        Self {
+            inner,
+            said,
+            found: BTreeMap::new(),
+            most: if verbose { u32::MAX } else { MOST_OF_A_NAME },
+        }
+    }
+
+    /// Says for each name how many warnings were not passed on.
+    fn finish(self) {
+        for (name, found) in self.found {
+            let more = found.saturating_sub(self.most);
+            if more == 0 {
+                continue;
+            }
+            let were = if more == 1 {
+                "warning of type"
+            } else {
+                "warnings of type"
+            };
+            let was = if more == 1 { "was" } else { "were" };
+            self.inner.warn(Warning::new(
+                None,
+                format!(
+                    "{more} {were} \"{name}\" {was} suppressed to prevent spam. Use \"-v\" to see all, or \
+                     \"-w {name}\" to disable these warnings entirely."
+                ),
+            ));
+        }
+    }
 }
 
 impl WarningSink for Once<'_> {
@@ -255,17 +309,29 @@ impl WarningSink for Once<'_> {
             self.inner.warn(warning);
             return;
         }
-        let key = format!(
+        // muted
+        if self.inner.is_suppressed(warning.name) {
+            return;
+        }
+        let key: [u8; 20] = Sha1::digest(format!(
             "{:?} {}{}",
             warning.name,
             warning.location(),
             warning.message
-        );
+        ))
+        .into();
         if self.said.contains(&key) {
             return;
         }
         if self.said.len() < MOST_REMEMBERED {
             self.said.insert(key);
+        }
+        if let Some(name) = warning.name {
+            let found = self.found.entry(name).or_insert(0);
+            *found = found.saturating_add(1);
+            if *found > self.most {
+                return;
+            }
         }
         self.inner.warn(warning);
     }
@@ -310,11 +376,10 @@ impl Serving {
             )));
         }
         let mut said = BTreeSet::new();
-        let mut once = Once {
-            inner: warnings,
-            said: &mut said,
-        };
-        let sources = locate_sources(&ctx, &mut once)?;
+        let mut once = Once::new(warnings, &mut said, args.verbose);
+        let sources = locate_sources(&ctx, &mut once);
+        once.finish();
+        let sources = sources?;
         let game = sources
             .first()
             .map(|(_, root)| root.clone())
@@ -485,11 +550,9 @@ impl Serving {
         self.hold(warnings)?;
         // taken out, so that the sink can be used beside `self`
         let mut said = std::mem::take(&mut self.said);
-        let mut once = Once {
-            inner: warnings,
-            said: &mut said,
-        };
+        let mut once = Once::new(&mut *warnings, &mut said, self.verbose);
         let made = self.run(out, &mut once);
+        once.finish();
         self.said = said;
         match made {
             Ok(complete) => {

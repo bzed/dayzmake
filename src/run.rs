@@ -1079,7 +1079,9 @@ pub fn args(args: &mut Args) {
         std::process::exit(0);
     }
 
-    let mut warnings = PrintWarnings::new(args.flag_warning.clone(), args.flag_verbose);
+    // `model serve` limits the warnings of each run itself, because it does not end
+    let unlimited = args.flag_verbose || args.cmd_serve;
+    let mut warnings = PrintWarnings::new(args.flag_warning.clone(), unlimited);
     let stdout = StdoutState::default();
     let result = run_command(args, &stdout, &mut warnings);
     warnings.print_summary();

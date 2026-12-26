@@ -1000,7 +1000,9 @@ Version 2: 660 models, 3,450 of 3,960 pictures
 Version 3: 660 models, 3,960 of 3,960 pictures
 ```
 
-Notes and warnings go to standard error. The command gives each warning only once.
+Notes and warnings go to standard error. The command gives each warning only once. Each time that it makes the
+catalogue, it gives at most ten new warnings of each name, and then the number of the other new ones. So a problem
+that a later change adds is shown, and an update without a new problem gives no warning. Use `-v` to see all.
 
 ### How the catalogue stays current
 

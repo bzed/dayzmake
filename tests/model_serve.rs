@@ -1298,3 +1298,52 @@ fn serve_prints_its_address_and_the_versions() {
     assert_eq!(status, 200);
     assert!(String::from_utf8_lossy(&body).contains("Building models"));
 }
+
+#[test]
+fn each_run_names_its_new_warnings_and_the_number_of_the_others() {
+    let Some(world) = isolated("each_run_names_its_new_warnings_and_the_number_of_the_others")
+    else {
+        return;
+    };
+    let damaged = |count: usize| {
+        let names: Vec<String> = (0..count).map(|at| format!("d{at:02}.p3d")).collect();
+        let entries: Vec<(&str, &[u8])> =
+            names.iter().map(|n| (n.as_str(), &b"ODOL"[..])).collect();
+        write(
+            &world.game.join("Addons/damaged.pbo"),
+            &support::raw_pbo(&entries, &[("prefix", "dz\\structures\\bad")]),
+        );
+    };
+    damaged(12);
+    let mut run = Run::open(&world, &[], Settings::default());
+    // the limit of this sink must not be that of the server
+    run.warnings.unlimited();
+    let of_models = |notes: &str| {
+        notes
+            .lines()
+            .filter(|line| line.ends_with("[sheet-model]"))
+            .count()
+    };
+    let suppressed = |notes: &str| {
+        notes
+            .lines()
+            .filter(|line| line.contains("of type \"sheet-model\""))
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    run.update();
+    let first = run.notes();
+    assert_eq!(of_models(&first), 10, "{first}");
+    assert_eq!(suppressed(&first).len(), 1, "{first}");
+    assert!(suppressed(&first)[0].contains("2 warnings"), "{first}");
+    // nothing new: nothing is said
+    run.update();
+    assert_eq!(run.notes(), first);
+    // one more model: its warning is given, although ten of this name were given before
+    damaged(13);
+    run.update();
+    let third = run.notes();
+    assert_eq!(of_models(&third), 11, "{third}");
+    assert!(third.contains("d12.p3d"), "{third}");
+    assert_eq!(suppressed(&third).len(), 1, "{third}");
+}
