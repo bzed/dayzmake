@@ -54,7 +54,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -133,6 +133,16 @@ Options:
     --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
                                 in the order of the usage line.
     --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
+    --scale <factor>            model edit: scale the model around its zero; the factor is above 0.
+    --rotate <axis=degrees>     model edit: turn the model around its zero; the axis is x, y or z, and
+                                the degrees are finite: y=90 takes +z to +x, x=90 takes +y to +z and
+                                z=90 takes +x to +y.
+    --move <x,y,z>              model edit: move the model in metres, after the scale and the turns.
+    --only-lod <lod>            model edit: the LODs of the movement, by index, name or kind; all LODs
+                                without it.
+    --only-selection <name>     model edit: only the points of this selection move.
+    --weighted                  model edit: a point of the selection goes the share of its weight of
+                                the way.
     --double-sided              model edit: give each face of the visual LODs a twin.
     --triangulate               model edit: split the quads of all LODs into triangles.
     --remove-property <name>    model edit: remove this property from the LODs of --property-lod,
@@ -268,6 +278,12 @@ pub struct Args {
     cmd_import: bool,
     flag_from_blender: bool,
     flag_remove_proxy: Vec<String>,
+    flag_scale: Option<String>,
+    flag_rotate: Vec<String>,
+    flag_move: Option<String>,
+    flag_only_lod: Vec<String>,
+    flag_only_selection: Option<String>,
+    flag_weighted: bool,
     flag_double_sided: bool,
     flag_triangulate: bool,
     flag_property: Vec<String>,
@@ -783,6 +799,12 @@ fn run_edit(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
     let edits = model_edit::Edits {
         from_blender: args.flag_from_blender,
         remove_proxies: args.flag_remove_proxy.clone(),
+        scale: args.flag_scale.clone(),
+        rotations: args.flag_rotate.clone(),
+        moved: args.flag_move.clone(),
+        only_lods: args.flag_only_lod.clone(),
+        only_selection: args.flag_only_selection.clone(),
+        weighted: args.flag_weighted,
         double_sided: args.flag_double_sided,
         triangulate: args.flag_triangulate,
         properties: args.flag_property.clone(),

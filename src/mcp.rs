@@ -722,7 +722,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_edit",
-            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 (
@@ -740,6 +740,36 @@ fn tools() -> Value {
                     "remove_proxies",
                     'a',
                     "Selection names of the proxies to remove from all LODs, for example proxy:\\dz\\x\\a.001."
+                ),
+                (
+                    "scale",
+                    'n',
+                    "The factor of the scale of the model around its zero; above 0."
+                ),
+                (
+                    "rotate",
+                    'a',
+                    "Turns of the model around its zero, each as an axis and degrees, for example y=90, which takes +z to +x. The axes are x, y and z. They run in the order in which you give them, after scale and before move."
+                ),
+                (
+                    "move",
+                    's',
+                    "The offset of the model in metres, as x,y,z. It runs after scale and rotate."
+                ),
+                (
+                    "only_lods",
+                    'a',
+                    "The LODs of scale, rotate and move, by index, name or kind; all LODs without it."
+                ),
+                (
+                    "only_selection",
+                    's',
+                    "The selection of scale, rotate and move: only its points move."
+                ),
+                (
+                    "weighted",
+                    'b',
+                    "A point of the selection goes the share of its weight of the way, and not all of it. It needs only_selection."
                 ),
                 (
                     "double_sided",
@@ -1574,6 +1604,12 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
     let edits = model_edit::Edits {
         from_blender: bool_arg(args, "from_blender")?,
         remove_proxies: strs_arg(args, "remove_proxies")?,
+        scale: num_or_str_arg(args, "scale")?,
+        rotations: strs_arg(args, "rotate")?,
+        moved: opt_str(args, "move")?,
+        only_lods: strs_arg(args, "only_lods")?,
+        only_selection: opt_str(args, "only_selection")?,
+        weighted: bool_arg(args, "weighted")?,
         double_sided: bool_arg(args, "double_sided")?,
         triangulate: bool_arg(args, "triangulate")?,
         properties: strs_arg(args, "properties")?,

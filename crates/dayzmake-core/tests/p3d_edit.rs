@@ -9,7 +9,7 @@ use std::io::{Cursor, ErrorKind};
 
 use dayzmake_core::p3d::check::CheckOptions;
 use dayzmake_core::p3d::diff::{DiffOptions, diff};
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, Movement, P3D, Point, ProxyPlacement, Tagg, Vertex};
 
 const GEOMETRY: f32 = 1.0e13;
 
@@ -1425,6 +1425,337 @@ fn a_reflection_with_a_bad_uv_set_fails_and_changes_nothing() {
         assert!(error.to_string().contains("#Animation#"), "{error}");
     }
     assert_eq!(p3d, original);
+}
+
+/// 180 degrees around y: `(x, y, z)` becomes `(-x, y, -z)`.
+const TURN_Y: [[f64; 3]; 3] = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]];
+
+/// 180 degrees around x: `(x, y, z)` becomes `(x, -y, -z)`.
+const TURN_X: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
+
+/// The box model with an animation frame, a mass, a UV set and a property in each LOD, so that a
+/// movement can show what it leaves as it was.
+fn moving_boxes() -> P3D {
+    let mut p3d = boxes(false);
+    for lod in &mut p3d.lods {
+        let coords: Vec<f32> = lod
+            .points
+            .iter()
+            .flat_map(|point| <[f32; 3]>::from(point.coords))
+            .collect();
+        let mut frame = 0.5f32.to_le_bytes().to_vec();
+        frame.extend(floats(&coords));
+        let masses = vec![1.0f32; lod.points.len()];
+        let corners = lod
+            .faces
+            .iter()
+            .map(|face| face.vertices.len())
+            .sum::<usize>();
+        let corners = u16::try_from(corners).unwrap();
+        lod.taggs.push(Tagg::new(1, "#Animation#", frame));
+        lod.taggs.push(Tagg::new(1, "#Mass#", floats(&masses)));
+        lod.taggs.push(Tagg::new(1, "#UVSet#", uv_set(0, corners)));
+        lod.taggs
+            .push(Tagg::new(1, "#Property#", property("autocenter", "0")));
+    }
+    p3d
+}
+
+#[test]
+fn a_movement_moves_points_frames_and_turns_normals() {
+    let mut p3d = moving_boxes();
+    let before = p3d.clone();
+    for lod in &mut p3d.lods {
+        // the normal (0.5, 0, 0) has the length 0.5
+        lod.face_normals[0] = (0.5, 0.0, 0.0);
+    }
+    let movement = Movement::new(TURN_Y, [1.0, 2.0, 3.0]);
+    assert_eq!(p3d.apply_movement(&movement).unwrap(), 16);
+    for (lod, old) in p3d.lods.iter().zip(&before.lods) {
+        healthy(lod);
+        for (index, point) in lod.points.iter().enumerate() {
+            let (x, y, z) = old.points[index].coords;
+            assert_eq!(point.coords, (1.0 - x, 2.0 + y, 3.0 - z), "point {index}");
+        }
+        for (position, old) in frame_of(lod).into_iter().zip(frame_of(old)) {
+            let (x, y, z) = old;
+            assert_eq!(position, (1.0 - x, 2.0 + y, 3.0 - z));
+        }
+        // a turned normal keeps the length that it had
+        assert_eq!(
+            lod.face_normals,
+            [
+                (-0.5, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, -1.0, 0.0),
+                (0.0, 0.0, -1.0),
+                (0.0, 0.0, 1.0)
+            ]
+        );
+        assert_eq!(lod.masses().unwrap(), old.masses().unwrap());
+        assert_eq!(lod.properties(), old.properties());
+        assert_eq!(tag(lod, "#UVSet#").data, tag(old, "#UVSet#").data);
+        assert_eq!(lod.faces, old.faces);
+    }
+    assert_eq!(facing_findings(&p3d), [""; 0]);
+}
+
+#[test]
+fn a_movement_leaves_a_zero_normal_and_does_not_panic_on_one_that_is_not_finite() {
+    let mut p3d = moving_boxes();
+    for lod in &mut p3d.lods {
+        lod.face_normals[1] = (0.0, 0.0, 0.0);
+        lod.face_normals[2] = (f32::INFINITY, 0.0, 0.0);
+    }
+    p3d.apply_movement(&Movement::new(TURN_Y, [0.0; 3]))
+        .unwrap();
+    for lod in &p3d.lods {
+        assert_eq!(lod.face_normals[1], (0.0, 0.0, 0.0));
+    }
+}
+
+#[test]
+fn a_scale_keeps_the_length_of_normals() {
+    let mut p3d = moving_boxes();
+    let before = p3d.lods[0].face_normals.clone();
+    let scale = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]];
+    p3d.apply_movement(&Movement::new(scale, [0.0; 3])).unwrap();
+    let lod = &p3d.lods[0];
+    healthy(lod);
+    // Only move or scale: no normal changes, not even its last bit.
+    assert_eq!(lod.face_normals, before);
+    assert_eq!(coords(lod, 4), (2.0, 0.0, 0.0));
+    assert_eq!(frame_of(lod)[4], (2.0, 0.0, 0.0));
+}
+
+#[test]
+fn a_movement_of_one_lod_leaves_the_others() {
+    let mut p3d = moving_boxes();
+    let before = p3d.clone();
+    let mut movement = Movement::new(TURN_Y, [1.0, 2.0, 3.0]);
+    // an index that occurs two times counts one time
+    movement.lods = Some(vec![1, 1]);
+    assert_eq!(p3d.apply_movement(&movement).unwrap(), 8);
+    assert_eq!(p3d.lods[0], before.lods[0]);
+    assert_ne!(p3d.lods[1], before.lods[1]);
+}
+
+#[test]
+fn a_selection_in_some_lods_only_is_fine() {
+    let mut p3d = moving_boxes();
+    // only the Geometry LOD has the selection
+    p3d.lods[0].remove_selection("Component01");
+    let before = p3d.clone();
+    let mut movement = Movement::new(TURN_Y, [1.0, 2.0, 3.0]);
+    movement.selection = Some("Component01".to_string());
+    assert_eq!(p3d.apply_movement(&movement).unwrap(), 8);
+    assert_eq!(p3d.lods[0], before.lods[0]);
+    assert_ne!(p3d.lods[1], before.lods[1]);
+}
+
+#[test]
+fn a_movement_of_a_selection() {
+    let mut p3d = model(lod());
+    let start = lod();
+    let mut movement = Movement::new(TURN_X, [0.0; 3]);
+    // the points 1, 2 and 3
+    movement.selection = Some("two".to_string());
+    assert_eq!(p3d.apply_movement(&movement).unwrap(), 3);
+    let l = &p3d.lods[0];
+    healthy(l);
+    for (point, wanted) in [
+        (0, (0.0, 0.0, 0.0)),
+        (1, (1.0, 0.0, 0.0)),
+        (2, (1.0, -1.0, 0.0)),
+        (3, (0.0, -1.0, 0.0)),
+        (4, (0.5, 0.5, 1.0)),
+        (8, (3.0, 3.0, 3.0)),
+    ] {
+        assert_eq!(coords(l, point), wanted, "point {point}");
+    }
+    // the frame positions of the points of the selection move, the others stay
+    let frames = frame_of(l);
+    assert_eq!(frames[2], (11.0, -1.0, 0.0));
+    assert_eq!(frames[3], (10.0, -1.0, 0.0));
+    assert_eq!(frames[4], (10.5, 0.5, 1.0));
+    assert_eq!(frames[8], (13.0, 3.0, 3.0));
+    // the normal that another corner shares stays, and the corners of the selection get a new one
+    assert_eq!(l.face_normals[0], (0.0, 0.0, 1.0));
+    assert_eq!(l.face_normals.len(), start.face_normals.len() + 1);
+    assert_eq!(l.face_normals[3], (0.0, 0.0, -1.0));
+    let indices = |face: usize| -> Vec<u32> {
+        l.faces[face]
+            .vertices
+            .iter()
+            .map(|v| v.normal_index)
+            .collect()
+    };
+    assert_eq!(indices(0), [0, 3, 0]);
+    assert_eq!(indices(1), [0, 3, 3, 3]);
+    assert_eq!(indices(2), [2, 2, 2]);
+    // the faces, the masses, the UVs and the properties stay
+    for (face, old) in l.faces.iter().zip(&start.faces) {
+        assert_eq!(points_of(face), points_of(old));
+    }
+    assert_eq!(l.masses().unwrap(), start.masses().unwrap());
+    assert_eq!(l.properties(), start.properties());
+    assert_eq!(corner_uvs(l), corner_uvs(&start));
+}
+
+#[test]
+fn a_weighted_movement_goes_a_part_of_the_way() {
+    // The selection "one" has the point 1 with the weight byte 128, that is 1 - 127 / 255.
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut movement = Movement::new(identity, [1.0, 0.0, 0.0]);
+    movement.selection = Some("one".to_string());
+    movement.weighted = true;
+    let mut p3d = model(lod());
+    p3d.apply_movement(&movement).unwrap();
+    let l = &p3d.lods[0];
+    healthy(l);
+    let grown = f64::from(coords(l, 1).0) - 1.0;
+    assert!((grown - 128.0 / 255.0).abs() <= 1e-6, "{grown}");
+    // the point 0 has the weight 1
+    assert_eq!(coords(l, 0), (1.0, 0.0, 0.0));
+    // a point that is in no selection stays
+    assert_eq!(coords(l, 2), (1.0, 1.0, 0.0));
+
+    // without weighted, the point goes all the way
+    let mut p3d = model(lod());
+    movement.weighted = false;
+    p3d.apply_movement(&movement).unwrap();
+    assert_eq!(coords(&p3d.lods[0], 1), (2.0, 0.0, 0.0));
+}
+
+#[test]
+fn a_weighted_turn_blends_the_normal_with_the_turned_normal() {
+    // 45 degrees around x and then around y, times a scale: no value of this matrix is 1
+    let cos = std::f64::consts::FRAC_1_SQRT_2;
+    let turn = [[cos, 0.5, 0.5], [0.0, cos, -cos], [-cos, 0.5, 0.5]];
+    let mut movement = Movement::new(turn.map(|row| row.map(|value| value * 3.0)), [0.0; 3]);
+    movement.selection = Some("one".to_string());
+    movement.weighted = true;
+    let mut p3d = model(lod());
+    p3d.apply_movement(&movement).unwrap();
+    let l = &p3d.lods[0];
+    // the point 1 has the weight 128 / 255, and its normal was (0, 0, 1)
+    let corner = l.faces[0]
+        .vertices
+        .iter()
+        .find(|vertex| vertex.point_index == 1)
+        .unwrap();
+    let normal = l.face_normals[usize::try_from(corner.normal_index).unwrap()];
+    let share = 128.0 / 255.0;
+    // the turn takes (0, 0, 1) to (0.5, -cos, 0.5)
+    let wanted = [share * 0.5, -share * cos, 1.0 - share * 0.5];
+    let size = wanted.iter().map(|value| value * value).sum::<f64>().sqrt();
+    for (value, wanted) in <[f32; 3]>::from(normal).into_iter().zip(wanted) {
+        assert!(
+            (f64::from(value) - wanted / size).abs() <= 1e-6,
+            "{normal:?}"
+        );
+    }
+}
+
+#[test]
+fn a_movement_refuses() {
+    let scale_two = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]];
+    let mirror = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    // a selection that no LOD has
+    let mut p3d = model(lod());
+    let start = p3d.clone();
+    let mut movement = Movement::new(TURN_Y, [0.0; 3]);
+    movement.selection = Some("none".to_string());
+    let error = p3d.apply_movement(&movement).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("none"), "{error}");
+    assert_eq!(p3d, start);
+
+    // a LOD that is not there
+    let mut movement = Movement::new(TURN_Y, [0.0; 3]);
+    movement.lods = Some(vec![9]);
+    let error = p3d.apply_movement(&movement).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains('9'), "{error}");
+    assert_eq!(p3d, start);
+
+    // a value that is not finite
+    let mut nan = TURN_Y;
+    nan[0][0] = f64::NAN;
+    let mut outside = Movement::new(TURN_Y, [1.0, 2.0, 3.0]);
+    outside.offset[1] = f64::INFINITY;
+    for movement in [Movement::new(nan, [0.0; 3]), outside] {
+        let error = p3d.apply_movement(&movement).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+        assert_eq!(p3d, start);
+    }
+
+    // a result that does not fit in f32
+    let huge = [[1.0e39, 0.0, 0.0], [0.0, 1.0e39, 0.0], [0.0, 0.0, 1.0e39]];
+    let error = p3d
+        .apply_movement(&Movement::new(huge, [0.0; 3]))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("f32"), "{error}");
+    assert_eq!(p3d, start);
+
+    // a reflection with a selection
+    let mut movement = Movement::new(mirror, [0.0; 3]);
+    movement.selection = Some("two".to_string());
+    let error = p3d.apply_movement(&movement).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert_eq!(p3d, start);
+
+    // a selection with only a part of a proxy triangle
+    let mut l = lod();
+    l.set_selection("half", &[5, 6], &[], 1.0).unwrap();
+    let mut p3d = model(l);
+    let start = p3d.clone();
+    let mut movement = Movement::new(TURN_Y, [0.0; 3]);
+    movement.selection = Some("half".to_string());
+    let error = p3d.apply_movement(&movement).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("proxy:dz\\x.001"), "{error}");
+    assert_eq!(p3d, start);
+
+    // with weighted, a proxy triangle whose points have different weights
+    let mut l = lod();
+    l.taggs.push(Tagg::new(
+        1,
+        "half",
+        weights(&[(5, 1), (6, 128), (7, 1)], &[]),
+    ));
+    let mut p3d = model(l);
+    let start = p3d.clone();
+    let mut movement = Movement::new(TURN_Y, [0.0; 3]);
+    movement.selection = Some("half".to_string());
+    movement.weighted = true;
+    let error = p3d.apply_movement(&movement).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("proxy:dz"), "{error}");
+    assert_eq!(p3d, start);
+
+    // the same triangle with one weight does move
+    let mut l = lod();
+    l.set_selection("half", &[5, 6, 7], &[], 1.0).unwrap();
+    let mut p3d = model(l);
+    p3d.apply_movement(&movement).unwrap();
+    assert_eq!(coords(&p3d.lods[0], 5), (-2.0, 0.0, 0.0));
+
+    // an #Animation# that does not decode
+    let mut bad = lod();
+    bad.taggs.retain(|tagg| tagg.name != "#Animation#");
+    bad.taggs.push(Tagg::new(1, "#Animation#", vec![0; 5]));
+    let mut p3d = model(bad);
+    let start = p3d.clone();
+    let error = p3d
+        .apply_movement(&Movement::new(scale_two, [0.0; 3]))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    assert!(error.to_string().contains("#Animation#"), "{error}");
+    assert_eq!(p3d, start);
 }
 
 const VIEW_GEOMETRY: f32 = 6.0e15;

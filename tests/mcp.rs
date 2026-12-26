@@ -2796,6 +2796,60 @@ fn mcp_model_edit() {
 }
 
 #[test]
+fn mcp_model_edit_moves() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"b.p3d","scale":2,
+                    "rotate":["y=90"],"move":"1,2,3"}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"c.p3d","move":"1,2,3","weighted":true}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","rotate":["y=90"],"only_lods":["9"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "scale: 2\nrotate: 90 degrees around y\nmove: (1, 2, 3)\nmoved 3 points of 1 LOD"
+    );
+    assert!(!is_error(&r.replies[0]));
+    let bytes = fs::read(tmp.path().join("b.p3d")).expect("read b.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    // the points are at the zero, so only the move changes them
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[0].coords),
+        [1.0, 2.0, 3.0]
+    );
+    assert!(is_error(&r.replies[1]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[1]).contains("--weighted needs --only-selection"),
+        "{}",
+        text(&r.replies[1])
+    );
+    assert!(is_error(&r.replies[2]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[2]).contains("--only-lod: the model has no LOD \"9\""),
+        "{}",
+        text(&r.replies[2])
+    );
+    for name in ["c.p3d", "d.p3d"] {
+        assert!(!tmp.path().join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn mcp_model_edit_sets_and_removes_properties() {
     let tmp = tempfile::tempdir().expect("tmp");
     fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");

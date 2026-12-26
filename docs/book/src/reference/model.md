@@ -277,7 +277,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -288,6 +288,12 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--dou
 | `-f`, `--force` | off | Overwrite the target. |
 | `--from-blender` | off | Convert the axes of Blender to the axes of DayZ, in all LODs. |
 | `--remove-proxy <name>` | | Remove the proxy with this selection name from all LODs that have it. |
+| `--scale <factor>` | | Scale the model around its zero. The factor is a finite number above 0. |
+| `--rotate <axis=degrees>` | | Turn the model around its zero, around the axis x, y or z. |
+| `--move <x,y,z>` | | Move the model by this offset in metres, after the scale and the turns. |
+| `--only-lod <lod>` | all LODs | The LODs of `--scale`, `--rotate` and `--move`, by index, name or kind. |
+| `--only-selection <name>` | all points | The points of `--scale`, `--rotate` and `--move`: only those of this selection move. |
+| `--weighted` | off | A point of the selection goes the share of its weight of the way. |
 | `--double-sided` | off | Give each face of the visual LODs a twin that looks to the other side. |
 | `--triangulate` | off | Split the quads of all LODs into triangles. |
 | `--remove-property <name>` | | Remove the property with this name. |
@@ -301,8 +307,9 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--dou
 | `-v`, `--verbose` | off | No effect on this command. |
 
 The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
-`--remove-property`, `--property`, `--add-box`, `--memory-point` and `--add-proxy` can occur more than one time. The
-same options run in the order in which you write them. You must give at least one edit.
+`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--memory-point` and `--add-proxy` can
+occur more than one time. The same options run in the order in which you write them. You must give at least one
+edit.
 
 The output has one line for each edit:
 
@@ -312,6 +319,19 @@ from-blender: converted 2 LODs
 mass: 20 kg on 8 points of LOD 1 (Geometry)
 memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
 ```
+
+`--scale`, `--rotate` and `--move` give one line for each value, and then one line with the points and the LODs that
+they moved:
+
+```text
+$ dayzmake model edit --scale 2 --rotate y=90 --move 0,0.5,0 crate.p3d crate_big.p3d
+scale: 2
+rotate: 90 degrees around y
+move: (0, 0.5, 0)
+moved 17 points of 3 LODs
+```
+
+The lines are singular for one point and one LOD: `moved 1 point of 1 LOD`.
 
 The exit status is 1 when an edit fails, when the source is not a readable MLOD model, and when the target exists
 without `-f`. The command then writes nothing, also when an earlier edit of the call worked.
@@ -332,6 +352,27 @@ are the position in the model, in metres: x, y (up) and z. A number must be fini
 one at the end of the model. The faces of a box have no material without `--box-material`, which applies to all boxes
 of the call.
 
+`--scale` takes a finite factor above 0. `--move` takes three numbers `x,y,z` in metres, like the position of
+`--memory-point` without the name. `--rotate` takes an axis, `=`, and a finite number of degrees. The axes are those
+of the model: x to the right, y up and z forward, in a left-handed system. The command reduces the degrees modulo
+360 before it finds the multiples of 90, and those are exact: `y=450` is `y=90`, and `y=-90` is `y=270`. The
+movement turns the model around its zero, which is the origin of its axes.
+
+| Axis of `--rotate` | `--rotate <axis>=90` takes |
+|---|---|
+| `x` | +y to +z |
+| `y` | +z to +x |
+| `z` | +x to +y |
+
+`--only-lod` takes an LOD by index, name or kind, like `--property-lod`: `0`, `Resolution 1`, `visual` or
+`geometry`. You can give several of them, and an index that occurs two times counts one time. It is an error when
+the model has no LOD with this value (`--only-lod: the model has no LOD "9"`).
+
+`--only-selection` takes the name of a selection, as [`inspect`](pbo.md#dayzmake-inspect) shows it. The name compares
+exactly, like the name of every other selection of an edit. It is an error when none of the LODs of the movement has
+the selection, and it is no error when some of them have it and others do not. `--weighted` needs
+`--only-selection`; without it, each point of the selection moves all the way.
+
 `--property` splits its value at the first `=`. The name is before it, and the value is the rest, so the value can
 have a `=`. The value can be empty. The name and the value have at most 62 bytes each. Other tools cut a longer name
 or value, so the command refuses it.
@@ -344,6 +385,20 @@ or value, so the command refuses it.
   [`inspect`](pbo.md#dayzmake-inspect) shows it. It removes the face and the three points of the proxy. It is an
   error when no LOD has the proxy, when a LOD has more than one selection with this name, or when something else
   uses these points.
+- `--scale`, `--rotate` and `--move` change the points of the model, one after the other: the scale, then each turn
+  in the order in which you write them, then the move. All of them work around the zero of the model. A normal turns
+  with its faces and keeps the length that it had. A scale and a move do not change a normal at all. The masses, the
+  UVs and the properties stay. A memory point moves with the model, because all LODs move, so a loose memory point
+  needs no option.
+- A proxy moves with its triangle. A scale changes the position and the size of a proxy, but not the size of the
+  model that it attaches: the frame of the triangle stays a rotation.
+- `--only-lod` limits the movement to the LODs that it names, and `--only-selection` to the points of a selection. A
+  point that is not in the selection keeps its bytes, also in the animation frames. A corner that does not move keeps
+  the normal that it had, so a normal that two corners share can become two normals. Without `--weighted`, each point
+  of the selection moves all the way; with `--weighted`, it goes the share of its weight of the way, which gives a
+  smooth change of shape. The command refuses a selection that takes only a part of the triangle of a proxy, and,
+  with `--weighted`, a triangle of a proxy whose three points have weights that differ: the triangle would lose its
+  shape.
 - `--double-sided` adds a twin for each face of each visual LOD. A proxy triangle gets no twin. If you run it two
   times on one model, the second run adds twins again, also for the first twins.
 - `--triangulate` splits each quad of each LOD. UVs, textures and selections stay with their corners and faces.

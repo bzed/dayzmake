@@ -4,7 +4,7 @@ use std::io::Error;
 
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
-use dayzmake_core::p3d::LodKind;
+use dayzmake_core::p3d::{LodKind, Movement};
 
 /// The longest name and the longest value of a property that `model edit` sets.
 ///
@@ -116,4 +116,148 @@ pub(super) fn box_edit(value: &str) -> Result<BoxEdit, Error> {
         Corners::At(at(a)?, at(b)?)
     };
     Ok(BoxEdit { kind, corners })
+}
+
+/// The turn of one `--rotate`: the matrix of the turn and the line of the command for it.
+pub(super) struct Turn {
+    /// The matrix of the turn, in the axes of the model.
+    pub matrix: [[f64; 3]; 3],
+    /// The line of the value, which names the axis and the degrees after the reduction.
+    pub line: String,
+}
+
+/// The scale of `--scale`, which is a finite number above 0.
+fn scale_of(value: &str) -> Result<f64, Error> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .ok_or_else(|| {
+            error!(
+                "--scale must be a finite number above 0, not \"{}\"",
+                printable(value)
+            )
+        })
+}
+
+/// The error of a value of `--rotate` that is not an axis and a number of degrees.
+fn rotate_error(value: &str) -> Error {
+    error!(
+        "--rotate must be an axis x, y or z, \"=\" and a finite number of degrees, not \"{}\"",
+        printable(value)
+    )
+}
+
+/// The sine and the cosine of `degrees`, which is from 0 to below 360.
+///
+/// A multiple of 90 degrees gets the exact values 0, 1 and -1. The other values go through
+/// `libm`, so that each machine gives the same bits.
+fn sine_cosine(degrees: f64) -> (f64, f64) {
+    let quarters = degrees / 90.0;
+    let exact = [
+        (0.0, 0.0, 1.0),
+        (1.0, 1.0, 0.0),
+        (2.0, 0.0, -1.0),
+        (3.0, -1.0, 0.0),
+    ];
+    for (quarter, sin, cos) in exact {
+        if (quarters - quarter).abs() < 1.0e-9 {
+            return (sin, cos);
+        }
+    }
+    let radians = degrees.to_radians();
+    (libm::sin(radians), libm::cos(radians))
+}
+
+/// The turn of one `--rotate`, `axis=degrees`.
+///
+/// The axes are those of the model: x to the right, y up and z forward. `y=90` takes +z to +x,
+/// `x=90` takes +y to +z and `z=90` takes +x to +y. The degrees are finite, and the turn reduces
+/// them modulo 360.
+pub(super) fn turn(value: &str) -> Result<Turn, Error> {
+    let (axis, degrees) = value.split_once('=').ok_or_else(|| rotate_error(value))?;
+    let degrees = degrees
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|degrees| degrees.is_finite())
+        .ok_or_else(|| rotate_error(value))?;
+    // a tiny negative value can round up to 360, and a full negative turn gives -0
+    let degrees = degrees.rem_euclid(360.0);
+    let degrees = if degrees > 0.0 && degrees < 360.0 {
+        degrees
+    } else {
+        0.0
+    };
+    let (sin, cos) = sine_cosine(degrees);
+    let axis = axis.trim().to_ascii_lowercase();
+    let matrix = match axis.as_str() {
+        "x" => [[1.0, 0.0, 0.0], [0.0, cos, -sin], [0.0, sin, cos]],
+        "y" => [[cos, 0.0, sin], [0.0, 1.0, 0.0], [-sin, 0.0, cos]],
+        "z" => [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]],
+        _ => return Err(rotate_error(value)),
+    };
+    Ok(Turn {
+        matrix,
+        line: format!("rotate: {degrees} degrees around {axis}"),
+    })
+}
+
+/// The dot product of two vectors.
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// The column `index` of `matrix`.
+fn column(matrix: &[[f64; 3]; 3], index: usize) -> [f64; 3] {
+    std::array::from_fn(|row| {
+        matrix
+            .get(row)
+            .and_then(|line| line.get(index))
+            .copied()
+            .unwrap_or_default()
+    })
+}
+
+/// The matrix `left * right`.
+fn multiply(left: &[[f64; 3]; 3], right: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|row| {
+        let line = left.get(row).copied().unwrap_or_default();
+        std::array::from_fn(|index| dot(line, column(right, index)))
+    })
+}
+
+/// The movement of `--scale`, `--rotate` and `--move`, in this order, and one line for each value
+/// that the user gives. The movement is around the zero of the model.
+pub(super) fn movement(
+    factor: Option<&str>,
+    rotations: &[String],
+    offset: Option<&str>,
+) -> Result<(Movement, Vec<String>), Error> {
+    let mut matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut lines = Vec::new();
+    if let Some(value) = factor {
+        let factor = scale_of(value)?;
+        matrix = matrix.map(|row| row.map(|value| value * factor));
+        lines.push(format!("scale: {factor}"));
+    }
+    for value in rotations {
+        let turn = turn(value)?;
+        matrix = multiply(&turn.matrix, &matrix);
+        lines.push(turn.line);
+    }
+    let mut moved = [0.0f64; 3];
+    if let Some(value) = offset {
+        let at = position(value).ok_or_else(|| {
+            error!(
+                "--move must be three numbers x,y,z, not \"{}\"",
+                printable(value)
+            )
+        })?;
+        moved = at.map(f64::from);
+        let [x, y, z] = at;
+        lines.push(format!("move: ({x}, {y}, {z})"));
+    }
+    Ok((Movement::new(matrix, moved), lines))
 }

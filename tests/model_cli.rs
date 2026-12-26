@@ -2595,6 +2595,228 @@ impl Edit {
 }
 
 #[test]
+fn edit_moves_a_model() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--scale", "2", "--rotate", "y=90", "--move", "-1,0,0"]);
+    assert_eq!(
+        out,
+        "scale: 2\nrotate: 90 degrees around y\nmove: (-1, 0, 0)\nmoved 12 points of 3 LODs\n"
+    );
+    for lod in &model.lods {
+        // the scale, then the turn, then the move: (2 * 0.5 - 1, 4, -2 * 1)
+        assert_eq!(<[f32; 3]>::from(lod.points[3].coords), [0.0, 4.0, -2.0]);
+        assert_eq!(<[f32; 3]>::from(lod.points[0].coords), [0.0, 0.0, 0.0]);
+        // the normal (0, 0, -1) turns to (-1, 0, 0)
+        assert_eq!(lod.face_normals, [(-1.0, 0.0, 0.0)]);
+    }
+    assert!(!world.0.cache.exists(), "an edit builds no index");
+}
+
+#[test]
+fn rotate_has_the_documented_direction() {
+    let world = Edit::new();
+    // y = 90 takes +z to +x
+    let (out, model) = world.edit(&["--rotate", "y=90"]);
+    assert_eq!(
+        out,
+        "rotate: 90 degrees around y\nmoved 12 points of 3 LODs\n"
+    );
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[0].coords),
+        [0.5, 0.0, 0.0]
+    );
+
+    // x = 90 takes +y to +z
+    let (out, model) = world.edit(&["--rotate", "x=90"]);
+    assert_eq!(
+        out,
+        "rotate: 90 degrees around x\nmoved 12 points of 3 LODs\n"
+    );
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[3].coords),
+        [1.0, -0.5, 2.0]
+    );
+
+    // z = 90 takes +x to +y
+    let (out, model) = world.edit(&["--rotate", "z=90"]);
+    assert_eq!(
+        out,
+        "rotate: 90 degrees around z\nmoved 12 points of 3 LODs\n"
+    );
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[1].coords),
+        [0.0, 1.0, 0.5]
+    );
+
+    // a turn of 450 degrees is a turn of 90, and one of -90 is one of 270
+    let (out, _) = world.edit(&["--rotate", "y=450"]);
+    assert_eq!(
+        out,
+        "rotate: 90 degrees around y\nmoved 12 points of 3 LODs\n"
+    );
+    let (out, _) = world.edit(&["--rotate", "y=-90"]);
+    assert_eq!(
+        out,
+        "rotate: 270 degrees around y\nmoved 12 points of 3 LODs\n"
+    );
+
+    // a full turn is no turn, also when the reduction of a tiny negative value rounds up to 360
+    let original = fs::read(world.0.home.join("a.p3d")).expect("read a.p3d");
+    for value in ["y=360", "y=-360", "y=-1e-20"] {
+        let (out, _) = world.edit(&["--rotate", value]);
+        assert_eq!(
+            out, "rotate: 0 degrees around y\nmoved 12 points of 3 LODs\n",
+            "{value}"
+        );
+        assert_eq!(
+            fs::read(world.0.home.join("b.p3d")).expect("read b.p3d"),
+            original,
+            "{value}"
+        );
+    }
+
+    // two turns of 180 degrees give the bytes of the source
+    let (out, _) = world.edit(&["--rotate", "y=180", "--rotate", "y=180"]);
+    assert_eq!(
+        out,
+        "rotate: 180 degrees around y\nrotate: 180 degrees around y\nmoved 12 points of 3 LODs\n"
+    );
+    assert_eq!(
+        fs::read(world.0.home.join("b.p3d")).expect("read b.p3d"),
+        original
+    );
+}
+
+#[test]
+fn edit_move_takes_the_two_forms() {
+    let world = Edit::new();
+    let (attached, model) = world.edit(&["--move=-1,0,0"]);
+    assert_eq!(attached, "move: (-1, 0, 0)\nmoved 12 points of 3 LODs\n");
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[0].coords),
+        [-1.0, 0.0, 0.5]
+    );
+    let (separate, other) = world.edit(&["--move", "-1,0,0"]);
+    assert_eq!(separate, attached);
+    assert_eq!(other, model);
+}
+
+#[test]
+fn edit_moves_the_points_of_a_selection_and_of_some_lods() {
+    let world = Edit::new();
+    let mut model = read_model(&world.0.home.join("a.p3d"));
+    model.lods[0]
+        .set_selection("two", &[2], &[], 1.0)
+        .expect("selection");
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.0.home.join("a.p3d"), &bytes);
+    let (out, model) = world.edit(&[
+        "--move",
+        "0,1,0",
+        "--only-selection",
+        "two",
+        "--only-lod",
+        "0",
+        "--only-lod",
+        "0",
+    ]);
+    assert_eq!(out, "move: (0, 1, 0)\nmoved 1 point of 1 LOD\n");
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[2].coords),
+        [0.0, 3.0, 0.5]
+    );
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[1].coords),
+        [1.0, 0.0, 0.5]
+    );
+}
+
+#[test]
+fn edit_movement_refuses() {
+    let world = Edit::new();
+    for (args, wanted) in [
+        (
+            vec!["--scale", "0"],
+            "--scale must be a finite number above 0, not \"0\"",
+        ),
+        (
+            vec!["--scale", "-1"],
+            "--scale must be a finite number above 0, not \"-1\"",
+        ),
+        (
+            vec!["--scale", "nan"],
+            "--scale must be a finite number above 0, not \"nan\"",
+        ),
+        (
+            vec!["--rotate", "w=1"],
+            "--rotate must be an axis x, y or z, \"=\" and a finite number of degrees, not \"w=1\"",
+        ),
+        (
+            vec!["--rotate", "y"],
+            "--rotate must be an axis x, y or z, \"=\" and a finite number of degrees, not \"y\"",
+        ),
+        (
+            vec!["--only-lod", "9"],
+            "--only-lod: the model has no LOD \"9\"",
+        ),
+        (
+            vec!["--move", "0,0,0", "--only-lod", "9"],
+            "--only-lod: the model has no LOD \"9\"",
+        ),
+        (
+            vec!["--only-lod", "0"],
+            "the movement needs --scale, --rotate or --move",
+        ),
+        (
+            vec!["--only-selection", "one"],
+            "the movement needs --scale, --rotate or --move",
+        ),
+        (
+            vec!["--weighted"],
+            "the movement needs --scale, --rotate or --move",
+        ),
+        (
+            vec!["--move", "0,0,0", "--weighted"],
+            "--weighted needs --only-selection",
+        ),
+        (
+            vec!["--move", "0,0,0", "--only-selection", "none"],
+            "the selection \"none\" is in none of the LODs of the movement",
+        ),
+        (
+            vec!["--move", "0,0,0", "--only-selection", "#Selected#"],
+            "is in none of the LODs of the movement",
+        ),
+        (
+            vec!["--move", "x,0,0"],
+            "--move must be three numbers x,y,z, not \"x,0,0\"",
+        ),
+    ] {
+        let err = world.fail(&args);
+        assert!(err.contains(wanted), "{args:?}: {err}");
+    }
+    // all values are checked before the first edit: an earlier edit changes nothing either
+    let before = fs::read(world.0.home.join("a.p3d")).expect("read a.p3d");
+    let (code, out, err) = world.0.run(&[
+        "model",
+        "edit",
+        "-f",
+        "--from-blender",
+        "--scale",
+        "0",
+        "a.p3d",
+        "a.p3d",
+    ]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains("--scale"), "{err}");
+    assert_eq!(
+        fs::read(world.0.home.join("a.p3d")).expect("read a.p3d"),
+        before
+    );
+}
+
+#[test]
 fn edit_from_blender_swaps_y_and_z() {
     let world = Edit::new();
     let (out, model) = world.edit(&["--from-blender"]);
@@ -2940,19 +3162,32 @@ fn edits_run_in_the_documented_order() {
         "class",
         "--triangulate",
         "--double-sided",
+        "--move",
+        "0,0,0",
+        "--rotate",
+        "y=90",
+        "--scale",
+        "2",
         "--remove-proxy",
         "proxy:x.001",
         "--from-blender",
     ]);
     let edits: Vec<&str> = out
         .lines()
-        .map(|line| line.split(':').next().unwrap_or_default())
+        .map(|line| match line.split_once(':') {
+            Some((name, _)) => name,
+            None => line.split(' ').next().unwrap_or_default(),
+        })
         .collect();
     assert_eq!(
         edits,
         [
             "from-blender",
             "remove-proxy",
+            "scale",
+            "rotate",
+            "move",
+            "moved",
             "double-sided",
             "triangulate",
             "remove-property",

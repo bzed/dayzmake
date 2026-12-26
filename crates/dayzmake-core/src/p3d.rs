@@ -14,8 +14,9 @@
 //!
 //! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces,
 //! proxies (with a [`crate::p3d::ProxyPlacement`]) and collision boxes. [`crate::p3d::P3D::transform`]
-//! turns, mirrors and scales a model, and [`crate::p3d::P3D::convert_from_blender`] converts its
-//! axes. An edit that fails changes nothing.
+//! turns, mirrors and scales a model, [`crate::p3d::P3D::convert_from_blender`] converts its axes,
+//! and [`crate::p3d::P3D::apply_movement`] moves, turns and scales what a
+//! [`crate::p3d::Movement`] names. An edit that fails changes nothing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -38,6 +39,7 @@ mod kind;
 mod proxy;
 mod tags;
 
+pub use edit::Movement;
 pub use kind::LodKind;
 pub use proxy::{Proxy, ProxyPlacement};
 pub use tags::{LodCounts, TagData, Weights};

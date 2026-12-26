@@ -39,8 +39,9 @@ tests the names of that kind. The command `dayzmake model check` uses it.
 both models give the same bytes.
 Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces, proxies and boxes. `p3d::P3D::transform`
 turns, mirrors and scales a model, and `p3d::P3D::convert_from_blender` converts the axes of Blender to the axes of
-DayZ. An edit that fails changes nothing, and a tag that an edit does not change keeps its bytes. The command
-`dayzmake model edit` uses these methods.
+DayZ. `p3d::P3D::apply_movement` does what a `p3d::Movement` says: it moves, turns and scales all LODs of a model,
+some of them, or the points of a selection. An edit that fails changes nothing, and a tag that an edit does not
+change keeps its bytes. The command `dayzmake model edit` uses these methods.
 
 With the `p3d-json` feature, `p3d::json::to_json` writes an MLOD model as JSON, for scripts in any language.
 `p3d::json::from_json` reads it again. For each model that `P3D::write` accepts and that is in the limits, the model
@@ -197,6 +198,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::P3D::apply_movement` (#212) moves, turns and scales the LODs of a `p3d::Movement`: all LODs, some of them,
+  or the points of a selection. `Movement` holds the matrix, the offset, the indices of the LODs and the name of the
+  selection, and whether a point goes the share of its weight of the way. A normal turns by the rotation of the
+  matrix without its scale and keeps the length that it had; a movement that only scales or moves does not change a
+  normal at all. The method returns the number of the points that moved.
 - `p3d::LOD::add_box` (#214) adds a box between two opposite corners as a component of a collision LOD, and gives
   its name. Its eight points and six quads point into the solid, and a new selection `Component` and a number holds
   them. The method refuses a box that the game cannot use: a side of 1 mm or less, a side below 1/1000 of the

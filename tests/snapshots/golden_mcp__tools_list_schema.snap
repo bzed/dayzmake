@@ -621,7 +621,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_diff"
   },
   {
-    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
     "inputSchema": {
       "properties": {
         "add_boxes": {
@@ -668,6 +668,21 @@ expression: "r.result(2)[\"tools\"]"
           },
           "type": "array"
         },
+        "move": {
+          "description": "The offset of the model in metres, as x,y,z. It runs after scale and rotate.",
+          "type": "string"
+        },
+        "only_lods": {
+          "description": "The LODs of scale, rotate and move, by index, name or kind; all LODs without it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "only_selection": {
+          "description": "The selection of scale, rotate and move: only its points move.",
+          "type": "string"
+        },
         "properties": {
           "description": "Properties to set, each as name=value, in the LODs of property_lod, or else in the Geometry LOD. A name and a value have at most 62 bytes.",
           "items": {
@@ -693,6 +708,20 @@ expression: "r.result(2)[\"tools\"]"
           },
           "type": "array"
         },
+        "rotate": {
+          "description": "Turns of the model around its zero, each as an axis and degrees, for example y=90, which takes +z to +x. The axes are x, y and z. They run in the order in which you give them, after scale and before move.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scale": {
+          "description": "The factor of the scale of the model around its zero; above 0.",
+          "type": [
+            "number",
+            "string"
+          ]
+        },
         "source": {
           "description": "The model file on disk.",
           "type": "string"
@@ -703,6 +732,10 @@ expression: "r.result(2)[\"tools\"]"
         },
         "triangulate": {
           "description": "Split the quads of all LODs.",
+          "type": "boolean"
+        },
+        "weighted": {
+          "description": "A point of the selection goes the share of its weight of the way, and not all of it. It needs only_selection.",
           "type": "boolean"
         }
       },

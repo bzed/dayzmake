@@ -29,6 +29,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model edit` scales, turns and moves a model (options `--scale`, `--rotate` and `--move`, MCP arguments `scale`,
+  `rotate` and `move`). The three edits form one movement around the zero of the model, in the order scale, rotate,
+  move. Option `--only-lod` (MCP argument `only_lods`) names the LODs of the movement, and `--only-selection` (MCP
+  argument `only_selection`) limits it to the points of a selection, with `--weighted` (MCP argument `weighted`) for
+  the share of the weight of each point. A normal turns with its faces and keeps its length (#212).
 - `model edit` adds a box as a collision component (option `--add-box`, MCP argument `add_boxes`). The value names
   the LOD (`geometry`, `view-geometry` or `fire-geometry`) and gives two corners, or `visual` for the box of the
   first visual LOD. The command makes the LOD at the end of the model when the model has none. Option
@@ -633,7 +638,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -712,6 +717,16 @@ Options:
     --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
                                 in the order of the usage line.
     --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
+    --scale <factor>            model edit: scale the model around its zero; the factor is above 0.
+    --rotate <axis=degrees>     model edit: turn the model around its zero; the axis is x, y or z, and
+                                the degrees are finite: y=90 takes +z to +x, x=90 takes +y to +z and
+                                z=90 takes +x to +y.
+    --move <x,y,z>              model edit: move the model in metres, after the scale and the turns.
+    --only-lod <lod>            model edit: the LODs of the movement, by index, name or kind; all LODs
+                                without it.
+    --only-selection <name>     model edit: only the points of this selection move.
+    --weighted                  model edit: a point of the selection goes the share of its weight of
+                                the way.
     --double-sided              model edit: give each face of the visual LODs a twin.
     --triangulate               model edit: split the quads of all LODs into triangles.
     --remove-property <name>    model edit: remove this property from the LODs of --property-lod,
@@ -961,8 +976,9 @@ Tools:
   is no LOD kind, or a name in `profile` that is no profile, does.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
-  `double_sided`, `triangulate`, `remove_properties`, `properties`, `property_lod`, `add_boxes`, `box_material`,
-  `mass`, `memory_points` and `add_proxies`.
+  `scale`, `rotate`, `move`, `only_lods`, `only_selection`, `weighted`, `double_sided`, `triangulate`,
+  `remove_properties`, `properties`, `property_lod`, `add_boxes`, `box_material`, `mass`, `memory_points` and
+  `add_proxies`.
 - `model_export`: `dayzmake model export`. It takes `source`, `target` and `force`. Without `target`, the JSON is the
   result, and a JSON text of more than 200 000 bytes is an error.
 - `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.

@@ -98,6 +98,52 @@ remove-proxy: "proxy:\mymod\proxies\lamp.001" removed from LOD 0 (Resolution 1)
 
 The second call writes to its own source, so it needs `-f`.
 
+## Turn, scale and move the model
+
+`--rotate` turns the model around its zero. Each axis of the model has a direction: x to the right, y up and z
+forward. The turn `y=90` takes +z to +x.
+
+```text
+$ dayzmake model edit --rotate y=90 crate.p3d crate_turned.p3d
+rotate: 90 degrees around y
+moved 17 points of 3 LODs
+$ dayzmake model info crate_turned.p3d
+Model:      crate_turned.p3d   MLOD
+Size:       W 2.00 (x)  H 0.50 (y)  L 1.00 (z) m
+…
+```
+
+The crate is 2 m long from front to back, so the quarter turn makes it 2 m wide. You can give `--rotate` more than
+one time, and the turns run in the order in which you write them.
+
+`--scale` changes the size around the zero, and `--move` changes the position. The scale comes first, then the
+turns, then the move:
+
+```text
+$ dayzmake model edit --scale 0.5 crate.p3d crate_half.p3d
+scale: 0.5
+moved 17 points of 3 LODs
+$ dayzmake model info crate_half.p3d
+Model:      crate_half.p3d   MLOD
+Size:       W 0.50 (x)  H 0.25 (y)  L 1.00 (z) m
+…
+```
+
+The masses, the UVs and the properties stay. A normal turns with its faces, so the model looks the same after a turn.
+A proxy moves with its triangle, but a scale does not change the size of the model that it attaches.
+
+`--only-lod` limits the movement to some LODs, and `--only-selection` to the points of a selection. So a call can move
+the collision component alone, without the visual LODs. This call moves it 0.5 m to the front:
+
+```text
+$ dayzmake model edit --move 0,0,0.5 --only-selection Component01 crate.p3d crate_front.p3d
+move: (0, 0, 0.5)
+moved 8 points of 1 LOD
+```
+
+A memory point moves with the model, because all LODs move. With `--weighted`, a point of the selection
+goes the share of its weight of the way, which gives a smooth change of shape.
+
 ## Faces that you see from both sides
 
 The game draws a face from one side only. For a thin part, for example a flag or a fence of one layer, make the

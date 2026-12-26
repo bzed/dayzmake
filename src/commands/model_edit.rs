@@ -8,9 +8,9 @@ use std::path::Path;
 
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
-use dayzmake_core::p3d::{LOD, LodKind, P3D, ProxyPlacement};
+use dayzmake_core::p3d::{LOD, LodKind, Movement, P3D, ProxyPlacement};
 
-use self::values::{BoxEdit, Corners, box_edit, number, placed, property, property_name};
+use self::values::{BoxEdit, Corners, box_edit, movement, number, placed, property, property_name};
 use super::model_check::{ModelFile, binarized, read_model};
 use crate::cli_io::AtomicTarget;
 
@@ -20,11 +20,27 @@ const MEMORY: f32 = 1.0e15;
 /// The edits of one call, with the values as the user gives them. [`cmd_edit`] runs them in the
 /// order of the fields.
 #[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one bool per command-line flag, as in the docopt Args"
+)]
 pub struct Edits {
     /// Convert the axes of Blender to the axes of DayZ.
     pub from_blender: bool,
     /// The selections of the proxies to remove.
     pub remove_proxies: Vec<String>,
+    /// The factor of the scale of the model, around its zero.
+    pub scale: Option<String>,
+    /// The turns of the model, each as `<axis>=<degrees>`.
+    pub rotations: Vec<String>,
+    /// The offset of the model, as `x,y,z`, after the scale and the turns.
+    pub moved: Option<String>,
+    /// The LODs of the movement, by index, name or kind; all LODs without them.
+    pub only_lods: Vec<String>,
+    /// The selection whose points move; all points without it.
+    pub only_selection: Option<String>,
+    /// Whether a point goes the share of its weight of the way.
+    pub weighted: bool,
     /// Give each face of the visual LODs a twin.
     pub double_sided: bool,
     /// Split the quads of all LODs.
@@ -342,6 +358,103 @@ fn property_edit_lods(
     Ok((set, remove))
 }
 
+/// The movement of the call, before the model changes.
+struct MovementEdit {
+    /// The matrix, the offset, the LODs and the selection.
+    movement: Movement,
+    /// The LODs of the movement, in file order, for its line.
+    lods: Vec<usize>,
+    /// One line for each of `--scale`, `--rotate` and `--move`.
+    lines: Vec<String>,
+}
+
+/// The movement of the call, which runs after `--remove-proxy`.
+///
+/// # Errors
+///
+/// Returns an error when a value of the movement is not valid, when `--only-lod` names no LOD of
+/// the model, when `--only-lod`, `--only-selection` or `--weighted` come without `--scale`,
+/// `--rotate` and `--move`, or when `--weighted` comes without `--only-selection`.
+fn movement_edit(model: &P3D, edits: &Edits) -> Result<Option<MovementEdit>, Error> {
+    // all values are checked before the first edit
+    let (mut movement, lines) = movement(
+        edits.scale.as_deref(),
+        &edits.rotations,
+        edits.moved.as_deref(),
+    )?;
+    let mut lods = Vec::new();
+    for value in &edits.only_lods {
+        let found = model.find_lods(value);
+        if found.is_empty() {
+            return Err(error!(
+                "--only-lod: the model has no LOD \"{}\"",
+                printable(value)
+            ));
+        }
+        lods.extend(found);
+    }
+    lods.sort_unstable();
+    lods.dedup();
+    let given = edits.scale.is_some() || !edits.rotations.is_empty() || edits.moved.is_some();
+    if !given {
+        let alone = !edits.only_lods.is_empty() || edits.only_selection.is_some() || edits.weighted;
+        if !alone {
+            return Ok(None);
+        }
+        return Err(error!(
+            "--only-lod, --only-selection and --weighted: the movement needs --scale, --rotate or \
+             --move"
+        ));
+    }
+    if edits.weighted && edits.only_selection.is_none() {
+        return Err(error!("--weighted needs --only-selection"));
+    }
+    let shown = if edits.only_lods.is_empty() {
+        (0..model.lods.len()).collect()
+    } else {
+        movement.lods = Some(lods.clone());
+        lods
+    };
+    movement.selection.clone_from(&edits.only_selection);
+    movement.weighted = edits.weighted;
+    Ok(Some(MovementEdit {
+        movement,
+        lods: shown,
+        lines,
+    }))
+}
+
+/// Runs the movement of the call and returns the line of its result, with the points and the LODs
+/// that it moved.
+fn move_model(model: &mut P3D, edit: &MovementEdit) -> Result<String, Error> {
+    let lods = moved_lods(model, &edit.movement, &edit.lods);
+    let count = model.apply_movement(&edit.movement)?;
+    Ok(format!(
+        "moved {} of {}",
+        plural(count, "point"),
+        plural(lods.len(), "LOD")
+    ))
+}
+
+/// The LODs of the movement in which at least one point moves, for the line of its result.
+fn moved_lods(model: &P3D, movement: &Movement, lods: &[usize]) -> Vec<usize> {
+    let Some(name) = movement.selection.as_deref() else {
+        return lods.to_vec();
+    };
+    lods.iter()
+        .copied()
+        .filter(|&index| {
+            model.lods.get(index).is_some_and(|lod| {
+                // the movement itself reports a selection that does not decode
+                lod.selection(name)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|weights| weights.point_indices().next().is_some())
+            })
+        })
+        .collect()
+}
+
 /// Runs the edits on the model and returns one line for each.
 fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     // all values are checked before the first edit
@@ -380,6 +493,7 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     let (add_boxes, material) = box_values(edits)?;
     let (set_lods, remove_lods) =
         property_edit_lods(model, edits, &properties, &remove_properties)?;
+    let movement = movement_edit(model, edits)?;
 
     let mut lines = Vec::new();
     if edits.from_blender {
@@ -391,6 +505,10 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     }
     for name in &edits.remove_proxies {
         lines.push(remove_proxy(model, name)?);
+    }
+    if let Some(mut edit) = movement {
+        lines.append(&mut edit.lines);
+        lines.push(move_model(model, &edit)?);
     }
     if edits.double_sided {
         let (mut faces, mut lods) = (0, 0);
@@ -459,6 +577,12 @@ pub fn cmd_edit(
         || edits.double_sided
         || edits.triangulate
         || edits.mass.is_some()
+        || edits.scale.is_some()
+        || !edits.rotations.is_empty()
+        || edits.moved.is_some()
+        || !edits.only_lods.is_empty()
+        || edits.only_selection.is_some()
+        || edits.weighted
         || !edits.remove_proxies.is_empty()
         || !edits.properties.is_empty()
         || !edits.remove_properties.is_empty()

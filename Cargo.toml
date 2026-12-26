@@ -59,6 +59,7 @@ hyper = { version = "1.13.1", default-features = false, features = ["http1", "se
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
 tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "time", "sync"] }
 fs4 = "1.1.1"
+libm = { version = "0.2.16", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1.11"

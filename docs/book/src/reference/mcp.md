@@ -379,6 +379,12 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `force` | boolean | no | Overwrite existing target files. |
 | `from_blender` | boolean | no | Convert the axes of Blender to the axes of DayZ. |
 | `remove_proxies` | array of strings | no | Selection names of the proxies to remove from all LODs. |
+| `scale` | number or string | no | The factor of the scale of the model around its zero. Above 0. |
+| `rotate` | array of strings | no | Turns of the model around its zero, each as an axis and degrees, for example `y=90`, which takes +z to +x. The axes are `x`, `y` and `z`. |
+| `move` | string | no | The offset of the model in metres, as `x,y,z`, after the scale and the turns. |
+| `only_lods` | array of strings | no | The LODs of `scale`, `rotate` and `move`, by index, name or kind. Without it, all LODs move. |
+| `only_selection` | string | no | The selection of `scale`, `rotate` and `move`: only its points move. |
+| `weighted` | boolean | no | A point of the selection goes the share of its weight of the way. It needs `only_selection`. |
 | `double_sided` | boolean | no | Give each face of the visual LODs a twin. A second call on its result adds twins again. |
 | `triangulate` | boolean | no | Split the quads of all LODs. |
 | `remove_properties` | array of strings | no | Names of the properties to remove from the LODs of `property_lod`, or else from the Geometry LOD. |
@@ -391,6 +397,10 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`. |
 
 The edits run in the order of this table. A call needs at least one edit.
+
+`scale`, `rotate` and `move` run in this order, inside one movement: all of them work around the zero of the model,
+and `only_lods` and `only_selection` limit what they change. The movement is one edit, so its answer has one line for
+each of its three values and then one line with the number of the points and of the LODs that it moved.
 
 `add_boxes` needs no LOD of that kind in the model: the call makes a Geometry, View Geometry or Fire Geometry LOD
 at the end when the model has none. `box_material` needs `add_boxes`.
