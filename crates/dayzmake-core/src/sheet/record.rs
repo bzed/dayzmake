@@ -460,6 +460,7 @@ pub(super) fn file_changed(record: &mut ModelRecord, warnings: &mut dyn WarningS
     record.plan = None;
     record.building = None;
     record.is_building = false;
+    record.no_collision_mesh = false;
     record.pictures.clear();
     problem(record, CHANGED, None, warnings);
 }
@@ -628,4 +629,18 @@ fn proxies(loaded: &Loaded, shape: &ModelShape) -> Vec<ProxyUse> {
             ProxyUse::new(model, count, slot, seat)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelRecord, file_changed};
+    use crate::warning::Warnings;
+
+    #[test]
+    fn a_changed_file_has_no_word_about_its_collision_mesh() {
+        let mut record = ModelRecord::new("dz\\s\\a.p3d");
+        record.no_collision_mesh = true;
+        file_changed(&mut record, &mut Warnings::new());
+        assert!(!record.no_collision_mesh);
+    }
 }

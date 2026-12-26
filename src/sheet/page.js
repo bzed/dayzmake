@@ -1,6 +1,8 @@
 "use strict";
 // Without this script the lists, the plans, the tables and the links work; it adds the controls.
 const by = (id) => document.getElementById(id);
+// the search reads "/" as "\\" and ignores the case
+const plain = (text) => text.toLowerCase().replaceAll("/", "\\");
 const root = document.body.dataset.root;
 const MOST_HITS = 200;
 
@@ -23,14 +25,14 @@ if (find && show && Array.isArray(window.models)) {
     in: "i", out: "o", corrected: "c", outdated: "u", differ: "d",
   };
   const filter = () => {
-    const words = find.value.toLowerCase().replaceAll("/", "\\").split(/\s+/).filter(Boolean);
+    const words = plain(find.value).split(/\s+/).filter(Boolean);
     const flag = wanted[show.value];
     const active = words.length > 0 || flag !== undefined;
     by("group").hidden = active;
     by("hits").hidden = !active;
     if (!active) return;
     const found = window.models.filter(([, path, classes, flags]) => {
-      const text = `${path} ${classes}`.toLowerCase();
+      const text = plain(`${path} ${classes}`);
       return (flag === undefined || flags.includes(flag)) && words.every((w) => text.includes(w));
     });
     by("found").textContent = found.length === 1 ? "1 model" : `${found.length} models`;

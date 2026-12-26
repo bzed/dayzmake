@@ -942,7 +942,11 @@ The command writes only into a folder that is missing, empty, or has a sheet. A 
   sheet with their sizes and SHA-1. So a later run knows a folder of a run that did not finish. Run the command
   again with `-f`.
 - The command replaces or removes a file only when `sheet.json` or `sheet.partial` names it, and the file still has
-  that size and SHA-1. It leaves all other files.
+  that size and SHA-1. It leaves all other files. It does not take over your file, also when your file has the same
+  bytes as a new file of the sheet.
+- The command never writes through a symbolic link.
+- Before the command writes `sheet.json`, each file of the sheet must be there with its size. If you remove or
+  change one during the run, the command stops with an error. Run it again with `-f`.
 - A file that you changed, or your file at the path of a file of the sheet, stops the command with an error. The
   error names at most five such files and gives their number. Move the files, then run the command again with
   `-f`. A file that you removed is no error.

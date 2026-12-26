@@ -152,8 +152,9 @@ server {
 ## Publish a folder
 
 A web server can also serve the folder of `model sheet`, without dayzmake. The folder has all files of the site, and
-all links are relative. Upload the folder to a web server, at any path. Do not upload `sheet.partial`: it shows that
-the catalogue is not complete. For example, with `rsync`:
+all links are relative. Upload the folder to a web server, at any path. The upload copies the whole folder, also the
+files that are not of the catalogue. Use a folder for the catalogue only, and move other files out of it before the
+upload. Do not upload `sheet.partial`: it shows that the catalogue is not complete. For example, with `rsync`:
 
 ```text
 rsync -a --delete --exclude sheet.partial --exclude sheet.json catalogue/ user@maps.example.org:/var/www/models/

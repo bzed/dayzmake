@@ -945,3 +945,95 @@ fn a_folder_that_becomes_a_link_gets_no_file() {
     assert!(store.finish().is_err());
     assert!(files(&other).is_empty());
 }
+
+fn text_page(path: &str, text: &str) -> GeneratedFile {
+    GeneratedFile::new(path, text.as_bytes().to_vec(), "text/html")
+}
+
+#[test]
+fn a_foreign_file_with_equal_bytes_is_not_taken_over() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let store = Store::open(&out, false).expect("open");
+    store.finish().expect("finish");
+    write(&out.join("index.html"), b"same");
+    let mut store = Store::open(&out, true).expect("open");
+    let error = store
+        .write(text_page("index.html", "same"))
+        .expect_err("the sheet did not write it");
+    assert!(error.to_string().contains("index.html"), "{error}");
+    drop(store);
+    // so no later run removes it
+    let store = Store::open(&out, true).expect("open");
+    store.finish().expect("finish");
+    assert_eq!(fs::read(out.join("index.html")).expect("read"), b"same");
+}
+
+#[test]
+fn a_resumed_run_and_a_second_run_keep_their_equal_files() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    // more files than one group, so that some are on the disk when the run stops
+    let paths: Vec<String> = (0..70).map(|n| format!("m/a_{n:040x}.html")).collect();
+    let mut store = Store::open(&out, false).expect("open");
+    for path in &paths {
+        store.write(text_page(path, path)).expect("write");
+    }
+    drop(store);
+    let first = out.join(&paths[0]);
+    let inode = fs::metadata(&first).expect("written").ino();
+    for _ in 0..2 {
+        let mut store = Store::open(&out, true).expect("open");
+        for path in &paths {
+            store.write(text_page(path, path)).expect("write");
+        }
+        assert_eq!(store.finish().expect("finish").files.len(), 70);
+        assert_eq!(fs::metadata(&first).expect("there").ino(), inode);
+    }
+}
+
+#[test]
+fn a_file_that_went_or_was_cut_during_the_run_is_not_named_in_the_manifest() {
+    for cut in [false, true] {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let out = tmp.path().join("sheet");
+        let mut store = Store::open(&out, false).expect("open");
+        store.write(text_page("index.html", "page")).expect("write");
+        store.finish().expect("finish");
+
+        let mut store = Store::open(&out, true).expect("open");
+        store.write(text_page("index.html", "page")).expect("write");
+        if cut {
+            write(&out.join("index.html"), b"pa");
+        } else {
+            fs::remove_file(out.join("index.html")).expect("remove");
+        }
+        let error = store.finish().expect_err("the file is not there whole");
+        assert!(error.to_string().contains("index.html"), "{error}");
+        assert!(!out.join("sheet.json").exists(), "cut {cut}");
+        assert!(out.join("sheet.partial").exists(), "cut {cut}");
+    }
+}
+
+#[test]
+fn a_link_that_came_at_the_manifest_is_not_written_through() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let victim = tmp.path().join("victim");
+    write(&victim, b"mine");
+    let targets = [
+        victim.clone(),
+        tmp.path().join("no_file"),
+        "/dev/null".into(),
+    ];
+    for target in targets {
+        let mut store = Store::open(&out, true).expect("open");
+        store.write(text_page("index.html", "page")).expect("write");
+        symlink(&target, out.join("sheet.json")).expect("link");
+        store.finish().expect("finish");
+        assert_eq!(fs::read(&victim).expect("read"), b"mine");
+        assert!(!tmp.path().join("no_file").exists());
+        let meta = fs::symlink_metadata(out.join("sheet.json")).expect("there");
+        assert!(meta.is_file(), "the link is replaced");
+    }
+}
