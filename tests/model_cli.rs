@@ -3356,6 +3356,62 @@ fn edit_properties_need_a_geometry_lod() {
 }
 
 #[test]
+fn edit_sets_the_points_of_an_axis() {
+    let world = Edit::new();
+    let (out, model) = world.edit(&["--memory-point", "door_axis=0,0,0;0,1,0"]);
+    assert_eq!(
+        out,
+        "memory point: \"door_axis\" is points 0, 1 of LOD 3 (Memory) at (0, 0, 0), (0, 1, 0)\n"
+    );
+    let points = model.memory_points().expect("memory points");
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].1, [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+
+    // the steps of #203: one position for an axis of two points
+    fs::rename(world.0.home.join("b.p3d"), world.0.home.join("a.p3d")).expect("rename");
+    let err = world.fail(&["--memory-point", "door_axis=0,2,0"]);
+    // the error names the selection and both numbers, and shows how to give both points, for the CLI and for
+    // the MCP tool
+    assert_eq!(
+        err,
+        "error: LOD Memory: memory point \"door_axis\": give 2 positions for the 2 points of the selection, \
+         not 1; give one position for each point, as in --memory-point \"door_axis=x,y,z;x,y,z\" \
+         (MCP tool model_edit: memory_points)\n"
+    );
+    // no other error gets that hint
+    let err = world.fail(&["--memory-point", "#bad=0,0,0"]);
+    assert!(err.contains("#bad"), "{err}");
+    assert!(!err.contains("x,y,z;x,y,z"), "{err}");
+
+    // both points take the new positions in their order
+    let (out, model) = world.edit(&["--memory-point", "door_axis=0,2,0;0,3,0"]);
+    assert_eq!(
+        out,
+        "memory point: \"door_axis\" is points 0, 1 of LOD 3 (Memory) at (0, 2, 0), (0, 3, 0)\n"
+    );
+    let points = model.memory_points().expect("memory points");
+    assert_eq!(points[0].1, [[0.0, 2.0, 0.0], [0.0, 3.0, 0.0]]);
+}
+
+#[test]
+fn edit_needs_a_position_for_each_point() {
+    let world = Edit::new();
+    for bad in [
+        "axis=1,2,3;",
+        "axis=;1,2,3",
+        "axis=1,2,3;;4,5,6",
+        "axis=1,2,3;4,5",
+        "axis=1,2,3,4",
+    ] {
+        let err = world.fail(&["--memory-point", bad]);
+        assert!(err.contains("--memory-point"), "{bad}: {err}");
+    }
+    // `--add-proxy` takes one position
+    let err = world.fail(&["--add-proxy", "x=1,2,3;4,5,6"]);
+    assert!(err.contains("--add-proxy"), "{err}");
+}
+
+#[test]
 fn edits_run_in_the_documented_order() {
     let world = Edit::new();
     let (_, _) = world.edit(&[

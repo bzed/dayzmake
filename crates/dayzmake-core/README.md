@@ -198,6 +198,10 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- New: `p3d::LOD::set_memory_points` sets all points of a selection, such as the two points of an axis, and returns
+  their indices. `p3d::LOD::set_memory_point` calls it with one position.
+- `p3d::LOD::set_memory_point` is a breaking change: it refuses a selection with more than one point, where it
+  dropped the other points before.
 - `p3d::ProxyPlacement::facing` (#211) gives the placement of a proxy from two directions of the attached model:
   the forward direction becomes its z axis, and its y axis is as near to the up direction as possible. It refuses a
   direction that is not finite or has no length, and two directions with an angle below 0.1 degree or above 179.9

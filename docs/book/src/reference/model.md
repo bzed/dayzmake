@@ -277,7 +277,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -302,7 +302,7 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `--add-box <lod=x,y,z;x,y,z>` | | Add a box as a component to the first LOD of this kind, or to a new one at the end. |
 | `--box-material <path>` | | The material of the faces of the new boxes. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
-| `--memory-point <name=x,y,z>` | | Set a memory point. |
+| `--memory-point <name=x,y,z[;x,y,z]>` | | Set the points of a selection. |
 | `--move-proxy <name=x,y,z>` | | Move the proxy with this selection name to this position in each LOD that has it. |
 | `--turn-proxy <name=fx,fy,fz;ux,uy,uz>` | | Turn the proxy with this selection name in each LOD that has it. |
 | `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs, with the axes of the model, or with the two directions of the attached model: `model=x,y,z;fx,fy,fz;ux,uy,uz`. |
@@ -320,6 +320,15 @@ $ dayzmake model edit --from-blender --mass 20 --memory-point ce_center=0,0.5,0 
 from-blender: converted 2 LODs
 mass: 20 kg on 8 points of LOD 1 (Geometry)
 memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
+```
+
+An axis is a selection of two points. Give the position of each point, separated by `;`, and quote the value: the
+shell reads a `;` that is not quoted as the end of the command. The line gives the index of each point and each
+position:
+
+```text
+$ dayzmake model edit --memory-point "door_axis=0,0,0;0,1,0" crate.p3d edited.p3d
+memory point: "door_axis" is points 1, 2 of LOD 2 (Memory) at (0, 0, 0), (0, 1, 0)
 ```
 
 `--scale`, `--rotate` and `--move` give one line for each value, and then one line with the points and the LODs that
@@ -385,6 +394,9 @@ the selection, and it is no error when some of them have it and others do not. `
 have a `=`. The value can be empty. The name and the value have at most 62 bytes each. Other tools cut a longer name
 or value, so the command refuses it.
 
+`--memory-point` takes one position for each point of the selection, separated by `;`. An empty position is an
+error.
+
 ### The edits
 
 - `--from-blender` swaps y and z of each point, and maps and negates the normals. The order of the corners stays.
@@ -432,8 +444,14 @@ or value, so the command refuses it.
 - `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
   all other LODs. It is an error without a Geometry LOD. A point of a new box has the mass 0, so `--mass` can be in
   the same call.
-- `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
-  point. If the model has no Memory LOD, the command makes one at the end.
+- `--memory-point` sets the points of the selection `<name>` in the Memory LOD. A point of the selection that no face,
+  no other selection and no sharp edge uses moves, and the edit adds a point for each position that is left. The
+  positions go to these points in ascending order of their index, so the order of the positions is the direction of
+  an axis. After the edit the selection has only these points, with the weight 1.
+
+  It is an error when the selection has more points than you give positions, because then a point of the axis would
+  lose its position. The error names the selection and both numbers. If the model has no Memory LOD, the command
+  makes one at the end.
 - `--move-proxy` takes the name of the selection, as `--remove-proxy` does, and a position. It moves the triangle
   of each LOD that has the proxy to this place. The axes and the size of the proxy stay, so each LOD keeps its own.
   It is an error when no LOD has the proxy, and when a LOD has more than one selection with this name. A triangle
