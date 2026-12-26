@@ -17,6 +17,8 @@ input as hostile.
 | `crates/dayzmake-core/benches/` | `criterion` benchmarks (`preprocess`, `config`) |
 | `src/*.rs` | root crate `dayzmake`: the CLI (`run.rs`, `main.rs`, `commands/`), the MCP server (`mcp.rs`) and the script API index (`api/`) |
 | `tests/` | binary-driven tests (CLI, MCP, snapshots) and tests of the root crate; `tests/fixtures/` is shared with core |
+| `examples/building-corrections/` | developer tool, not in the releases: lists, shows and accepts the shipped building corrections; `docs/building-corrections.md` says how to work with it |
+| `docs/building-corrections.md` | how a person or an agent updates the shipped building corrections |
 | `tests/fixtures/bi/` | reference output of BI's tools on our own inputs (see its `README.md`) |
 | `testharness/` | end-to-end test against a real DayZ server (manual, not run by CI) |
 | `fuzz/` | `cargo-fuzz` crate: targets for the untrusted-input readers, with seed corpora |
@@ -255,12 +257,14 @@ finding that blocks the merge.
 Publishing is done by the maintainer, or by an agent only when the maintainer explicitly asks for that release (and
 only after CI on `main` is green).
 
-1. Bump the versions. `dayzmake-core` follows semver on its own; a breaking core change also bumps the
+1. Run `cargo run --release --example building-corrections -- status` against the current stable build. Follow
+   `docs/building-corrections.md` when it lists work.
+2. Bump the versions. `dayzmake-core` follows semver on its own; a breaking core change also bumps the
    `version` in the CLI's `dayzmake-core` dependency.
-2. `make check` (includes `make features` and `make package-check`).
-3. Tag the release. The tag starts the release workflow, which builds the archives, signs their checksums with the
+3. `make check` (includes `make features` and `make package-check`).
+4. Tag the release. The tag starts the release workflow, which builds the archives, signs their checksums with the
    release key (see below) and creates the GitHub release. If the signing step fails, no release is created.
-4. `cargo publish -p dayzmake-core`, **then** `cargo publish -p dayzmake` (the CLI depends on the published core).
+5. `cargo publish -p dayzmake-core`, **then** `cargo publish -p dayzmake` (the CLI depends on the published core).
 
 ### Release signing key
 

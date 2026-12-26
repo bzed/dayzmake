@@ -169,7 +169,8 @@ pub struct ModelRecord {
     pub building: Option<Building>,
     /// The model is one of the buildings: a candidate of
     /// [`Selection::Buildings`](super::Selection::Buildings) with the filter of [`SheetOptions::buildings`], with a
-    /// [`ModelRecord::building`] that is not longer than 150 m.
+    /// [`ModelRecord::building`] that is not longer than 150 m. It stays true for a model that a correction
+    /// excludes: see [`Building::excluded`].
     pub is_building: bool,
     /// The floor plan; [`None`] without a Geometry LOD, or with a problem. Its doors and openings are those of the
     /// corrected shape.
