@@ -722,7 +722,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_edit",
-            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, remove and set named properties, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, remove_properties, properties, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 (
@@ -761,6 +761,16 @@ fn tools() -> Value {
                     "property_lod",
                     's',
                     "The LODs of properties and remove_properties, by index, name or kind; the Geometry LOD without it."
+                ),
+                (
+                    "add_boxes",
+                    'a',
+                    "Boxes as new collision components, each as lod=x,y,z;x,y,z or lod=visual. <lod> is geometry, view_geometry or fire_geometry; visual uses the box of the first visual LOD. A side must be above 1 mm."
+                ),
+                (
+                    "box_material",
+                    's',
+                    "The material of the faces of the new boxes, for example dz\\data\\data\\penetration\\wood.rvmat. Without it the faces have no material."
                 ),
                 (
                     "mass",
@@ -1569,6 +1579,8 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
         properties: strs_arg(args, "properties")?,
         remove_properties: strs_arg(args, "remove_properties")?,
         property_lod: opt_str(args, "property_lod")?,
+        add_boxes: strs_arg(args, "add_boxes")?,
+        box_material: opt_str(args, "box_material")?,
         mass: num_or_str_arg(args, "mass")?,
         memory_points: strs_arg(args, "memory_points")?,
         add_proxies: strs_arg(args, "add_proxies")?,

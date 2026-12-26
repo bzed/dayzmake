@@ -4,6 +4,7 @@ use std::io::Error;
 
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
+use dayzmake_core::p3d::LodKind;
 
 /// The longest name and the longest value of a property that `model edit` sets.
 ///
@@ -68,4 +69,51 @@ pub(super) fn property_name(value: &str) -> Result<&str, Error> {
     (!value.is_empty())
         .then_some(value)
         .ok_or_else(|| error!("--remove-property must be a name, not an empty text"))
+}
+
+/// The LOD of a new box, and where its corners come from.
+pub(super) struct BoxEdit {
+    /// The kind of the LOD that gets the box: Geometry, View Geometry or Fire Geometry.
+    pub kind: LodKind,
+    /// The corners, or the box of the first visual LOD.
+    pub corners: Corners,
+}
+
+/// Where the corners of a new box come from.
+pub(super) enum Corners {
+    /// The box of the faces of the first visual LOD, at the time of the edit.
+    Visual,
+    /// Two opposite corners, in metres.
+    At([f32; 3], [f32; 3]),
+}
+
+/// The error of a value of `--add-box` that is not a LOD and two corners.
+fn box_error(value: &str) -> Error {
+    error!(
+        "--add-box must be a LOD, \"=\" and two corners x,y,z;x,y,z, or \"visual\", not \"{}\"",
+        printable(value)
+    )
+}
+
+/// `--add-box`: `lod=x,y,z;x,y,z` or `lod=visual`. The value splits at the first `=`, and the two
+/// corners at `;`.
+pub(super) fn box_edit(value: &str) -> Result<BoxEdit, Error> {
+    let (lod, corners) = value.split_once('=').ok_or_else(|| box_error(value))?;
+    let kind = LodKind::from_name(lod)
+        .filter(|kind| kind.is_collision())
+        .ok_or_else(|| {
+            error!(
+                "--add-box: \"{}\" is not a collision LOD; give geometry, view-geometry or \
+                 fire-geometry",
+                printable(lod)
+            )
+        })?;
+    let corners = if corners.trim().eq_ignore_ascii_case("visual") {
+        Corners::Visual
+    } else {
+        let (a, b) = corners.split_once(';').ok_or_else(|| box_error(value))?;
+        let at = |corner: &str| position(corner).ok_or_else(|| box_error(value));
+        Corners::At(at(a)?, at(b)?)
+    };
+    Ok(BoxEdit { kind, corners })
 }

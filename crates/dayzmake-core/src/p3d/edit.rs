@@ -1,7 +1,8 @@
 //! The edits of MLOD models.
 //!
-//! [`LOD`] has the edits of one LOD, also of its proxies. [`P3D::transform`] and
-//! [`P3D::convert_from_blender`] change all LODs.
+//! [`LOD`] has the edits of one LOD, also of its proxies: the selections, the properties, the mass,
+//! the memory points, the quads, the twins of the faces, the proxies and the boxes. [`P3D::transform`]
+//! and [`P3D::convert_from_blender`] change all LODs.
 //!
 //! Each edit keeps the tags of the LOD correct: selections, masses, UV sets, sharp edges and
 //! animation frames follow the points, faces and corners. An edit that fails changes nothing: it
@@ -12,6 +13,8 @@
 //! come from [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence, Copyright (c)
 //! 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds the
 //! licence text.
+
+mod boxes;
 
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind};
@@ -24,7 +27,7 @@ use super::{
 };
 use crate::error::printable;
 
-fn refused<S: Into<String>>(msg: S) -> Error {
+pub(super) fn refused<S: Into<String>>(msg: S) -> Error {
     Error::new(ErrorKind::InvalidInput, msg.into())
 }
 

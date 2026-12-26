@@ -10,7 +10,7 @@ use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::p3d::{LOD, LodKind, P3D, ProxyPlacement};
 
-use self::values::{number, placed, property, property_name};
+use self::values::{BoxEdit, Corners, box_edit, number, placed, property, property_name};
 use super::model_check::{ModelFile, binarized, read_model};
 use crate::cli_io::AtomicTarget;
 
@@ -35,6 +35,10 @@ pub struct Edits {
     pub remove_properties: Vec<String>,
     /// The LOD of the property edits, by index, name or kind; the Geometry LOD without it.
     pub property_lod: Option<String>,
+    /// The new boxes, each as `lod=x,y,z;x,y,z` or `lod=visual`.
+    pub add_boxes: Vec<String>,
+    /// The material of the faces of the new boxes.
+    pub box_material: Option<String>,
     /// The mass of the Geometry LOD in kg.
     pub mass: Option<String>,
     /// The memory points, each as `name=x,y,z`.
@@ -233,6 +237,111 @@ fn add_proxy(model: &mut P3D, path: &str, position: [f32; 3]) -> Result<String, 
     ))
 }
 
+/// The LOD that a new box goes in: the first LOD of this kind, or else a new LOD at the end.
+fn box_lod(model: &mut P3D, kind: LodKind) -> Result<usize, Error> {
+    if let Some(index) = model.lods.iter().position(|lod| lod.kind() == Some(kind)) {
+        return Ok(index);
+    }
+    let resolution = kind
+        .resolution()
+        .ok_or_else(|| error!("--add-box: a LOD of this kind has no one number"))?;
+    model.lods.push(LOD::new(resolution));
+    Ok(model.lods.len().saturating_sub(1))
+}
+
+/// Adds the box of one `--add-box` and returns its line.
+fn add_box(model: &mut P3D, edit: &BoxEdit, material: &str) -> Result<String, Error> {
+    let (a, b) = match &edit.corners {
+        Corners::Visual => {
+            let index = model
+                .lods
+                .iter()
+                .position(is_visual)
+                .ok_or_else(|| error!("--add-box: the model has no visual LOD"))?;
+            let lod = model
+                .lods
+                .get(index)
+                .ok_or_else(|| error!("--add-box: the model has no visual LOD"))?;
+            lod.face_box().ok_or_else(|| {
+                error!(
+                    "--add-box: {} has no face with a finite point, so it has no box",
+                    lod_text(index, lod)
+                )
+            })?
+        }
+        Corners::At(a, b) => (*a, *b),
+    };
+    let index = box_lod(model, edit.kind)?;
+    let lod = model
+        .lods
+        .get_mut(index)
+        .ok_or_else(|| error!("--add-box: the new LOD is missing"))?;
+    let name = lod.add_box(a, b, material)?;
+    let (min, max) = sorted(a, b);
+    let [x0, y0, z0] = min;
+    let [x1, y1, z1] = max;
+    Ok(format!(
+        "add-box: \"{}\" in {}, from ({x0}, {y0}, {z0}) to ({x1}, {y1}, {z1})",
+        printable(&name),
+        lod_text(index, lod)
+    ))
+}
+
+/// The two opposite corners, the smallest one first, axis by axis.
+fn sorted(a: [f32; 3], b: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let (mut min, mut max) = ([0.0f32; 3], [0.0f32; 3]);
+    let axes = min.iter_mut().zip(&mut max).zip(a.iter().zip(&b));
+    for ((low, high), (first, second)) in axes {
+        *low = first.min(*second);
+        *high = first.max(*second);
+    }
+    (min, max)
+}
+
+/// The boxes of the call and their material, which needs a box.
+fn box_values(edits: &Edits) -> Result<(Vec<BoxEdit>, Option<&str>), Error> {
+    let boxes = edits
+        .add_boxes
+        .iter()
+        .map(|value| box_edit(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let material = edits.box_material.as_deref();
+    if let Some(material) = material
+        && material.contains('\0')
+    {
+        return Err(error!(
+            "--box-material: the path \"{}\" contains a NUL",
+            printable(material)
+        ));
+    }
+    Ok((boxes, material))
+}
+
+/// The LODs of each property edit, which the command reads before the first edit.
+fn property_edit_lods(
+    model: &P3D,
+    edits: &Edits,
+    properties: &[(&str, &str)],
+    remove_properties: &[&str],
+) -> Result<(Vec<usize>, Vec<usize>), Error> {
+    if edits.property_lod.is_some() && properties.is_empty() && remove_properties.is_empty() {
+        return Err(error!(
+            "--property-lod needs --property or --remove-property"
+        ));
+    }
+    let set = if properties.is_empty() {
+        Vec::new()
+    } else {
+        property_lods(model, "--property", edits.property_lod.as_deref())?
+    };
+    let remove = if remove_properties.is_empty() {
+        Vec::new()
+    } else {
+        property_lods(model, "--remove-property", edits.property_lod.as_deref())?
+    };
+    Ok((set, remove))
+}
+
 /// Runs the edits on the model and returns one line for each.
 fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     // all values are checked before the first edit
@@ -268,21 +377,9 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
         .iter()
         .map(|value| property_name(value))
         .collect::<Result<Vec<_>, _>>()?;
-    if edits.property_lod.is_some() && properties.is_empty() && remove_properties.is_empty() {
-        return Err(error!(
-            "--property-lod needs --property or --remove-property"
-        ));
-    }
-    let set_lods = if properties.is_empty() {
-        Vec::new()
-    } else {
-        property_lods(model, "--property", edits.property_lod.as_deref())?
-    };
-    let remove_lods = if remove_properties.is_empty() {
-        Vec::new()
-    } else {
-        property_lods(model, "--remove-property", edits.property_lod.as_deref())?
-    };
+    let (add_boxes, material) = box_values(edits)?;
+    let (set_lods, remove_lods) =
+        property_edit_lods(model, edits, &properties, &remove_properties)?;
 
     let mut lines = Vec::new();
     if edits.from_blender {
@@ -327,6 +424,9 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     for &(name, value) in &properties {
         lines.push(set_property(model, &set_lods, name, value)?);
     }
+    for edit in &add_boxes {
+        lines.push(add_box(model, edit, material.unwrap_or_default())?);
+    }
     if let Some(kg) = mass {
         lines.push(set_mass(model, kg)?);
     }
@@ -352,6 +452,9 @@ pub fn cmd_edit(
     force: bool,
     edits: &Edits,
 ) -> Result<Vec<String>, Error> {
+    if edits.box_material.is_some() && edits.add_boxes.is_empty() {
+        return Err(error!("--box-material needs --add-box"));
+    }
     let none = !(edits.from_blender
         || edits.double_sided
         || edits.triangulate
@@ -359,6 +462,7 @@ pub fn cmd_edit(
         || !edits.remove_proxies.is_empty()
         || !edits.properties.is_empty()
         || !edits.remove_properties.is_empty()
+        || !edits.add_boxes.is_empty()
         || !edits.memory_points.is_empty()
         || !edits.add_proxies.is_empty());
     if none {

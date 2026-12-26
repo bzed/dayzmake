@@ -54,7 +54,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -141,6 +141,11 @@ Options:
                                 the Geometry LOD.
     --property-lod <lod>        model edit: the LODs of --property and --remove-property, by index, name
                                 or kind; the Geometry LOD without it.
+    --add-box <lod=x,y,z;x,y,z>  model edit: add a box as a component to the first LOD of this kind,
+                                or to a new one at the end; <lod> is geometry, view-geometry or
+                                fire-geometry, and the corners are x,y,z;x,y,z or visual for the box
+                                of the first visual LOD.
+    --box-material <path>       model edit: the material of the faces of the new boxes.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
@@ -268,6 +273,8 @@ pub struct Args {
     flag_property: Vec<String>,
     flag_remove_property: Vec<String>,
     flag_property_lod: Option<String>,
+    flag_add_box: Vec<String>,
+    flag_box_material: Option<String>,
     flag_mass: Option<String>,
     flag_memory_point: Vec<String>,
     flag_add_proxy: Vec<String>,
@@ -781,6 +788,8 @@ fn run_edit(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
         properties: args.flag_property.clone(),
         remove_properties: args.flag_remove_property.clone(),
         property_lod: args.flag_property_lod.clone(),
+        add_boxes: args.flag_add_box.clone(),
+        box_material: args.flag_box_material.clone(),
         mass: args.flag_mass.clone(),
         memory_points: args.flag_memory_point.clone(),
         add_proxies: args.flag_add_proxy.clone(),

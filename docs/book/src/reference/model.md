@@ -277,7 +277,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -293,14 +293,16 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--dou
 | `--remove-property <name>` | | Remove the property with this name. |
 | `--property <name=value>` | | Set the property. |
 | `--property-lod <lod>` | the Geometry LOD | The LODs of `--remove-property` and `--property`, by index, name or kind. |
+| `--add-box <lod=x,y,z;x,y,z>` | | Add a box as a component to the first LOD of this kind, or to a new one at the end. |
+| `--box-material <path>` | | The material of the faces of the new boxes. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
 | `--memory-point <name=x,y,z>` | | Set a memory point. |
 | `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs. |
 | `-v`, `--verbose` | off | No effect on this command. |
 
 The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
-`--remove-property`, `--property`, `--memory-point` and `--add-proxy` can occur more than one time. The same options
-run in the order in which you write them. You must give at least one edit.
+`--remove-property`, `--property`, `--add-box`, `--memory-point` and `--add-proxy` can occur more than one time. The
+same options run in the order in which you write them. You must give at least one edit.
 
 The output has one line for each edit:
 
@@ -324,6 +326,12 @@ error: Target file "crate_blender.p3d" already exists. Use --force to overwrite.
 `--memory-point` and `--add-proxy` split their value at the last `=`, so the name can have a `=`. The three numbers
 are the position in the model, in metres: x, y (up) and z. A number must be finite and must fit in 32 bits.
 
+`--add-box` splits its value at the first `=`. The part before it is the LOD: `geometry`, `view-geometry` or
+`fire-geometry`, in any case, and with `-`, `_` and a space as the same. The part after it is two opposite corners
+`x,y,z;x,y,z`, or `visual` for the box of the faces of the first visual LOD. Without such a LOD, the command makes
+one at the end of the model. The faces of a box have no material without `--box-material`, which applies to all boxes
+of the call.
+
 `--property` splits its value at the first `=`. The name is before it, and the value is the rest, so the value can
 have a `=`. The value can be empty. The name and the value have at most 62 bytes each. Other tools cut a longer name
 or value, so the command refuses it.
@@ -346,13 +354,28 @@ or value, so the command refuses it.
 - `--property-lod` names the LODs of `--remove-property` and `--property`: an index of the file, a name such as
   `Resolution 1`, or a kind such as `visual` or `view-geometry`. A kind can name several LODs. Without it the edits
   use the Geometry LOD. It needs one of the two property edits.
+- `--add-box` adds a box as a component to the first LOD of the kind in its value, and returns the name of the new
+  selection, `Component01`, `Component02` and so on. The number is the smallest from 1 that no selection
+  `Component` and digits uses; names that differ in case are the same component. A box has eight points and six
+  quads, and its faces and normals point into the solid. The points get the mass 0 and are in no other selection.
+  With `visual`, the box is the box of the faces of the first visual LOD at the time of the edit, thus after
+  `--from-blender`. It is an error without a visual LOD, or when that LOD has no face. The command refuses a box
+  with a side of 1 mm or less, with a side below 1/1000 of the longest side, and a box that the rounding of the
+  file makes flat at its distance from the zero, for example 3 mm at 1000 m.
+- `--box-material` gives each face of each new box of the call this material. Without it, the faces have no material
+  and `model check` reports them (`model-no-surface-material`).
 - `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
-  all other LODs. It is an error without a Geometry LOD.
+  all other LODs. It is an error without a Geometry LOD. A point of a new box has the mass 0, so `--mass` can be in
+  the same call.
 - `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
   point. If the model has no Memory LOD, the command makes one at the end.
 - `--add-proxy` adds a triangle to each visual LOD, with the axes of the model. `<model>` is the path of the model
   without `proxy:` and without `.p3d`. The proxy gets the first number from 1 that is free in all visual LODs. It is
   an error without a visual LOD.
+
+`--property` and `--remove-property` run before `--add-box`. Thus a call cannot set a property of a LOD that the
+same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model
+has no Geometry LOD yet. Use two calls: the first one for the box, and the second one for the property.
 
 An edit can fail for a tag that it cannot keep:
 

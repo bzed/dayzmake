@@ -384,11 +384,16 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `remove_properties` | array of strings | no | Names of the properties to remove from the LODs of `property_lod`, or else from the Geometry LOD. |
 | `properties` | array of strings | no | Properties to set, each as `name=value`, in the LODs of `property_lod`, or else in the Geometry LOD. A name and a value have at most 62 bytes. |
 | `property_lod` | string | no | The LODs of `properties` and `remove_properties`, by index, name or kind. Without it they use the Geometry LOD. |
+| `add_boxes` | array of strings | no | Boxes as new collision components, each as `lod=x,y,z;x,y,z` or `lod=visual`. `<lod>` is `geometry`, `view_geometry` or `fire_geometry`; `visual` uses the box of the first visual LOD. |
+| `box_material` | string | no | The material of the faces of the new boxes, for example `dz\data\data\penetration\wood.rvmat`. Without it the faces have no material. |
 | `mass` | number or string | no | The mass of the Geometry LOD in kg. |
 | `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. |
 | `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`. |
 
 The edits run in the order of this table. A call needs at least one edit.
+
+`add_boxes` needs no LOD of that kind in the model: the call makes a Geometry, View Geometry or Fire Geometry LOD
+at the end when the model has none. `box_material` needs `add_boxes`.
 
 If the target is the source, a second call applies the edits again. For example, `double_sided` adds more twins.
 [`model_diff`](#model_diff) cannot show if the first call was successful, because the source is changed. Write to a new

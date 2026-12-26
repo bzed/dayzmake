@@ -719,7 +719,8 @@ not count.
 Without components, the game has no collision for the LOD. Players and bullets go through the object.
 
 To correct it, select each closed convex part and give it the name `Component01`, `Component02` and so on. In Object
-Builder, use "Find components".
+Builder, use "Find components". With `dayzmake model edit`, `--add-box` makes a box as the next free component (see
+[Add a simple collision shape](../guides/edit-models.md#add-a-simple-collision-shape)).
 
 ```text
 box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]
@@ -750,7 +751,8 @@ box.p3d: error: the model has no Fire Geometry LOD, which must be there [model-n
 ```
 
 To correct it, add the LOD in your 3D program or in Object Builder. You can ignore the note when the model does not
-need the LOD.
+need the LOD. For a missing Geometry LOD, View Geometry LOD or Fire Geometry LOD, `--add-box` of
+[`model edit`](model.md#dayzmake-model-edit) makes the LOD at the end of the model, with a box in it.
 
 `build --check-models` uses the default options and leaves out the notes, so it never raises this finding.
 
@@ -919,7 +921,8 @@ Severity: error. A collision LOD has components, but a closed part has no face a
 The game has no collision for that part.
 
 To correct it, give the part its own component, for example `Component02`. In Object Builder, run "Find components"
-again.
+again. Or remove the part and add a box with `--add-box` of [`model edit`](model.md#dayzmake-model-edit); the box is
+a component.
 
 ```text
 box.p3d: error: LOD 1 (Geometry): 1 closed part is in no component; the first has face 6 [model-part-without-component]

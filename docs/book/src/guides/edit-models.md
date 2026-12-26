@@ -111,6 +111,52 @@ triangulate: 18 quads split in 2 LODs
 
 Run `--double-sided` one time only. A second run adds twins again.
 
+## Add a simple collision shape
+
+The collision of a model is in its Geometry LOD: a selection `Component01`, `Component02` and so on, with a closed
+and convex part in each. A box is the simplest part. `--add-box` makes such a box.
+
+The value of `--add-box` has two parts, and the first `=` splits them. The part before it names the LOD: `geometry`,
+`view-geometry` or `fire-geometry`. Without such a LOD, the command makes one at the end of the model. The part
+after it is either two opposite corners `x,y,z;x,y,z`, or `visual` for the box of the faces of the first visual LOD.
+
+This crate has no Fire Geometry LOD. The call adds one, with the shape of the visual LOD:
+
+```text
+$ dayzmake model edit --add-box 'fire-geometry=visual' --box-material 'dz\data\data\penetration\wood.rvmat' crate.p3d crate_fire.p3d
+add-box: "Component01" in LOD 3 (Fire Geometry), from (-0.5, 0, -1) to (0.5, 0.5, 1)
+$ dayzmake model check crate_fire.p3d
+checked 1 model: 0 errors, 0 warnings, 1 note
+```
+
+`--box-material` gives each face of each new box of the call this material. Without it the faces have no material,
+and `model check` tells about them (see [`model-no-surface-material`](../reference/warnings.md#model-no-surface-material)).
+The engine uses the material of a face of a collision LOD for the sound and the particles of a hit.
+
+The new box gets the smallest number that no selection uses: the first box of a model is `Component01`. A new point
+of a box has the mass 0, and `--mass` gives each point of the Geometry LOD the same mass. Thus both edits can be in
+one call:
+
+```text
+$ dayzmake model edit --add-box 'geometry=0,0,0;1,0.5,1' --box-material 'dz\data\data\penetration\wood.rvmat' --mass 20 crate.p3d crate_box.p3d
+add-box: "Component02" in LOD 1 (Geometry), from (0, 0, 0) to (1, 0.5, 1)
+mass: 20 kg on 16 points of LOD 1 (Geometry)
+```
+
+`--mass` counts the 8 new points too, so each point of this Geometry LOD has 1.25 kg.
+
+The command refuses a box that the game cannot use. Each side must be above 1 mm and above 1/1000 of the longest
+side. The rounding of the file must also keep the box thick at its distance from the zero: a box of 3 mm at 1000 m
+from the zero is flat.
+
+```text
+$ dayzmake model edit --add-box 'geometry=0,0,0;1,0,1' crate.p3d x.p3d
+error: LOD Geometry: a side of the box is 0 m, which is not above 1 mm
+```
+
+`--property` runs before `--add-box`. Thus a call cannot set a property of a Geometry LOD that the same call makes.
+Give the model a Geometry LOD in a first call, then set the property in a second call.
+
 ## A property that the engine reads
 
 The engine can move a model so that its centre is at the origin. Then the object is not where the model puts it. The

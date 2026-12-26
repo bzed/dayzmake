@@ -2932,6 +2932,8 @@ fn edits_run_in_the_documented_order() {
         "m=1,2,3",
         "--mass",
         "8",
+        "--add-box",
+        "geometry=0,0,0;1,1,1",
         "--property",
         "class=vehicle",
         "--remove-property",
@@ -2955,6 +2957,7 @@ fn edits_run_in_the_documented_order() {
             "triangulate",
             "remove-property",
             "property",
+            "add-box",
             "mass",
             "memory point",
             "add-proxy"
@@ -2973,6 +2976,193 @@ fn edits_run_in_the_documented_order() {
     assert_eq!(memory[0].1, [[1.0, 2.0, 3.0]]);
     // the quad and its twin are two triangles each, the proxy has one face
     assert_eq!(model.lods[0].faces.len(), 5);
+}
+
+/// A LOD that is a closed box of 1 m from (0, 0, 0) to (1, 1, 1), with its faces and normals
+/// pointing in. `model check` accepts it.
+fn closed_box(resolution: f32) -> LOD {
+    const QUADS: [([u32; 4], (f32, f32, f32)); 6] = [
+        ([2, 3, 1, 0], (1.0, 0.0, 0.0)),
+        ([5, 7, 6, 4], (-1.0, 0.0, 0.0)),
+        ([1, 5, 4, 0], (0.0, 1.0, 0.0)),
+        ([6, 7, 3, 2], (0.0, -1.0, 0.0)),
+        ([4, 6, 2, 0], (0.0, 0.0, 1.0)),
+        ([3, 7, 5, 1], (0.0, 0.0, -1.0)),
+    ];
+    let mut lod = LOD::new(resolution);
+    for index in 0..8u32 {
+        // the bit 2 of the index gives x, the bit 1 y and the bit 0 z
+        let at = |bit: u32| if index >> bit & 1 == 0 { 0.0 } else { 1.0 };
+        let mut point = Point::new();
+        point.coords = (at(2), at(1), at(0));
+        lod.points.push(point);
+    }
+    for (normal_index, (corners, normal)) in (0..).zip(QUADS) {
+        lod.face_normals.push(normal);
+        let mut face = Face::new();
+        for point in corners {
+            let mut vertex = Vertex::new();
+            vertex.point_index = point;
+            vertex.normal_index = normal_index;
+            face.vertices.push(vertex);
+        }
+        face.material = "dz\\data\\data\\penetration\\wood.rvmat".to_string();
+        lod.faces.push(face);
+    }
+    lod
+}
+
+/// A model for `--add-box`: a visual LOD that is a closed box of 1 m and an empty Geometry LOD.
+fn collidable() -> Vec<u8> {
+    let mut model = P3D::new(0x101);
+    model.lods.push(closed_box(1.0));
+    model.lods.push(LOD::new(1.0e13));
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A world with the model `a.p3d` of [`collidable`].
+fn collidable_world() -> World {
+    let world = World::new();
+    write(&world.home.join("a.p3d"), &collidable());
+    world
+}
+
+/// `model edit -f <args> a.p3d b.p3d` must succeed; its output and the new model.
+fn edit_collidable(world: &World, args: &[&str]) -> (String, P3D) {
+    let mut all = vec!["model", "edit", "-f"];
+    all.extend_from_slice(args);
+    all.extend_from_slice(&["a.p3d", "b.p3d"]);
+    let (code, out, err) = world.run(&all);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    (out, read_model(&world.home.join("b.p3d")))
+}
+
+/// `model edit <args> a.p3d b.p3d` must fail and write nothing; the error.
+fn failed_edit(world: &World, args: &[&str]) -> String {
+    let mut all = vec!["model", "edit"];
+    all.extend_from_slice(args);
+    all.extend_from_slice(&["a.p3d", "b.p3d"]);
+    let _ = fs::remove_file(world.home.join("b.p3d"));
+    let (code, out, err) = world.run(&all);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(!world.home.join("b.p3d").exists(), "{err}");
+    err
+}
+
+#[test]
+fn edit_adds_boxes_as_components() {
+    let world = collidable_world();
+    let (out, model) = edit_collidable(
+        &world,
+        &[
+            "--add-box",
+            "geometry=visual",
+            "--add-box",
+            "fire-geometry=0,0,0;1,2,1",
+            "--box-material",
+            "dz\\data\\data\\penetration\\wood.rvmat",
+            "--mass",
+            "10",
+        ],
+    );
+    assert_eq!(
+        out,
+        "add-box: \"Component01\" in LOD 1 (Geometry), from (0, 0, 0) to (1, 1, 1)\n\
+         add-box: \"Component01\" in LOD 2 (Fire Geometry), from (0, 0, 0) to (1, 2, 1)\n\
+         mass: 10 kg on 8 points of LOD 1 (Geometry)\n"
+    );
+    // the Fire Geometry LOD is new, and it is the last one
+    assert_eq!(model.lods.len(), 3);
+    assert_eq!(model.lods[2].resolution, 7.0e15);
+    for index in [1, 2] {
+        let lod = &model.lods[index];
+        assert_eq!(lod.points.len(), 8, "LOD {index}");
+        assert_eq!(lod.faces.len(), 6, "LOD {index}");
+        assert!(
+            lod.faces
+                .iter()
+                .all(|face| face.material == "dz\\data\\data\\penetration\\wood.rvmat"),
+            "LOD {index}"
+        );
+        // the weight 1 for the points and the faces of the box
+        assert_eq!(
+            lod.selection("Component01")
+                .expect("selection")
+                .expect("selection"),
+            dayzmake_core::p3d::Weights::new(vec![1; 8], vec![1; 6]),
+            "LOD {index}"
+        );
+    }
+    // the mass is on the Geometry LOD only
+    assert_eq!(model.lods[1].total_mass().expect("mass"), Some(10.0));
+    assert_eq!(model.lods[2].total_mass().expect("mass"), None);
+    // the visual LOD does not change
+    assert_eq!(model.lods[0].points.len(), 8);
+    assert_eq!(model.lods[0].faces.len(), 6);
+
+    // the check of the result has no error and no warning
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(
+        out.contains("0 errors, 0 warnings"),
+        "the result of the example: {out}"
+    );
+}
+
+#[test]
+fn edit_add_box_refuses() {
+    let world = collidable_world();
+    for (args, wanted) in [
+        (
+            vec!["--box-material", "a.rvmat"],
+            "--box-material needs --add-box",
+        ),
+        (
+            vec!["--add-box", "memory=0,0,0;1,1,1"],
+            "--add-box: \"memory\" is not a collision LOD",
+        ),
+        (
+            vec!["--add-box", "geometry=0,0,0;1,0.5"],
+            "--add-box must be a LOD",
+        ),
+        (
+            vec!["--add-box", "visual=0,0,0;1,1,1"],
+            "--add-box: \"visual\" is not a collision LOD",
+        ),
+        (vec!["--add-box", "geometry=0,0,0;1,0,1"], "not above 1 mm"),
+    ] {
+        let err = failed_edit(&world, &args);
+        assert!(err.contains(wanted), "{args:?}: {err}");
+    }
+    // a model without a visual LOD
+    let mut model = read_model(&world.home.join("a.p3d"));
+    model.lods.drain(..1);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("a.p3d"), &bytes);
+    let err = failed_edit(&world, &["--add-box", "geometry=visual"]);
+    assert!(
+        err.contains("--add-box: the model has no visual LOD"),
+        "{err}"
+    );
+
+    // a model whose visual LOD has no face
+    let mut model = read_model(&world.home.join("a.p3d"));
+    model.lods.insert(0, closed_box(1.0));
+    model.lods[0].faces.clear();
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("a.p3d"), &bytes);
+    let err = failed_edit(&world, &["--add-box", "geometry=visual"]);
+    assert!(
+        err.contains(
+            "--add-box: LOD 0 (Resolution 1) has no face with a finite point, so it has no \
+                      box"
+        ),
+        "{err}"
+    );
 }
 
 #[test]

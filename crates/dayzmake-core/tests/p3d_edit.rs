@@ -1426,3 +1426,184 @@ fn a_reflection_with_a_bad_uv_set_fails_and_changes_nothing() {
     }
     assert_eq!(p3d, original);
 }
+
+const VIEW_GEOMETRY: f32 = 6.0e15;
+const FIRE_GEOMETRY: f32 = 7.0e15;
+
+/// The codes of the findings of the model.
+fn finding_codes(p3d: &P3D) -> Vec<&'static str> {
+    p3d.check(&CheckOptions::new())
+        .iter()
+        .map(|finding| finding.code)
+        .collect()
+}
+
+#[test]
+fn a_new_box_has_no_finding() {
+    for resolution in [GEOMETRY, VIEW_GEOMETRY, FIRE_GEOMETRY] {
+        let mut l = LOD::new(resolution);
+        let first = l.add_box([1.0, 2.0, 3.0], [-1.0, 0.0, 0.0], "m.rvmat");
+        assert_eq!(first.unwrap(), "Component01");
+        // the second box touches the face of the first one at x = 1
+        let second = l.add_box([1.0, 0.0, 0.0], [3.0, 2.0, 3.0], "m.rvmat");
+        assert_eq!(second.unwrap(), "Component02", "{resolution}");
+        assert_eq!(l.points.len(), 16);
+        assert_eq!(l.faces.len(), 12);
+        assert!(l.faces.iter().all(|face| {
+            face.vertices.len() == 4 && face.material == "m.rvmat" && face.texture.is_empty()
+        }));
+        assert_eq!(l.face_normals.len(), 12);
+        healthy(&l);
+        for code in finding_codes(&model(l)) {
+            assert!(
+                matches!(code, "model-no-lod" | "model-no-autocenter"),
+                "{resolution}: {code}"
+            );
+        }
+    }
+}
+
+/// The cross product and the dot product of positions.
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[test]
+fn the_normals_of_a_new_box_point_in() {
+    let mut l = LOD::new(GEOMETRY);
+    l.add_box([-1.0, 0.0, 2.0], [1.0, 3.0, 0.0], "").unwrap();
+    let at = |vertex: &Vertex| {
+        let point = &l.points[vertex.point_index as usize];
+        <[f32; 3]>::from(point.coords).map(f64::from)
+    };
+    // the middle of the box
+    let middle = [0.0, 1.5, 1.0];
+    for (index, face) in l.faces.iter().enumerate() {
+        let normal: [f64; 3] =
+            <[f32; 3]>::from(l.face_normals[face.vertices[0].normal_index as usize]).map(f64::from);
+        let same = <[f32; 3]>::from(l.face_normals[face.vertices[1].normal_index as usize]);
+        assert_eq!(normal, same.map(f64::from));
+        let (v0, v1, v2) = (
+            at(&face.vertices[0]),
+            at(&face.vertices[1]),
+            at(&face.vertices[2]),
+        );
+        let turn = cross(
+            [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]],
+            [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]],
+        );
+        assert!(dot(normal, turn) > 0.0, "face {index}: {normal:?} {turn:?}");
+        let inward = [middle[0] - v0[0], middle[1] - v0[1], middle[2] - v0[2]];
+        assert!(dot(normal, inward) > 0.0, "face {index} to the middle");
+    }
+}
+
+#[test]
+fn a_new_box_takes_the_next_free_number() {
+    let mut l = LOD::new(GEOMETRY);
+    l.add_box([0.0; 3], [1.0; 3], "").unwrap();
+    let size = l.points.len() + l.faces.len();
+    for (active, name) in [
+        (1, "component1"),
+        (1, "COMPONENT03"),
+        // an inactive selection does not take a number
+        (0, "Component02"),
+        // a name without digits is no component
+        (1, "Componentx"),
+    ] {
+        l.taggs.push(Tagg::new(active, name, vec![0; size]));
+    }
+    assert_eq!(
+        l.add_box([2.0; 3], [3.0; 3], "").unwrap(),
+        "Component02",
+        "{}",
+        names(&l).join(" ")
+    );
+    assert_eq!(l.add_box([4.0; 3], [5.0; 3], "").unwrap(), "Component04");
+    healthy(&l);
+}
+
+#[test]
+fn a_new_box_keeps_the_masses() {
+    let mut l = LOD::new(GEOMETRY);
+    for coords in [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]] {
+        let mut point = Point::new();
+        point.coords = coords.into();
+        l.points.push(point);
+    }
+    l.taggs.push(Tagg::new(1, "#Mass#", floats(&[1.0, 2.0])));
+    l.add_box([0.0; 3], [2.0; 3], "").unwrap();
+    let masses = l.masses().unwrap().unwrap();
+    assert_eq!(masses.len(), 10);
+    assert_eq!(masses[..2], [1.0, 2.0]);
+    assert!(masses[2..].iter().all(|&mass| mass == 0.0));
+    healthy(&l);
+
+    // without the tag the edit makes none
+    let mut l = LOD::new(GEOMETRY);
+    l.add_box([0.0; 3], [2.0; 3], "").unwrap();
+    assert_eq!(l.masses().unwrap(), None);
+}
+
+#[test]
+fn add_box_refuses() {
+    // a visual LOD
+    let mut visual = LOD::new(1.0);
+    let error = visual.add_box([0.0; 3], [1.0; 3], "").unwrap_err();
+    assert!(error.to_string().contains("Geometry"), "{error}");
+    assert_eq!(visual.points.len(), 0);
+
+    let mut l = LOD::new(GEOMETRY);
+    let cases = [
+        ([f32::NAN, 0.0, 0.0], [1.0; 3], "finite"),
+        ([0.0, 0.0, 0.0], [1.0, f32::INFINITY, 1.0], "finite"),
+        ([0.0; 3], [1.0, 0.0, 1.0], "1 mm"),
+        ([0.0; 3], [1.0, 0.0005, 1.0], "1 mm"),
+        // above 1 mm, but below 1/1000 of the longest side
+        ([0.0; 3], [10.0, 0.002, 1.0], "1/1000"),
+        // 1 mm at 1000 m: f32 rounds the side to 0.0009765625 m, below 1 mm
+        ([1000.0; 3], [1000.001, 1000.001, 1000.001], "1 mm"),
+        // 3 mm at 1000 m: the rounding of the file makes this box flat
+        ([1000.0; 3], [1000.003, 1000.003, 1000.003], "flat"),
+    ];
+    for (a, b, wanted) in cases {
+        let error = l.add_box(a, b, "").unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::InvalidInput,
+            "{a:?} {b:?}: {error}"
+        );
+        assert!(error.to_string().contains(wanted), "{a:?} {b:?}: {error}");
+        assert_eq!(l.points.len(), 0);
+        assert_eq!(l.faces.len(), 0);
+        assert_eq!(l.taggs.len(), 0);
+    }
+    // a tag that the edit cannot keep
+    l.taggs.push(Tagg::new(1, "#New#", vec![0]));
+    let error = l.add_box([0.0; 3], [1.0; 3], "").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+    assert_eq!(l.points.len(), 0);
+    // a material that the file cannot hold
+    let mut l = LOD::new(GEOMETRY);
+    let error = l.add_box([0.0; 3], [1.0; 3], "m\0.rvmat").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert_eq!(l.points.len(), 0);
+}
+
+#[test]
+fn the_face_box_leaves_out_the_proxies_and_the_points_without_a_face() {
+    let l = lod();
+    let (min, max) = l.face_box().unwrap();
+    // the proxy at the point 5 to 7 and the lone point 8 do not count
+    assert_eq!(min, [0.0, 0.0, 0.0]);
+    assert_eq!(max, [1.0, 1.0, 1.0]);
+    assert_eq!(LOD::new(1.0).face_box(), None);
+}

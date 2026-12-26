@@ -2842,6 +2842,55 @@ fn mcp_model_edit_sets_and_removes_properties() {
 }
 
 #[test]
+fn mcp_model_edit_adds_boxes() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"b.p3d",
+                    "add_boxes":["geometry=0,0,0;1,1,1"],
+                    "box_material":"dz\\data\\data\\penetration\\wood.rvmat"}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"c.p3d","box_material":"x.rvmat"}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","add_boxes":["visual=0,0,0;1,1,1"]}),
+            ),
+            call(
+                4,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"e.p3d","add_boxes":["geometry=0,0,0;1,0,1"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "add-box: \"Component01\" in LOD 0 (Geometry), from (0, 0, 0) to (1, 1, 1)"
+    );
+    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    for (reply, wanted) in [
+        (&r.replies[1], "--box-material needs --add-box"),
+        (&r.replies[2], "is not a collision LOD"),
+        (&r.replies[3], "not above 1 mm"),
+    ] {
+        assert!(is_error(reply), "{}", r.stdout);
+        assert!(text(reply).contains(wanted), "{wanted}: {}", text(reply));
+    }
+    for name in ["c.p3d", "d.p3d", "e.p3d"] {
+        assert!(!tmp.path().join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn mcp_export_and_import() {
     let tmp = tempfile::tempdir().expect("tmp");
     let model = model_without_component();

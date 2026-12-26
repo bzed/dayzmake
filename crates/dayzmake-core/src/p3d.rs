@@ -12,10 +12,10 @@
 //! [`crate::p3d::diff`] lists what is different between two models.
 //! With the feature `p3d-json`, `p3d::json` writes a model as JSON and reads it again.
 //!
-//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces and
-//! proxies (with a [`crate::p3d::ProxyPlacement`]). [`crate::p3d::P3D::transform`] turns, mirrors
-//! and scales a model, and [`crate::p3d::P3D::convert_from_blender`] converts its axes. An edit
-//! that fails changes nothing.
+//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces,
+//! proxies (with a [`crate::p3d::ProxyPlacement`]) and collision boxes. [`crate::p3d::P3D::transform`]
+//! turns, mirrors and scales a model, and [`crate::p3d::P3D::convert_from_blender`] converts its
+//! axes. An edit that fails changes nothing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
