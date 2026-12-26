@@ -54,7 +54,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -133,12 +133,41 @@ Options:
     --from-blender              model edit: convert the axes of Blender to the axes of DayZ. The edits run
                                 in the order of the usage line.
     --remove-proxy <name>       model edit: remove the proxy with this selection name from all LODs.
+    --scale <factor>            model edit: scale the model around its zero; the factor is above 0.
+    --rotate <axis=degrees>     model edit: turn the model around its zero; the axis is x, y or z, and
+                                the degrees are finite: y=90 takes +z to +x, x=90 takes +y to +z and
+                                z=90 takes +x to +y.
+    --move <x,y,z>              model edit: move the model in metres, after the scale and the turns.
+    --only-lod <lod>            model edit: the LODs of the movement, by index, name or kind; all LODs
+                                without it.
+    --only-selection <name>     model edit: only the points of this selection move.
+    --weighted                  model edit: a point of the selection goes the share of its weight of
+                                the way.
     --double-sided              model edit: give each face of the visual LODs a twin.
     --triangulate               model edit: split the quads of all LODs into triangles.
+    --remove-property <name>    model edit: remove this property from the LODs of --property-lod,
+                                or else from the Geometry LOD.
+    --property <name=value>     model edit: set the property in the LODs of --property-lod, or else in
+                                the Geometry LOD.
+    --property-lod <lod>        model edit: the LODs of --property and --remove-property, by index, name
+                                or kind; the Geometry LOD without it.
+    --add-box <lod=x,y,z;x,y,z>  model edit: add a box as a component to the first LOD of this kind,
+                                or to a new one at the end; <lod> is geometry, view-geometry or
+                                fire-geometry, and the corners are x,y,z;x,y,z or visual for the box
+                                of the first visual LOD.
+    --box-material <path>       model edit: the material of the faces of the new boxes.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
-    --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs.
+    --move-proxy <name=x,y,z>   model edit: move the proxy with this selection name to this position in
+                                each LOD that has it. Its axes and its size stay.
+    --turn-proxy <name=fx,fy,fz;ux,uy,uz>
+                                model edit: turn the proxy with this selection name in each LOD that has
+                                it. Its z axis points along fx,fy,fz and its y axis is as near to
+                                ux,uy,uz as possible. Its position and its size stay.
+    --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs, with the axes of
+                                the model or with two directions after the position:
+                                model=x,y,z;fx,fy,fz;ux,uy,uz.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
                                 visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,
@@ -257,10 +286,23 @@ pub struct Args {
     cmd_import: bool,
     flag_from_blender: bool,
     flag_remove_proxy: Vec<String>,
+    flag_scale: Option<String>,
+    flag_rotate: Vec<String>,
+    flag_move: Option<String>,
+    flag_only_lod: Vec<String>,
+    flag_only_selection: Option<String>,
+    flag_weighted: bool,
     flag_double_sided: bool,
     flag_triangulate: bool,
+    flag_property: Vec<String>,
+    flag_remove_property: Vec<String>,
+    flag_property_lod: Option<String>,
+    flag_add_box: Vec<String>,
+    flag_box_material: Option<String>,
     flag_mass: Option<String>,
     flag_memory_point: Vec<String>,
+    flag_move_proxy: Vec<String>,
+    flag_turn_proxy: Vec<String>,
     flag_add_proxy: Vec<String>,
     cmd_probe: bool,
     cmd_generate: bool,
@@ -767,10 +809,23 @@ fn run_edit(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
     let edits = model_edit::Edits {
         from_blender: args.flag_from_blender,
         remove_proxies: args.flag_remove_proxy.clone(),
+        scale: args.flag_scale.clone(),
+        rotations: args.flag_rotate.clone(),
+        moved: args.flag_move.clone(),
+        only_lods: args.flag_only_lod.clone(),
+        only_selection: args.flag_only_selection.clone(),
+        weighted: args.flag_weighted,
         double_sided: args.flag_double_sided,
         triangulate: args.flag_triangulate,
+        properties: args.flag_property.clone(),
+        remove_properties: args.flag_remove_property.clone(),
+        property_lod: args.flag_property_lod.clone(),
+        add_boxes: args.flag_add_box.clone(),
+        box_material: args.flag_box_material.clone(),
         mass: args.flag_mass.clone(),
         memory_points: args.flag_memory_point.clone(),
+        move_proxies: args.flag_move_proxy.clone(),
+        turn_proxies: args.flag_turn_proxy.clone(),
         add_proxies: args.flag_add_proxy.clone(),
     };
     let lines = model_edit::cmd_edit(

@@ -722,7 +722,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_edit",
-            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 (
@@ -742,11 +742,66 @@ fn tools() -> Value {
                     "Selection names of the proxies to remove from all LODs, for example proxy:\\dz\\x\\a.001."
                 ),
                 (
+                    "scale",
+                    'n',
+                    "The factor of the scale of the model around its zero; above 0."
+                ),
+                (
+                    "rotate",
+                    'a',
+                    "Turns of the model around its zero, each as an axis and degrees, for example y=90, which takes +z to +x. The axes are x, y and z. They run in the order in which you give them, after scale and before move."
+                ),
+                (
+                    "move",
+                    's',
+                    "The offset of the model in metres, as x,y,z. It runs after scale and rotate."
+                ),
+                (
+                    "only_lods",
+                    'a',
+                    "The LODs of scale, rotate and move, by index, name or kind; all LODs without it."
+                ),
+                (
+                    "only_selection",
+                    's',
+                    "The selection of scale, rotate and move: only its points move."
+                ),
+                (
+                    "weighted",
+                    'b',
+                    "A point of the selection goes the share of its weight of the way, and not all of it. It needs only_selection."
+                ),
+                (
                     "double_sided",
                     'b',
                     "Give each face of the visual LODs a twin. A second call on its result adds twins again."
                 ),
                 ("triangulate", 'b', "Split the quads of all LODs."),
+                (
+                    "remove_properties",
+                    'a',
+                    "Property names to remove from the LODs of property_lod, or else from the Geometry LOD."
+                ),
+                (
+                    "properties",
+                    'a',
+                    "Properties to set, each as name=value, in the LODs of property_lod, or else in the Geometry LOD. A name and a value have at most 62 bytes."
+                ),
+                (
+                    "property_lod",
+                    's',
+                    "The LODs of properties and remove_properties, by index, name or kind; the Geometry LOD without it."
+                ),
+                (
+                    "add_boxes",
+                    'a',
+                    "Boxes as new collision components, each as lod=x,y,z;x,y,z or lod=visual. <lod> is geometry, view_geometry or fire_geometry; visual uses the box of the first visual LOD. A side must be above 1 mm."
+                ),
+                (
+                    "box_material",
+                    's',
+                    "The material of the faces of the new boxes, for example dz\\data\\data\\penetration\\wood.rvmat. Without it the faces have no material."
+                ),
                 (
                     "mass",
                     'n',
@@ -758,9 +813,19 @@ fn tools() -> Value {
                     "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary."
                 ),
                 (
+                    "move_proxies",
+                    'a',
+                    "Proxies to move, each as the name of the selection, = and the new position x,y,z, for example proxy:\\dz\\x\\lamp.001=0,1,0. Each LOD that has the proxy keeps its axes and its size."
+                ),
+                (
+                    "turn_proxies",
+                    'a',
+                    "Proxies to turn, each as the name of the selection, = and two directions fx,fy,fz;ux,uy,uz. The z axis of the proxy points along the forward direction, and its y axis is as near to the up direction as possible. Each LOD that has the proxy keeps its position and its size. It needs an angle of 0.1 to 179.9 degrees between the two directions."
+                ),
+                (
                     "add_proxies",
                     'a',
-                    "Proxies for all visual LODs, each as model=x,y,z. The model has no .p3d ending."
+                    "Proxies for all visual LODs, each as model=x,y,z, or as model=x,y,z;fx,fy,fz;ux,uy,uz for the directions of the attached model. The model has no .p3d ending."
                 ),
             ],
             &["source", "target"],
@@ -1549,10 +1614,23 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
     let edits = model_edit::Edits {
         from_blender: bool_arg(args, "from_blender")?,
         remove_proxies: strs_arg(args, "remove_proxies")?,
+        scale: num_or_str_arg(args, "scale")?,
+        rotations: strs_arg(args, "rotate")?,
+        moved: opt_str(args, "move")?,
+        only_lods: strs_arg(args, "only_lods")?,
+        only_selection: opt_str(args, "only_selection")?,
+        weighted: bool_arg(args, "weighted")?,
         double_sided: bool_arg(args, "double_sided")?,
         triangulate: bool_arg(args, "triangulate")?,
+        properties: strs_arg(args, "properties")?,
+        remove_properties: strs_arg(args, "remove_properties")?,
+        property_lod: opt_str(args, "property_lod")?,
+        add_boxes: strs_arg(args, "add_boxes")?,
+        box_material: opt_str(args, "box_material")?,
         mass: num_or_str_arg(args, "mass")?,
         memory_points: strs_arg(args, "memory_points")?,
+        move_proxies: strs_arg(args, "move_proxies")?,
+        turn_proxies: strs_arg(args, "turn_proxies")?,
         add_proxies: strs_arg(args, "add_proxies")?,
     };
     let lines = model_edit::cmd_edit(&source, &target, bool_arg(args, "force")?, &edits)?;

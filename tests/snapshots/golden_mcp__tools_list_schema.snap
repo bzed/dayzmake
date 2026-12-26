@@ -621,15 +621,26 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_diff"
   },
   {
-    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add and remove proxies, make the faces double-sided, split quads, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, double_sided, triangulate, mass, memory_points, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
     "inputSchema": {
       "properties": {
-        "add_proxies": {
-          "description": "Proxies for all visual LODs, each as model=x,y,z. The model has no .p3d ending.",
+        "add_boxes": {
+          "description": "Boxes as new collision components, each as lod=x,y,z;x,y,z or lod=visual. <lod> is geometry, view_geometry or fire_geometry; visual uses the box of the first visual LOD. A side must be above 1 mm.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "add_proxies": {
+          "description": "Proxies for all visual LODs, each as model=x,y,z, or as model=x,y,z;fx,fy,fz;ux,uy,uz for the directions of the attached model. The model has no .p3d ending.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "box_material": {
+          "description": "The material of the faces of the new boxes, for example dz\\data\\data\\penetration\\wood.rvmat. Without it the faces have no material.",
+          "type": "string"
         },
         "double_sided": {
           "description": "Give each face of the visual LODs a twin. A second call on its result adds twins again.",
@@ -657,12 +668,66 @@ expression: "r.result(2)[\"tools\"]"
           },
           "type": "array"
         },
+        "move": {
+          "description": "The offset of the model in metres, as x,y,z. It runs after scale and rotate.",
+          "type": "string"
+        },
+        "move_proxies": {
+          "description": "Proxies to move, each as the name of the selection, = and the new position x,y,z, for example proxy:\\dz\\x\\lamp.001=0,1,0. Each LOD that has the proxy keeps its axes and its size.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "only_lods": {
+          "description": "The LODs of scale, rotate and move, by index, name or kind; all LODs without it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "only_selection": {
+          "description": "The selection of scale, rotate and move: only its points move.",
+          "type": "string"
+        },
+        "properties": {
+          "description": "Properties to set, each as name=value, in the LODs of property_lod, or else in the Geometry LOD. A name and a value have at most 62 bytes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "property_lod": {
+          "description": "The LODs of properties and remove_properties, by index, name or kind; the Geometry LOD without it.",
+          "type": "string"
+        },
+        "remove_properties": {
+          "description": "Property names to remove from the LODs of property_lod, or else from the Geometry LOD.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "remove_proxies": {
           "description": "Selection names of the proxies to remove from all LODs, for example proxy:\\dz\\x\\a.001.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "rotate": {
+          "description": "Turns of the model around its zero, each as an axis and degrees, for example y=90, which takes +z to +x. The axes are x, y and z. They run in the order in which you give them, after scale and before move.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scale": {
+          "description": "The factor of the scale of the model around its zero; above 0.",
+          "type": [
+            "number",
+            "string"
+          ]
         },
         "source": {
           "description": "The model file on disk.",
@@ -674,6 +739,17 @@ expression: "r.result(2)[\"tools\"]"
         },
         "triangulate": {
           "description": "Split the quads of all LODs.",
+          "type": "boolean"
+        },
+        "turn_proxies": {
+          "description": "Proxies to turn, each as the name of the selection, = and two directions fx,fy,fz;ux,uy,uz. The z axis of the proxy points along the forward direction, and its y axis is as near to the up direction as possible. Each LOD that has the proxy keeps its position and its size. It needs an angle of 0.1 to 179.9 degrees between the two directions.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "weighted": {
+          "description": "A point of the selection goes the share of its weight of the way, and not all of it. It needs only_selection.",
           "type": "boolean"
         }
       },

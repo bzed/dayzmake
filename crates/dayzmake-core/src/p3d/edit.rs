@@ -1,7 +1,10 @@
 //! The edits of MLOD models.
 //!
-//! [`LOD`] has the edits of one LOD, also of its proxies. [`P3D::transform`] and
-//! [`P3D::convert_from_blender`] change all LODs.
+//! [`LOD`] has the edits of one LOD, also of its proxies: the selections, the properties, the mass,
+//! the memory points, the quads, the twins of the faces, the proxies and the boxes.
+//! [`P3D::apply_movement`] moves, turns and scales the LODs of a [`Movement`]: all of them, some of
+//! them, or the points of a selection. [`P3D::transform`] and [`P3D::convert_from_blender`] change
+//! all LODs of a model.
 //!
 //! Each edit keeps the tags of the LOD correct: selections, masses, UV sets, sharp edges and
 //! animation frames follow the points, faces and corners. An edit that fails changes nothing: it
@@ -13,18 +16,22 @@
 //! 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds the
 //! licence text.
 
+mod boxes;
+mod movement;
+
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind};
 
 use super::check::parts::proxy_faces;
-use super::check::parts::{cross, dot, length};
 use super::proxy::{frame_of, narrow_value, triangle_of};
 use super::{
     Face, LOD, LodKind, P3D, Point, ProxyPlacement, TagData, Tagg, Vertex, Weights, invalid,
 };
 use crate::error::printable;
 
-fn refused<S: Into<String>>(msg: S) -> Error {
+pub use movement::Movement;
+
+pub(super) fn refused<S: Into<String>>(msg: S) -> Error {
     Error::new(ErrorKind::InvalidInput, msg.into())
 }
 
@@ -305,22 +312,6 @@ impl Tags {
             }
             entry.changed = true;
         }
-    }
-
-    /// Changes the positions of each animation frame.
-    fn map_frames(
-        &mut self,
-        map: impl Fn((f32, f32, f32)) -> Result<(f32, f32, f32), Error>,
-    ) -> Result<(), Error> {
-        for entry in &mut self.entries {
-            if let Data::Typed(TagData::Animation { points, .. }) = &mut entry.data {
-                for point in points {
-                    *point = map(*point)?;
-                }
-                entry.changed = true;
-            }
-        }
-        Ok(())
     }
 
     /// Gives each new face the weights and UVs of the corners that `picks` names.
@@ -1020,163 +1011,6 @@ impl LOD {
             vertex.point_index = renumbered(vertex.point_index, &points);
         }
         remove_indices(&mut self.points, &points);
-        Ok(())
-    }
-
-    /// A copy of the LOD with each point of the model and of the animation frames through
-    /// `point`, and each normal through `normal`. With `reverse`, each face gets its corners in
-    /// reverse order, with their UVs.
-    fn mapped(
-        &self,
-        point: impl Fn((f32, f32, f32)) -> Result<(f32, f32, f32), Error>,
-        normal: impl Fn((f32, f32, f32)) -> (f32, f32, f32),
-        reverse: bool,
-    ) -> Result<LOD, Error> {
-        let touch = if reverse {
-            Touch::Corners
-        } else {
-            Touch::Points
-        };
-        let mut lod = self.clone();
-        let mut tags = Tags::read(&lod, touch)?;
-        for old in &mut lod.points {
-            old.coords = point(old.coords)?;
-        }
-        tags.map_frames(&point)?;
-        for old in &mut lod.face_normals {
-            *old = normal(*old);
-        }
-        if reverse {
-            let picks: Vec<Pick> = lod
-                .faces
-                .iter()
-                .enumerate()
-                .map(|(face, old)| Pick {
-                    face,
-                    corners: (0..old.vertices.len()).rev().collect(),
-                })
-                .collect();
-            tags.pick_faces(&picks);
-            lod.faces = picked_faces(&lod.faces, &picks);
-        }
-        tags.write(&mut lod)?;
-        Ok(lod)
-    }
-}
-
-/// `matrix` without its scale, so that no result of it can overflow, and whether it is a
-/// reflection.
-fn similarity(matrix: &[[f64; 3]; 3]) -> Result<([[f64; 3]; 3], bool), Error> {
-    let values = matrix.iter().flatten();
-    if !values.clone().all(|value| value.is_finite()) {
-        return Err(refused("the matrix has a value that is not finite"));
-    }
-    let largest = values.fold(0.0f64, |largest, value| largest.max(value.abs()));
-    // All values are finite here.
-    if largest <= 0.0 {
-        return Err(refused("the matrix has the scale 0"));
-    }
-    let unit = matrix.map(|row| row.map(|value| value / largest));
-    let [a, b, c] = unit;
-    let columns = [0, 1, 2].map(|i| [a, b, c].map(|row| row.get(i).copied().unwrap_or_default()));
-    let [first, second, third] = columns;
-    // The square of the scale of `unit`, which is at least 1/3: one value of `unit` is 1.
-    let square = (dot(first, first) + dot(second, second) + dot(third, third)) / 3.0;
-    let similar = columns.iter().enumerate().all(|(i, &left)| {
-        columns.iter().enumerate().all(|(j, &right)| {
-            let want = if i == j { square } else { 0.0 };
-            (dot(left, right) - want).abs() <= 1e-6 * square
-        })
-    });
-    if !similar {
-        return Err(refused(
-            "the matrix is not a rotation or a reflection times one scale",
-        ));
-    }
-    Ok((unit, dot(first, cross(second, third)) < 0.0))
-}
-
-/// The matrix times the column vector.
-fn apply(matrix: &[[f64; 3]; 3], vector: (f32, f32, f32)) -> [f64; 3] {
-    let vector = <[f32; 3]>::from(vector).map(f64::from);
-    matrix.map(|row| dot(row, vector))
-}
-
-impl P3D {
-    /// Turns, mirrors and scales the model: each point `p` becomes `matrix * p`, with `p` as a
-    /// column vector, so `matrix[i]` is row `i`.
-    ///
-    /// The matrix must be a rotation or a reflection times one scale. The points and the
-    /// animation frames of each LOD go through the matrix. The normals go through it and get the
-    /// length 1; a zero normal stays. A reflection (a negative determinant) also reverses the
-    /// order of the corners of each face, with their UVs, so that the faces and the normals still
-    /// point to the same side of a solid. Properties such as `autocenter` and the masses do not
-    /// change. The edit reads all LODs before it changes the first one.
-    ///
-    /// A proxy moves with its triangle. The frame that the triangle gives is always a rotation,
-    /// so a reflection does not mirror the attached model. A scale changes the position and
-    /// [`Proxy::size`](super::Proxy::size) of a proxy, but not the size of the attached model.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error of kind `InvalidInput` if the matrix has a value that is not finite, has
-    /// the scale 0, or is not a rotation or reflection times one scale (relative tolerance
-    /// 1e-6). It also returns this error if a finite point gets a position that does not fit in
-    /// `f32`. Returns an error of kind `InvalidData` if the edit cannot keep a tag: an
-    /// `#Animation#` that does not decode and, for a reflection, a `#UVSet#` that does not decode
-    /// or an unknown `#...#` tag.
-    pub fn transform(&mut self, matrix: &[[f64; 3]; 3]) -> Result<(), Error> {
-        let (unit, reflection) = similarity(matrix)?;
-        let lods = self
-            .lods
-            .iter()
-            .map(|lod| {
-                let point = |old: (f32, f32, f32)| {
-                    let new = apply(matrix, old).map(narrow_value);
-                    let finite = |values: [f32; 3]| values.iter().all(|value| value.is_finite());
-                    if finite(old.into()) && !finite(new) {
-                        return Err(refused(format!(
-                            "LOD {}: a point gets a position that does not fit in f32",
-                            lod.name()
-                        )));
-                    }
-                    Ok(new.into())
-                };
-                let normal = |old: (f32, f32, f32)| {
-                    let new = apply(&unit, old);
-                    let size = length(new);
-                    if size > 0.0 && size.is_finite() {
-                        new.map(|value| narrow_value(value / size)).into()
-                    } else if size <= 0.0 {
-                        old
-                    } else {
-                        new.map(narrow_value).into()
-                    }
-                };
-                lod.mapped(point, normal, reflection)
-            })
-            .collect::<Result<Vec<_>, Error>>()?;
-        self.lods = lods;
-        Ok(())
-    }
-
-    /// Converts a model with the axes of Blender to the axes of DayZ.
-    ///
-    /// Each point `(x, y, z)` of each LOD and of each animation frame becomes `(x, z, y)`. Each
-    /// normal `(x, y, z)` becomes `(-x, -z, -y)`, with the same length. The order of the corners
-    /// does not change. Thus faces and normals that point out of a solid in Blender point into it
-    /// in DayZ. The edit reads all LODs before it changes the first one.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error of kind `InvalidData` if an `#Animation#` does not decode.
-    pub fn convert_from_blender(&mut self) -> Result<(), Error> {
-        let lods = self
-            .lods
-            .iter()
-            .map(|lod| lod.mapped(|(x, y, z)| Ok((x, z, y)), |(x, y, z)| (-x, -z, -y), false))
-            .collect::<Result<Vec<_>, Error>>()?;
-        self.lods = lods;
         Ok(())
     }
 }

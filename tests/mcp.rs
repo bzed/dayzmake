@@ -2796,6 +2796,227 @@ fn mcp_model_edit() {
 }
 
 #[test]
+fn mcp_model_edit_moves() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"b.p3d","scale":2,
+                    "rotate":["y=90"],"move":"1,2,3"}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"c.p3d","move":"1,2,3","weighted":true}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","rotate":["y=90"],"only_lods":["9"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "scale: 2\nrotate: 90 degrees around y\nmove: (1, 2, 3)\nmoved 3 points of 1 LOD"
+    );
+    assert!(!is_error(&r.replies[0]));
+    let bytes = fs::read(tmp.path().join("b.p3d")).expect("read b.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    // the points are at the zero, so only the move changes them
+    assert_eq!(
+        <[f32; 3]>::from(model.lods[0].points[0].coords),
+        [1.0, 2.0, 3.0]
+    );
+    assert!(is_error(&r.replies[1]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[1]).contains("--weighted needs --only-selection"),
+        "{}",
+        text(&r.replies[1])
+    );
+    assert!(is_error(&r.replies[2]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[2]).contains("--only-lod: the model has no LOD \"9\""),
+        "{}",
+        text(&r.replies[2])
+    );
+    for name in ["c.p3d", "d.p3d"] {
+        assert!(!tmp.path().join(name).exists(), "{name}");
+    }
+}
+
+#[test]
+fn mcp_model_edit_moves_and_turns_proxies() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut model =
+        P3D::read(&mut std::io::Cursor::new(model_without_component())).expect("read MLOD");
+    // a visual LOD, which is where a proxy goes
+    model.lods[0].resolution = 1.0;
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    fs::write(tmp.path().join("a.p3d"), bytes).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"w.p3d",
+                    "add_proxies":["x=0,1,0;1,0,0;0,1,0"]}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"w.p3d","target":"y.p3d",
+                    "move_proxies":["proxy:x.001=1,2,3"]}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"y.p3d","target":"z.p3d",
+                    "turn_proxies":["proxy:x.001=0,0,1;0,1,0"]}),
+            ),
+            call(
+                4,
+                "model_edit",
+                &json!({"source":"z.p3d","target":"e.p3d",
+                    "turn_proxies":["proxy:x.001=0,0,1;0,0,1"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "add-proxy: \"proxy:x.001\" at (0, 1, 0) forward (1, 0, 0), up (0, 1, 0) in 1 visual LOD"
+    );
+    assert_eq!(
+        text(&r.replies[1]),
+        "move-proxy: \"proxy:x.001\" at (1, 2, 3) in LOD 0 (Resolution 1)"
+    );
+    assert_eq!(
+        text(&r.replies[2]),
+        "turn-proxy: \"proxy:x.001\" forward (0, 0, 1), up (0, 1, 0) in LOD 0 (Resolution 1)"
+    );
+    for reply in &r.replies[..3] {
+        assert!(!is_error(reply), "{}", r.stdout);
+    }
+    assert!(is_error(&r.replies[3]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[3]).contains("it must be from 0.1 to 179.9"),
+        "{}",
+        text(&r.replies[3])
+    );
+    assert!(!tmp.path().join("e.p3d").exists());
+
+    let bytes = fs::read(tmp.path().join("z.p3d")).expect("read z.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    let proxy = model.lods[0].proxy("proxy:x.001").expect("proxy");
+    assert_eq!(proxy.position, [1.0, 2.0, 3.0]);
+    assert_eq!(
+        proxy.engine_frame(),
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    );
+}
+
+#[test]
+fn mcp_model_edit_sets_and_removes_properties() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"p.p3d",
+                    "properties":["autocenter=0","class=house"]}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"p.p3d","target":"q.p3d","properties":["class=vehicle"],
+                    "remove_properties":["class"],"property_lod":"geometry"}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"r.p3d","properties":["a=\u{0}"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "property: \"autocenter\" = \"0\" in LOD 0 (Geometry)\n\
+         property: \"class\" = \"house\" in LOD 0 (Geometry)"
+    );
+    assert_eq!(
+        text(&r.replies[1]),
+        "remove-property: \"class\" removed from LOD 0 (Geometry)\n\
+         property: \"class\" = \"vehicle\" in LOD 0 (Geometry)"
+    );
+    // core refuses the NUL in a name or a value
+    assert!(is_error(&r.replies[2]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[2]).contains("contains a NUL"),
+        "{}",
+        text(&r.replies[2])
+    );
+    assert!(!tmp.path().join("r.p3d").exists());
+}
+
+#[test]
+fn mcp_model_edit_adds_boxes() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"b.p3d",
+                    "add_boxes":["geometry=0,0,0;1,1,1"],
+                    "box_material":"dz\\data\\data\\penetration\\wood.rvmat"}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"c.p3d","box_material":"x.rvmat"}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","add_boxes":["visual=0,0,0;1,1,1"]}),
+            ),
+            call(
+                4,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"e.p3d","add_boxes":["geometry=0,0,0;1,0,1"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "add-box: \"Component01\" in LOD 0 (Geometry), from (0, 0, 0) to (1, 1, 1)"
+    );
+    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    for (reply, wanted) in [
+        (&r.replies[1], "--box-material needs --add-box"),
+        (&r.replies[2], "is not a collision LOD"),
+        (&r.replies[3], "not above 1 mm"),
+    ] {
+        assert!(is_error(reply), "{}", r.stdout);
+        assert!(text(reply).contains(wanted), "{wanted}: {}", text(reply));
+    }
+    for name in ["c.p3d", "d.p3d", "e.p3d"] {
+        assert!(!tmp.path().join(name).exists(), "{name}");
+    }
+}
+
+#[test]
 fn mcp_export_and_import() {
     let tmp = tempfile::tempdir().expect("tmp");
     let model = model_without_component();

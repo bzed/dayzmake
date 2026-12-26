@@ -58,6 +58,21 @@ impl Proxy {
         engine_from_raw(self.frame.map(|row| row.map(f64::from))).map(narrow)
     }
 
+    /// The placement of the proxy: its position, its raw frame and its size, as
+    /// [`LOD::align_proxy`] takes them.
+    ///
+    /// [`LOD::align_proxy`] with this placement keeps the position, the frame and the size of the
+    /// proxy. It can change the shape of the triangle, because a placement always gives a right
+    /// angle. If the proxy is [`Proxy::ambiguous`], the frame can be wrong.
+    #[must_use]
+    pub fn placement(&self) -> ProxyPlacement {
+        ProxyPlacement {
+            position: self.position,
+            frame: self.frame,
+            size: self.size,
+        }
+    }
+
     /// The rows of the 3×4 matrix that places the proxy: the columns are the axes of
     /// [`Proxy::engine_frame`] and [`Proxy::position`].
     fn transform(&self) -> [[f32; 4]; 3] {
@@ -299,6 +314,61 @@ impl ProxyPlacement {
     #[must_use]
     pub fn with_size(self, size: f32) -> Self {
         ProxyPlacement { size, ..self }
+    }
+
+    /// A placement whose proxy looks along `forward` and whose y axis is as near to `up` as
+    /// possible.
+    ///
+    /// The z axis of the frame is the unit of `forward`. Its y axis is the unit of the part of
+    /// `up` that is square to `forward`, and its x axis is `y × z`. The axes are x to the right,
+    /// y up and z forward, as in the model. The size is 0.001.
+    ///
+    /// The directions are normalized in `f64`. Thus a very short and a very long direction give
+    /// the same axes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidInput` when a direction is not finite or has no length,
+    /// and when the angle between the two directions is below 0.1 degree or above 179.9 degrees.
+    /// Then the y axis is not clear.
+    pub fn facing(position: [f32; 3], forward: [f32; 3], up: [f32; 3]) -> Result<Self, Error> {
+        let direction = |vector: [f32; 3], what: &str| {
+            let values = vector.map(f64::from);
+            let fault = |reason: &str| {
+                Error::new(
+                    ErrorKind::InvalidInput,
+                    format!("the {what} direction {reason}"),
+                )
+            };
+            if !values.iter().all(|value| value.is_finite()) {
+                return Err(fault("is not finite"));
+            }
+            let length = length(values);
+            if !(length.is_finite() && length > 0.0) {
+                return Err(fault("has no length"));
+            }
+            Ok(values.map(|value| value / length))
+        };
+        let z = direction(forward, "forward")?;
+        let up = direction(up, "up")?;
+        let angle = dot(z, up).clamp(-1.0, 1.0).acos().to_degrees();
+        if !(0.1..=179.9).contains(&angle) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "the angle between the forward and the up direction is {angle} degrees; it \
+                     must be from 0.1 to 179.9"
+                ),
+            ));
+        }
+        let square = dot(up, z);
+        let mut perpendicular = [0.0; 3];
+        for ((value, &up), &z) in perpendicular.iter_mut().zip(&up).zip(&z) {
+            *value = up - square * z;
+        }
+        let y = unit(perpendicular);
+        let x = cross(y, z);
+        Ok(ProxyPlacement::engine(position, [x, y, z].map(narrow)))
     }
 
     /// The triangle of the placement, or the reason why there is none.

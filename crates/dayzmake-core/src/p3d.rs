@@ -7,15 +7,18 @@
 //! [`crate::p3d::LodKind`] tells what a LOD is for. [`crate::p3d::LodKind::from_name`] gives the
 //! kind of a name, and [`crate::p3d::P3D::find_lods`] finds the LODs of a model by an index, a
 //! name or a kind. [`crate::p3d::TagData`] decodes and encodes the data of the tags of a LOD.
-//! [`crate::p3d::Proxy`] is a proxy of a LOD with its frame.
+//! [`crate::p3d::Proxy`] is a proxy of a LOD with its frame, and [`crate::p3d::ProxyPlacement`] says
+//! where a proxy goes: from its axes, or from the two directions of the attached model
+//! ([`crate::p3d::ProxyPlacement::facing`]).
 //! [`crate::p3d::check`] finds the faults of a model that DayZ does not report.
 //! [`crate::p3d::diff`] lists what is different between two models.
 //! With the feature `p3d-json`, `p3d::json` writes a model as JSON and reads it again.
 //!
-//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces and
-//! proxies (with a [`crate::p3d::ProxyPlacement`]). [`crate::p3d::P3D::transform`] turns, mirrors
-//! and scales a model, and [`crate::p3d::P3D::convert_from_blender`] converts its axes. An edit
-//! that fails changes nothing.
+//! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces,
+//! proxies (with a [`crate::p3d::ProxyPlacement`]) and collision boxes. [`crate::p3d::P3D::transform`]
+//! turns, mirrors and scales a model, [`crate::p3d::P3D::convert_from_blender`] converts its axes,
+//! and [`crate::p3d::P3D::apply_movement`] moves, turns and scales what a
+//! [`crate::p3d::Movement`] names. An edit that fails changes nothing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
@@ -38,6 +41,7 @@ mod kind;
 mod proxy;
 mod tags;
 
+pub use edit::Movement;
 pub use kind::LodKind;
 pub use proxy::{Proxy, ProxyPlacement};
 pub use tags::{LodCounts, TagData, Weights};

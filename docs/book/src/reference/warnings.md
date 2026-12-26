@@ -652,7 +652,8 @@ characters. There is one finding for each LOD, with the number of such propertie
 The field of the file has 64 bytes. Other tools keep the last byte for the end of the text and cut the rest, so the
 game can get a different value.
 
-To correct it, make the name or the value 62 bytes long or shorter.
+To correct it, make the name or the value 62 bytes long or shorter. [`model edit`](model.md#dayzmake-model-edit)
+refuses a longer name or value with `--property`, so it does not write such a property.
 
 ```text
 box.p3d: warning: LOD 1 (Geometry): 1 property has a name or a value that other tools cut; the first is "class": the value has 63 bytes [model-long-property]
@@ -697,7 +698,12 @@ Without `autocenter=0`, the engine can move the model so that its centre is at t
 where the model puts it. Many healthy models do not have the property.
 
 To correct it, add the named property `autocenter` with the value `0` to the Geometry LOD, if you want the origin of
-the model to stay.
+the model to stay. Use [`model edit --property`](model.md#dayzmake-model-edit):
+
+```text
+$ dayzmake model edit --property autocenter=0 box.p3d box_fixed.p3d
+property: "autocenter" = "0" in LOD 1 (Geometry)
+```
 
 ```text
 box.p3d: note: LOD 1 (Geometry): the LOD has no property "autocenter" [model-no-autocenter]
@@ -713,7 +719,10 @@ not count.
 Without components, the game has no collision for the LOD. Players and bullets go through the object.
 
 To correct it, select each closed convex part and give it the name `Component01`, `Component02` and so on. In Object
-Builder, use "Find components".
+Builder, use "Find components". Or remove the faces and add boxes with `--add-box` of `dayzmake model edit`, which
+gives each box a component (see
+[Add a simple collision shape](../guides/edit-models.md#add-a-simple-collision-shape)). A box alone is not
+sufficient: the faces that the LOD already has get no component from it.
 
 ```text
 box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]
@@ -744,7 +753,8 @@ box.p3d: error: the model has no Fire Geometry LOD, which must be there [model-n
 ```
 
 To correct it, add the LOD in your 3D program or in Object Builder. You can ignore the note when the model does not
-need the LOD.
+need the LOD. For a missing Geometry LOD, View Geometry LOD or Fire Geometry LOD, `--add-box` of
+[`model edit`](model.md#dayzmake-model-edit) makes the LOD at the end of the model, with a box in it.
 
 `build --check-models` uses the default options and leaves out the notes, so it never raises this finding.
 
@@ -913,7 +923,8 @@ Severity: error. A collision LOD has components, but a closed part has no face a
 The game has no collision for that part.
 
 To correct it, give the part its own component, for example `Component02`. In Object Builder, run "Find components"
-again.
+again. Or remove the part and add a box with `--add-box` of [`model edit`](model.md#dayzmake-model-edit); the box is
+a component.
 
 ```text
 box.p3d: error: LOD 1 (Geometry): 1 closed part is in no component; the first has face 6 [model-part-without-component]

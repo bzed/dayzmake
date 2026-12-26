@@ -390,6 +390,7 @@ dependencies = [
  "hyper-util",
  "image",
  "insta",
+ "libm",
  "lzo1x",
  "regex",
  "rustix",
