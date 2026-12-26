@@ -8,8 +8,24 @@
 //! a face. A *part* is the faces that share corner positions, and a *component* is a selection
 //! `Component` and a number.
 //!
+//! The first finding is about the model: `model-no-lod` tells which LODs the model does not have.
+//! A missing visual LOD, Geometry LOD or Memory LOD is a note. [`CheckOptions::required_lods`]
+//! names the LODs that a model must have, and a missing one of them is an error.
+//!
+//! [`CheckOptions::profile`] tells which kind of model it is, and that adds the rules of the kind.
+//! The profile [`Profile::Vehicle`] is for the models that a player can drive or sit in. Its rules
+//! are notes about the names of a vehicle: the property `class` = `vehicle` of the Geometry LOD, the
+//! four points of a get-in in the Memory LOD, and the selections of the seats in a View Geometry
+//! LOD or in the Geometry LOD. The finding about a seat is about the model, so it has no LOD, and
+//! it comes after `model-no-lod`. The profile also makes an axle `wheel_<n>_<n>_axis` with fewer
+//! than two points a warning, because the wheel turns around it.
+//!
 //! Two faces that run a shared edge the same way are a warning in a collision LOD. In a visual LOD
 //! they are only a note, because sheets that share points do this without a fault.
+//!
+//! A closed part whose faces point the wrong way is inside out. A collision LOD tests each closed
+//! part of a component alone, and each closed part that no component holds, so that a turned part
+//! which touches a healthy one is found. A visual LOD tests the closed parts of the whole LOD.
 //!
 //! In a collision LOD, each closed part of a component must be convex: no point of the part is
 //! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. The rounding of the
@@ -18,26 +34,38 @@
 //! parts has a limit of work for the whole model; a note tells about the parts and components of a
 //! LOD that it did not test.
 //!
+//! A face of a collision LOD without a material has no surface for the sound and the particles of
+//! a hit. In a Fire Geometry LOD this is a warning. In a Geometry LOD or a View Geometry LOD the
+//! game uses the faces for the hits only when the model has no Fire Geometry LOD with a face, so
+//! the finding is a note, and it is there only then. Most models of the game have no material in
+//! the Geometry LOD.
+//!
 //! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
 //! the licence text.
 
 use std::fmt;
 
-use super::{LOD, P3D};
+use super::{LOD, LodKind, P3D};
 use crate::error::printable;
+use parts::Mesh;
 
 mod collision;
+mod components;
 mod convex;
+mod lods;
+mod materials;
 mod memory;
 mod names;
 mod normals;
 pub(super) mod parts;
+mod vehicle;
 
 /// The codes of all findings, sorted.
 const CODES: &[&str] = &[
     "model-absolute-path",
     "model-axis-empty-selection",
+    "model-axis-no-direction",
     "model-axis-points",
     "model-axis-short",
     "model-axis-without-selection",
@@ -54,7 +82,9 @@ const CODES: &[&str] = &[
     "model-memory-faces",
     "model-no-autocenter",
     "model-no-component",
+    "model-no-lod",
     "model-no-pos-center",
+    "model-no-surface-material",
     "model-normals-against-winding",
     "model-normals-budget",
     "model-normals-mixed",
@@ -64,6 +94,9 @@ const CODES: &[&str] = &[
     "model-part-without-component",
     "model-thin-face",
     "model-unknown-lod",
+    "model-vehicle-class",
+    "model-vehicle-get-in",
+    "model-vehicle-seat",
 ];
 
 /// How bad a finding is. The most severe value sorts first.
@@ -136,12 +169,38 @@ impl fmt::Display for Finding {
     }
 }
 
+/// The kind of model that the check tests with the rules of that kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Profile {
+    /// A vehicle that a player can drive or sit in.
+    Vehicle,
+}
+
+impl Profile {
+    /// The profile with this name, without regard to case: `vehicle`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Profile> {
+        if name.eq_ignore_ascii_case("vehicle") {
+            Some(Profile::Vehicle)
+        } else {
+            None
+        }
+    }
+}
+
 /// The options of [`P3D::check`](crate::p3d::P3D::check).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct CheckOptions {
     /// The largest number of normals of a LOD without a finding. The default is 32768.
     pub normals_budget: usize,
+    /// The LOD kinds that a model must have. A missing one is an error. The default is empty: then
+    /// only a missing visual LOD, Geometry LOD or Memory LOD gives a note.
+    pub required_lods: Vec<LodKind>,
+    /// The kind of model, for the rules of that kind. The default is none: then the check has no
+    /// finding about the names of a vehicle.
+    pub profile: Option<Profile>,
 }
 
 impl CheckOptions {
@@ -150,6 +209,8 @@ impl CheckOptions {
     pub fn new() -> CheckOptions {
         CheckOptions {
             normals_budget: 32768,
+            required_lods: Vec::new(),
+            profile: None,
         }
     }
 }
@@ -190,14 +251,26 @@ impl Report<'_> {
 impl P3D {
     /// The faults of the model, in the order of the LODs in the file.
     ///
+    /// A finding that has no LOD is about the model: `model-no-lod` comes first. It tells which LODs
+    /// the model does not have. A LOD of [`CheckOptions::required_lods`] that is missing is an
+    /// error, and a missing visual LOD, Geometry LOD or Memory LOD is a note. The finding about the
+    /// seats of a vehicle comes next, and only with the profile [`Profile::Vehicle`].
+    ///
     /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
-    /// a LOD. The exception is `model-part-not-convex`, which gives one for each component that is
-    /// not convex and one note for all that it did not test. A LOD that [`P3D::write`] would refuse gets
-    /// only `model-inconsistent`.
+    /// a LOD, with two exceptions. `model-part-not-convex` gives one for each component that is not
+    /// convex and one note for all that it did not test. `model-axis-no-direction` gives at most one
+    /// note and two warnings: an axle of a vehicle with fewer than two points is a warning, and it
+    /// is apart from the other axes with fewer than two points. A LOD that [`P3D::write`] would refuse
+    /// gets only `model-inconsistent`.
     #[must_use]
     pub fn check(&self, options: &CheckOptions) -> Vec<Finding> {
         let mut findings = Vec::new();
+        // the LODs of the model come before the LODs
+        lods::check(self, options, &mut findings);
+        vehicle::check_model(self, options, &mut findings);
         let visuals = memory::Visuals::new(self);
+        // the Fire Geometry LODs do not change, so read them one time for all LODs
+        let fire_faces = materials::has_fire_faces(self);
         let mut work = convex::Work::default();
         for (index, lod) in self.lods.iter().enumerate() {
             let mut report = Report {
@@ -205,7 +278,7 @@ impl P3D {
                 index,
                 name: lod.name(),
             };
-            check_lod(lod, options, &visuals, &mut work, &mut report);
+            check_lod(lod, options, &visuals, fire_faces, &mut work, &mut report);
         }
         findings
     }
@@ -215,6 +288,7 @@ fn check_lod(
     lod: &LOD,
     options: &CheckOptions,
     visuals: &memory::Visuals,
+    fire_faces: bool,
     work: &mut convex::Work,
     report: &mut Report<'_>,
 ) {
@@ -228,8 +302,17 @@ fn check_lod(
     }
     let proxies = parts::proxy_faces(lod);
     names::check(lod, &proxies, options, report);
-    collision::check(lod, &proxies, report);
-    convex::check(lod, &proxies, work, report);
+    // The two checks of a collision LOD test the parts of the components, so this LOD computes
+    // them one time.
+    let (components, skipped) = if lod.kind().is_some_and(LodKind::is_collision) {
+        components::components(&Mesh::without(lod, &proxies))
+    } else {
+        (Vec::new(), 0)
+    };
+    collision::check(lod, &proxies, &components, report);
+    materials::check(lod, &proxies, fire_faces, report);
+    convex::check(lod, &proxies, &components, skipped, work, report);
     normals::check(lod, &proxies, report);
-    memory::check(lod, &proxies, visuals, report);
+    memory::check(lod, &proxies, visuals, options, report);
+    vehicle::check_lod(lod, options, report);
 }

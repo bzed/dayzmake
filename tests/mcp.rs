@@ -2556,10 +2556,118 @@ fn mcp_model_check_needs_no_install() {
         &[("STEAM_ROOT", &none), ("HOME", tmp.path())],
         tmp.path(),
     );
-    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    assert!(is_error(&r.replies[0]), "{}", r.stdout);
     assert_eq!(
         text(&r.replies[0]),
         "checked 0 models: 0 errors, 0 warnings, 0 notes\nno models to check"
+    );
+}
+
+#[test]
+fn mcp_model_check_require_lods_makes_a_missing_lod_an_error() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_check",
+                &json!({"paths":["a.p3d"], "require_lods":["fire-geometry", "memory"]}),
+            ),
+            call(
+                2,
+                "model_check",
+                &json!({"paths":["a.p3d"], "require_lods":["geo"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let found = text(&r.replies[0]);
+    // a missing LOD is a finding, not a failure of the tool
+    assert!(!is_error(&r.replies[0]), "{found}");
+    assert!(
+        found.lines().any(|line| line
+            == "a.p3d: error: the model has no Memory LOD and no Fire Geometry LOD, which must be \
+                there [model-no-lod]"),
+        "{found}"
+    );
+    // a wrong name is a usage error, before a model is read
+    assert!(is_error(&r.replies[1]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[1]).starts_with(
+            "require_lods must be visual, view-gunner, view-pilot, view-cargo, shadow-volume, \
+             geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or \
+             fire-geometry, not \"geo\""
+        ),
+        "{}",
+        text(&r.replies[1])
+    );
+}
+
+#[test]
+fn mcp_model_check_profile_with_a_wrong_name_is_an_error() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_check",
+                &json!({"paths":["a.p3d"], "profile":"boat"}),
+            ),
+            call(
+                2,
+                "model_check",
+                &json!({"paths":["a.p3d"], "profile":"vehicle", "notes": true}),
+            ),
+        ],
+        tmp.path(),
+    );
+    // The findings of the profile never make the call fail.
+    assert!(!is_error(&r.replies[1]), "{}", r.stdout);
+    let found = text(&r.replies[1]);
+    assert!(
+        found.contains("the LOD has no property \"class\" = \"vehicle\" [model-vehicle-class]"),
+        "{found}"
+    );
+    // A wrong name is a usage error, before a model is read, and it names the argument of the tool.
+    assert!(is_error(&r.replies[0]), "{}", r.stdout);
+    assert!(
+        text(&r.replies[0]).starts_with("profile must be vehicle, not \"boat\""),
+        "{}",
+        text(&r.replies[0])
+    );
+}
+
+#[test]
+fn mcp_model_check_fails_when_a_named_path_was_not_checked() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    fs::create_dir(tmp.path().join("empty")).expect("mkdir");
+    fs::create_dir(tmp.path().join("mixed")).expect("mkdir");
+    fs::write(tmp.path().join("mixed/a.p3d"), model_without_component()).expect("write");
+    fs::write(tmp.path().join("mixed/bad.p3d"), b"MLOD").expect("write");
+    let cases = [
+        (json!({"paths": ["a.p3d"]}), false),
+        (json!({"paths": ["a.p3d", "none.p3d"]}), true),
+        (json!({"paths": ["a.p3d", "none.p3d"], "json": true}), true),
+        (json!({"paths": ["empty"]}), true),
+        (json!({"paths": ["empty"], "json": true}), true),
+        // a bad file in a folder is a finding of the folder
+        (json!({"paths": ["mixed"]}), false),
+    ];
+    let calls: Vec<_> = (1..)
+        .zip(&cases)
+        .map(|(id, (args, _))| call(id, "model_check", args))
+        .collect();
+    let r = run(&calls, tmp.path());
+    for (reply, (args, wanted)) in r.replies.iter().zip(&cases) {
+        assert_eq!(is_error(reply), *wanted, "{args}: {}", text(reply));
+    }
+    assert!(
+        text(&r.replies[1]).contains("[model-no-component]"),
+        "{}",
+        r.stdout
     );
 }
 

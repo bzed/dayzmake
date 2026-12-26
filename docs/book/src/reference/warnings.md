@@ -432,6 +432,44 @@ To correct it, add the points of the moving part to the selection `<name>` in th
 box.p3d: warning: LOD 1 (Memory): 1 axis has a selection without points in the visual LODs; the first is "doors_axis" [model-axis-empty-selection]
 ```
 
+## model-axis-no-direction
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: note or warning. The Memory LOD has a selection `<name>_axis` with fewer than two points, or all of its
+points are at the same place. The case of the letters does not count. A model without a visual LOD gets this finding
+too. The selection `flag_mast_axis` has a rule of its own, see [model-axis-points](#model-axis-points).
+
+An axis without two points at two different places has no direction. The animation that uses the axis cannot move
+the part.
+
+The character models of the game have such axes on purpose: `head_axis`, `aiming_axis` and others. For that reason,
+an axis with fewer than two points is a note, and `build --check-models` never raises it. An empty selection is an
+axis without a point.
+
+```text
+box.p3d: note: LOD 1 (Memory): 1 axis has fewer than two points; the first is "door_axis" [model-axis-no-direction]
+```
+
+All points at the same place are a warning, because such an axis is probably a mistake.
+
+```text
+box.p3d: warning: LOD 1 (Memory): 1 axis has all points at one place; the first is "door_axis" [model-axis-no-direction]
+```
+
+The profile `vehicle` makes an axle with fewer than two points a warning too. An axle is a selection
+`wheel_<n>_<n>_axis`, with one or more digits for each number, and the case of the letters does not count. A wheel of
+the game turns around its axle, so an axle without a direction is wrong there. The warning is apart from the note, so
+one Memory LOD can have one note and two warnings of this name.
+
+```text
+car.p3d: warning: LOD 2 (Memory): 1 axis has fewer than two points; the first is "wheel_1_1_axis" [model-axis-no-direction]
+```
+
+`model check` counts all axes of each kind and names the first of them in the file.
+
+To correct it, give the selection two points at two different places, one at each end of the axis.
+
 ## model-axis-points
 
 Raised by: `model check`, `build --check-models`.
@@ -681,6 +719,35 @@ Builder, use "Find components".
 box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]
 ```
 
+## model-no-lod
+
+Raised by: `model check`.
+
+Severity: note or error. The model does not have a LOD that most models have. This is a note for a visual LOD, a
+Geometry LOD and a Memory LOD, because some models do not have one of them on purpose. The option `--require-lod` of
+[`model check`](model.md#dayzmake-model-check) names more LODs; a missing one of them is an error.
+
+A model without a visual LOD is not visible. A model without a Geometry LOD has no collision, so the player goes
+through the object. A model without a Memory LOD has no axes and no named points for animations and scripts.
+
+The command gives one finding for the model, not one for each LOD. The finding has no LOD, and it comes before the
+findings of the LODs. It names the LODs that are not there.
+
+```text
+box.p3d: note: the model has no Geometry LOD (no collision) and no Memory LOD (no axes and named points) [model-no-lod]
+```
+
+A LOD that `--require-lod` names and that is missing is in the error only, not in the note as well.
+
+```text
+box.p3d: error: the model has no Fire Geometry LOD, which must be there [model-no-lod]
+```
+
+To correct it, add the LOD in your 3D program or in Object Builder. You can ignore the note when the model does not
+need the LOD.
+
+`build --check-models` uses the default options and leaves out the notes, so it never raises this finding.
+
 ## model-no-pos-center
 
 Raised by: `model check`.
@@ -694,6 +761,32 @@ To correct it, add a point to the Memory LOD and give it the selection `pos cent
 ```text
 box.p3d: note: LOD 1 (Memory): the LOD has no point "pos center" [model-no-pos-center]
 ```
+
+## model-no-surface-material
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning or note. A face of a collision LOD has no material. The triangle of a proxy does not count. A
+material name of only spaces is a name, not an empty one.
+
+The game uses the material of a face for the surface of a hit: the sound, the particles and the penetration of the
+bullet. A face without a material has no surface.
+
+In a Fire Geometry LOD the finding is a warning. The game uses these faces for the hits.
+
+In a Geometry LOD or a View Geometry LOD the game uses the faces for the hits only when the model has no Fire
+Geometry LOD with a face. The finding there is a note, and it is there only then. Most models of the game have no
+material in these LODs, so a warning would be wrong for them. Because it is a note, `model check` shows it only with
+`-v`, and `build --check-models` never raises it.
+
+The command gives one finding for each LOD, and it names the first face.
+
+```text
+box.p3d: warning: LOD 2 (Fire Geometry): 2 of 6 faces have no material; the first is face 3 [model-no-surface-material]
+```
+
+To correct it, give each face of the collision LODs the material of its surface. In Object Builder, select the face
+and set its material.
 
 ## model-normals-against-winding
 
@@ -769,16 +862,19 @@ into the solid. A part is the faces that share corner positions. An open part an
 | collision LOD | error | warning |
 | visual LOD | warning | note |
 
+A collision LOD tests each closed part of a component alone, and each closed part that no component holds. The
+finding names the component of the first turned part, if a component holds it.
+
 In a collision LOD, the game does not collide correctly with such a part. In a visual LOD, the player sees the object
 from inside. A part of a visual LOD can also be a room that the player sees from inside, so one part is only a note.
-The test uses the signed volume of a part. The volume is a sum, so a part that is turned can cancel a healthy part
-that touches it.
+A visual LOD uses the signed volume of the whole part. The volume is a sum, so a part that is turned can cancel a
+healthy part that touches it.
 
 To correct it, turn the faces of the part around (in Object Builder, select the part and reverse its faces). If the
 whole model comes from Blender, check the settings of the export.
 
 ```text
-box.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+box.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first, in "Component01", has face 0 [model-part-inside-out]
 ```
 
 ## model-part-not-convex
@@ -870,6 +966,58 @@ With a `$NOBIN$` file, the build checks no textures. Then only `--check-models` 
 
 ```text
 In file data/broken.p3d: warning: Cannot check textures and materials: not an MLOD model [model-unreadable]
+```
+
+## model-vehicle-class
+
+Raised by: `model check --profile vehicle`.
+
+Severity: note. The Geometry LOD has no property `class` with the value `vehicle`. The case of the name and the case
+of the value do not count.
+
+All vehicles of the game that a player can drive have this property.
+
+To correct it, add the property `class` = `vehicle` to the Geometry LOD in Object Builder.
+
+```text
+car.p3d: note: LOD 1 (Geometry): the LOD has no property "class" = "vehicle" [model-vehicle-class]
+```
+
+## model-vehicle-get-in
+
+Raised by: `model check --profile vehicle`.
+
+Severity: note. The Memory LOD has no point `pos_driver`, `pos_driver_dir`, `pos_codriver` or `pos_codriver_dir`.
+One finding names all of them that are missing. The case of the letters does not count, and an empty selection is no
+point.
+
+The vehicles of the game use these points for the places where a player gets in: at the driver seat and at the seat
+beside it. The config of a vehicle can use other names. Then you can ignore this finding.
+
+To correct it, add the four points to the Memory LOD in Object Builder. A pair of a name and the same name with
+`_dir` is a place and its direction.
+
+```text
+car.p3d: note: LOD 2 (Memory): the LOD has no point "pos_driver_dir", "pos_codriver" [model-vehicle-get-in]
+```
+
+## model-vehicle-seat
+
+Raised by: `model check --profile vehicle`.
+
+Severity: note. No View Geometry LOD and no Geometry LOD of the model has the selection `seat_driver` or
+`seat_codriver` with a point. The finding is about the model, so it has no LOD. One finding names all seats that are
+missing, and a name in one LOD of a kind counts for all LODs of that kind. The case of the letters does not count, and
+a selection without a point is no seat. A model without a View Geometry LOD and without a Geometry LOD has no such
+finding.
+
+The vehicles of the game use these selections for the seats. A seat can be absent without a fault: the two buses of
+the game have no `seat_codriver`. The config of a vehicle can also use other names. Then you can ignore this finding.
+
+To correct it, give the part of the seat in the View Geometry LOD the selection.
+
+```text
+car.p3d: note: no selection "seat_codriver" in View Geometry or Geometry [model-vehicle-seat]
 ```
 
 ## navmesh-seed

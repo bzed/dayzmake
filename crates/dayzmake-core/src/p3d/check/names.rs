@@ -109,8 +109,15 @@ fn properties(lod: &LOD) -> impl Iterator<Item = (&[u8], &[u8])> {
         .map(|(name, value)| (until_nul(name), until_nul(value)))
 }
 
+/// The value of the property with this name, without regard to the case of the name.
+pub(super) fn property<'a>(lod: &'a LOD, wanted: &str) -> Option<&'a [u8]> {
+    properties(lod)
+        .find(|(name, _)| name.eq_ignore_ascii_case(wanted.as_bytes()))
+        .map(|(_, value)| value)
+}
+
 fn has_property(lod: &LOD, wanted: &str) -> bool {
-    properties(lod).any(|(name, _)| name.eq_ignore_ascii_case(wanted.as_bytes()))
+    property(lod, wanted).is_some()
 }
 
 fn long_properties(lod: &LOD, report: &mut Report<'_>) {

@@ -1,5 +1,8 @@
 //! The rules for collision geometry.
 
+use std::collections::BTreeSet;
+
+use super::components::Component;
 use super::parts::{self, Mesh, Part};
 use super::{Report, Severity, count};
 use crate::error::printable;
@@ -9,8 +12,14 @@ use crate::p3d::{LOD, LodKind};
 pub(super) const NO_AREA: f64 = 5e-9;
 
 /// The rules from `model-no-component` to `model-part-inside-out`, in the order of the codes of
-/// the design. A visual LOD gets the last one only.
-pub(super) fn check(lod: &LOD, proxies: &[bool], report: &mut Report<'_>) {
+/// the design. A visual LOD gets the last one only. `components` is from
+/// [`components`](super::components).
+pub(super) fn check(
+    lod: &LOD,
+    proxies: &[bool],
+    components: &[Component],
+    report: &mut Report<'_>,
+) {
     let Some(kind) = lod.kind() else {
         return;
     };
@@ -21,11 +30,11 @@ pub(super) fn check(lod: &LOD, proxies: &[bool], report: &mut Report<'_>) {
     let mesh = Mesh::without(lod, proxies);
     let parts = parts::parts(&mesh);
     if collision {
-        components(&mesh, &parts, report);
+        component_selections(&mesh, &parts, report);
         open_edges(&mesh, report);
         degenerate_faces(&mesh, report);
     }
-    inside_out(&parts, collision, report);
+    inside_out(&mesh, &parts, components, collision, report);
 }
 
 /// Whether `name` is `component` and then zero or more other characters, in any case. Gives the
@@ -40,7 +49,7 @@ pub(super) fn is_component(name: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-fn components(mesh: &Mesh<'_>, parts: &[Part], report: &mut Report<'_>) {
+fn component_selections(mesh: &Mesh<'_>, parts: &[Part], report: &mut Report<'_>) {
     // A LOD without faces has no component rules.
     if mesh.faces.is_empty() {
         return;
@@ -188,26 +197,107 @@ fn degenerate_faces(mesh: &Mesh<'_>, report: &mut Report<'_>) {
     }
 }
 
+/// One solid: a closed part, and the component that holds it, if one does.
+struct Solid<'a> {
+    /// The name of the component of the part, or `None` if no component holds it.
+    component: Option<&'a str>,
+    part: &'a Part,
+}
+
 /// The faces of a solid point in, so the signed volume of a healthy part is negative.
-fn inside_out(parts: &[Part], collision: bool, report: &mut Report<'_>) {
-    let closed: Vec<&Part> = parts.iter().filter(|part| part.closed).collect();
-    let mut turned = closed.iter().filter(|part| part.volume > 0.0);
-    let Some(face) = turned.next().and_then(|part| part.faces.first()) else {
+///
+/// The solids of a collision LOD are the closed parts of each component and the closed parts of the
+/// faces that remain. The volume of a part is a sum, so a turned part that
+/// touches a healthy one cancels it in the whole mesh; each component is tested alone, so that
+/// this does not hide the turned part. Components that share faces can leave an open remainder, so
+/// a turned part of the whole mesh is a solid too when none of its own solids is turned.
+fn inside_out(
+    mesh: &Mesh<'_>,
+    parts: &[Part],
+    components: &[Component],
+    collision: bool,
+    report: &mut Report<'_>,
+) {
+    let mut solids: Vec<Solid<'_>> = Vec::new();
+    // Two components can use the same faces, so a part counts one time.
+    let mut counted: BTreeSet<&[usize]> = BTreeSet::new();
+    let mut covered: BTreeSet<usize> = BTreeSet::new();
+    for component in components {
+        for part in component.parts.iter().filter(|part| part.closed) {
+            covered.extend(part.faces.iter().copied());
+            if counted.insert(part.faces.as_slice()) {
+                solids.push(Solid {
+                    component: Some(&component.name),
+                    part,
+                });
+            }
+        }
+    }
+    let remaining = if covered.is_empty() {
+        Vec::new()
+    } else {
+        parts::parts(&Mesh {
+            lod: mesh.lod,
+            faces: mesh
+                .faces
+                .iter()
+                .copied()
+                .filter(|face| !covered.contains(face))
+                .collect(),
+        })
+    };
+    let others = if covered.is_empty() {
+        parts
+    } else {
+        &remaining
+    };
+    for part in others.iter().filter(|part| part.closed) {
+        solids.push(Solid {
+            component: None,
+            part,
+        });
+    }
+    if !covered.is_empty() {
+        let turned: BTreeSet<usize> = solids
+            .iter()
+            .filter(|solid| solid.part.volume > 0.0)
+            .filter_map(|solid| solid.part.faces.first().copied())
+            .collect();
+        for part in parts.iter().filter(|part| part.closed && part.volume > 0.0) {
+            if !part.faces.iter().any(|face| turned.contains(face)) {
+                solids.push(Solid {
+                    component: None,
+                    part,
+                });
+            }
+        }
+    }
+    solids.sort_by_key(|solid| solid.part.faces.first().copied().unwrap_or(usize::MAX));
+
+    let mut turned = solids.iter().filter(|solid| solid.part.volume > 0.0);
+    let Some(first) = turned.next() else {
+        return;
+    };
+    let Some(&face) = first.part.faces.first() else {
         return;
     };
     let turned = turned.count().saturating_add(1);
-    let all = turned == closed.len();
+    let all = turned == solids.len();
     let severity = match (collision, all) {
         (true, true) => Severity::Error,
         (true, false) | (false, true) => Severity::Warning,
         (false, false) => Severity::Note,
     };
+    let first = match first.component {
+        Some(name) => format!("the first, in \"{}\", has face {face}", printable(name)),
+        None => format!("the first has face {face}"),
+    };
     report.add(
         severity,
         "model-part-inside-out",
         format!(
-            "{turned} of {} {} inside out; the first has face {face}",
-            count(closed.len(), "closed part", "closed parts"),
+            "{turned} of {} {} inside out; {first}",
+            count(solids.len(), "closed part", "closed parts"),
             if turned == 1 { "is" } else { "are" }
         ),
     );

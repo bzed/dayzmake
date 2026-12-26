@@ -50,15 +50,21 @@ const INVALID_PARAMS: i64 = -32602;
 
 type Args = Map<String, Value>;
 
-/// What a tool gives back: text, and for a picture the bytes of the PNG.
+/// What a tool gives back: text, and for a picture the bytes of the PNG. `is_error` marks a result
+/// that failed although the tool has an answer.
 struct ToolOutput {
     text: String,
     image: Option<Vec<u8>>,
+    is_error: bool,
 }
 
 impl From<String> for ToolOutput {
     fn from(text: String) -> Self {
-        Self { text, image: None }
+        Self {
+            text,
+            image: None,
+            is_error: false,
+        }
     }
 }
 
@@ -265,7 +271,7 @@ fn run_tool(name: &str, args: &Args, verbose: bool) -> Value {
             image = out.image;
             (
                 with_warnings(&window(&out.text, offset, length), &warnings),
-                false,
+                out.is_error,
             )
         }
         Ok(Err(e)) => (
@@ -673,7 +679,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_check",
-            "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
+            "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. A missing LOD is only a note, unless require_lods names it. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
             &[
                 ("paths", 'a', "Model files or folders on disk."),
                 JSON_ARG,
@@ -681,6 +687,16 @@ fn tools() -> Value {
                     "notes",
                     'b',
                     "Also show the notes. The summary and the JSON always have them."
+                ),
+                (
+                    "require_lods",
+                    'a',
+                    "The LODs that each model must have; a missing one is an error: visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or fire-geometry."
+                ),
+                (
+                    "profile",
+                    's',
+                    "The kind of model, to also use the rules for that kind. A missing name of a vehicle is a note; an axle of a wheel with fewer than two points is a warning. Use \"vehicle\" for a model that a player can drive or sit in."
                 ),
                 OFFSET_ARG,
                 LENGTH_ARG,
@@ -1229,6 +1245,9 @@ fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<
     if name == "model_plan" {
         return model_plan_call(args, warnings);
     }
+    if name == "model_check" {
+        return model_check_call(args);
+    }
     text_tool_call(name, args, warnings).map(ToolOutput::from)
 }
 
@@ -1444,10 +1463,7 @@ fn model_tool_call(
     args: &Args,
     warnings: &mut dyn WarningSink,
 ) -> Result<String, Error> {
-    // a check, a diff, an edit and the JSON need no DayZ install
-    if name == "model_check" {
-        return model_check_call(args);
-    }
+    // a diff, an edit and the JSON need no DayZ install
     if name == "model_diff" {
         return model_diff_call(args);
     }
@@ -1484,8 +1500,10 @@ fn model_tool_call(
     Ok(lines.join("\n"))
 }
 
-/// `model_check`: the faults are the answer of the tool, so they are not a tool error.
-fn model_check_call(args: &Args) -> Result<String, Error> {
+/// `model_check`: the faults are the answer of the tool, so they are not a tool error. The call fails
+/// only when its answer is incomplete: no model was checked, or a path that the caller named was not
+/// checked.
+fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
     if matches!(args.get("paths"), None | Some(Value::Null)) {
         return Err(error!("missing required argument \"paths\""));
     }
@@ -1494,13 +1512,26 @@ fn model_check_call(args: &Args) -> Result<String, Error> {
         .map(PathBuf::from)
         .collect();
     let json = bool_arg(args, "json")?;
-    let report = model_check::cmd_check(&paths, json, bool_arg(args, "notes")?)?;
+    let options = model_check::CheckArgs {
+        json,
+        notes: bool_arg(args, "notes")?,
+        require_lods: strs_arg(args, "require_lods")?,
+        profile: opt_str(args, "profile")?,
+    };
+    // the check names the argument of the command, so a wrong name is a usage error of the tool here
+    model_check::parse_lods(&options.require_lods, "require_lods")?;
+    model_check::parse_profile(options.profile.as_deref(), "profile")?;
+    let report = model_check::cmd_check(&paths, &options)?;
     let mut text = report.text;
     if let Some(why) = report.failed.filter(|_| !json) {
         text.push('\n');
         text.push_str(&why);
     }
-    Ok(text)
+    Ok(ToolOutput {
+        text,
+        image: None,
+        is_error: report.incomplete,
+    })
 }
 
 /// `model_diff`: the differences are the answer of the tool, so they are not a tool error.
@@ -1610,6 +1641,7 @@ fn model_render_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<Tool
     Ok(ToolOutput {
         text,
         image: Some(picture.png),
+        is_error: false,
     })
 }
 
@@ -1666,7 +1698,11 @@ fn model_plan_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOu
         text.push('\n');
         text.push_str(&line);
     }
-    Ok(ToolOutput { text, image })
+    Ok(ToolOutput {
+        text,
+        image,
+        is_error: false,
+    })
 }
 
 fn api_tool_call(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<String, Error> {

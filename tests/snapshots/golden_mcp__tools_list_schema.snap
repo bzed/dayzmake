@@ -531,7 +531,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_plan"
   },
   {
-    "description": "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
+    "description": "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. A missing LOD is only a note, unless require_lods names it. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
     "inputSchema": {
       "properties": {
         "json": {
@@ -554,6 +554,17 @@ expression: "r.result(2)[\"tools\"]"
         },
         "paths": {
           "description": "Model files or folders on disk.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "profile": {
+          "description": "The kind of model, to also use the rules for that kind. A missing name of a vehicle is a note; an axle of a wheel with fewer than two points is a warning. Use \"vehicle\" for a model that a player can drive or sit in.",
+          "type": "string"
+        },
+        "require_lods": {
+          "description": "The LODs that each model must have; a missing one is an error: visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry, memory, land-contact, roadway, paths, hit-points, view-geometry or fire-geometry.",
           "items": {
             "type": "string"
           },

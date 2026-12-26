@@ -52,7 +52,7 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
-    dayzmake model check [-v] [--json] <model>...
+    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--double-sided] [--triangulate] [--mass <kg>] [--memory-point <name=x,y,z>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] <source> [<target>]
@@ -140,6 +140,11 @@ Options:
     --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
     --add-proxy <model=x,y,z>   model edit: add a proxy of a model to all visual LODs.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
+    --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
+                                visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,
+                                memory, land-contact, roadway, paths, hit-points, view-geometry or
+                                fire-geometry.
+    --profile <profile>         model check: also use the rules for a kind of model: vehicle.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -244,6 +249,8 @@ pub struct Args {
     arg_folder: String,
     flag_cut: Option<String>,
     cmd_check: bool,
+    flag_require_lod: Vec<String>,
+    flag_profile: Option<String>,
     cmd_diff: bool,
     cmd_edit: bool,
     cmd_export: bool,
@@ -729,7 +736,13 @@ fn run_api(args: &Args, out: &mut dyn Write, warnings: &mut dyn WarningSink) -> 
 /// `dayzmake model check`: the report goes to the output, then the reason of status 1 is the error.
 fn run_check(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
     let models: Vec<PathBuf> = args.arg_model.iter().map(PathBuf::from).collect();
-    let report = model_check::cmd_check(&models, args.flag_json, args.flag_verbose)?;
+    let options = model_check::CheckArgs {
+        json: args.flag_json,
+        notes: args.flag_verbose,
+        require_lods: args.flag_require_lod.clone(),
+        profile: args.flag_profile.clone(),
+    };
+    let report = model_check::cmd_check(&models, &options)?;
     writeln!(out, "{}", report.text)?;
     out.flush()?;
     report.failed.map_or(Ok(()), |why| Err(error!("{why}")))

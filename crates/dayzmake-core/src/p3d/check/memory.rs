@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::parts::Mesh;
-use super::{Report, Severity, count};
+use super::parts::{Corner, Mesh, corner};
+use super::{CheckOptions, Profile, Report, Severity, count};
 use crate::error::printable;
 use crate::p3d::{LOD, LodKind, P3D, Tagg};
 
@@ -12,6 +12,9 @@ const SHORT_AXIS: f64 = 0.1;
 
 /// The rounding of the file, in metres: the heights 2.0 and 2.1 are 0.0999999 m apart.
 const ROUNDING: f64 = 1e-5;
+
+/// The axes with a rule of their own. They do not get `model-axis-no-direction`.
+const OWN_RULES: &[&str] = &["flag_mast_axis"];
 
 /// The selections of all visual LODs.
 pub(super) struct Visuals {
@@ -44,14 +47,14 @@ impl Visuals {
     }
 }
 
-fn selections(lod: &LOD) -> impl Iterator<Item = &Tagg> {
+pub(super) fn selections(lod: &LOD) -> impl Iterator<Item = &Tagg> {
     lod.taggs
         .iter()
         .filter(|tagg| tagg.active != 0 && tagg.is_selection())
 }
 
 /// The weight bytes of the points of a selection.
-fn point_bytes<'a>(lod: &LOD, tagg: &'a Tagg) -> impl Iterator<Item = u8> + 'a {
+pub(super) fn point_bytes<'a>(lod: &LOD, tagg: &'a Tagg) -> impl Iterator<Item = u8> + 'a {
     tagg.data.iter().copied().take(lod.points.len())
 }
 
@@ -63,9 +66,24 @@ fn heights<'a>(lod: &'a LOD, tagg: &'a Tagg) -> impl Iterator<Item = f32> + 'a {
         .map(|(_, point)| point.coords.1)
 }
 
+/// The corners of the points of a selection.
+fn corners<'a>(lod: &'a LOD, tagg: &'a Tagg) -> impl Iterator<Item = Corner> + 'a {
+    point_bytes(lod, tagg)
+        .enumerate()
+        .filter(|&(_, byte)| byte != 0)
+        .filter_map(|(index, _)| u32::try_from(index).ok())
+        .filter_map(|index| corner(lod, index))
+}
+
 /// The rules from `model-no-pos-center` to `model-axis-empty-selection`, in the order of the
 /// codes of the design. Only a Memory LOD has them. A named point is a selection with a point.
-pub(super) fn check(lod: &LOD, proxies: &[bool], visuals: &Visuals, report: &mut Report<'_>) {
+pub(super) fn check(
+    lod: &LOD,
+    proxies: &[bool],
+    visuals: &Visuals,
+    options: &CheckOptions,
+    report: &mut Report<'_>,
+) {
     if lod.kind() != Some(LodKind::Memory) {
         return;
     }
@@ -103,6 +121,12 @@ pub(super) fn check(lod: &LOD, proxies: &[bool], visuals: &Visuals, report: &mut
     if let Some(tagg) = named.get("flag_mast_axis") {
         flag_mast_axis(lod, tagg, report);
     }
+    no_direction(
+        lod,
+        &named,
+        options.profile == Some(Profile::Vehicle),
+        report,
+    );
     let faces = Mesh::without(lod, proxies).faces.len();
     if faces > 0 {
         report.add(
@@ -148,6 +172,95 @@ fn flag_mast_axis(lod: &LOD, tagg: &Tagg, report: &mut Report<'_>) {
             ),
         );
     }
+}
+
+/// An axis is a direction: its points are at two different places.
+///
+/// The rule uses the selection of the axis that `named` has, and it does not need a visual LOD. A
+/// wheel of a vehicle turns around its axis, so an axle with fewer than two points is a warning
+/// there, and it is apart from the other axes.
+fn no_direction(
+    lod: &LOD,
+    named: &BTreeMap<String, &Tagg>,
+    vehicle: bool,
+    report: &mut Report<'_>,
+) {
+    let mut seen = BTreeSet::new();
+    let mut few = Vec::new();
+    let mut axles = Vec::new();
+    let mut one_place = Vec::new();
+    for tagg in selections(lod) {
+        let lower = tagg.name.to_ascii_lowercase();
+        if !lower.ends_with("_axis") || lower == "_axis" || OWN_RULES.contains(&lower.as_str()) {
+            continue;
+        }
+        if !seen.insert(lower.clone()) {
+            continue;
+        }
+        let Some(axis) = named.get(&lower) else {
+            continue;
+        };
+        let mut points = corners(lod, axis);
+        let (Some(first), Some(second)) = (points.next(), points.next()) else {
+            if vehicle && is_wheel_axis(&lower) {
+                axles.push(&axis.name);
+            } else {
+                few.push(&axis.name);
+            }
+            continue;
+        };
+        if first == second && points.all(|point| point == first) {
+            one_place.push(&axis.name);
+        }
+    }
+    for (names, severity, one, many) in [
+        (
+            few,
+            Severity::Note,
+            "axis has fewer than two points",
+            "axes have fewer than two points",
+        ),
+        (
+            axles,
+            Severity::Warning,
+            "axis has fewer than two points",
+            "axes have fewer than two points",
+        ),
+        (
+            one_place,
+            Severity::Warning,
+            "axis has all points at one place",
+            "axes have all points at one place",
+        ),
+    ] {
+        if let Some(first) = names.first() {
+            report.add(
+                severity,
+                "model-axis-no-direction",
+                format!(
+                    "{}; the first is \"{}\"",
+                    count(names.len(), one, many),
+                    printable(first)
+                ),
+            );
+        }
+    }
+}
+
+/// Whether the name (lower case) is `wheel_<digits>_<digits>_axis`: the axle of a wheel.
+fn is_wheel_axis(lower: &str) -> bool {
+    let Some(rest) = lower
+        .strip_prefix("wheel_")
+        .and_then(|rest| rest.strip_suffix("_axis"))
+    else {
+        return false;
+    };
+    let mut parts = rest.split('_');
+    let (Some(first), Some(second), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(first) && digits(second)
 }
 
 /// A selection `<name>_axis` of the Memory LOD goes with a selection `<name>` of the visual LODs.

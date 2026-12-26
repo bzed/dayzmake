@@ -12,10 +12,12 @@
 //! - [`extract`]: extract a whole install or mod into one tree by prefix.
 //! - [`config`], [`preprocess`]: config parsing, rapification and derapification.
 //! - [`p3d`]: MLOD models, read and written, with the data of their tags: selections, masses, UV sets, memory points
-//!   and proxies (ODOL is only detected there). [`p3d::check`] finds the faults of an MLOD model, also while a PBO
-//!   is built ([`pbo::PackOptions::check_models`]). [`p3d::diff`] compares two MLOD models. Methods of
-//!   [`p3d::LOD`] edit them and their proxies. [`p3d::P3D`] transforms them and converts them from the axes of
-//!   Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again.
+//!   and proxies (ODOL is only detected there). [`p3d::check`] finds the faults of an MLOD model, also while a PBO is
+//!   built ([`pbo::PackOptions::check_models`]). [`p3d::check::CheckOptions`] names the LODs that a model must have
+//!   and the kind of model, such as a vehicle. [`p3d::P3D::find_lods`] finds LODs by index, name or kind.
+//!   [`p3d::diff`] compares two MLOD models. Methods of [`p3d::LOD`] edit them and their proxies. [`p3d::P3D`]
+//!   transforms them and converts them from the axes of Blender. With the feature `p3d-json`, `p3d::json` writes an
+//!   MLOD model as JSON and reads it again.
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the

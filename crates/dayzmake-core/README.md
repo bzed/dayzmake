@@ -33,7 +33,8 @@ by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
 proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
-the Memory LOD of such a model. The command `dayzmake model check` uses it.
+the Memory LOD of such a model, and tells which LODs it does not have. With the profile of a kind of model, it also
+tests the names of that kind. The command `dayzmake model check` uses it.
 `p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
 both models give the same bytes.
 Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces and proxies. `p3d::P3D::transform`
@@ -196,6 +197,27 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::check` (#210): the new enum `p3d::check::Profile` tells which kind of model the check tests, and
+  `p3d::check::CheckOptions::profile` adds the rules of that kind. The profile `Profile::Vehicle` adds the codes
+  `model-vehicle-class`, `model-vehicle-get-in` and `model-vehicle-seat`, which are notes about the names of a
+  vehicle, and it makes an axle `wheel_<n>_<n>_axis` with fewer than two points a warning.
+  Without a profile the findings do not change.
+- `p3d::check` (#209): the new code `model-no-surface-material` finds faces of a collision LOD without a material.
+  In a Fire Geometry LOD this is a warning. In a Geometry LOD or a View Geometry LOD it is a note, and only when no
+  Fire Geometry LOD of the model has a face.
+- `p3d::check` (#208): the new code `model-no-lod` tells which LODs a model does not have. A missing visual
+  LOD, Geometry LOD or Memory LOD is a note for the model, and it comes before the findings of the LODs.
+  `p3d::check::CheckOptions::required_lods` names the LODs that a model must have, and a missing one of them is an error.
+- `p3d`: find LODs by name (#208). `p3d::LodKind::from_name` gives the kind of a name: "visual",
+  "Geometry" or "view-geometry", without regard to case. `p3d::LodKind::resolution` gives the number
+  of a named LOD. `p3d::P3D::find_lods` gives the LODs of a model with an index, a name or a kind,
+  in file order.
+- `p3d::check` (#207): the new code `model-axis-no-direction` finds an axis of the Memory LOD without a direction.
+  Fewer than two points is a note, and all points of the axis at one place are a warning. The axis `flag_mast_axis`
+  keeps its own rules.
+- `p3d::check` (#206): a collision LOD tests each closed part of a component alone for the direction of its faces,
+  and each closed part that no component holds. Before, the volume of the whole mesh hid a turned part that touches a
+  healthy one. The finding `model-part-inside-out` names the component of the first turned part.
 - New: `sheet::PictureOptions::max_work`, the limit of work for all pictures of one model. A model above it has no
   pictures. There is no limit for a whole run.
 - `error::printable` also escapes the bidirectional control characters, the line and paragraph separators and the
