@@ -218,6 +218,8 @@ mod size;
 mod turn;
 
 #[cfg(feature = "index")]
+pub(crate) use cache::{Budget, DRAWING_FORMAT, WARNINGS, hex};
+#[cfg(feature = "index")]
 pub use cache::{Drawing, PictureCache, PictureKey};
 #[cfg(feature = "index")]
 pub use catalogue::{LookupAssets, entry_scene_options};
@@ -366,6 +368,8 @@ pub struct Scene {
     /// How many proxies [`model_scene`] left out because they are in [`SceneOptions::skip_proxies`]: the empty
     /// attachment slots of an object. The renderer does not read it.
     pub empty_slots: usize,
+    /// The keys of the proxy models that [`model_scene`] left out as slots or seats.
+    pub(crate) skipped: std::collections::BTreeSet<String>,
 }
 
 impl Scene {
@@ -377,6 +381,7 @@ impl Scene {
             surfaces,
             ground: None,
             empty_slots: 0,
+            skipped: std::collections::BTreeSet::new(),
         }
     }
 }

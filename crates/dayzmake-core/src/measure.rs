@@ -616,7 +616,7 @@ pub fn read_model_file(path: &Path) -> Result<Vec<u8>, Error> {
 
 impl ModelShape {
     /// The value of the property `wanted`, without regard to case; empty without one.
-    fn property(&self, wanted: &str) -> &str {
+    pub(crate) fn property(&self, wanted: &str) -> &str {
         self.properties
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(wanted))

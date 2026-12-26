@@ -21,6 +21,8 @@
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the
 //!   inner doors of a building model (MLOD or ODOL), and its category, style and number of storeys.
 //! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
+//! - `sheet`: one record for each model of a selection (the buildings, all models or named models), with its
+//!   measurements, classes, building shape, floor plan and pictures (features `index` and `render`).
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, and the floor plans of `plan` as pictures, drawn on the
@@ -32,7 +34,8 @@
 //! - [`navmesh`]: the navmesh data-server client, the tile builder, and the `.nm` reader and writer (feature
 //!   `navmesh`).
 //! - `index`: the config index with the class lookup, the file index, the catalogue of models and classes and its
-//!   search, the stringtables, mod discovery and the Steam lookup (feature `index`).
+//!   search, the stringtables, mod discovery and the Steam lookup (feature `index`). `index::load` gives the
+//!   catalogue, the files and the config of a game folder and of mod folders in one call.
 //! - `persist`: a rename that does not replace what is at the target (feature `no-replace`).
 //! - [`fileid`]: whether two paths name the same file, whatever their spelling.
 //! - [`binarize`]: BI's `binarize.exe`, natively on Windows or under Proton, with the files of the game that a model names.
@@ -63,7 +66,8 @@
 //! - `navmesh` (default): the `navmesh` module.
 //! - `render`: the `render` module. It makes a scene from a model, draws it into an image, draws a floor
 //!   plan into an image and enables `image`.
-//!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options` and `render::PictureCache` too.
+//!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options`, `render::PictureCache` and the
+//!   `sheet` module too.
 //! - `p3d-json`: the `p3d::json` module, the JSON form of MLOD models. It adds the `serde` and `serde_json`
 //!   dependencies.
 //! - `no-replace`: the `persist` module. `navmesh` enables it. It adds the `tempfile` dependency.
@@ -71,7 +75,8 @@
 //! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
 //!   (`index::files`, with a path lookup and the models of an install), the catalogue of models and classes with
 //!   their sizes (`index::catalogue`) and its search (`index::find`), the stringtables (`index::stringtable`),
-//!   mod discovery and the Steam lookup, with the JSON cache of the indexes. It adds the `serde`, `serde_json` and
+//!   mod discovery and the Steam lookup, with the JSON cache of the indexes, and `index::load`, which loads all of
+//!   it from folders. It adds the `serde`, `serde_json` and
 //!   `csv` dependencies. The types of [`building`] then have the `serde` traits, but not its meshes.
 //!
 //! # Licence
@@ -162,6 +167,9 @@ pub mod preprocess;
 #[cfg_attr(docsrs, doc(cfg(feature = "render")))]
 pub mod render;
 pub mod rvmat;
+#[cfg(all(feature = "index", feature = "render"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "index", feature = "render"))))]
+pub mod sheet;
 #[cfg(feature = "sign")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sign")))]
 pub mod sign;

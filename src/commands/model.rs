@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::api::ApiContext;
 use crate::api::cache::pictures;
-use crate::api::models::{Loaded, load_catalogue};
+use crate::api::models::{Loaded, load_catalogue, source_names};
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 use dayzmake_core::image::ImageFormat;
@@ -1261,15 +1261,13 @@ pub fn search(
     let mut header = Vec::new();
     let loaded = load_catalogue(ctx, LANGUAGE, output.verbose, &mut header, warnings)?;
     if let Some(source) = &args.source
-        && !loaded
-            .sources
-            .iter()
-            .any(|one| one.eq_ignore_ascii_case(source))
+        && let sources = source_names(&loaded)
+        && !sources.iter().any(|one| one.eq_ignore_ascii_case(source))
     {
         return Err(error!(
             "no source \"{}\"; the sources are: {}",
             printable(source),
-            printable(&loaded.sources.join(", "))
+            printable(&sources.join(", "))
         ));
     }
     let found = find(loaded.catalogue.entries(), &query)?;

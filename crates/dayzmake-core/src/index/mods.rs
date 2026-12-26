@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
+use super::cache::dir_hash;
 use super::steam::{Branch, find_workshop_dir, is_absent};
 use crate::error::printable;
 use crate::pbo::PBO;
@@ -97,6 +98,38 @@ pub struct ModSource {
     pub pbos: Vec<PathBuf>,
     /// Workshop id, when the mod was named by alias or id.
     pub workshop: Option<u64>,
+}
+
+impl ModSource {
+    /// The part of a cache key that names this mod: `mod-<name>-<branch>-<hash of the folder>`.
+    #[must_use]
+    pub fn cache_key(&self, branch: Branch) -> String {
+        format!(
+            "mod-{}-{}-{}",
+            self.name,
+            branch.name(),
+            dir_hash(&self.dir)
+        )
+    }
+}
+
+/// Makes the names of `mods` unique and different from `vanilla`, the name of the game: a name that is taken
+/// gets `-<workshop id>`, else `-2`, `-3`, and so on. Names that are unique already do not change.
+pub fn unique_names(mods: &mut [ModSource]) {
+    let mut used: Vec<String> = vec!["vanilla".to_string()];
+    for m in mods {
+        if used.contains(&m.name) {
+            let base = m.name.clone();
+            let mut candidate = m.workshop.map(|id| format!("{base}-{id}"));
+            let mut n = 2;
+            while candidate.as_ref().is_none_or(|c| used.contains(c)) {
+                candidate = Some(format!("{base}-{n}"));
+                n += 1;
+            }
+            m.name = candidate.unwrap_or(base);
+        }
+        used.push(m.name.clone());
+    }
 }
 
 /// Replace everything but `[A-Za-z0-9_.-]` by `_`.
@@ -210,6 +243,14 @@ fn addon_pbos(dir: &Path) -> Result<Vec<(PathBuf, bool)>, Error> {
     Ok(pbos)
 }
 
+/// The PBO files of [`addon_pbos`]: what [`ModSource::pbos`] holds.
+pub(crate) fn addon_pbo_files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    Ok(addon_pbos(dir)?
+        .into_iter()
+        .filter_map(|(path, is_file)| is_file.then_some(path))
+        .collect())
+}
+
 /// Find the directory of a mod and its PBOs.
 ///
 /// # Errors
@@ -260,10 +301,7 @@ pub fn resolve_mod(
             (name, dir, None)
         }
     };
-    let pbos = addon_pbos(&dir)?
-        .into_iter()
-        .filter_map(|(path, is_file)| is_file.then_some(path))
-        .collect();
+    let pbos = addon_pbo_files(&dir)?;
     Ok(ModSource {
         name,
         dir,

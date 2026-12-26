@@ -412,9 +412,11 @@ impl Builder<'_> {
                 continue;
             }
             if self.options.skip_seats.contains(&proxy.model) {
+                self.scene.skipped.insert(proxy.model.clone());
                 continue;
             }
             if self.options.skip_proxies.contains(&proxy.model) {
+                self.scene.skipped.insert(proxy.model.clone());
                 self.scene.empty_slots = self.scene.empty_slots.saturating_add(1);
                 continue;
             }

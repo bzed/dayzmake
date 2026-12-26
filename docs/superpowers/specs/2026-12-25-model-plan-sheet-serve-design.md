@@ -162,7 +162,8 @@ A model without a Geometry LOD has no plan. `model plan` then gives an error, an
 - The work budget of the finder stays, so that a hostile model has a bounded time.
 - Náves limits its buildings to `dz\structures` and `dz\structures_bliss`. The filter gets the roots as an option.
   The default of dayzmake is every `dz\structures*` folder. For a mod, a model is a candidate when a placeable class
-  that inherits from `House` uses it. The words that exclude a path (`data`, `_wall`, `fence`, ...) count for a mod only in
+  that inherits from `House` uses it, and every file of a mod below the roots, also at a new path, counts by the rule
+  of the game. The words that exclude a path (`data`, `_wall`, `fence`, ...) count for a mod only in
   the file name, because a mod can have its models in any folder. In both cases the shape rules decide (at least 9 m² and 1.8 m high).
 - `sheet` gives plain data through a callback for each finished model. It writes no HTML and knows no server. A caller
   can ask for any set of views and picture sizes, or for no pictures.
@@ -209,7 +210,8 @@ Estimates from 668 pictures of 400 px (120 kB each, about 0.12 s each):
 | buildings | about 600 | 3,600 | 2 minutes | 0.4 GB |
 | all | about 10,600 | 64,000 | 30 minutes | 8 GB |
 
-The plan of the work measures lossless WebP (`image` can write it) and uses it when it saves 20 % or more. `serve --all`
+The pictures are lossless WebP. For 300 pictures of 50 buildings, it needs 32 % less space than PNG (66 kB and
+97 kB for each picture). `serve --all`
 says the expected disk use before it starts and stops with an error when the disk is full; it does not fill the last 1 GB.
 
 ## Safety of the server
