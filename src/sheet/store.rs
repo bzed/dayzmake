@@ -235,6 +235,7 @@ impl Store {
             return Ok(false);
         }
         // the source can be older than this process, with a umask that took no bit
+        #[cfg(unix)]
         close_for_others(&target)?;
         self.manifest.files.insert(path.to_string(), entry);
         Ok(true)
@@ -630,21 +631,17 @@ fn failed(path: &Path, why: &dyn std::fmt::Display) -> Error {
 }
 
 /// Takes the write bit of all users from the file at `path`.
+#[cfg(unix)]
 fn close_for_others(path: &Path) -> Result<(), Error> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::symlink_metadata(path)
-            .map_err(|why| failed(path, &why))?
-            .permissions()
-            .mode();
-        if mode & 0o002 != 0 {
-            fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7775))
-                .map_err(|why| failed(path, &why))?;
-        }
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = fs::symlink_metadata(path)
+        .map_err(|why| failed(path, &why))?
+        .permissions()
+        .mode();
+    if mode & 0o002 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7775))
+            .map_err(|why| failed(path, &why))?;
     }
-    #[cfg(not(unix))]
-    let _ = path;
     Ok(())
 }
 
