@@ -10,7 +10,8 @@
 //! `a/<sha1>.css` or `.js`, `g/<group>.html`, `m/<name>_<10 hex digits>.html`, `img/<sha1>.webp` or
 //! `plan/<sha1>.svg`, and no folder on the way can be a symbolic link. The store replaces or removes a file only
 //! when the file still has the size and the SHA-1 that one of the two names for it. A file that is missing is no
-//! error.
+//! error. Another file with the same bytes as the new one is not taken over. The store never writes through a
+//! symbolic link. `sheet.json` names a file only when the file is there with its size at the end of the run.
 //!
 //! The store syncs the content of each file before it renames the file into place, and the line of `sheet.partial`
 //! before the file that the line names, once for a group of files. It does not sync folders. So after a loss of
@@ -18,7 +19,7 @@
 //! into a new folder. A list that is damaged needs a new folder.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -168,8 +169,8 @@ impl Store {
         self.manifest.files.contains_key(path)
     }
 
-    /// Writes a file of the version. A file that has these bytes already is not written again. The store can keep
-    /// a file and write it with a later call, at the latest with [`Store::finish`].
+    /// Writes a file of the version. A file that the lists name and that has these bytes already is not written
+    /// again. The store can keep a file and write it with a later call, at the latest with [`Store::finish`].
     ///
     /// # Errors
     ///
@@ -195,13 +196,9 @@ impl Store {
         self.begin()?;
         let same = match fs::symlink_metadata(&target) {
             Ok(meta) => {
-                let same = meta.is_file()
-                    && meta.len() == entry.size
-                    && fs::read(&target).is_ok_and(|there| there == body);
-                if !same {
-                    self.check(&path, &target)?;
-                }
-                same
+                // equal bytes only save the writing: a file that no list names stays the user's
+                self.check(&path, &target)?;
+                meta.len() == entry.size && fs::read(&target).is_ok_and(|there| there == body)
             }
             Err(why) if why.kind() == ErrorKind::NotFound => false,
             Err(why) => return Err(failed(&target, &why)),
@@ -255,7 +252,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// A file cannot be removed or written, a file to remove changed, or the folder changed after [`Store::open`].
+    /// A file cannot be removed or written, a file to remove changed, a file of this version was removed or has
+    /// another size now, or the folder changed after [`Store::open`].
     pub fn finish(mut self) -> Result<Manifest, Error> {
         self.begin()?;
         self.flush()?;
@@ -278,6 +276,7 @@ impl Store {
         for folder in folders.iter().rev() {
             let _ = fs::remove_dir(folder);
         }
+        self.check_written()?;
         let mut text = serde_json::to_vec(&self.manifest)
             .map_err(|why| error!("cannot write {MANIFEST}: {why}"))?;
         text.push(b'\n');
@@ -289,6 +288,28 @@ impl Store {
         let partial = self.dir.join(PARTIAL);
         fs::remove_file(&partial).map_err(|why| failed(&partial, &why))?;
         Ok(self.manifest)
+    }
+
+    /// An error when a file of this version is not there with its size. The content is not read again.
+    fn check_written(&self) -> Result<(), Error> {
+        let mut gone = Vec::new();
+        for (path, file) in &self.manifest.files {
+            let target = self.target(path)?;
+            match fs::symlink_metadata(&target) {
+                Ok(meta) if meta.is_file() && meta.len() == file.size => {}
+                Ok(_) => gone.push(path.as_str()),
+                Err(why) if why.kind() == ErrorKind::NotFound => gone.push(path.as_str()),
+                Err(why) => return Err(failed(&target, &why)),
+            }
+        }
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let why = format!(
+            "files of the sheet were removed or changed during the run: {}; run the command again with -f",
+            named(&gone)
+        );
+        Err(failed(&self.dir, &why))
     }
 
     /// Writes `sheet.partial` and removes `sheet.json`, before the first change of a file of the sheet.
@@ -315,20 +336,20 @@ impl Store {
             .iter()
             .flat_map(|(path, contents)| contents.iter().map(move |content| line(content, path)));
         let lines: String = lines.collect();
-        if new {
+        // the handle stays for the lines of this run: the path is not opened again, where a link can be by then
+        let file = if new {
             // no temporary file: one that stays would make an empty folder no folder of a sheet. Another run that
             // was faster has made the file.
-            File::create_new(&partial).map_err(|why| failed(&partial, &why))?;
+            Some(File::create_new(&partial).map_err(|why| failed(&partial, &why))?)
         } else {
-            replace(&partial, lines.as_bytes())?;
-        }
+            written(&partial, lines.as_bytes())?.commit_and_keep()?
+        };
         match fs::remove_file(&manifest) {
             Ok(()) => {}
             Err(why) if why.kind() == ErrorKind::NotFound => {}
             Err(why) => return Err(failed(&manifest, &why)),
         }
-        let file = OpenOptions::new().append(true).open(&partial);
-        self.partial = Some(file.map_err(|why| failed(&partial, &why))?);
+        self.partial = file;
         Ok(())
     }
 
@@ -374,11 +395,6 @@ impl Store {
 
     /// The error for files that are not as the sheet wrote them. It names the first [`MOST_NAMED`].
     fn refused(&self, changed: &[&str]) -> Error {
-        let names = changed.iter().take(MOST_NAMED);
-        let mut names: Vec<String> = names.map(|path| printable(path)).collect();
-        if changed.len() > MOST_NAMED {
-            names.push("...".to_string());
-        }
         let (files, them) = match changed.len() {
             1 => ("file is not as the sheet wrote it", "it"),
             _ => ("files are not as the sheet wrote them", "them"),
@@ -386,7 +402,7 @@ impl Store {
         let why = format!(
             "{} {files}: {}; move {them}, then run the command again with -f",
             changed.len(),
-            names.join(", ")
+            named(changed)
         );
         failed(&self.dir, &why)
     }
@@ -449,6 +465,16 @@ impl Store {
         }
         Ok(target)
     }
+}
+
+/// The first [`MOST_NAMED`] of `paths`, for an error.
+fn named(paths: &[&str]) -> String {
+    let names = paths.iter().take(MOST_NAMED);
+    let mut names: Vec<String> = names.map(|path| printable(path)).collect();
+    if paths.len() > MOST_NAMED {
+        names.push("...".to_string());
+    }
+    names.join(", ")
 }
 
 /// Whether a sheet has files with paths like `path`. No such path leaves the folder, and none is a name of a
@@ -527,11 +553,16 @@ fn failed(path: &Path, why: &dyn std::fmt::Display) -> Error {
     error!("{}: {why}", printable(&path.display().to_string()))
 }
 
+/// A target for `path` with all bytes, not committed. It replaces a link at `path` and never follows it.
+fn written(path: &Path, bytes: &[u8]) -> Result<AtomicTarget, Error> {
+    let mut target = AtomicTarget::create_no_follow(path)?;
+    target.write_all(bytes).map_err(|why| failed(path, &why))?;
+    Ok(target)
+}
+
 /// Writes a whole file or nothing.
 fn replace(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let mut target = AtomicTarget::create(path, true)?;
-    target.write_all(bytes).map_err(|why| failed(path, &why))?;
-    target.commit()
+    written(path, bytes)?.commit()
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
