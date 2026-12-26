@@ -900,6 +900,18 @@ fn plan_part(out: &mut String, record: &ModelRecord, card: &Card, name: &str, cu
             drawing.path
         ),
     );
+    if record.building.as_ref().is_some_and(|b| {
+        b.shape
+            .entrances
+            .len()
+            .saturating_add(b.shape.inner_doors.len())
+            > MOST_NUMBERS
+    }) {
+        push(
+            out,
+            format_args!("<p>The plan numbers the first {MOST_NUMBERS} doors.</p>\n"),
+        );
+    }
     legend(out);
 }
 
@@ -910,80 +922,165 @@ fn shown_inner(door: &InnerDoor, cut: f64) -> bool {
 
 /// Half the height of a number on the plan, in metres.
 const BADGE: f64 = 0.52;
+/// Doors whose middles are not further apart than this are at one place: their numbers share a label.
+const ONE_PLACE: f64 = 0.5;
+/// How far a label stands from its door, across the leaf or the wall, and along it.
+const ACROSS: [f64; 6] = [0.9, 0.7, 1.3, 1.8, 2.4, 3.0];
+const ALONG: [f64; 9] = [0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, 2.8, -2.8];
+/// A label that stands further from its door than this has a line to it.
+const LEADER: f64 = 1.1;
+/// Most doors with a number on one plan; it bounds the time of the placing.
+const MOST_NUMBERS: usize = 500;
 
-/// The numbers of the doors of one place.
-struct Badge {
+/// A door of the table that the plan shows.
+struct Door {
+    number: usize,
+    at: (f64, f64),
+    /// Across the leaf or the wall; out of the building for a way in.
+    dir: (f64, f64),
+    inner: bool,
+}
+
+fn distance((ax, az): (f64, f64), (bx, bz): (f64, f64)) -> f64 {
+    ((ax - bx) * (ax - bx) + (az - bz) * (az - bz)).sqrt()
+}
+
+/// The doors of each place, in the order of the numbers. A door joins a place only when it is near every door of it.
+fn places(doors: &[Door]) -> Vec<Vec<&Door>> {
+    let mut places: Vec<Vec<&Door>> = Vec::new();
+    for door in doors {
+        let near = places.iter_mut().find(|place| {
+            place
+                .iter()
+                .all(|other| distance(other.at, door.at) <= ONE_PLACE)
+        });
+        match near {
+            Some(place) => place.push(door),
+            None => places.push(vec![door]),
+        }
+    }
+    places
+}
+
+/// Where a label can stand, as factors across and along, the nearest first. A label of a way in stays inside the
+/// building, so that the arrow and the height of the sill stay free; that of an inner door can take either side.
+fn spots(inner: bool) -> Vec<(f64, f64)> {
+    let sides: &[f64] = if inner { &[1.0, -1.0] } else { &[-1.0] };
+    let mut spots: Vec<(f64, f64)> = ACROSS
+        .iter()
+        .flat_map(|across| {
+            sides
+                .iter()
+                .flat_map(move |side| ALONG.iter().map(move |along| (side * across, *along)))
+        })
+        .collect();
+    // a stable sort: the order of the lists decides between equal distances
+    spots.sort_by(|a, b| (a.0 * a.0 + a.1 * a.1).total_cmp(&(b.0 * b.0 + b.1 * b.1)));
+    spots
+}
+
+/// A label of the plan.
+struct Label {
     x: f64,
     z: f64,
-    numbers: Vec<usize>,
+    /// Half the width in metres: a circle for one digit, longer for a longer text.
+    half: f64,
+    text: String,
+    /// The middle of the first door of the label.
+    door: (f64, f64),
 }
 
-impl Badge {
-    fn label(&self) -> String {
-        let numbers: Vec<String> = self.numbers.iter().map(usize::to_string).collect();
-        numbers.join(", ")
+impl Label {
+    fn covers(&self, (x, z): (f64, f64)) -> bool {
+        (self.x - x).abs() < self.half && (self.z - z).abs() < BADGE
     }
 
-    /// Half the width in metres: a circle for one digit, longer for a longer label.
-    fn half_width(&self) -> f64 {
-        let characters = self.label().chars().fold(0.0, |sum, _| sum + 1.0);
-        BADGE.max(0.19 * characters + 0.2)
-    }
-
-    fn hides(&self, other: &Badge) -> bool {
-        (self.x - other.x).abs() < self.half_width() + other.half_width()
-            && (self.z - other.z).abs() < 2.0 * BADGE
+    fn overlaps(&self, other: &Label) -> bool {
+        (self.x - other.x).abs() < self.half + other.half && (self.z - other.z).abs() < 2.0 * BADGE
     }
 }
 
-/// Adds a number; numbers that would hide each other get one label, at the place of the first.
-fn add_badge(badges: &mut Vec<Badge>, mut new: Badge) {
-    // a longer label can reach a further one; each turn takes one label out, so this ends
-    while let Some(at) = badges.iter().position(|old| old.hides(&new)) {
-        let old = badges.remove(at);
-        let mut numbers = old.numbers;
-        numbers.append(&mut new.numbers);
-        numbers.sort_unstable();
-        new = Badge {
-            x: old.x,
-            z: old.z,
-            numbers,
+/// One label for each place: the nearest spot that overlaps no earlier label and covers no door, else the spot that
+/// does so least.
+fn labels(doors: &[Door]) -> Vec<Label> {
+    let (outer, inner) = (spots(false), spots(true));
+    let mut labels: Vec<Label> = Vec::new();
+    for place in places(doors) {
+        let Some(first) = place.first() else { continue };
+        let numbers: Vec<String> = place.iter().map(|door| door.number.to_string()).collect();
+        let text = numbers.join(", ");
+        let characters = text.chars().fold(0.0, |sum, _| sum + 1.0);
+        let mut label = Label {
+            x: 0.0,
+            z: 0.0,
+            half: BADGE.max(0.19 * characters + 0.2),
+            text,
+            door: first.at,
         };
+        let spots = if first.inner { &inner } else { &outer };
+        let (dx, dz) = first.dir;
+        let mut best = (usize::MAX, first.at);
+        for &(across, along) in spots {
+            label.x = first.at.0 + dx * across - dz * along;
+            label.z = first.at.1 + dz * across + dx * along;
+            let conflicts = labels.iter().filter(|old| old.overlaps(&label)).count()
+                + doors.iter().filter(|door| label.covers(door.at)).count();
+            if conflicts < best.0 {
+                best = (conflicts, (label.x, label.z));
+            }
+            if conflicts == 0 {
+                break;
+            }
+        }
+        (label.x, label.z) = best.1;
+        labels.push(label);
     }
-    badges.push(new);
+    labels
 }
 
 /// The numbers of the doors of the table, on the plan.
 fn overlay(shape: &BuildingShape, drawing: &Drawing, cut: f64) -> String {
     let [west, north, width, depth] = drawing.bounds;
     let (w, h) = drawing.size();
-    // inside the building, so that the arrow and the height of the sill stay free
-    let outer = shape
-        .entrances
-        .iter()
-        .map(|e| Some((e.at.0 - e.dir.0 * 0.9, e.at.1 - e.dir.1 * 0.9)));
+    let outer = shape.entrances.iter().map(|e| Some((e.at, e.dir, false)));
     let inner = shape
         .inner_doors
         .iter()
-        .map(|d| shown_inner(d, cut).then_some((d.at.0 + d.dir.0 * 0.9, d.at.1 + d.dir.1 * 0.9)));
-    let mut badges = Vec::new();
-    for (number, at) in (1..).zip(outer.chain(inner).take(MOST_ITEMS)) {
-        if let Some((x, z)) = at {
-            let numbers = vec![number];
-            add_badge(&mut badges, Badge { x, z, numbers });
-        }
-    }
-    if badges.is_empty() {
+        .map(|d| shown_inner(d, cut).then_some((d.at, d.dir, true)));
+    let doors: Vec<Door> = (1..)
+        .zip(outer.chain(inner))
+        .take(MOST_NUMBERS)
+        .filter_map(|(number, door)| {
+            door.map(|(at, dir, inner)| Door {
+                number,
+                at,
+                dir,
+                inner,
+            })
+        })
+        .collect();
+    if doors.is_empty() {
         return String::new();
     }
-    badges.sort_by_key(|badge| badge.numbers.first().copied());
+    let labels = labels(&doors);
+    // the lines first, so that no line crosses a number
     let mut marks = String::new();
-    for badge in &badges {
-        let (x, y, half) = (
-            badge.x * 100.0,
-            -badge.z * 100.0,
-            badge.half_width() * 100.0,
-        );
+    for label in &labels {
+        if distance((label.x, label.z), label.door) > LEADER {
+            push(
+                &mut marks,
+                format_args!(
+                    "<line x1=\"{:.0}\" y1=\"{:.0}\" x2=\"{:.0}\" y2=\"{:.0}\"/>",
+                    label.door.0 * 100.0,
+                    -label.door.1 * 100.0,
+                    label.x * 100.0,
+                    -label.z * 100.0,
+                ),
+            );
+        }
+    }
+    for label in &labels {
+        let (x, y, half) = (label.x * 100.0, -label.z * 100.0, label.half * 100.0);
         push(
             &mut marks,
             format_args!(
@@ -994,7 +1091,7 @@ fn overlay(shape: &BuildingShape, drawing: &Drawing, cut: f64) -> String {
                 2.0 * half,
                 2.0 * BADGE * 100.0,
                 BADGE * 100.0,
-                badge.label(),
+                label.text,
             ),
         );
     }
@@ -1146,15 +1243,18 @@ fn fact(out: &mut String, label: &str, value: impl Display) {
 }
 
 fn measurements(out: &mut String, record: &ModelRecord) {
-    out.push_str("<h2>Measurements</h2>\n<p class=\"about\">");
-    out.push_str(if centre_of(record).is_some() {
+    out.push_str("<h2>Measurements</h2>\n");
+    let origin = if centre_of(record).is_some() {
         "The model is centred: the values of its file count from its centre, and value + centre = value from the \
          zero of the author. The plan, the pictures, the doors and the building values count from the zero of the \
          author. <code>model info</code> counts from the centre."
     } else {
         "All values count from the zero of the author."
-    });
-    out.push_str("</p>\n<dl class=\"facts\">\n");
+    };
+    if record.measurement.is_some() || record.whole.is_some() {
+        push(out, format_args!("<p class=\"about\">{origin}</p>\n"));
+    }
+    out.push_str("<dl class=\"facts\">\n");
     if let Some(name) = named(record) {
         fact(out, "Name", text(&name));
     }
@@ -1184,13 +1284,14 @@ fn measurements(out: &mut String, record: &ModelRecord) {
             |b| format!("{}{}", sizes(b.size(), axes), boxes(b, centre)),
         )
     };
-    let visible = boxed(mesh.visual, true);
-    fact(
-        out,
-        "Size",
-        format_args!("{visible}<br>H is from the lowest to the highest point of the mesh."),
-    );
-    fact(out, "Collision", boxed(mesh.collision, false));
+    if record.measurement.is_some() {
+        let mut visible = boxed(mesh.visual, true);
+        if mesh.visual.is_some() {
+            visible.push_str("<br>H is from the lowest to the highest point of the mesh.");
+        }
+        fact(out, "Size", visible);
+        fact(out, "Collision", boxed(mesh.collision, false));
+    }
     if let Some(whole) = &record.whole {
         let mut value = boxed(whole.measurement.visual, false);
         if !whole.left_out.is_empty() {

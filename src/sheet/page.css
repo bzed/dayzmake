@@ -91,6 +91,7 @@ h2 { font-size: 1.25rem; margin: 2rem 0 .5rem; }
 figcaption { font-size: .87rem; color: var(--quiet); }
 
 .numbers { pointer-events: none; overflow: visible; }
+.numbers line { stroke: var(--ink); stroke-width: 12; }
 .numbers rect { fill: var(--ink); stroke: var(--card); stroke-width: 10; }
 .numbers text { fill: var(--card); font-size: 70px; font-weight: bold; text-anchor: middle; }
 

@@ -721,10 +721,99 @@ fn door_numbers_do_not_hide_each_other() {
         door.sill = sill;
         door
     };
-    // two storeys at one place, one more 0.7 m beside them, one far away
-    shape.entrances = vec![at(0.0, 0.0), at(3.0, 0.0), at(0.0, 3.0), at(0.7, 0.0)];
+    // two storeys at one place, one far away
+    shape.entrances = vec![at(0.0, 0.0), at(3.0, 0.0), at(0.0, 3.0)];
     let page = one_model_page(&[house]);
-    assert_eq!(numbers_of(&page), ["1, 3, 4", "2"]);
+    assert_eq!(numbers_of(&page), ["1, 3", "2"]);
+    labels_are_free(&page, &[(0.0, -3.0), (3.0, -3.0), (0.0, -3.0)]);
+}
+
+/// The boxes of the labels of the plan, as x, z, half the width and half the height in metres.
+fn labels_of(page: &str) -> Vec<(f64, f64, f64, f64)> {
+    let overlay = page.split("class=\"numbers\"").nth(1).unwrap();
+    let overlay = overlay.split("</svg>").next().unwrap();
+    overlay
+        .split("<rect ")
+        .skip(1)
+        .map(|rect| {
+            let value = |name: &str| -> f64 {
+                let rest = rect.split(&format!("{name}=\"")).nth(1).unwrap();
+                rest.split('"').next().unwrap().parse::<f64>().unwrap() / 100.0
+            };
+            let (w, h) = (value("width") / 2.0, value("height") / 2.0);
+            (value("x") + w, -(value("y") + h), w, h)
+        })
+        .collect()
+}
+
+/// No label covers the middle of a door, and no two labels overlap.
+fn labels_are_free(page: &str, doors: &[(f64, f64)]) {
+    let labels = labels_of(page);
+    for (at, &(x, z, w, h)) in labels.iter().enumerate() {
+        for &(dx, dz) in doors {
+            assert!(
+                (x - dx).abs() >= w - 0.011 || (z - dz).abs() >= h - 0.011,
+                "label {at} at {x},{z} covers the door at {dx},{dz}"
+            );
+        }
+        for &(x2, z2, w2, h2) in labels.iter().skip(at + 1) {
+            assert!(
+                (x - x2).abs() >= w + w2 - 0.02 || (z - z2).abs() >= h + h2 - 0.02,
+                "labels overlap at {x},{z} and {x2},{z2}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_outside_door_and_an_inner_door_keep_their_labels() {
+    let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let shape = &mut house.building.as_mut().unwrap().shape;
+    shape.entrances = vec![Entrance::new(
+        (0.0, -3.0),
+        (0.0, -1.0),
+        1.2,
+        EntranceKind::Door,
+    )];
+    shape.inner_doors = vec![InnerDoor::new((0.0, -1.5), (0.0, 1.0), 0.9, 0.0, 2.1)];
+    let page = one_model_page(&[house]);
+    assert_eq!(numbers_of(&page), ["1", "2"]);
+    labels_are_free(&page, &[(0.0, -3.0), (0.0, -1.5)]);
+}
+
+#[test]
+fn openings_in_a_row_keep_their_labels() {
+    for step in [0.6, 1.0] {
+        let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+        let shape = &mut house.building.as_mut().unwrap().shape;
+        shape.inner_doors.clear();
+        let doors: Vec<(f64, f64)> = (0..3).map(|at| (f64::from(at) * step, -3.0)).collect();
+        shape.entrances = doors
+            .iter()
+            .map(|&at| Entrance::new(at, (0.0, -1.0), 0.5, EntranceKind::Opening))
+            .collect();
+        let page = one_model_page(&[house]);
+        assert_eq!(numbers_of(&page), ["1", "2", "3"]);
+        labels_are_free(&page, &doors);
+    }
+}
+
+#[test]
+fn a_model_without_values_names_no_origin() {
+    let mut record = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    record.shape = None;
+    record.measurement = None;
+    record.whole = None;
+    record.building = None;
+    record.plan = None;
+    record.places.clear();
+    record.proxies.clear();
+    let page = one_model_page(&[record]);
+    assert!(!page.contains("zero of the author"), "{page}");
+    assert!(
+        !page.contains(">Size<") && !page.contains("H is from"),
+        "{page}"
+    );
 }
 
 #[test]
