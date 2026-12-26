@@ -31,10 +31,12 @@ dayzmake model sheet -f catalogue
 ```
 
 The command replaces and removes only the files of the earlier catalogue, and only when they are unchanged. It
-leaves your other files in the folder. If you changed a file of the catalogue, the command stops and names the
-file. Move the file, then run the command again.
+leaves your other files in the folder. If you changed files of the catalogue, the command stops and names them.
+Move these files, then run the command again.
 
 If a run stops before its end, the folder has `sheet.partial` and no `sheet.json`. Run the command again with `-f`.
+If the command still refuses the folder, for example after a loss of power, move the files that it names. Or give a
+new folder.
 
 ## Publish the catalogue
 

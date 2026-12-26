@@ -928,13 +928,16 @@ The command writes only into a folder that is missing, empty, or has a sheet. A 
   again with `-f`.
 - The command replaces or removes a file only when `sheet.json` or `sheet.partial` names it, and the file still has
   that size and SHA-1. It leaves all other files.
-- A file that you changed, or your file at the path of a file of the sheet, stops the command with an error that
-  names the file. Move the file, then run the command again with `-f`. A file that you removed is no error.
+- A file that you changed, or your file at the path of a file of the sheet, stops the command with an error. The
+  error names at most five such files and gives their number. Move the files, then run the command again with
+  `-f`. A file that you removed is no error.
 - `sheet.json` and `sheet.partial` can name only paths that a sheet has: `index.html` and files in `a/`, `g/`,
   `m/`, `img/` and `plan/`. The command stops with an error for another path, for a damaged file and for a folder
   that is a symbolic link.
-- The command does not sync the files to the disk. After a loss of power, it can refuse a file of the sheet. Then
-  delete the folder and make the sheet again. The pictures stay in the cache.
+- The command syncs the content of each file to the disk before it puts the file in place. It syncs the lines of
+  `sheet.partial` before the files that they name, once for a group of files. It does not sync folders.
+- After a loss of power, the command can still refuse a file or `sheet.partial`. Move the files that the error
+  names, then run the command again with `-f`. Or give a new folder. The pictures stay in the cache.
 - A run that was stopped by force can leave a temporary file with `.dayzmake-tmp-` in its name. You can delete it.
 
 ```text

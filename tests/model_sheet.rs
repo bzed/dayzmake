@@ -682,6 +682,7 @@ fn an_interrupted_run_knows_the_old_and_the_new_bytes() {
     let mut store = Store::open(&out, true).expect("open");
     store.write(page("g/house.html", "new")).expect("write");
     drop(store);
+    write(&out.join("g/house.html"), b"new");
     Store::open(&out, true).expect("both are known");
     // and then the user changes one
     write(&out.join("g/house.html"), b"mine");
@@ -786,4 +787,66 @@ fn only_the_paths_of_a_sheet_are_taken() {
     ] {
         store.write(page(path, "x")).expect(path);
     }
+}
+
+#[test]
+fn the_error_names_five_changed_files_and_their_number() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let mut store = Store::open(&out, false).expect("open");
+    let names: Vec<String> = (1..=7).map(|n| format!("g/group{n}.html")).collect();
+    for name in &names {
+        store.write(page(name, "old")).expect("write");
+    }
+    store.finish().expect("finish");
+    for name in &names {
+        write(&out.join(name), b"mine");
+    }
+    let error = Store::open(&out, true).expect_err("changed").to_string();
+    assert!(error.contains("7 files") && error.contains("-f"), "{error}");
+    for (at, name) in names.iter().enumerate() {
+        assert_eq!(error.contains(name.as_str()), at < 5, "{error}");
+    }
+}
+
+#[test]
+fn a_file_that_changes_before_the_first_write_keeps_the_sheet() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let mut store = Store::open(&out, false).expect("open");
+    store.write(page("g/house.html", "old")).expect("write");
+    store.write(page("g/shed.html", "old")).expect("write");
+    store.finish().expect("finish");
+    let mut store = Store::open(&out, true).expect("open");
+    write(&out.join("g/shed.html"), b"mine");
+    let before = files(&out);
+    let error = store
+        .write(page("g/house.html", "new"))
+        .expect_err("changed");
+    assert!(error.to_string().contains("g/shed.html"), "{error}");
+    assert_eq!(files(&out), before);
+}
+
+#[test]
+fn many_files_are_all_written_and_known() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let names: Vec<String> = (0..200).map(|n| format!("g/group{n}.html")).collect();
+    // a run that stops: some files are there, and each one is known
+    let mut store = Store::open(&out, false).expect("open");
+    for name in &names {
+        store.write(page(name, "first")).expect("write");
+        assert!(store.has(name));
+    }
+    let written = files(&out).len() - 1;
+    assert!(written > 0 && written <= names.len(), "{written}");
+    drop(store);
+    let mut store = Store::open(&out, true).expect("all known");
+    for name in &names {
+        store.write(page(name, "second")).expect("write");
+    }
+    let made = store.finish().expect("finish");
+    assert_eq!(made, manifest(&out));
+    assert_eq!(made.files.len(), names.len());
+    assert!(names.iter().all(|name| files(&out)[name] == b"second"));
 }

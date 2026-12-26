@@ -12,8 +12,9 @@
 //! when the file still has the size and the SHA-1 that one of the two names for it. A file that is missing is no
 //! error.
 //!
-//! The store does not sync the files. After a loss of power, a file can differ from what the lists say, and the
-//! store then refuses it.
+//! The store syncs the content of each file before it renames the file into place, and the line of `sheet.partial`
+//! before the file that the line names, once for a group of files. It does not sync folders. So after a loss of power, a file can still differ
+//! from what the lists say, and the store then refuses it: move that file, or write into a new folder.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -36,6 +37,12 @@ const MANIFEST: &str = "sheet.json";
 const PARTIAL: &str = "sheet.partial";
 /// The most bytes of a manifest or of a list that are read or written. A sheet of all models has about 10 MB.
 const MOST_BYTES: u64 = 64 * 1024 * 1024;
+/// The most changed files that an error names.
+const MOST_NAMED: usize = 5;
+/// The store writes files in groups of at most this many, or of about this many bytes, so that one sync of
+/// `sheet.partial` serves a group.
+const GROUP_FILES: usize = 64;
+const GROUP_BYTES: usize = 8 * 1024 * 1024;
 
 /// A file of a sheet, as the manifest names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +92,8 @@ pub struct Store {
     /// The SHA-1 of `sheet.json` and of `sheet.partial` as [`Store::open`] saw them.
     seen: [Option<String>; 2],
     manifest: Manifest,
+    /// The files to write, whose lines `sheet.partial` has but did not sync.
+    waiting: Vec<(String, PathBuf, Vec<u8>)>,
     /// `sheet.partial`, from the first change of the folder on.
     partial: Option<File>,
 }
@@ -104,6 +113,7 @@ impl Store {
             known: BTreeMap::new(),
             seen: [None, None],
             manifest: Manifest::default(),
+            waiting: Vec::new(),
             partial: None,
         };
         match fs::metadata(dir) {
@@ -147,9 +157,7 @@ impl Store {
                 store.known.entry(path).or_default().insert(content);
             }
         }
-        for path in store.known.keys() {
-            store.check(path, &store.target(path)?)?;
-        }
+        store.check_all()?;
         Ok(store)
     }
 
@@ -159,7 +167,8 @@ impl Store {
         self.manifest.files.contains_key(path)
     }
 
-    /// Writes a file of the version. A file that has these bytes already is not written again.
+    /// Writes a file of the version. A file that has these bytes already is not written again. The store can keep
+    /// a file and write it with a later call, at the latest with [`Store::finish`].
     ///
     /// # Errors
     ///
@@ -181,6 +190,8 @@ impl Store {
                 Err(error!("two files of the sheet have the path {path}"))
             };
         }
+        // before the check of the file, so that the time between the check and the change is short
+        self.begin()?;
         let same = match fs::symlink_metadata(&target) {
             Ok(meta) => {
                 let same = meta.is_file()
@@ -194,7 +205,6 @@ impl Store {
             Err(why) if why.kind() == ErrorKind::NotFound => false,
             Err(why) => return Err(failed(&target, &why)),
         };
-        self.begin()?;
         let content = (entry.size, entry.sha1.clone());
         let contents = self.known.entry(path.clone()).or_default();
         if !contents.contains(&content) {
@@ -205,13 +215,35 @@ impl Store {
             }
             contents.insert(content);
         }
+        self.manifest.files.insert(path.clone(), entry);
         if !same {
+            self.waiting.push((path, target, body));
+            let bytes = self.waiting.iter().map(|(_, _, body)| body.len());
+            if self.waiting.len() >= GROUP_FILES || bytes.sum::<usize>() >= GROUP_BYTES {
+                self.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the files that wait, after the lines that name them are on the disk.
+    fn flush(&mut self) -> Result<(), Error> {
+        if self.waiting.is_empty() {
+            return Ok(());
+        }
+        if let Some(partial) = &self.partial {
+            partial
+                .sync_data()
+                .map_err(|why| failed(&self.dir.join(PARTIAL), &why))?;
+        }
+        for (path, target, body) in std::mem::take(&mut self.waiting) {
+            // again, immediately before the change
+            self.check(&path, &target)?;
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|why| failed(parent, &why))?;
             }
             replace(&target, &body)?;
         }
-        self.manifest.files.insert(path, entry);
         Ok(())
     }
 
@@ -222,6 +254,7 @@ impl Store {
     /// A file cannot be removed or written, a file to remove changed, or the folder changed after [`Store::open`].
     pub fn finish(mut self) -> Result<Manifest, Error> {
         self.begin()?;
+        self.flush()?;
         let stale = self.known.keys();
         let stale = stale.filter(|path| !self.manifest.files.contains_key(*path));
         let mut folders = BTreeSet::new();
@@ -269,6 +302,8 @@ impl Store {
                 &"the folder changed while the sheet was made; run the command again",
             ));
         }
+        // a file can have changed since `open` checked it
+        self.check_all()?;
         let partial = self.dir.join(PARTIAL);
         let manifest = self.dir.join(MANIFEST);
         let lines = self
@@ -293,25 +328,63 @@ impl Store {
         Ok(())
     }
 
-    /// An error when there is something at `target` that does not have a content that the lists name for `path`.
+    /// An error that names the files of the lists that have another content than these say.
+    fn check_all(&self) -> Result<(), Error> {
+        let mut changed = Vec::new();
+        for path in self.known.keys() {
+            if !self.is_unchanged(path, &self.target(path)?)? {
+                changed.push(path.as_str());
+            }
+        }
+        if changed.is_empty() {
+            Ok(())
+        } else {
+            Err(self.refused(&changed))
+        }
+    }
+
+    /// An error when the file `path` at `target` has another content than the lists say.
     fn check(&self, path: &str, target: &Path) -> Result<(), Error> {
+        if self.is_unchanged(path, target)? {
+            Ok(())
+        } else {
+            Err(self.refused(&[path]))
+        }
+    }
+
+    /// Whether nothing is at `target`, or a file with a content that the lists name for `path`.
+    fn is_unchanged(&self, path: &str, target: &Path) -> Result<bool, Error> {
         let meta = match fs::symlink_metadata(target) {
             Ok(meta) => meta,
-            Err(why) if why.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(why) if why.kind() == ErrorKind::NotFound => return Ok(true),
             Err(why) => return Err(failed(target, &why)),
         };
         let contents = self.known.get(path);
         let mut sizes = contents.into_iter().flatten().map(|(size, _)| *size);
-        if meta.is_file() && sizes.any(|size| size == meta.len()) {
-            let found = (meta.len(), sha1_of_file(target)?);
-            if contents.is_some_and(|contents| contents.contains(&found)) {
-                return Ok(());
-            }
+        if !meta.is_file() || !sizes.any(|size| size == meta.len()) {
+            return Ok(false);
         }
-        Err(failed(
-            target,
-            &"the sheet did not write what is there; move it, then run the command again with -f",
-        ))
+        let found = (meta.len(), sha1_of_file(target)?);
+        Ok(contents.is_some_and(|contents| contents.contains(&found)))
+    }
+
+    /// The error for files that are not as the sheet wrote them. It names the first [`MOST_NAMED`].
+    fn refused(&self, changed: &[&str]) -> Error {
+        let names = changed.iter().take(MOST_NAMED);
+        let mut names: Vec<String> = names.map(|path| printable(path)).collect();
+        if changed.len() > MOST_NAMED {
+            names.push("...".to_string());
+        }
+        let (files, them) = match changed.len() {
+            1 => ("file is not as the sheet wrote it", "it"),
+            _ => ("files are not as the sheet wrote them", "them"),
+        };
+        let why = format!(
+            "{} {files}: {}; move {them}, then run the command again with -f",
+            changed.len(),
+            names.join(", ")
+        );
+        failed(&self.dir, &why)
     }
 
     /// The bytes of `sheet.json` and of `sheet.partial`.
