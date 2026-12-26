@@ -11,8 +11,8 @@ use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::p3d::{LOD, LodKind, Movement, P3D, ProxyPlacement};
 
 use self::values::{
-    BoxEdit, Corners, Directions, added, box_edit, movement, number, placed, property,
-    property_name, turned,
+    BoxEdit, Corners, Directions, added, box_edit, movement, number, placed, placed_points,
+    property, property_name, turned,
 };
 use super::model_check::{ModelFile, binarized, read_model};
 use crate::cli_io::AtomicTarget;
@@ -60,7 +60,7 @@ pub struct Edits {
     pub box_material: Option<String>,
     /// The mass of the Geometry LOD in kg.
     pub mass: Option<String>,
-    /// The memory points, each as `name=x,y,z`.
+    /// The memory points, each as `name=x,y,z[;x,y,z]...`.
     pub memory_points: Vec<String>,
     /// The proxies to move, each as `name=x,y,z`.
     pub move_proxies: Vec<String>,
@@ -235,7 +235,7 @@ fn set_mass(model: &mut P3D, kg: f32) -> Result<String, Error> {
     Ok(line)
 }
 
-fn set_memory_point(model: &mut P3D, name: &str, position: [f32; 3]) -> Result<String, Error> {
+fn set_memory_point(model: &mut P3D, name: &str, positions: &[[f32; 3]]) -> Result<String, Error> {
     let found = model
         .lods
         .iter()
@@ -248,10 +248,39 @@ fn set_memory_point(model: &mut P3D, name: &str, position: [f32; 3]) -> Result<S
         .lods
         .get_mut(index)
         .ok_or_else(|| error!("the model has no Memory LOD"))?;
-    let point = lod.set_memory_point(name, position)?;
-    let [x, y, z] = position;
+    // `.ok()`: a tag that does not decode is no selection here; core decides about the edit
+    let too_many = lod
+        .selection(name)
+        .ok()
+        .flatten()
+        .is_some_and(|weights| weights.point_indices().count() > positions.len());
+    let points = match lod.set_memory_points(name, positions) {
+        Ok(points) => points,
+        Err(error) if too_many => {
+            return Err(Error::new(
+                error.kind(),
+                format!(
+                    "{error}; give one position for each point, as in --memory-point \"{}=x,y,z;x,y,z\" \
+                     (MCP tool model_edit: memory_points)",
+                    printable(name)
+                ),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let list = points
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let one = if points.len() == 1 { "point" } else { "points" };
+    let at = positions
+        .iter()
+        .map(|&[x, y, z]| format!("({x}, {y}, {z})"))
+        .collect::<Vec<_>>()
+        .join(", ");
     Ok(format!(
-        "memory point: \"{}\" is point {point} of {} at ({x}, {y}, {z})",
+        "memory point: \"{}\" is {one} {list} of {} at {at}",
         printable(name),
         lod_text(index, lod)
     ))
@@ -685,7 +714,7 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     let memory_points = edits
         .memory_points
         .iter()
-        .map(|value| placed(value, "--memory-point"))
+        .map(|value| placed_points(value, "--memory-point"))
         .collect::<Result<Vec<_>, _>>()?;
     let add_proxies = added_proxies(edits)?;
     let properties = edits
@@ -757,8 +786,8 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     if let Some(kg) = mass {
         lines.push(set_mass(model, kg)?);
     }
-    for (name, position) in memory_points {
-        lines.push(set_memory_point(model, name, position)?);
+    for (name, positions) in memory_points {
+        lines.push(set_memory_point(model, name, &positions)?);
     }
     for edit in &moved_proxies {
         lines.push(move_proxy(model, edit)?);

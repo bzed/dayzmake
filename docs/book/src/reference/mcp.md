@@ -393,7 +393,7 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `add_boxes` | array of strings | no | Boxes as new collision components, each as `lod=x,y,z;x,y,z` or `lod=visual`. `<lod>` is `geometry`, `view_geometry` or `fire_geometry`; `visual` uses the box of the first visual LOD. |
 | `box_material` | string | no | The material of the faces of the new boxes, for example `dz\data\data\penetration\wood.rvmat`. Without it the faces have no material. |
 | `mass` | number or string | no | The mass of the Geometry LOD in kg. |
-| `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. |
+| `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. A selection with two points, such as an axis, takes one position for each point, separated by `;`: `name=x,y,z;x,y,z`. |
 | `move_proxies` | array of strings | no | Proxies to move, each as the name of the selection, `=`, and the new position `x,y,z`, for example `proxy:\dz\x\lamp.001=0,1,0`. Each LOD that has the proxy keeps its axes and its size. |
 | `turn_proxies` | array of strings | no | Proxies to turn, each as the name of the selection, `=`, and two directions `fx,fy,fz;ux,uy,uz`. The z axis of the proxy points along the forward direction, and its y axis is as near to the up direction as possible. Each LOD that has the proxy keeps its position and its size. |
 | `add_proxies` | array of strings | no | Proxies for all visual LODs, each as `model=x,y,z`, or as `model=x,y,z;fx,fy,fz;ux,uy,uz` with the two directions of the attached model. |

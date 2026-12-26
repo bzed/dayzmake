@@ -810,7 +810,7 @@ fn tools() -> Value {
                 (
                     "memory_points",
                     'a',
-                    "Memory points, each as name=x,y,z. Makes the Memory LOD if necessary."
+                    "Memory points, each as name=x,y,z or name=x,y,z;x,y,z for a selection with two points, such as a direction. Makes the Memory LOD if necessary."
                 ),
                 (
                     "move_proxies",

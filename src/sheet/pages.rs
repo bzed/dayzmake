@@ -1887,9 +1887,10 @@ fn lists(out: &mut String, record: &ModelRecord) {
             .map(|(name, at)| {
                 let mut row = vec![text(name).to_string()];
                 if let Some(centre) = centre {
-                    row.push(point(from_zero(*at, centre)));
+                    let from: Vec<[f32; 3]> = at.iter().map(|&at| from_zero(at, centre)).collect();
+                    row.push(points(&from));
                 }
-                row.push(point(*at));
+                row.push(points(at));
                 row
             })
             .collect()
@@ -2098,6 +2099,25 @@ fn number(value: f64) -> String {
 fn point(at: [f32; 3]) -> String {
     let [x, y, z] = at.map(|v| number(f64::from(v)));
     format!("({x}, {y}, {z})")
+}
+
+/// Most points of one selection on the page of a model. A mod can have thousands of models, each with the most
+/// points that a shape keeps.
+const MOST_POINTS: usize = 20;
+
+/// The points of a selection, `(x, y, z), (x, y, z)`, at most [`MOST_POINTS`] of them.
+fn points(at: &[[f32; 3]]) -> String {
+    let shown = at.len().min(MOST_POINTS);
+    let mut text = at
+        .iter()
+        .take(shown)
+        .map(|&at| point(at))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if shown < at.len() {
+        text = format!("{text} ... {} more", at.len() - shown);
+    }
+    text
 }
 
 /// `W 4.10, H 2.36, L 0.32 m`, with `axes` after each value.

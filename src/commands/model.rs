@@ -64,7 +64,7 @@ pub struct FindArgs {
     pub all: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Copy)]
 struct Xyz {
     x: f32,
     y: f32,
@@ -129,9 +129,15 @@ struct Parts {
 #[derive(Serialize)]
 struct Point {
     name: String,
+    /// The first point, as `points` has it first.
     x: f32,
     y: f32,
     z: f32,
+    /// All points of the selection, in the order of the file.
+    points: Vec<Xyz>,
+    /// The number of points that `--max` left out.
+    #[serde(skip)]
+    more: usize,
 }
 
 #[derive(Serialize)]
@@ -318,14 +324,18 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
     info.memory_points = shape
         .memory_points
         .iter()
-        .map(|(name, point)| {
-            let [x, y, z] = at(*point);
-            Point {
+        .filter_map(|(name, points)| {
+            let points: Vec<Xyz> = points.iter().map(|&point| at(point).into()).collect();
+            // a selection without a point is not in the list of the shape
+            let first = points.first().copied()?;
+            Some(Point {
                 name: name.clone(),
-                x,
-                y,
-                z,
-            }
+                x: first.x,
+                y: first.y,
+                z: first.z,
+                points,
+                more: 0,
+            })
         })
         .collect();
     info.animations = shape
@@ -359,6 +369,18 @@ fn proxies(shape: &ModelShape, kind: impl Fn(&str) -> Option<(bool, bool)>) -> V
         .collect()
 }
 
+/// Cuts the points of each memory point name to `max`, and counts the ones that it leaves out.
+fn cap_points(points: &mut [Point], max: usize, truncated: &mut usize) {
+    for point in points {
+        let total = point.points.len();
+        if total > max {
+            *truncated += total - max;
+            point.points.truncate(max);
+        }
+        point.more = total - point.points.len();
+    }
+}
+
 fn cap_lists(info: &mut Info, max: usize) {
     let mut truncated = 0;
     info.totals = Totals {
@@ -372,6 +394,7 @@ fn cap_lists(info: &mut Info, max: usize) {
             .as_mut()
             .map_or(0, |parts| cap(&mut parts.left_out, max, &mut truncated)),
     };
+    cap_points(&mut info.memory_points, max, &mut truncated);
     info.truncated = truncated;
 }
 
@@ -1017,9 +1040,20 @@ fn render_lists(info: &Info, lines: &mut Vec<String>) {
         lines,
         "Memory points",
         info.totals.memory,
-        info.memory_points
-            .iter()
-            .map(|p| format!("{}  {}", printable(&p.name), point([p.x, p.y, p.z]))),
+        info.memory_points.iter().map(|p| {
+            let shown = p
+                .points
+                .iter()
+                .map(|at| point([at.x, at.y, at.z]))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = if p.more > 0 {
+                format!(" ... {} more (raise --max)", p.more)
+            } else {
+                String::new()
+            };
+            format!("{}  {shown}{more}", printable(&p.name))
+        }),
     );
     render_list(
         lines,

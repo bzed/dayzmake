@@ -405,15 +405,148 @@ fn set_memory_point_moves_a_free_point_of_the_selection() {
 }
 
 #[test]
-fn set_memory_point_drops_the_other_points_of_the_selection() {
+fn set_memory_point_refuses_a_selection_with_several_points() {
+    // An axis needs both positions, so one position is not enough.
     let mut l = lod();
     l.set_selection("free", &[8, 0, 1], &[0], 0.5).unwrap();
-    let index = l.set_memory_point("free", [1.0, 2.0, 3.0]).unwrap();
+    let original = l.clone();
+    let error = l.set_memory_point("free", [1.0, 2.0, 3.0]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("free"), "{error}");
+    assert_eq!(l, original);
+}
+
+/// The resolution number of a Memory LOD.
+const MEMORY: f32 = 1.0e15;
+
+/// The points that `P3D::memory_points` gives for the selection `name` of `lod`.
+fn memory_points_of(lod: &LOD, name: &str) -> Vec<[f32; 3]> {
+    let mut lod = lod.clone();
+    lod.resolution = MEMORY;
+    model(lod)
+        .memory_points()
+        .unwrap()
+        .into_iter()
+        .find(|(found, _)| found == name)
+        .map_or_else(Vec::new, |(_, points)| points)
+}
+
+#[test]
+fn set_memory_points_writes_the_points_of_an_axis_in_their_order() {
+    let mut l = lod();
+    let points = l
+        .set_memory_points("axis", &[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        .unwrap();
     healthy(&l);
-    assert_eq!(index, 8);
-    let selection = l.selection("free").unwrap().unwrap();
-    assert_eq!(selection.points, [0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    assert_eq!(points, [9, 10]);
+    assert_eq!(l.points.len(), 11);
+    assert_eq!(coords(&l, 9), (0.0, 0.0, 0.0));
+    assert_eq!(coords(&l, 10), (0.0, 1.0, 0.0));
+    assert_eq!(frame_of(&l)[10], (0.0, 1.0, 0.0));
+    assert_eq!(l.points[10].flags, 0);
+    let selection = l.selection("axis").unwrap().unwrap();
+    assert_eq!(selection.points, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
     assert_eq!(selection.faces, [0, 0, 0]);
+    assert_eq!(
+        memory_points_of(&l, "axis"),
+        [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    );
+    // both points are free, so the edit moves them and keeps the order of the positions
+    let points = l
+        .set_memory_points("axis", &[[0.0, 2.0, 0.0], [0.0, 3.0, 0.0]])
+        .unwrap();
+    healthy(&l);
+    assert_eq!(points, [9, 10]);
+    assert_eq!(l.points.len(), 11);
+    assert_eq!(coords(&l, 9), (0.0, 2.0, 0.0));
+    assert_eq!(coords(&l, 10), (0.0, 3.0, 0.0));
+    assert_eq!(frame_of(&l)[9], (0.0, 2.0, 0.0));
+    assert_eq!(
+        memory_points_of(&l, "axis"),
+        [[0.0, 2.0, 0.0], [0.0, 3.0, 0.0]]
+    );
+}
+
+#[test]
+fn one_point_becomes_an_axis() {
+    let mut l = lod();
+    assert_eq!(l.set_memory_point("axis", [0.0, 0.0, 0.0]).unwrap(), 9);
+    let points = l
+        .set_memory_points("axis", &[[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]])
+        .unwrap();
+    healthy(&l);
+    // the free point 9 keeps the first position; the second point is new
+    assert_eq!(points, [9, 10]);
+    assert_eq!(l.points.len(), 11);
+    assert_eq!(
+        memory_points_of(&l, "axis"),
+        [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]
+    );
+}
+
+#[test]
+fn set_memory_points_keeps_the_order_when_a_point_is_shared() {
+    let mut l = lod();
+    // the selection "free" of the fixture uses point 8; without it, only point 8 is free
+    l.remove_selection("free");
+    l.set_selection("axis", &[0, 8], &[], 1.0).unwrap();
+    // a face uses point 0, so only point 8 moves; the second position gets a new point
+    let points = l
+        .set_memory_points("axis", &[[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]])
+        .unwrap();
+    healthy(&l);
+    assert_eq!(points, [8, 9]);
+    assert_eq!(coords(&l, 0), COORDS[0]);
+    assert_eq!(coords(&l, 8), (1.0, 1.0, 1.0));
+    assert_eq!(coords(&l, 9), (2.0, 2.0, 2.0));
+    assert_eq!(
+        memory_points_of(&l, "axis"),
+        [[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]]
+    );
+}
+
+#[test]
+fn set_memory_points_refuses_more_points_than_positions() {
+    let mut l = lod();
+    let original = l.clone();
+    let error = l
+        .set_memory_points("two", &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    let message = error.to_string();
+    assert!(message.contains("two"), "{message}");
+    assert!(message.contains("3 positions"), "{message}");
+    assert!(message.contains("3 points"), "{message}");
+    assert!(message.contains("not 2"), "{message}");
+    assert_eq!(l, original);
+    // the three positions of the three points are accepted
+    let points = l
+        .set_memory_points("two", &[[4.0, 4.0, 4.0], [5.0, 5.0, 5.0], [6.0, 6.0, 6.0]])
+        .unwrap();
+    healthy(&l);
+    assert_eq!(points, [9, 10, 11]);
+    assert_eq!(
+        memory_points_of(&l, "two"),
+        [[4.0, 4.0, 4.0], [5.0, 5.0, 5.0], [6.0, 6.0, 6.0]]
+    );
+}
+
+#[test]
+fn set_memory_points_refuses_bad_arguments() {
+    let original = lod();
+    for (name, positions) in [
+        ("", vec![[0.0; 3]]),
+        ("#x", vec![[0.0; 3]]),
+        ("a\0", vec![[0.0; 3]]),
+        ("free", Vec::new()),
+        ("free", vec![[f32::NAN, 0.0, 0.0]]),
+        ("new", vec![[0.0, f32::INFINITY, 0.0]]),
+    ] {
+        let mut l = lod();
+        let error = l.set_memory_points(name, &positions).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{name}");
+        assert_eq!(l, original, "{name} {positions:?}");
+    }
 }
 
 #[test]

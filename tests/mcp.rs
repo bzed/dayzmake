@@ -3084,3 +3084,45 @@ fn mcp_export_and_import() {
     );
     assert!(!is_error(&r.replies[9]), "{}", text(&r.replies[9]));
 }
+
+#[test]
+fn mcp_model_edit_sets_the_points_of_an_axis() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), model_without_component()).expect("write");
+    let edit = |target: &str, points: &str| json!({"source":"a.p3d","target":target,"memory_points":[points]});
+    let r = run(
+        &[
+            call(1, "model_edit", &edit("b.p3d", "axis=1,2,3;4,5,6")),
+            call(2, "model_edit", &edit("c.p3d", "axis=1,2,3;")),
+            call(3, "model_edit", &edit("d.p3d", "axis=;1,2,3")),
+            // the axis of b.p3d: one position is not enough, and the error shows the form
+            call(
+                4,
+                "model_edit",
+                &json!({"source":"b.p3d","target":"e.p3d","memory_points":["axis=1,2,3"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "memory point: \"axis\" is points 0, 1 of LOD 1 (Memory) at (1, 2, 3), (4, 5, 6)"
+    );
+    assert!(!is_error(&r.replies[0]));
+    for (reply, target) in r.replies[1..3].iter().zip(["c.p3d", "d.p3d"]) {
+        assert!(is_error(reply), "{}", r.stdout);
+        assert!(text(reply).contains("--memory-point"), "{}", text(reply));
+        assert!(!tmp.path().join(target).exists());
+    }
+    // the hint names the value and the argument of this tool
+    let err = text(&r.replies[3]);
+    assert!(is_error(&r.replies[3]), "{}", r.stdout);
+    for part in [
+        "axis",
+        "--memory-point \"axis=x,y,z;x,y,z\"",
+        "memory_points",
+    ] {
+        assert!(err.contains(part), "{part}: {err}");
+    }
+    assert!(!tmp.path().join("e.p3d").exists());
+}

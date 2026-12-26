@@ -277,7 +277,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -302,7 +302,7 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `--add-box <lod=x,y,z;x,y,z>` | | Add a box as a component to the first LOD of this kind, or to a new one at the end. |
 | `--box-material <path>` | | The material of the faces of the new boxes. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
-| `--memory-point <name=x,y,z>` | | Set a memory point. |
+| `--memory-point <name=x,y,z[;x,y,z]>` | | Set the points of a selection. |
 | `--move-proxy <name=x,y,z>` | | Move the proxy with this selection name to this position in each LOD that has it. |
 | `--turn-proxy <name=fx,fy,fz;ux,uy,uz>` | | Turn the proxy with this selection name in each LOD that has it. |
 | `--add-proxy <model=x,y,z>` | | Add a proxy of a model to all visual LODs, with the axes of the model, or with the two directions of the attached model: `model=x,y,z;fx,fy,fz;ux,uy,uz`. |
@@ -320,6 +320,15 @@ $ dayzmake model edit --from-blender --mass 20 --memory-point ce_center=0,0.5,0 
 from-blender: converted 2 LODs
 mass: 20 kg on 8 points of LOD 1 (Geometry)
 memory point: "ce_center" is point 0 of LOD 2 (Memory) at (0, 0.5, 0)
+```
+
+An axis is a selection of two points. Give the position of each point, separated by `;`, and quote the value: the
+shell reads a `;` that is not quoted as the end of the command. The line gives the index of each point and each
+position:
+
+```text
+$ dayzmake model edit --memory-point "door_axis=0,0,0;0,1,0" crate.p3d edited.p3d
+memory point: "door_axis" is points 1, 2 of LOD 2 (Memory) at (0, 0, 0), (0, 1, 0)
 ```
 
 `--scale`, `--rotate` and `--move` give one line for each value, and then one line with the points and the LODs that
@@ -385,6 +394,9 @@ the selection, and it is no error when some of them have it and others do not. `
 have a `=`. The value can be empty. The name and the value have at most 62 bytes each. Other tools cut a longer name
 or value, so the command refuses it.
 
+`--memory-point` takes one position for each point of the selection, separated by `;`. An empty position is an
+error.
+
 ### The edits
 
 - `--from-blender` swaps y and z of each point, and maps and negates the normals. The order of the corners stays.
@@ -432,8 +444,14 @@ or value, so the command refuses it.
 - `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
   all other LODs. It is an error without a Geometry LOD. A point of a new box has the mass 0, so `--mass` can be in
   the same call.
-- `--memory-point` sets the point in the Memory LOD. It moves the point of the selection `<name>`, or it adds a
-  point. If the model has no Memory LOD, the command makes one at the end.
+- `--memory-point` sets the points of the selection `<name>` in the Memory LOD. A point of the selection that no face,
+  no other selection and no sharp edge uses moves, and the edit adds a point for each position that is left. The
+  positions go to these points in ascending order of their index, so the order of the positions is the direction of
+  an axis. After the edit the selection has only these points, with the weight 1.
+
+  It is an error when the selection has more points than you give positions, because then a point of the axis would
+  lose its position. The error names the selection and both numbers. If the model has no Memory LOD, the command
+  makes one at the end.
 - `--move-proxy` takes the name of the selection, as `--remove-proxy` does, and a position. It moves the triangle
   of each LOD that has the proxy to this place. The axes and the size of the proxy stay, so each LOD keeps its own.
   It is an error when no LOD has the proxy, and when a LOD has more than one selection with this name. A triangle
@@ -561,7 +579,7 @@ dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 | `--dayz <dir>` | the Steam install | A DayZ client or server folder (`<dir>/dta/scripts.pbo`). |
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods (see [`api`](api.md)). |
 | `--refresh` | off | Read all models and configs again. |
-| `--max <n>` | 120 | Show at most `n` items of each list. `0` shows none. |
+| `--max <n>` | 120 | Show at most `n` items of each list, and at most `n` points of one memory point name. `0` shows none. |
 | `--json` | off | Print JSON instead of text. |
 
 `<name>` is one of these:
@@ -648,6 +666,18 @@ To place:   world file or class name (SetPosition, spawner, .dze):
 | Lists | Roadway heights, memory points, animations (doors and other), proxies and, for a model path, classes. |
 
 A class is measured in its start state. A model path or a file is measured as a whole, with every part.
+
+A memory point name shows one point for each vertex of its selection, as `dayzmake inspect` does:
+
+```text
+Memory points (2):
+  door_axis  (0.00, 0.00, 0.00), (0.00, 1.00, 0.00)
+  pos center  (0.00, 0.00, 0.00)
+```
+
+An axis is such a selection of two points, and a caller that reads only the first point gets one end of it.
+`--max` also limits the points of one name; the line then says how many it leaves out. When the
+names of a model have more than 65,536 points together, each name shows only its first point.
 
 ### Turned classes
 
@@ -775,11 +805,11 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. Only ways with exactly equal heights share an item. The text also merges heights that show the same. |
 | `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
-| `memory_points` | A list of `{name, x, y, z}`. |
+| `memory_points` | A list of `{name, x, y, z, points}`. `points` is a list of `{x, y, z}` with every point of the selection, in the order of the file. `x`, `y` and `z` are the first of them, for callers that read one point. |
 | `animations` | A list of `{name, source}`. |
 | `proxies` | A list of `{model, count, slot, seat}`. `slot` marks an attachment slot and `seat` a seat of a vehicle. Both are `null` for a file. |
 | `classes` | For a model path: a list of `{class, source, placeable}`. |
-| `truncated` | The number of list items that `--max` left out. |
+| `truncated` | The number of list items that `--max` left out, the points of a memory point name included. |
 
 ## dayzmake model render
 
@@ -1089,7 +1119,7 @@ same files. The pages have no time and no path of your computer.
 The side list of a page shows at most 200 folders of other models, those around the current folder. A line such as
 `350 more folders after` goes to a list of all folders, with 200 folders on a page. A list with more than 20 pages
 names only the first, the last and some of the other pages. A name or description of a class with more than 500
-characters is cut and ends with `(cut)`.
+characters is cut and ends with `(cut)`. A memory point name shows at most 20 points, then `... N more`.
 
 The pictures of one model have a limit of work: the samples of the triangles in all six pictures together. It is
 about five times what the largest model of the game needs. A model above the limit has no pictures, and its page says

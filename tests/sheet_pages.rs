@@ -67,7 +67,11 @@ fn record(model: &str, category: Category, half: (f64, f64)) -> ModelRecord {
     let shape_of_model = ModelShape::read(&house_mlod::mlod(&meshes)).unwrap();
     let mut shape_of_model = shape_of_model;
     shape_of_model.roadway_heights = vec![0.45, 3.0];
-    shape_of_model.memory_points = vec![("door1_axis".to_string(), [1.0, 1.5, -2.0])];
+    // an axis: two points in one selection
+    shape_of_model.memory_points = vec![(
+        "door1_axis".to_string(),
+        vec![[1.0, 1.5, -2.0], [1.0, 0.5, -2.0]],
+    )];
     shape_of_model.center = Some([0.0, 2.0, 0.0]);
     shape_of_model.binarized_center = Some([0.0, 2.5, 0.0]);
     record.shape = Some(shape_of_model);
@@ -293,6 +297,7 @@ fn the_model_page_has_six_pictures_and_every_measurement() {
         "y = ground + 2.30",
         "door1_axis",
         "(1.00, 1.50, -2.00)",
+        "(1.00, 0.50, -2.00)",
         "dz\\gear\\stove.p3d",
         "attachment slot",
         "CfgVehicles/Land_House",
@@ -496,7 +501,7 @@ fn hostile_names_are_escaped() {
             .with_texts("</title><script>x</script>", "\u{2066}"),
     ];
     bad.problems = vec!["no <b>plan</b>".to_string()];
-    bad.shape.as_mut().unwrap().memory_points = vec![("\"><i>".to_string(), [0.0; 3])];
+    bad.shape.as_mut().unwrap().memory_points = vec![("\"><i>".to_string(), vec![[0.0; 3]])];
     let mut folder = record("dz\\<y>\\\"z\\b.p3d", Category::Special, (6.0, 3.0));
     folder.is_building = false;
     let files = pages_with(
@@ -704,6 +709,34 @@ fn values_have_their_origin_and_both_values() {
     let page = one_model_page(&[house]);
     assert!(!page.contains("From the centre"), "{page}");
     assert_eq!(count(&page, "(1.00, 1.50, -2.00)"), 1, "{page}");
+}
+
+#[test]
+fn a_memory_selection_shows_every_one_of_its_points() {
+    let house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let page = one_model_page(std::slice::from_ref(&house));
+    // both points of the axis, from the zero of the author and from the centre
+    assert!(
+        page.contains("(1.00, 1.50, -2.00), (1.00, 0.50, -2.00)"),
+        "{page}"
+    );
+    assert!(
+        page.contains("(1.00, 3.50, -2.00), (1.00, 2.50, -2.00)"),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_memory_selection_with_many_points_says_what_it_leaves_out() {
+    let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let many: Vec<[f32; 3]> = (0..25u16).map(|n| [f32::from(n), 0.0, 0.0]).collect();
+    house.shape.as_mut().unwrap().memory_points = vec![("axis".to_string(), many)];
+    let page = one_model_page(std::slice::from_ref(&house));
+    // 20 points, then the number that the page leaves out, in both columns
+    assert!(page.contains("(19.00, 0.00, 0.00) ... 5 more"), "{page}");
+    assert!(page.contains("(19.00, 2.00, 0.00) ... 5 more"), "{page}");
+    assert!(!page.contains("(20.00, 0.00, 0.00)"), "{page}");
+    assert!(!page.contains("(20.00, 2.00, 0.00)"), "{page}");
 }
 
 fn numbers_of(page: &str) -> Vec<String> {
