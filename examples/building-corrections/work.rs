@@ -557,7 +557,7 @@ fn toml_ways(ways: &[Entrance]) -> Vec<String> {
 /// What `show` takes besides the model.
 #[derive(Debug, Clone, Default)]
 pub struct ShowOptions {
-    /// Where the pictures go; without it, a folder of the model below the temporary folder.
+    /// Where the pictures go; without it, a new folder in the temporary folder.
     pub folder: Option<PathBuf>,
     /// The width and height of the six pictures; 400 without it.
     pub size: Option<u32>,
@@ -588,6 +588,16 @@ pub fn folder_name(model: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Makes a new folder for the pictures of a model in `base`. Its name has a random part and only its owner can open
+/// it, so that no other user of the computer can prepare it.
+pub fn new_folder(base: &Path, model: &str) -> Result<PathBuf, Error> {
+    let made = tempfile::Builder::new()
+        .prefix(&format!("building-corrections-{}-", folder_name(model)))
+        .tempdir_in(base)
+        .map_err(|why| error!("cannot make a folder in {}: {why}", base.display()))?;
+    Ok(made.keep())
 }
 
 /// Makes `folder` and removes the pictures of an earlier call.
@@ -702,10 +712,10 @@ pub fn show(
     let version = fingerprint(&meshes);
     let computed = building_shape(&meshes).map_err(|why| error!("{shown}: {why}"))?;
 
-    let folder = options.folder.clone().unwrap_or_else(|| {
-        let base = std::env::temp_dir().join("building-corrections");
-        base.join(folder_name(&key))
-    });
+    let folder = match &options.folder {
+        Some(folder) => folder.clone(),
+        None => new_folder(&std::env::temp_dir(), &key)?,
+    };
     let folder = folder.as_path();
     empty(folder)?;
     let record = pictures(loaded, &model, folder, options.size, warnings)?;
@@ -984,6 +994,15 @@ fn kept(key: &str, entry: &Correction, version: Fingerprint, build: &str) -> Opt
     ))
 }
 
+/// The key of the model as the table writes it: a path can have slashes.
+fn written_key(table: &Table, key: &str) -> Option<String> {
+    table
+        .iter()
+        .map(|(written, _)| written)
+        .find(|written| model_key(written) == key)
+        .map(str::to_string)
+}
+
 /// Puts the version into the entry of the model; a new entry gets `made_for` as its first line.
 fn add_version(
     document: &mut DocumentMut,
@@ -995,7 +1014,10 @@ fn add_version(
     let entry = document
         .get_mut("model")
         .and_then(Item::as_table_mut)
-        .and_then(|models| models.get_mut(key))
+        .and_then(|models| {
+            let written = written_key(models, key)?;
+            models.get_mut(&written)
+        })
         .and_then(Item::as_table_mut)
         .ok_or_else(wrong)?;
     if let Some(item) = entry.get_mut("made_for") {
@@ -1021,7 +1043,7 @@ fn add_reviewed(
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_mut()
         .ok_or_else(wrong)?;
-    if let Some(item) = reviewed.get_mut(key) {
+    if let Some(item) = written_key(reviewed, key).and_then(|key| reviewed.get_mut(&key)) {
         put(item.as_array_mut().ok_or_else(wrong)?, print, build);
         return Ok(());
     }
