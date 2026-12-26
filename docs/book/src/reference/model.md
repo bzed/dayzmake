@@ -906,7 +906,7 @@ dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--re
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
 | `--refresh` | off | Read all models and configs again, and draw all pictures again. |
 | `--all` | off | All models, not only the buildings. |
-| `--threads <n>` | 4 | The threads that read and draw. Without it, 4 or the number of processors when that is smaller. |
+| `--threads <n>` | 4 | The threads that read and draw. Without it, 4 or the number of processors when that is smaller. More than 64 count as 64. |
 
 Without a `<name>`, the sheet has the buildings. With names, it has exactly these models. A name is a class name, a
 model path or a regular expression on the model path, tried in this sequence. A name without a model is an error.
@@ -924,11 +924,17 @@ The command writes only into a folder that is missing, empty, or has a sheet. A 
 - `sheet.json` lists each file of the sheet with its size, its SHA-1 and its content type. The command writes it
   last.
 - While the command writes, the folder has no `sheet.json`. It has `sheet.partial`, which names the files of the
-  sheet. So a later run knows a folder of a run that did not finish. Run the command again with `-f`.
-- The command replaces and removes only files that `sheet.json` or `sheet.partial` name. It leaves all other
-  files. It stops with an error when another file is at the path of a file of the sheet.
-- The command stops with an error when `sheet.json` or `sheet.partial` is damaged, or names a path that leaves the
-  folder or goes through a symbolic link.
+  sheet with their sizes and SHA-1. So a later run knows a folder of a run that did not finish. Run the command
+  again with `-f`.
+- The command replaces or removes a file only when `sheet.json` or `sheet.partial` names it, and the file still has
+  that size and SHA-1. It leaves all other files.
+- A file that you changed, or your file at the path of a file of the sheet, stops the command with an error that
+  names the file. Move the file, then run the command again with `-f`. A file that you removed is no error.
+- `sheet.json` and `sheet.partial` can name only paths that a sheet has: `index.html` and files in `a/`, `g/`,
+  `m/`, `img/` and `plan/`. The command stops with an error for another path, for a damaged file and for a folder
+  that is a symbolic link.
+- The command does not sync the files to the disk. After a loss of power, it can refuse a file of the sheet. Then
+  delete the folder and make the sheet again. The pictures stay in the cache.
 - A run that was stopped by force can leave a temporary file with `.dayzmake-tmp-` in its name. You can delete it.
 
 ```text

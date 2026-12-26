@@ -6,9 +6,14 @@
 //! that did not finish.
 //!
 //! A store takes only a folder that is missing, empty, or has `sheet.json` or `sheet.partial`; the last needs
-//! `force`. It replaces and removes only files that these two name. Their content is untrusted: a path with a
-//! character outside `[a-z0-9_./-]` or with a part that starts with `.` is refused, as is a path through a
-//! symbolic link.
+//! `force`. The content of these two is untrusted. A path in them must be a path that a sheet has: `index.html`,
+//! `a/<sha1>.css` or `.js`, `g/<group>.html`, `m/<name>_<10 hex digits>.html`, `img/<sha1>.webp` or
+//! `plan/<sha1>.svg`, and no folder on the way can be a symbolic link. The store replaces or removes a file only
+//! when the file still has the size and the SHA-1 that one of the two names for it. A file that is missing is no
+//! error.
+//!
+//! The store does not sync the files. After a loss of power, a file can differ from what the lists say, and the
+//! store then refuses it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -20,6 +25,7 @@ use sha1::{Digest, Sha1};
 
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
+use dayzmake_core::pbo::is_device_name;
 
 use super::GeneratedFile;
 use crate::cli_io::AtomicTarget;
@@ -50,7 +56,7 @@ impl ManifestFile {
     pub fn new(body: &[u8], content_type: impl Into<String>) -> Self {
         Self {
             size: u64::try_from(body.len()).unwrap_or(u64::MAX),
-            sha1: hex(&Sha1::digest(body)),
+            sha1: sha1_of(body),
             content_type: content_type.into(),
         }
     }
@@ -65,13 +71,19 @@ pub struct Manifest {
     pub files: BTreeMap<String, ManifestFile>,
 }
 
+/// A content that a file of a sheet can have: its size and its SHA-1.
+type Content = (u64, String);
+
 /// Writes one version of a sheet into a folder: [`Store::open`], [`Store::write`] for each file, then
 /// [`Store::finish`].
 #[derive(Debug)]
 pub struct Store {
     dir: PathBuf,
-    /// The files that `sheet.json` and `sheet.partial` name: those that the store may replace and remove.
-    known: BTreeSet<String>,
+    /// The files that `sheet.json` and `sheet.partial` name, with their contents: those that the store may replace
+    /// and remove.
+    known: BTreeMap<String, BTreeSet<Content>>,
+    /// The SHA-1 of `sheet.json` and of `sheet.partial` as [`Store::open`] saw them.
+    seen: [Option<String>; 2],
     manifest: Manifest,
     /// `sheet.partial`, from the first change of the folder on.
     partial: Option<File>,
@@ -83,13 +95,14 @@ impl Store {
     /// # Errors
     ///
     /// `dir` is a file, has files and neither `sheet.json` nor `sheet.partial`, or has one of them and `force` is
-    /// false. One of them is too large, damaged, a symbolic link, or names a path that leaves the folder or goes
-    /// through a symbolic link.
+    /// false. One of them is too large, damaged, a symbolic link, or names a path that no sheet has or that goes
+    /// through a symbolic link. A file that they name has another content than they say.
     pub fn open(dir: &Path, force: bool) -> Result<Self, Error> {
         let shown = printable(&dir.display().to_string());
         let mut store = Self {
             dir: dir.to_path_buf(),
-            known: BTreeSet::new(),
+            known: BTreeMap::new(),
+            seen: [None, None],
             manifest: Manifest::default(),
             partial: None,
         };
@@ -99,11 +112,9 @@ impl Store {
             Err(why) if why.kind() == ErrorKind::NotFound => return Ok(store),
             Err(why) => return Err(error!("{shown}: {why}")),
         }
-        let manifest = store.read(MANIFEST)?;
-        let partial = store.read(PARTIAL)?;
+        let [manifest, partial] = store.lists()?;
         if manifest.is_none() && partial.is_none() {
-            let mut entries = fs::read_dir(dir).map_err(|why| error!("{shown}: {why}"))?;
-            if entries.next().is_some() {
+            if !is_empty(dir)? {
                 return Err(error!(
                     "{shown} has files and no {MANIFEST} of a sheet; give a new or an empty folder"
                 ));
@@ -113,23 +124,31 @@ impl Store {
         if !force {
             return Err(error!("{shown} has a sheet already; -f replaces it"));
         }
+        store.seen = [&manifest, &partial].map(|list| list.as_deref().map(sha1_of));
         if let Some(bytes) = manifest {
             let manifest: Manifest = serde_json::from_slice(&bytes)
                 .map_err(|why| error!("{shown}: {MANIFEST} is damaged: {why}"))?;
-            store.known.extend(manifest.files.into_keys());
+            for (path, file) in manifest.files {
+                let contents = store.known.entry(path).or_default();
+                contents.insert((file.size, file.sha1));
+            }
         }
         if let Some(bytes) = partial {
             // a line without its end was not written whole, so its file was not written
             let lines = String::from_utf8_lossy(&bytes);
             let whole = lines.split_inclusive('\n');
-            let whole = whole.filter_map(|line| line.strip_suffix('\n'));
-            store.known.extend(whole.map(str::to_string));
-        }
-        for path in &store.known {
-            let target = store.target(path)?;
-            if fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir()) {
-                return Err(error!("{shown}: {} is a folder", printable(path)));
+            for line in whole.filter_map(|line| line.strip_suffix('\n')) {
+                let (content, path) = parse_line(line).ok_or_else(|| {
+                    error!(
+                        "{shown}: {PARTIAL} is damaged at the line \"{}\"",
+                        printable(line)
+                    )
+                })?;
+                store.known.entry(path).or_default().insert(content);
             }
+        }
+        for path in store.known.keys() {
+            store.check(path, &store.target(path)?)?;
         }
         Ok(store)
     }
@@ -144,8 +163,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// The path leaves the folder, goes through a symbolic link, or has a file that the sheet does not know. The
-    /// version has other bytes at this path. A file cannot be written.
+    /// The path is none that a sheet has, goes through a symbolic link, or has a file that the sheet did not write.
+    /// The version has other bytes at this path. The folder changed after [`Store::open`]. A file cannot be
+    /// written.
     pub fn write(&mut self, file: GeneratedFile) -> Result<(), Error> {
         let GeneratedFile {
             path,
@@ -166,11 +186,8 @@ impl Store {
                 let same = meta.is_file()
                     && meta.len() == entry.size
                     && fs::read(&target).is_ok_and(|there| there == body);
-                if !(same || meta.is_file() && self.known.contains(&path)) {
-                    return Err(error!(
-                        "{} is there and is not a file of the sheet",
-                        printable(&target.display().to_string())
-                    ));
+                if !same {
+                    self.check(&path, &target)?;
                 }
                 same
             }
@@ -178,13 +195,15 @@ impl Store {
             Err(why) => return Err(failed(&target, &why)),
         };
         self.begin()?;
-        if !self.known.contains(&path) {
+        let content = (entry.size, entry.sha1.clone());
+        let contents = self.known.entry(path.clone()).or_default();
+        if !contents.contains(&content) {
             if let Some(partial) = &mut self.partial {
                 partial
-                    .write_all(format!("{path}\n").as_bytes())
+                    .write_all(line(&content, &path).as_bytes())
                     .map_err(|why| failed(&self.dir.join(PARTIAL), &why))?;
             }
-            self.known.insert(path.clone());
+            contents.insert(content);
         }
         if !same {
             if let Some(parent) = target.parent() {
@@ -200,14 +219,15 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// A file cannot be removed or written.
+    /// A file cannot be removed or written, a file to remove changed, or the folder changed after [`Store::open`].
     pub fn finish(mut self) -> Result<Manifest, Error> {
         self.begin()?;
-        let stale = self.known.iter();
+        let stale = self.known.keys();
         let stale = stale.filter(|path| !self.manifest.files.contains_key(*path));
         let mut folders = BTreeSet::new();
         for path in stale {
             let target = self.target(path)?;
+            self.check(path, &target)?;
             match fs::remove_file(&target) {
                 Ok(()) => {}
                 Err(why) if why.kind() == ErrorKind::NotFound => {}
@@ -240,15 +260,28 @@ impl Store {
             return Ok(());
         }
         fs::create_dir_all(&self.dir).map_err(|why| failed(&self.dir, &why))?;
+        let lists = self.lists()?;
+        let now = lists.map(|list| list.as_deref().map(sha1_of));
+        let new = self.seen == [None, None];
+        if now != self.seen || new && !is_empty(&self.dir)? {
+            return Err(failed(
+                &self.dir,
+                &"the folder changed while the sheet was made; run the command again",
+            ));
+        }
         let partial = self.dir.join(PARTIAL);
         let manifest = self.dir.join(MANIFEST);
-        let lines = self.known.iter().flat_map(|path| [path.as_str(), "\n"]);
+        let lines = self
+            .known
+            .iter()
+            .flat_map(|(path, contents)| contents.iter().map(move |content| line(content, path)));
         let lines: String = lines.collect();
-        if partial.exists() || manifest.exists() {
-            replace(&partial, lines.as_bytes())?;
-        } else {
-            // no temporary file: one that stays would make an empty folder no folder of a sheet
+        if new {
+            // no temporary file: one that stays would make an empty folder no folder of a sheet. Another run that
+            // was faster has made the file.
             File::create_new(&partial).map_err(|why| failed(&partial, &why))?;
+        } else {
+            replace(&partial, lines.as_bytes())?;
         }
         match fs::remove_file(&manifest) {
             Ok(()) => {}
@@ -258,6 +291,32 @@ impl Store {
         let file = OpenOptions::new().append(true).open(&partial);
         self.partial = Some(file.map_err(|why| failed(&partial, &why))?);
         Ok(())
+    }
+
+    /// An error when there is something at `target` that does not have a content that the lists name for `path`.
+    fn check(&self, path: &str, target: &Path) -> Result<(), Error> {
+        let meta = match fs::symlink_metadata(target) {
+            Ok(meta) => meta,
+            Err(why) if why.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(why) => return Err(failed(target, &why)),
+        };
+        let contents = self.known.get(path);
+        let mut sizes = contents.into_iter().flatten().map(|(size, _)| *size);
+        if meta.is_file() && sizes.any(|size| size == meta.len()) {
+            let found = (meta.len(), sha1_of_file(target)?);
+            if contents.is_some_and(|contents| contents.contains(&found)) {
+                return Ok(());
+            }
+        }
+        Err(failed(
+            target,
+            &"the sheet did not write what is there; move it, then run the command again with -f",
+        ))
+    }
+
+    /// The bytes of `sheet.json` and of `sheet.partial`.
+    fn lists(&self) -> Result<[Option<Vec<u8>>; 2], Error> {
+        Ok([self.read(MANIFEST)?, self.read(PARTIAL)?])
     }
 
     /// The bytes of `sheet.json` or `sheet.partial`; [`None`] without the file.
@@ -284,17 +343,9 @@ impl Store {
         Ok(Some(bytes))
     }
 
-    /// Where the file `path` of the sheet is, when it stays in the folder and no folder on the way is a link.
+    /// Where the file `path` of the sheet is, when a sheet has such a path and no folder on the way is a link.
     fn target(&self, path: &str) -> Result<PathBuf, Error> {
-        let allowed = path.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-' | b'/')
-        });
-        let mut parts = path.split('/');
-        if !allowed
-            || path == MANIFEST
-            || path == PARTIAL
-            || parts.any(|part| part.is_empty() || part.starts_with('.'))
-        {
+        if !is_sheet_path(path) {
             return Err(error!(
                 "\"{}\" is no path of a file of a sheet",
                 printable(path)
@@ -320,6 +371,78 @@ impl Store {
             }
         }
         Ok(target)
+    }
+}
+
+/// Whether a sheet has files with paths like `path`. No such path leaves the folder, and none is a name of a
+/// device or ends in a dot, which Windows drops.
+fn is_sheet_path(path: &str) -> bool {
+    if path == "index.html" {
+        return true;
+    }
+    let hex_digits = |text: &str, length: usize| {
+        text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let word = |text: &str| {
+        text.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    let parts = path.split_once('/');
+    let Some((folder, (stem, extension))) =
+        parts.and_then(|(folder, file)| Some((folder, file.split_once('.')?)))
+    else {
+        return false;
+    };
+    match (folder, extension) {
+        ("a", "css" | "js") | ("img", "webp") | ("plan", "svg") => hex_digits(stem, 40),
+        // a group, or a later page of it
+        ("g", "html") => {
+            let (group, page) = stem.split_once('-').unwrap_or((stem, "2"));
+            !group.is_empty()
+                && word(group)
+                && !is_device_name(group)
+                && !page.is_empty()
+                && page.bytes().all(|b| b.is_ascii_digit())
+        }
+        ("m", "html") => stem
+            .rsplit_once('_')
+            .is_some_and(|(name, hash)| word(name) && hex_digits(hash, 10)),
+        _ => false,
+    }
+}
+
+/// The line of `sheet.partial` for a content of a file.
+fn line((size, sha1): &Content, path: &str) -> String {
+    format!("{sha1} {size} {path}\n")
+}
+
+/// The content and the path of a line of `sheet.partial` without its end.
+fn parse_line(line: &str) -> Option<(Content, String)> {
+    let mut parts = line.splitn(3, ' ');
+    let (sha1, size, path) = (parts.next()?, parts.next()?, parts.next()?);
+    Some(((size.parse().ok()?, sha1.to_string()), path.to_string()))
+}
+
+fn is_empty(dir: &Path) -> Result<bool, Error> {
+    let mut entries = fs::read_dir(dir).map_err(|why| failed(dir, &why))?;
+    Ok(entries.next().is_none())
+}
+
+fn sha1_of(bytes: &[u8]) -> String {
+    hex(&Sha1::digest(bytes))
+}
+
+/// The SHA-1 of a file, which is read in parts.
+fn sha1_of_file(path: &Path) -> Result<String, Error> {
+    let mut file = File::open(path).map_err(|why| failed(path, &why))?;
+    let mut hash = Sha1::new();
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        let read = file.read(&mut part).map_err(|why| failed(path, &why))?;
+        if read == 0 {
+            return Ok(hex(&hash.finalize()));
+        }
+        hash.update(part.get(..read).unwrap_or_default());
     }
 }
 

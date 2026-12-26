@@ -964,8 +964,8 @@ In file data/pre.cpp: warning: File is already rapified; copying it as-is. [prer
 
 ## render-file-limit
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 One picture needs more than 4096 files (proxy models, materials and textures). dayzmake does not read the files
 after the limit. Their proxy models are not drawn, and their textures are grey. A file that does not load counts
@@ -977,8 +977,8 @@ warning: The scene needs more than 4096 files. It does not read "dz\data\a_co.pa
 
 ## render-missing-proxy
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 A proxy model is not in the picture. The model is not found or does not read. In an editable (MLOD) model, a proxy
 whose selection is off, or is not a well-formed triangle, also raises this warning. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
@@ -991,8 +991,8 @@ warning: The proxy model "dz\trunk\dz\weapons\attachments\muzzle\bottle_suppress
 
 ## render-missing-texture
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 A texture (`.paa`) or a material (`.rvmat`) is not found or does not read. The part that needs it is grey. A
 missing layer or mask of a `Multi` material is left out: the part has the colours of the other layers, and it is
@@ -1004,8 +1004,8 @@ warning: The texture "dz\t\a_co.paa" of "dz\s\sign.p3d" is not used: it is not f
 
 ## render-texture-budget
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 The decoded textures of one picture need more than 512 MiB. The textures that do not fit are grey.
 

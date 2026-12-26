@@ -145,8 +145,8 @@ Options:
                                 first run can take a while: each mod is indexed once, then cached), a
                                 workshop id, a mod name or @dir name (see `api mods`) or a directory.
                                 Without -m only vanilla is queried.
-    --refresh                   api, model: rebuild the cached index. model render: also draw the picture
-                                again.
+    --refresh                   api, model: rebuild the cached index. model render, model sheet: also draw
+                                the pictures again.
     --max <n>                   api: print at most n lines (or JSON items). model: show at most n
                                       results, or n items of each list. [default: 120]
     --inherited                 api class: also show the base classes.

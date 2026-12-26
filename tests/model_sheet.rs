@@ -373,7 +373,7 @@ fn the_manifest_is_written_last() {
     let mut store = Store::open(&out, false).expect("open");
     assert!(!out.exists(), "open changes nothing");
     store.write(page("index.html")).expect("write");
-    store.write(page("m/a.html")).expect("write");
+    store.write(page("m/a_0000000000.html")).expect("write");
     assert!(!out.join("sheet.json").exists());
     let made = store.finish().expect("finish");
     assert_eq!(made, manifest(&out));
@@ -381,7 +381,7 @@ fn the_manifest_is_written_last() {
     // the old manifest goes before the first file of the next sheet
     let mut store = Store::open(&out, true).expect("open");
     assert!(out.join("sheet.json").exists(), "open changes nothing");
-    store.write(page("m/b.html")).expect("write");
+    store.write(page("m/b_0000000000.html")).expect("write");
     assert!(!out.join("sheet.json").exists());
     drop(store);
 
@@ -588,4 +588,202 @@ fn the_pictures_are_kept_and_refresh_draws_them_again() {
     world.made(&["-f", "--refresh"], &out, &[]);
     let drawn = world.lists();
     assert!(lists.iter().all(|(path, inode)| drawn[path] != *inode));
+}
+
+/// The SHA-1 of zeros: no file has it.
+const ZEROS: &str = "0000000000000000000000000000000000000000";
+
+/// Files of a user in `out`, under names that a list can claim.
+fn user_files(out: &Path) -> [&'static str; 3] {
+    let names = ["thesis.txt", "docs/x.odt", "index.html"];
+    for name in names {
+        write(&out.join(name), b"my work");
+    }
+    names
+}
+
+#[test]
+fn a_manifest_does_not_give_the_files_of_a_user() {
+    let world = World::new();
+    let out = world.out("sheet");
+    let names = user_files(&out);
+    let file = format!(r#"{{"size": 1, "sha1": "{ZEROS}", "content_type": "text/html"}}"#);
+    // all names, then only the one that a sheet can have
+    for listed in [&names[..], &names[2..]] {
+        let entries: Vec<String> = listed.iter().map(|n| format!("\"{n}\": {file}")).collect();
+        let text = format!("{{\"files\": {{{}}}}}", entries.join(", "));
+        write(&out.join("sheet.json"), text.as_bytes());
+        world.refused(&["-f"], &out, &[]);
+    }
+}
+
+#[test]
+fn a_list_of_a_run_does_not_give_the_files_of_a_user() {
+    let world = World::new();
+    let out = world.out("sheet");
+    let names = user_files(&out);
+    for listed in [&names[..], &names[2..]] {
+        // without a hash, and with one that the file does not have
+        for line in [
+            "{name}",
+            "0000000000000000000000000000000000000000 7 {name}",
+        ] {
+            let lines: String = listed
+                .iter()
+                .flat_map(|name| [line.replace("{name}", name), "\n".to_string()])
+                .collect();
+            write(&out.join("sheet.partial"), lines.as_bytes());
+            world.refused(&["-f"], &out, &[]);
+        }
+    }
+}
+
+#[test]
+fn a_page_that_the_user_changed_is_kept() {
+    let world = World::new();
+    let out = world.out("sheet");
+    let first = world.made(&[], &out, &[]);
+    let page = first
+        .files
+        .keys()
+        .find(|p| p.starts_with("m/a_"))
+        .expect("page");
+    // the same length too
+    let length = usize::try_from(first.files[page].size).expect("small");
+    for notes in [b"my notes".to_vec(), vec![b'n'; length]] {
+        write(&out.join(page), &notes);
+        for names in [&["Land_Crate"][..], &[]] {
+            let stderr = world.refused(&["-f"], &out, names);
+            assert!(stderr.contains(page.as_str()), "{stderr}");
+            assert!(stderr.contains("-f"), "{stderr}");
+        }
+    }
+    // a file that is missing is no error
+    fs::remove_file(out.join(page)).expect("remove");
+    let (code, stdout, stderr) = world.sheet(&["-f"], &out, &["Land_Crate"]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!out.join(page).exists());
+    manifest(&out);
+}
+
+fn page(path: &str, body: &str) -> GeneratedFile {
+    GeneratedFile::new(path, body.as_bytes().to_vec(), "text/html")
+}
+
+#[test]
+fn an_interrupted_run_knows_the_old_and_the_new_bytes() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let mut store = Store::open(&out, false).expect("open");
+    store.write(page("g/house.html", "old")).expect("write");
+    store.write(page("g/shed.html", "old")).expect("write");
+    store.finish().expect("finish");
+    // one file has the new bytes, one still the old ones
+    let mut store = Store::open(&out, true).expect("open");
+    store.write(page("g/house.html", "new")).expect("write");
+    drop(store);
+    Store::open(&out, true).expect("both are known");
+    // and then the user changes one
+    write(&out.join("g/house.html"), b"mine");
+    let error = Store::open(&out, true).expect_err("changed");
+    assert!(error.to_string().contains("house.html"), "{error}");
+}
+
+#[test]
+fn a_file_that_changes_during_a_run_is_not_removed() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let mut store = Store::open(&out, false).expect("open");
+    store.write(page("g/house.html", "old")).expect("write");
+    store.finish().expect("finish");
+    let store = Store::open(&out, true).expect("open");
+    write(&out.join("g/house.html"), b"mine");
+    assert!(store.finish().is_err());
+    assert_eq!(fs::read(out.join("g/house.html")).expect("read"), b"mine");
+}
+
+#[test]
+fn a_folder_that_changed_after_open_is_not_touched() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    for (name, finished) in [("finished", true), ("running", false)] {
+        let out = tmp.path().join(name);
+        let mut first = Store::open(&out, false).expect("open");
+        let mut second = Store::open(&out, false).expect("open");
+        first.write(page("g/house.html", "first")).expect("write");
+        if finished {
+            first.finish().expect("finish");
+        }
+        let before = files(&out);
+        assert!(second.write(page("g/shed.html", "second")).is_err());
+        assert!(second.finish().is_err());
+        assert_eq!(files(&out), before);
+    }
+    // the same for a sheet that two runs replace
+    let out = tmp.path().join("finished");
+    let mut first = Store::open(&out, true).expect("open");
+    let second = Store::open(&out, true).expect("open");
+    first.write(page("g/house.html", "next")).expect("write");
+    let before = files(&out);
+    assert!(second.finish().is_err());
+    assert_eq!(files(&out), before);
+}
+
+#[test]
+fn the_error_of_a_file_in_the_way_says_what_to_do() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    Store::open(&out, false)
+        .expect("open")
+        .finish()
+        .expect("finish");
+    write(&out.join("index.html"), b"mine");
+    let mut store = Store::open(&out, true).expect("open");
+    let error = store
+        .write(page("index.html", "new"))
+        .expect_err("in the way");
+    let error = error.to_string();
+    assert!(error.contains("move") && error.contains("-f"), "{error}");
+}
+
+#[test]
+fn only_the_paths_of_a_sheet_are_taken() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let out = tmp.path().join("sheet");
+    let mut store = Store::open(&out, false).expect("open");
+    let hash = "0123456789012345678901234567890123456789";
+    for path in [
+        "sheet.json.",
+        "index.html.",
+        "nul",
+        "g/nul.html",
+        "g/con.html",
+        "g/house.html.",
+        "g/a/b.html",
+        "thesis.txt",
+        "docs/x.odt",
+        "m/own.html",
+        "m/a_000000000.html",
+        "img/a.webp",
+        "plan/a.svg",
+        "a/a.js",
+        &format!("img/{hash}.exe"),
+        &format!("plan/{hash}.webp"),
+        &format!("a/{hash}.html"),
+    ] {
+        assert!(store.write(page(path, "x")).is_err(), "{path}");
+    }
+    assert!(!out.exists());
+    for path in [
+        "index.html",
+        "g/house.html",
+        "g/special-2.html",
+        "g/dir_dz_gear_0123456789.html",
+        "m/a_0123456789.html",
+        &format!("img/{hash}.webp"),
+        &format!("plan/{hash}.svg"),
+        &format!("a/{hash}.js"),
+        &format!("a/{hash}.css"),
+    ] {
+        store.write(page(path, "x")).expect(path);
+    }
 }
