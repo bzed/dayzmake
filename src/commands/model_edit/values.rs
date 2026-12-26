@@ -41,6 +41,25 @@ pub(super) fn placed<'a>(value: &'a str, argument: &str) -> Result<Placed<'a>, E
         })
 }
 
+/// A name with the position of each of its points.
+pub(super) type Points<'a> = (&'a str, Vec<[f32; 3]>);
+
+/// Splits `name=x,y,z[;x,y,z]...` at the last `=`.
+pub(super) fn placed_points<'a>(value: &'a str, argument: &str) -> Result<Points<'a>, Error> {
+    value
+        .rsplit_once('=')
+        .and_then(|(name, rest)| {
+            let positions = rest.split(';').map(position).collect::<Option<Vec<_>>>()?;
+            Some((name, positions))
+        })
+        .ok_or_else(|| {
+            error!(
+                "{argument} must be a name, \"=\" and the positions x,y,z, separated by \";\", not \"{}\"",
+                printable(value)
+            )
+        })
+}
+
 /// The two directions of an attached model: forward and up, each `x,y,z`.
 pub(super) type Directions = ([f32; 3], [f32; 3]);
 

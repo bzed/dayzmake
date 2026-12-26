@@ -243,18 +243,37 @@ impl Tags {
             .position(|entry| entry.tagg.active != 0 && entry.tagg.name == name)
     }
 
-    /// The first point of the selection `name` that nothing else uses, see [`Tags::used_points`].
-    fn free_point(&self, lod: &LOD, name: &str) -> Option<usize> {
-        let used = self
-            .used_points(lod, None, |_, tagg| tagg.name == name)
-            .ok()?;
-        let Data::Typed(TagData::Weights(weights)) = &self.entries.get(self.position(name)?)?.data
+    /// The points of the selection `name` that nothing else uses, in ascending order, see
+    /// [`Tags::used_points`].
+    fn free_points(&self, lod: &LOD, name: &str) -> Vec<usize> {
+        // A tag that does not decode can use each point. Then there is no free point, and an edit
+        // that adds a point fails on the counts, which names the tag.
+        let Ok(used) = self.used_points(lod, None, |_, tagg| tagg.name == name) else {
+            return Vec::new();
+        };
+        let Some(Data::Typed(TagData::Weights(weights))) = self
+            .position(name)
+            .and_then(|index| self.entries.get(index))
+            .map(|entry| &entry.data)
         else {
-            return None;
+            return Vec::new();
         };
         weights
             .point_indices()
-            .find(|&point| used.get(point) == Some(&false))
+            .filter(|&point| used.get(point) == Some(&false))
+            .collect()
+    }
+
+    /// The points of the selection `name`, in ascending order.
+    fn selection_points(&self, name: &str) -> Vec<usize> {
+        match self
+            .position(name)
+            .and_then(|index| self.entries.get(index))
+            .map(|entry| &entry.data)
+        {
+            Some(Data::Typed(TagData::Weights(weights))) => weights.point_indices().collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Gives `point` the position `position` in each animation frame.
@@ -612,52 +631,123 @@ impl LOD {
 
     /// Puts the memory point `name` at `position` and returns the index of the point.
     ///
-    /// If the selection `name` has a point that no face, no other selection and no sharp edge
-    /// uses, the first such point moves, also in each animation frame. `#Selected#`, `#Lock#` and
-    /// `#Hide#` do not count. Else the LOD gets a new point, with the mass 0, in no other
-    /// selection, and at `position` in each animation frame. After the edit, the selection holds
-    /// only this point, with the weight 1.
+    /// This is [`LOD::set_memory_points`] with one position. Thus an error of kind `InvalidInput`
+    /// when the selection `name` has more than one point: an axis needs the position of each of
+    /// its points.
     ///
     /// # Errors
     ///
-    /// Returns an error of kind `InvalidInput` if the name is empty or has a `#` or a NUL, or if
-    /// a coordinate is not finite. Returns an error of kind `InvalidData` if the edit cannot keep
-    /// a tag: an `#Animation#` that does not decode and, for a new point, each other tag that
-    /// depends on the counts and does not decode, or an unknown `#...#` tag.
+    /// Returns the errors of [`LOD::set_memory_points`].
     pub fn set_memory_point(&mut self, name: &str, position: [f32; 3]) -> Result<u32, Error> {
+        match self.set_memory_points(name, &[position])?.as_slice() {
+            [point] => Ok(*point),
+            // one position gives exactly one point
+            _ => Err(invalid(format!(
+                "LOD {}: one position gave no point",
+                self.name()
+            ))),
+        }
+    }
+
+    /// Gives the selection `name` the points `positions` and returns their indices, ascending.
+    ///
+    /// The selection keeps its own points that nothing else uses, in ascending order, and gets a
+    /// new point for each position that is left. The positions go to these points in ascending
+    /// order of the index, so [`P3D::memory_points`] reads them back in the order of `positions`.
+    /// The order of the positions is the direction of an axis.
+    ///
+    /// After the edit the selection holds only these points, with the weight 1, and none of its
+    /// faces. A point that another face, another selection or a sharp edge uses does not move;
+    /// `#Selected#`, `#Lock#` and `#Hide#` do not count. A new point has the mass 0, is in no
+    /// other selection, and has `position` in each animation frame.
+    ///
+    /// The edit checks all tags before it changes one, so an error changes nothing.
+    ///
+    /// [`P3D::memory_points`]: crate::p3d::P3D::memory_points
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidInput` if `positions` is empty, if a position is not
+    /// finite, if the name is empty or has a `#` or a NUL, or if the selection has more points
+    /// than `positions`. Returns an error of kind `InvalidData` if the edit cannot keep a tag: an
+    /// `#Animation#` that does not decode and, for a new point, each other tag that depends on the
+    /// counts and does not decode, or an unknown `#...#` tag.
+    pub fn set_memory_points(
+        &mut self,
+        name: &str,
+        positions: &[[f32; 3]],
+    ) -> Result<Vec<u32>, Error> {
         check_selection_name(name)?;
-        if !position.iter().all(|value| value.is_finite()) {
+        let context = || format!("LOD {}: memory point \"{}\"", self.name(), printable(name));
+        let given = positions.len();
+        if given == 0 {
+            return Err(refused(format!("{}: no position is given", context())));
+        }
+        if positions
+            .iter()
+            .any(|position| !position.iter().all(|value| value.is_finite()))
+        {
+            return Err(refused(format!("{}: a position is not finite", context())));
+        }
+        let tags = Tags::read(self, Touch::TagsOnly)?;
+        let existing = tags.selection_points(name);
+        if existing.len() > given {
             return Err(refused(format!(
-                "LOD {}: memory point \"{}\": the position is not finite",
-                self.name(),
-                printable(name)
+                "{}: give {} positions for the {} points of the selection, not {given}",
+                context(),
+                existing.len(),
+                existing.len(),
             )));
         }
-        let free = Tags::read(self, Touch::TagsOnly)?.free_point(self, name);
-        let point = free.unwrap_or(self.points.len());
-        let index = u32::try_from(point)
-            .map_err(|_| refused(format!("LOD {}: too many points", self.name())))?;
-        let position = position.into();
-        if free.is_some() {
-            let mut tags = Tags::read(self, Touch::Points)?;
-            tags.move_point(point, position);
-            tags.write(self)?;
-        } else {
-            let mut tags = Tags::read(self, Touch::Counts)?;
-            tags.add_point(position);
-            tags.write(self)?;
-            self.points.push(Point::new());
+        // The points of the selection that are free, and then the new ones. A new point goes
+        // after all points that the LOD has, so the list is in ascending order.
+        let mut chosen = tags.free_points(self, name);
+        chosen.truncate(given);
+        let new = given - chosen.len();
+        let first_new = self.points.len();
+        let total = first_new
+            .checked_add(new)
+            .ok_or_else(|| refused(format!("LOD {}: too many points", self.name())))?;
+        chosen.extend(first_new..total);
+        let indices = chosen
+            .iter()
+            .map(|&point| {
+                u32::try_from(point)
+                    .map_err(|_| refused(format!("LOD {}: too many points", self.name())))
+            })
+            .collect::<Result<Vec<u32>, Error>>()?;
+        let mut tags = Tags::read(
+            self,
+            if new > 0 {
+                Touch::Counts
+            } else {
+                Touch::Points
+            },
+        )?;
+        for (&point, &position) in chosen.iter().zip(positions) {
+            let position = position.into();
+            if point < first_new {
+                tags.move_point(point, position);
+            } else {
+                tags.add_point(position);
+            }
         }
-        if let Some(moved) = self.points.get_mut(point) {
-            moved.coords = position;
+        tags.write(self)?;
+        self.points.resize(total, Point::new());
+        for (&point, &position) in chosen.iter().zip(positions) {
+            if let Some(point) = self.points.get_mut(point) {
+                point.coords = position.into();
+            }
         }
-        let mut data = vec![0; self.points.len()];
-        if let Some(weight) = data.get_mut(point) {
-            *weight = 1;
+        let mut data = vec![0; total];
+        for &point in &chosen {
+            if let Some(weight) = data.get_mut(point) {
+                *weight = 1;
+            }
         }
-        data.resize(self.points.len().saturating_add(self.faces.len()), 0);
+        data.resize(total.saturating_add(self.faces.len()), 0);
         self.put_selection(name, data);
-        Ok(index)
+        Ok(indices)
     }
 
     /// Splits each quad into the triangles of the corners (0, 1, 2) and (0, 2, 3), and returns

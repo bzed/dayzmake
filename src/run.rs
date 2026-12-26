@@ -54,7 +54,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -158,7 +158,9 @@ Options:
     --box-material <path>       model edit: the material of the faces of the new boxes.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
-    --memory-point <name=x,y,z>  model edit: set a memory point; makes the Memory LOD if necessary.
+    --memory-point <name=x,y,z[;x,y,z]>
+                                model edit: set the points of a selection, one position x,y,z for each
+                                point, separated by \";\"; makes the Memory LOD if necessary.
     --move-proxy <name=x,y,z>   model edit: move the proxy with this selection name to this position in
                                 each LOD that has it. Its axes and its size stay.
     --turn-proxy <name=fx,fy,fz;ux,uy,uz>
