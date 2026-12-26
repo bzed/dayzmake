@@ -25,20 +25,12 @@
 
 # Left out: rubble, wrecks and heaps.
 
-[model.'dz\structures_bliss\industrial\construction\construction_hopper.p3d']
-made_for = [{ fingerprint = "1:51e0f3b8c2b24ff2c27a875d83e9585081d3a41b", build = "stable 27408730" }]
-exclude = true
-
 [model.'dz\structures_bliss\industrial\smokestacks\smokestack_big_ruin_bottom.p3d']
 made_for = [{ fingerprint = "1:2d11111ce3cecfd4a3743e2f52aa721640165c73", build = "stable 27408730" }]
 exclude = true
 
 [model.'dz\structures\residential\misc\misc_barricade.p3d']
 made_for = [{ fingerprint = "1:28691c6e4bb4fec06104796141835c9dbe66d1a1", build = "stable 27408730" }]
-exclude = true
-
-[model.'dz\structures\specific\hotel\hotel_damaged.p3d']
-made_for = [{ fingerprint = "1:bea797e92557d98246573777e2c97b9ce2184e78", build = "stable 27408730" }]
 exclude = true
 
 [model.'dz\structures\specific\hotel\hotel_damaged_airplane_back.p3d']
@@ -53,11 +45,8 @@ exclude = true
 made_for = [{ fingerprint = "1:010f4156fb2dff8af38ad0de2a7a7ad62beb0728", build = "stable 27408730" }]
 exclude = true
 
-[model.'dz\structures_bliss\specific\towers\tower_tc5.p3d']
-made_for = [{ fingerprint = "1:f76c5e48159267defbac8818064d9afede002090", build = "stable 27408730" }]
-exclude = true
-
-# Left out: a second copy of another model.
+# Left out: a second copy of another model that no class uses. A `_nolc` model is no copy: it stays level where the
+# other one follows the slope.
 
 [model.'dz\structures_bliss\industrial\power\power_vhv_tower_corner_noproxy.p3d']
 made_for = [{ fingerprint = "1:d28a9136d8976863ed77e230470f138cafde8261", build = "stable 27408730" }]
@@ -65,14 +54,6 @@ exclude = true
 
 [model.'dz\structures_bliss\industrial\power\power_vhv_tower_noproxy.p3d']
 made_for = [{ fingerprint = "1:ebbf49b60ca348748a33666601d188c61a779030", build = "stable 27408730" }]
-exclude = true
-
-[model.'dz\structures\industrial\mines\mine_hopper_build_nolc.p3d']
-made_for = [{ fingerprint = "1:1c92a629e1652eca4cf6994b7add5a5a6a1f9dad", build = "stable 27408730" }]
-exclude = true
-
-[model.'dz\structures\specific\castles\castle_bastion_nolc.p3d']
-made_for = [{ fingerprint = "1:e6410cc235574d757e1aeead2b7f9ead08ac0d9f", build = "stable 27408730" }]
 exclude = true
 
 [model.'dz\structures\specific\statues\modelmonument_mig21.p3d']
@@ -226,6 +207,12 @@ category = "special"
 # 14 storeys, and the only hotel: every inn would become one.
 [model.'dz\structures\specific\hotel\hotel.p3d']
 made_for = [{ fingerprint = "1:45fdd29d24547980a3aec180f7145dbd342f622e", build = "stable 27408730" }]
+category = "special"
+style = "city"
+
+# The hotel with the crashed plane: a ruin that stands, and too large to be an ordinary hotel.
+[model.'dz\structures\specific\hotel\hotel_damaged.p3d']
+made_for = [{ fingerprint = "1:bea797e92557d98246573777e2c97b9ce2184e78", build = "stable 27408730" }]
 category = "special"
 style = "city"
 
