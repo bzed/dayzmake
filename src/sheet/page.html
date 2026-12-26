@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en" data-scale="{{scale}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{title}}</title>
+<link rel="stylesheet" href="{{root}}{{css}}">
+{{search}}<script src="{{root}}{{js}}" defer></script>
+</head>
+<body data-root="{{root}}">
+<a class="skip" href="#content">Skip to the content</a>
+<header>
+<p class="site"><a href="{{root}}index.html">{{site}}</a></p>
+<form id="controls" role="search" hidden>
+{{filters}}<label>Scale <select id="scale">
+<option value="small">small</option>
+<option value="normal">normal</option>
+<option value="large">large</option>
+</select></label>
+</form>
+<p class="metres"><span></span>10 m</p>
+<p class="count">{{count}}</p>
+<output id="place" aria-live="off"></output>
+</header>
+{{body}}
+<footer><p>Game {{game}}{{mods}}. Made with dayzmake.</p></footer>
+</body>
+</html>

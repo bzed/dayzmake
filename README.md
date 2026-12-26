@@ -29,6 +29,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- New command `model sheet`: a catalogue of the buildings, of all models or of named models as web pages in a
+  folder, with plans, pictures, sizes and doors (#200).
 - New command `model plan` (MCP tool `model_plan`): the floor plan of a class, a model path or a `.p3d` file as SVG
   or PNG, with the doors and openings of a building (#200).
 - dayzmake has corrections of building models of the game, which `model plan` and `model_plan` apply. A `Corrected:`
@@ -608,6 +610,7 @@ Usage:
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+    dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -643,7 +646,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height, the pictures and the floor plans of
                 models: info, render and plan for one class, model path or .p3d file, find to
-                search all models of the game and of the mods. check finds the faults of MLOD
+                search all models of the game and of the mods. sheet writes a catalogue of
+                models as web pages into a folder. check finds the faults of MLOD
                 models (files or folders) and diff lists what is different between two of them.
                 edit changes one of them: its proxies, faces, mass and memory points. export
                 writes one as JSON and import makes a model from JSON.
@@ -691,15 +695,16 @@ Options:
                                 first run can take a while: each mod is indexed once, then cached), a
                                 workshop id, a mod name or @dir name (see `api mods`) or a directory.
                                 Without -m only vanilla is queried.
-    --refresh                   api, model: rebuild the cached index. model render: also draw the picture
-                                again.
+    --refresh                   api, model: rebuild the cached index. model render, model sheet: also draw
+                                the pictures again.
     --max <n>                   api: print at most n lines (or JSON items). model: show at most n
                                       results, or n items of each list. [default: 120]
     --inherited                 api class: also show the base classes.
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
     --all                       api sub: include indirect subclasses. model find: also list the classes
-                                      that cannot be placed (scope 0 or missing).
+                                      that cannot be placed (scope 0 or missing). model sheet: all models,
+                                      not only the buildings.
     --regex <regex>             model find: a regular expression on the names, folders and descriptions.
     --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
                                       part is no limit (x2x limits the height).
@@ -733,6 +738,8 @@ Options:
     --skip-existing             navmesh generate: leave out the tiles that --base already has.
     --checkpoint <n>            navmesh generate: save the target after every n finished tiles (0: off).
     --threads <n>               navmesh generate: builder threads, at most 256 (default: cores - 1, at least 1).
+                                model sheet: threads that read and draw (default: 4, or the number of
+                                processors when that is smaller).
     --connections <n>           navmesh generate: connections to the data servers, at most 256 (default: one per server).
     --sea-level <m>             navmesh generate: sea level in metres instead of the server's deep sea height.
     --doors <state>             navmesh generate: door state baked into the mesh: closed (default), open or enabled.
@@ -830,8 +837,8 @@ dayzmake api update                           # rebuild the cache now
 ## Sizes and placement of objects
 
 `dayzmake model check <file or folder>` finds the faults of your editable models (see
-[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find`, `render` and `plan` of
-`dayzmake model` answer three questions about objects: how large is it, how does it look, and at which height do
+[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find`, `render`, `plan` and `sheet`
+of `dayzmake model` answer three questions about objects: how large is it, how does it look, and at which height do
 I place it? They read the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
 quick.
 
@@ -841,6 +848,7 @@ dayzmake model find wall gate wood            # search by words
 dayzmake model find --max-size x1.5x --regex fence   # search by size
 dayzmake model render Land_Wall_Gate_Wood1 gate.png  # a picture with front, side, top and angled views
 dayzmake model plan Land_House_2W03 house.svg        # the floor plan with doors and openings
+dayzmake model sheet catalogue                       # a catalogue of the buildings as web pages
 ```
 
 The size, the ground and `model find` include the fixed parts of an object. Attachment slots and the seats of
@@ -860,6 +868,11 @@ filled arrow outwards, an opening a hollow arrow, each with the height of the si
 command says that it does not search doors. A model of the game can have a shipped correction of its doors, category,
 style or storeys, and the command says so in a `Corrected:` line. `--cut` changes only the cut walls and the inner doors. A `.p3d` file, editable (MLOD)
 or binarized, needs no DayZ install. So you can check a house before you binarize it.
+
+`model sheet` writes a catalogue into a folder: the floor plan, six pictures, the sizes and the doors of each
+model, as web pages that work from disk. Without a name it takes the buildings; names select exactly these models,
+and `--all` takes all. A folder with an earlier sheet needs `-f`, and the command then replaces and removes only the
+files of that sheet.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file
 differ, and `model info` names them. All lengths are in metres. `--json` gives all values unrounded.

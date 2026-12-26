@@ -101,7 +101,7 @@ Other models    |  dz\structures\residential\houses\house_1w10.p3d   (click copi
 
 - The large plan and six pictures: front, right, back and left without perspective, and the angled view at 0 and 180 degrees.
 - A table of all doors and openings: kind (outside door, opening, inner door), place x and z, direction, width, sill,
-  steps, whether it leads to a floor.
+  steps. Whether a way in leads to a floor is known for the building, not for each door.
 - All measurements of `model info`: visible size and box, collision size and box, the size with parts, the centre, the
   ground, the placement heights for each method, the roadway heights, the memory points, the proxies, the animations.
 - For a building also: outline, smallest rectangle, foundation depth, height of the floor, storeys, category, style.
@@ -206,12 +206,15 @@ A model without a Geometry LOD has no plan. `model plan` then gives an error, an
   during an update), the server keeps the last version and the command prints why.
 - Output has no timestamps. The page shows the build of the game and the names of the mods.
 
-Estimates from 668 pictures of 400 px (120 kB each, about 0.12 s each):
+Measured with `model sheet` of the game (build 27408730, pictures of 400 px, on a machine with a load of 10 to 15):
 
-| | Models | Pictures | First run, 4 threads | Disk |
-|---|---|---|---|---|
-| buildings | about 600 | 3,600 | 2 minutes | 0.4 GB |
-| all | about 10,600 | 64,000 | 30 minutes | 8 GB |
+| | Models | Files | First run | Folder | Picture cache | Peak memory |
+|---|---|---|---|---|---|---|
+| buildings, 4 threads | 660 | 5,207 (3,905 pictures) | 67 s | 0.29 GB | 0.26 GB | 1.2 GB |
+| all, 2 threads | 10,623 | 69,370 | 10 minutes | 2.2 GB | 2.2 GB | 1.1 GB |
+
+A second run of the buildings with stored pictures takes 9 s. So a sheet needs its folder and the same size again in the
+cache.
 
 The pictures are lossless WebP. For 300 pictures of 50 buildings, it needs 32 % less space than PNG (66 kB and
 97 kB for each picture). `serve --all`

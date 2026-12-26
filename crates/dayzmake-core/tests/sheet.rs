@@ -25,7 +25,10 @@ use dayzmake_core::measure::{Anchor, Placement, placement_height};
 use dayzmake_core::odol::RESOLUTION_GEOMETRY;
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
-use dayzmake_core::sheet::{ModelRecord, SelectOptions, Selection, SheetOptions, select, sheet};
+use dayzmake_core::sheet::{
+    ModelRecord, PictureOptions, PictureState, SelectOptions, Selection, SheetOptions, select,
+    sheet,
+};
 use dayzmake_core::warning::{Warning, Warnings};
 use house::{Block, model, wall};
 use tempfile::TempDir;
@@ -374,6 +377,12 @@ fn a_damaged_model_has_a_problem_and_the_rest_goes_on() {
     assert_eq!(list.len(), 3);
     assert!(!list[0].problems.is_empty() && list[0].shape.is_none() && list[0].plan.is_none());
     assert_eq!(list[1].problems, ["model not found"]);
+    // no pictures were asked for, and no missing mesh is the reason of a missing plan
+    assert!(
+        list.iter()
+            .all(|r| r.picture_state == PictureState::NotAsked)
+    );
+    assert!(list.iter().all(|r| !r.no_collision_mesh));
     assert_eq!(list[1].classes[0].class, "CfgVehicles/Land_Gone");
     assert_eq!(list[2].problems, Vec::<String>::new());
     assert!(
@@ -597,6 +606,11 @@ fn a_model_that_changed_after_the_load_has_a_problem() {
     // what the index read stays
     assert!(record.shape.is_some() && record.measurement.is_some());
     assert_eq!(warnings.len(), 1);
+    let pictures = PictureOptions::new(install.tmp.path().join("pictures"), "test");
+    let options = SheetOptions::default().with_pictures(pictures);
+    let (list, _) = records(&loaded, &models, &options);
+    assert_eq!(list[0].pictures, []);
+    assert_eq!(list[0].picture_state, PictureState::Failed);
     // a new load has the new file
     let record = one(&install.load(), "Land_House");
     assert_eq!(record.problems, Vec::<String>::new());

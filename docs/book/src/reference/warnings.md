@@ -92,7 +92,7 @@ In file …/badmod/addons/entry.pbo: warning: skipping the stringtable stringtab
 
 Raised by: `api`, `model` (also the pictures of `model render`), `mcp` (also `model_render`).
 
-dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower. When `model render` or `model_render` cannot store a picture, it still gives the picture.
+dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower. When `model render` or `model_render` cannot store a picture, it still gives the picture. `model sheet` gives this warning when it cannot remove the unused pictures of its cache.
 
 ```text
 warning: cannot create the cache directory /proc/nope/x: No such file or directory (os error 2); the index is built without a cache [api-cache]
@@ -964,8 +964,8 @@ In file data/pre.cpp: warning: File is already rapified; copying it as-is. [prer
 
 ## render-file-limit
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 One picture needs more than 4096 files (proxy models, materials and textures). dayzmake does not read the files
 after the limit. Their proxy models are not drawn, and their textures are grey. A file that does not load counts
@@ -977,8 +977,8 @@ warning: The scene needs more than 4096 files. It does not read "dz\data\a_co.pa
 
 ## render-missing-proxy
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 A proxy model is not in the picture. The model is not found or does not read. In an editable (MLOD) model, a proxy
 whose selection is off, or is not a well-formed triangle, also raises this warning. A walk over more than 1000 proxies, or deeper than 4, also raises this warning. The
@@ -991,8 +991,8 @@ warning: The proxy model "dz\trunk\dz\weapons\attachments\muzzle\bottle_suppress
 
 ## render-missing-texture
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 A texture (`.paa`) or a material (`.rvmat`) is not found or does not read. The part that needs it is grey. A
 missing layer or mask of a `Multi` material is left out: the part has the colours of the other layers, and it is
@@ -1004,8 +1004,8 @@ warning: The texture "dz\t\a_co.paa" of "dz\s\sign.p3d" is not used: it is not f
 
 ## render-texture-budget
 
-Raised by: `model render`, `mcp` (`model_render`), and the library function `render::model_scene` of
-`dayzmake-core`.
+Raised by: `model render`, `model sheet`, `mcp` (`model_render`), and the library function `render::model_scene`
+of `dayzmake-core`.
 
 The decoded textures of one picture need more than 512 MiB. The textures that do not fit are grey.
 
@@ -1015,7 +1015,8 @@ warning: The textures need more than 536870912 bytes; "dz\data\a_co.paa" and the
 
 ## sheet-model
 
-Raised by: the library function `sheet::sheet` of `dayzmake-core` (features `index` and `render`).
+Raised by: `model sheet`, and the library function `sheet::sheet` of `dayzmake-core` (features `index` and
+`render`).
 
 A part of the record of a model is missing. The model is not found, or it does not read, or it has no floor plan.
 The record of the model has the reason in `problems`. The function raises one warning for each problem. The warning

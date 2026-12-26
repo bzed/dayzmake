@@ -8,7 +8,7 @@ use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
 use crate::commands::{
     binarize, config, extract, model, model_check, model_diff, model_edit, model_json, model_plan,
-    navmesh, p3d, paa, pbo, sign,
+    model_sheet, navmesh, p3d, paa, pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
@@ -60,6 +60,7 @@ Usage:
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+    dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -95,7 +96,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height, the pictures and the floor plans of
                 models: info, render and plan for one class, model path or .p3d file, find to
-                search all models of the game and of the mods. check finds the faults of MLOD
+                search all models of the game and of the mods. sheet writes a catalogue of
+                models as web pages into a folder. check finds the faults of MLOD
                 models (files or folders) and diff lists what is different between two of them.
                 edit changes one of them: its proxies, faces, mass and memory points. export
                 writes one as JSON and import makes a model from JSON.
@@ -143,15 +145,16 @@ Options:
                                 first run can take a while: each mod is indexed once, then cached), a
                                 workshop id, a mod name or @dir name (see `api mods`) or a directory.
                                 Without -m only vanilla is queried.
-    --refresh                   api, model: rebuild the cached index. model render: also draw the picture
-                                again.
+    --refresh                   api, model: rebuild the cached index. model render, model sheet: also draw
+                                the pictures again.
     --max <n>                   api: print at most n lines (or JSON items). model: show at most n
                                       results, or n items of each list. [default: 120]
     --inherited                 api class: also show the base classes.
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
     --all                       api sub: include indirect subclasses. model find: also list the classes
-                                      that cannot be placed (scope 0 or missing).
+                                      that cannot be placed (scope 0 or missing). model sheet: all models,
+                                      not only the buildings.
     --regex <regex>             model find: a regular expression on the names, folders and descriptions.
     --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
                                       part is no limit (x2x limits the height).
@@ -185,6 +188,8 @@ Options:
     --skip-existing             navmesh generate: leave out the tiles that --base already has.
     --checkpoint <n>            navmesh generate: save the target after every n finished tiles (0: off).
     --threads <n>               navmesh generate: builder threads, at most 256 (default: cores - 1, at least 1).
+                                model sheet: threads that read and draw (default: 4, or the number of
+                                processors when that is smaller).
     --connections <n>           navmesh generate: connections to the data servers, at most 256 (default: one per server).
     --sea-level <m>             navmesh generate: sea level in metres instead of the server's deep sea height.
     --doors <state>             navmesh generate: door state baked into the mesh: closed (default), open or enabled.
@@ -226,6 +231,8 @@ pub struct Args {
     cmd_model: bool,
     cmd_render: bool,
     cmd_plan: bool,
+    cmd_sheet: bool,
+    arg_folder: String,
     flag_cut: Option<String>,
     cmd_check: bool,
     cmd_diff: bool,
@@ -296,7 +303,8 @@ pub struct Args {
     flag_no_links: bool,
     flag_no_island_filter: bool,
     flag_seed: Option<String>,
-    arg_name: String,
+    /// A list, because `model sheet` takes several; the other commands take [`Args::name`].
+    arg_name: Vec<String>,
     arg_path: String,
     arg_regex: Option<String>,
     flag_verbose: bool,
@@ -327,6 +335,13 @@ pub struct Args {
     arg_publickey: String,
     arg_signature: Option<String>,
     arg_pbo: String,
+}
+
+impl Args {
+    /// The `<name>` of a command that takes one.
+    fn name(&self) -> &str {
+        self.arg_name.first().map_or("", String::as_str)
+    }
 }
 
 fn get_input(args: &Args) -> Result<Input, Error> {
@@ -638,7 +653,7 @@ fn run_api(args: &Args, out: &mut dyn Write, warnings: &mut dyn WarningSink) -> 
                 args.flag_lines.as_deref(),
             )?
         {
-            let text = api::src_range(&ctx, &args.arg_name, range, args.flag_json, warnings)?;
+            let text = api::src_range(&ctx, args.name(), range, args.flag_json, warnings)?;
             if args.flag_json {
                 writeln!(out, "{text}")?;
             } else {
@@ -647,7 +662,7 @@ fn run_api(args: &Args, out: &mut dyn Write, warnings: &mut dyn WarningSink) -> 
             return Ok(());
         }
         if args.cmd_src && args.flag_cat {
-            let text = api::src_cat(&ctx, &args.arg_name, args.flag_json, warnings)?;
+            let text = api::src_cat(&ctx, args.name(), args.flag_json, warnings)?;
             if args.flag_json {
                 writeln!(out, "{text}")?;
             } else {
@@ -658,7 +673,7 @@ fn run_api(args: &Args, out: &mut dyn Write, warnings: &mut dyn WarningSink) -> 
         if args.cmd_config {
             return run_config(args, &ctx, max, out, warnings);
         }
-        let name = args.arg_name.clone();
+        let name = args.name().to_string();
         let query = if args.cmd_class {
             Query::Class {
                 name,
@@ -783,6 +798,9 @@ fn run_model(
         return model_json::cmd_import(&source, &target, args.flag_force);
     }
     let ctx = api_context(args);
+    if args.cmd_sheet {
+        return run_sheet(args, &ctx, out, warnings);
+    }
     if args.cmd_render {
         return run_render(args, &ctx, out, warnings);
     }
@@ -799,7 +817,7 @@ fn run_model(
         mcp: false,
     };
     let lines = if args.cmd_info {
-        model::info(&ctx, &args.arg_name, output, warnings)?
+        model::info(&ctx, args.name(), output, warnings)?
     } else {
         let query = model::FindArgs {
             words: args.arg_word.clone(),
@@ -835,7 +853,7 @@ fn run_plan(
     )?;
     // the target is checked first, and a failure leaves the old file whole
     let mut target = AtomicTarget::create(&path, args.flag_force)?;
-    let drawn = model_plan::plan(ctx, &args.arg_name, &request, args.flag_verbose, warnings)?;
+    let drawn = model_plan::plan(ctx, args.name(), &request, args.flag_verbose, warnings)?;
     target
         .write_all(&drawn.file()?)
         .prepend_error("Failed to write output:")?;
@@ -846,6 +864,31 @@ fn run_plan(
         &[]
     };
     for line in header.iter().chain(&drawn.notes()) {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `dayzmake model sheet`.
+fn run_sheet(
+    args: &Args,
+    ctx: &api::ApiContext,
+    out: &mut dyn Write,
+    warnings: &mut dyn WarningSink,
+) -> Result<(), Error> {
+    let lines = model_sheet::cmd_sheet(
+        ctx,
+        Path::new(&args.arg_folder),
+        model_sheet::SheetArgs {
+            names: &args.arg_name,
+            all: args.flag_all,
+            threads: args.flag_threads.as_deref(),
+            force: args.flag_force,
+        },
+        args.flag_verbose,
+        warnings,
+    )?;
+    for line in lines {
         writeln!(out, "{line}")?;
     }
     Ok(())
@@ -863,7 +906,7 @@ fn run_render(
     let mut target = AtomicTarget::create(&required_target(args)?, args.flag_force)?;
     let picture = model::render(
         ctx,
-        &args.arg_name,
+        args.name(),
         model::PictureArgs {
             view: args.flag_view.as_deref(),
             turn: args.flag_turn.as_deref(),

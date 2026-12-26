@@ -233,6 +233,58 @@ fn open_device(_path: &Path, _failure: &str) -> io::Result<Option<File>> {
     Ok(None)
 }
 
+/// Creates the temp file next to `real`, owner-only with `private`. `path` is the target in the words of the
+/// caller.
+fn create_temp(
+    real: &Path,
+    path: &Path,
+    private: bool,
+    failure: &str,
+) -> io::Result<(PathBuf, File)> {
+    let name = real
+        .file_name()
+        .ok_or_else(|| error!("Invalid output file \"{}\"", path.display()))?
+        .to_string_lossy()
+        .into_owned();
+    let pid = std::process::id();
+    for n in 0_u32..1000 {
+        let temp = real.with_file_name(format!(
+            "{}{pid}-{n}",
+            dayzmake_core::pbo::atomic_temp_prefix(&name)
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // only unix has modes
+        #[cfg(not(unix))]
+        let _ = private;
+        #[cfg(unix)]
+        if private {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        }
+        match options.open(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                // a bare file name has the empty parent: the current directory
+                let dir = real
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .map_or_else(
+                        || ".".to_string(),
+                        |d| dayzmake_core::error::printable(&d.display().to_string()),
+                    );
+                return Err(e).prepend_error(format!(
+                    "{failure} cannot create a temporary file in \"{dir}\":"
+                ));
+            }
+        }
+    }
+    Err(error!(
+        "{failure} no free temp file name next to \"{}\"",
+        path.display()
+    ))
+}
+
 impl AtomicTarget {
     /// The target as given, its resolved path and the temp file next to it (a device or FIFO: just the path).
     #[must_use]
@@ -265,6 +317,34 @@ impl AtomicTarget {
         private: bool,
         failure: &str,
     ) -> io::Result<AtomicTarget> {
+        Self::open_target(path, force, private, true, failure)
+    }
+
+    /// A target that replaces the file or the link at `path` itself: [`commit`](AtomicTarget::commit) never writes
+    /// through a symbolic link there. A device or a FIFO is no such target.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `path` is a directory, a device or a FIFO, or the temp file cannot be created.
+    pub fn create_no_follow(path: &Path) -> io::Result<AtomicTarget> {
+        Self::open_target(path, true, false, false, "Failed to open output file:")
+    }
+
+    fn open_target(
+        path: &Path,
+        force: bool,
+        private: bool,
+        follow: bool,
+        failure: &str,
+    ) -> io::Result<AtomicTarget> {
+        // what is at `path`: with `follow`, what a link there points to
+        let meta = |path: &Path| {
+            if follow {
+                std::fs::metadata(path)
+            } else {
+                std::fs::symlink_metadata(path)
+            }
+        };
         // On Windows a device (`NUL`, `CON`, ...) counts as a regular file, so it is recognised by name. Opened
         // write-only without truncation, which would corrupt a regular file that merely has such a name (a
         // verbatim `\\?\C:\out\NUL`): the opened handle says what it is, and a disk file takes the checked path.
@@ -274,7 +354,7 @@ impl AtomicTarget {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(dayzmake_core::pbo::is_device_name)
-            && !path.is_dir()
+            && !meta(path).is_ok_and(|m| m.is_dir() || m.file_type().is_symlink())
         {
             // a disk file or a missing target: nothing was written, the normal path below applies
             device = open_device(path, failure)?;
@@ -282,11 +362,16 @@ impl AtomicTarget {
         if !force && device.is_none() && path.exists() {
             return Err(existing_target(path));
         }
-        if path.is_dir() {
+        if meta(path).is_ok_and(|m| m.is_dir()) {
             return Err(error!("Target \"{}\" is a directory.", path.display()));
         }
-        // `metadata` follows links, so `/dev/stdout` onto a pipe is found too
-        if device.is_some() || std::fs::metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
+        // with `follow`, `metadata` follows links, so `/dev/stdout` onto a pipe is found too
+        let special = |m: std::fs::Metadata| !m.is_file() && !m.file_type().is_symlink();
+        if device.is_some() || meta(path).is_ok_and(special) {
+            if !follow {
+                // an open by path could follow a link that came after the look at it
+                return Err(error!("Target \"{}\" is no regular file.", path.display()));
+            }
             // no truncate: a device or FIFO has nothing to truncate
             let file = match device {
                 Some(file) => file,
@@ -305,62 +390,29 @@ impl AtomicTarget {
                 direct: true,
             });
         }
-        let real = resolve_link(path)?;
-        let name = real
-            .file_name()
-            .ok_or_else(|| error!("Invalid output file \"{}\"", path.display()))?
-            .to_string_lossy()
-            .into_owned();
-        let pid = std::process::id();
-        for n in 0_u32..1000 {
-            let temp = real.with_file_name(format!(
-                "{}{pid}-{n}",
-                dayzmake_core::pbo::atomic_temp_prefix(&name)
-            ));
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            if private {
-                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            }
-            match options.open(&temp) {
-                Ok(file) => {
-                    let target = AtomicTarget {
-                        path: real,
-                        given: path.to_path_buf(),
-                        temp,
-                        file: Some(file),
-                        done: false,
-                        force,
-                        direct: false,
-                    };
-                    if !private && let Ok(meta) = std::fs::metadata(&target.path) {
-                        // on error `target` is dropped, which removes the temp file
-                        std::fs::set_permissions(&target.temp, meta.permissions())
-                            .prepend_error(failure)?;
-                    }
-                    return Ok(target);
-                }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => {
-                    // a bare file name has the empty parent: the current directory
-                    let dir = real
-                        .parent()
-                        .filter(|d| !d.as_os_str().is_empty())
-                        .map_or_else(
-                            || ".".to_string(),
-                            |d| dayzmake_core::error::printable(&d.display().to_string()),
-                        );
-                    return Err(e).prepend_error(format!(
-                        "{failure} cannot create a temporary file in \"{dir}\":"
-                    ));
-                }
-            }
+        let real = if follow {
+            resolve_link(path)?
+        } else {
+            path.to_path_buf()
+        };
+        let (temp, file) = create_temp(&real, path, private, failure)?;
+        let target = AtomicTarget {
+            path: real,
+            given: path.to_path_buf(),
+            temp,
+            file: Some(file),
+            done: false,
+            force,
+            direct: false,
+        };
+        if !private
+            && let Ok(meta) = meta(&target.path)
+            && meta.is_file()
+        {
+            // on error `target` is dropped, which removes the temp file
+            std::fs::set_permissions(&target.temp, meta.permissions()).prepend_error(failure)?;
         }
-        Err(error!(
-            "{failure} no free temp file name next to \"{}\"",
-            path.display()
-        ))
+        Ok(target)
     }
 
     /// Flushes the data to disk and renames the temp file to the target. A device, FIFO or pipe is written in
@@ -370,28 +422,44 @@ impl AtomicTarget {
     ///
     /// Returns an error if syncing or renaming fails, or if, without `force`, a file is now at the target; the temp
     /// file is removed then.
-    pub fn commit(mut self) -> io::Result<()> {
+    pub fn commit(self) -> io::Result<()> {
+        self.commit_to(false).map(drop)
+    }
+
+    /// Like [`commit`](AtomicTarget::commit), but returns the file, still open for writing at its end. So a caller
+    /// that writes more does not open the path again, where a link can be by then. [`None`] for a device.
+    ///
+    /// # Errors
+    ///
+    /// As [`commit`](AtomicTarget::commit).
+    pub fn commit_and_keep(self) -> io::Result<Option<File>> {
+        self.commit_to(true)
+    }
+
+    fn commit_to(mut self, keep: bool) -> io::Result<Option<File>> {
         if self.direct {
             // devices, FIFOs and pipes cannot be synced; flushing is all there is
             return self
                 .file
                 .take()
                 .map_or(Ok(()), |mut f| f.flush())
+                .map(|()| None)
                 .prepend_error("Failed to write output file:");
         }
         if let Some(file) = self.file.take() {
             file.sync_all()
                 .prepend_error("Failed to write output file:")?;
-            // closed before the rename, which Windows needs
-            drop(file);
+            // closed before the rename. A kept handle shares delete access, as std opens it, so Windows can rename.
+            let kept = keep.then_some(file);
             if self.force {
                 rename_over(&self.temp, &self.path)?;
             } else {
                 rename_new(&self.temp, &self.path, &self.given)?;
             }
             self.done = true;
+            return Ok(kept);
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -456,4 +524,24 @@ pub fn open_failure(path: &Path, what: &str) -> String {
 /// Returns an error if the file cannot be opened.
 pub fn open_input(path: &Path, what: &str) -> io::Result<File> {
     File::open(path).prepend_error(open_failure(path, what))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::AtomicTarget;
+
+    #[test]
+    fn a_target_without_following_refuses_a_fifo() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let fifo = tmp.path().join("fifo");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.expect("mkfifo").success());
+        // both ends are open, so an open for writing would not wait
+        let mut both = std::fs::OpenOptions::new();
+        let _held = both.read(true).write(true).open(&fifo).expect("open");
+        let Err(why) = AtomicTarget::create_no_follow(&fifo) else {
+            panic!("a FIFO is no target");
+        };
+        assert!(why.to_string().contains("is no regular file"), "{why}");
+    }
 }
