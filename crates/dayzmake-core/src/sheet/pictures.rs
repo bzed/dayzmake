@@ -5,6 +5,9 @@
 //! the game path of each file that the drawing asked for with the PBO, its size and time and the place of the file
 //! in it (or "not found"), the proxies that were left out, the warnings and the names of the pictures. A picture is
 //! a lossless WebP file, named by the SHA-1 of its content.
+//!
+//! The drawing work of one model has a limit, [`PictureOptions::max_work`]. A model above it has no pictures, and
+//! its record has a problem that says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
