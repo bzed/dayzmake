@@ -41,6 +41,8 @@ new folder.
 ## Publish the catalogue
 
 The folder has all files of the site, and all links are relative. Upload the folder to a web server, at any path.
+The upload copies the whole folder, also the files that are not of the catalogue. Use a folder for the catalogue only,
+and move other files out of it before the upload.
 Do not upload `sheet.partial`: it shows that the catalogue is not complete.
 
 The pictures show models of Bohemia Interactive and of mod authors. Publish them only when you have the right to
