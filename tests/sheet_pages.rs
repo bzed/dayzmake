@@ -847,6 +847,14 @@ fn sizes_that_differ_much_are_marked() {
     assert!(script.contains("differ: \"d\""));
 }
 
+#[test]
+fn the_search_reads_both_slashes_in_the_query_and_in_the_texts() {
+    let files = pages(&[record("dz\\s\\a.p3d", Category::House, (6.0, 3.0))]);
+    let script = files.values().find(|t| t.contains("const wanted")).unwrap();
+    assert!(script.contains("plain(find.value)"), "{script}");
+    assert!(script.contains("plain(`${path} ${classes}`)"), "{script}");
+}
+
 /// A record that is no building, with this visible size along x and z.
 fn thing(model: &str, size: f32) -> ModelRecord {
     let mut record = record(model, Category::Special, (6.0, 3.0));
