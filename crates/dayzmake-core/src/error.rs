@@ -4,8 +4,8 @@
 //! format string. [`ErrorExt::prepend_error`] adds context to a failure (the file, the offset, the object) and keeps
 //! the original message below it.
 //!
-//! [`printable`] escapes the control and bidirectional characters of a name or a text read from a file. An error message then stays
-//! on one line and cannot drive the terminal.
+//! [`printable`] escapes the control and bidirectional characters of a name or a text read from a file. An error
+//! message then stays on one line and cannot drive the terminal.
 
 #![macro_use]
 

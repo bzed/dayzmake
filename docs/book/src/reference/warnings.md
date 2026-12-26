@@ -1015,7 +1015,7 @@ warning: The textures need more than 536870912 bytes; "dz\data\a_co.paa" and the
 
 ## sheet-model
 
-Raised by: `model sheet`, and the library function `sheet::sheet` of `dayzmake-core` (features `index` and
+Raised by: `model sheet`, `model serve`, and the library function `sheet::sheet` of `dayzmake-core` (features `index` and
 `render`).
 
 A part of the record of a model is missing. The model is not found, or it does not read, or it has no floor plan.

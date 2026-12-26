@@ -846,9 +846,9 @@ dayzmake api update                           # rebuild the cache now
 ## Sizes and placement of objects
 
 `dayzmake model check <file or folder>` finds the faults of your editable models (see
-[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find`, `render`, `plan`, `sheet` and `serve`
-of `dayzmake model` answer three questions about objects: how large is it, how does it look, and at which height do
-I place it? They read the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
+[Inspecting models](#inspecting-models-and-checking-their-textures)). The commands `info`, `find`, `render`, `plan`,
+`sheet` and `serve` of `dayzmake model` answer three questions about objects: how large is it, how does it look, and
+at which height do I place it? They read the models of the game and, with `-m`, of mods. The first run builds a cache; later runs are
 quick.
 
 ```

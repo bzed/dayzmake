@@ -924,7 +924,8 @@ characters is cut and ends with `(cut)`.
 
 The pictures of one model have a limit of work: the samples of the triangles in all six pictures together. It is
 about five times what the largest model of the game needs. A model above the limit has no pictures, and its page says
-why. The limit counts work and not time, so it is the same on each computer.
+why. The limit counts work and not time, so it is the same on each computer. [`model render`](#dayzmake-model-render)
+limits the work of one picture only, so it can still draw many of these models.
 
 There is no such limit for a whole mod or a whole run. A hostile mod with many models just below the limit can keep
 the processor busy for hours. Give only mods that you trust to `-m`.
@@ -999,6 +1000,9 @@ Version 1: 660 models, 0 of 3,960 pictures
 Version 2: 660 models, 3,450 of 3,960 pictures
 Version 3: 660 models, 3,960 of 3,960 pictures
 ```
+
+The second number is that of six pictures for each model. A model that cannot be drawn has no pictures, so the number
+of drawn pictures can stay lower. The catalogue is complete when no more `Version` lines come.
 
 Notes and warnings go to standard error. The command gives each warning only once. Each time that it makes the
 catalogue, it gives at most ten new warnings of each name, and then the number of the other new ones. So a problem
