@@ -21,7 +21,8 @@ use dayzmake_core::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Tagg, Vertex};
 use dayzmake_core::paa::{Paa, PaaFormat};
 use dayzmake_core::pbo::PBO;
 use dayzmake_core::sheet::{
-    ModelRecord, PictureOptions, SheetOptions, Shot, UnusedOptions, remove_unused_pictures, sheet,
+    ModelRecord, PictureOptions, PictureState, SheetOptions, Shot, UnusedOptions,
+    remove_unused_pictures, sheet,
 };
 use dayzmake_core::warning::{Warning, Warnings};
 use tempfile::TempDir;
@@ -303,6 +304,9 @@ fn a_record_has_six_lossless_webp_pictures_of_400_pixels() {
     let (records, _) = run(&install.load(), &[WALL], install.options());
     let record = &records[WALL];
     assert_eq!(record.problems, Vec::<String>::new());
+    assert_eq!(record.picture_state, PictureState::Drawn);
+    // the model has no Geometry LOD, so that is why there is no plan
+    assert!(record.plan.is_none() && record.no_collision_mesh);
     let names: Vec<_> = record.pictures.iter().map(|p| p.shot).collect();
     assert_eq!(
         names,
@@ -358,11 +362,14 @@ fn without_draw_only_stored_pictures_are_given() {
     let (records, warnings) = run(&loaded, &[WALL], install.options().with_draw(false));
     assert_eq!(records[WALL].pictures, []);
     assert!(records[WALL].problems.is_empty() && warnings.is_empty());
+    assert_eq!(records[WALL].picture_state, PictureState::Waiting);
     assert!(!install.pictures.exists());
     let drawn = run(&loaded, &[WALL], install.options());
     let stored = run(&loaded, &[WALL, SKIN], install.options().with_draw(false));
     assert_eq!(stored.0[WALL], drawn.0[WALL]);
     assert_eq!(stored.0[SKIN].pictures, []);
+    assert_eq!(stored.0[SKIN].picture_state, PictureState::Waiting);
+    assert_eq!(stored.0[WALL].picture_state, PictureState::Drawn);
 }
 
 #[test]
@@ -576,6 +583,7 @@ fn a_model_that_cannot_be_drawn_has_a_problem_without_a_local_path() {
     let problem = record.problems.last().unwrap();
     assert!(problem.starts_with("no pictures: "), "{problem}");
     assert!(!problem.contains(install.tmp.path().to_str().unwrap()));
+    assert_eq!(record.picture_state, PictureState::Failed);
     // the failure is stored too
     install.age_lists();
     assert_eq!(run(&loaded, &[bad], install.options()), first);

@@ -15,7 +15,7 @@ input as hostile.
 | `crates/dayzmake-core/data/` | `building-corrections.toml`: our corrections of building models of the game, compiled into the library (model paths and our judgement, no game data) |
 | `crates/dayzmake-core/tests/` | library tests (config, preprocessor, BI golden files, navmesh builder and generator against a fake data server, fuzz seeds of the format readers); `navmesh_live` is ignored (needs game data) |
 | `crates/dayzmake-core/benches/` | `criterion` benchmarks (`preprocess`, `config`) |
-| `src/*.rs` | root crate `dayzmake`: the CLI (`run.rs`, `main.rs`, `commands/`), the MCP server (`mcp.rs`) and the script API index (`api/`) |
+| `src/*.rs` | root crate `dayzmake`: the CLI (`run.rs`, `main.rs`, `commands/`), the MCP server (`mcp.rs`), the script API index (`api/`) and the pages of a sheet of models (`sheet/`) |
 | `tests/` | binary-driven tests (CLI, MCP, snapshots) and tests of the root crate; `tests/fixtures/` is shared with core |
 | `examples/building-corrections/` | developer tool, not in the releases: lists, shows and accepts the shipped building corrections; `docs/building-corrections.md` says how to work with it |
 | `docs/building-corrections.md` | how a person or an agent updates the shipped building corrections |

@@ -54,6 +54,21 @@ pub fn load_catalogue(
     lines: &mut Vec<String>,
     warnings: &mut dyn WarningSink,
 ) -> Result<Loaded, Error> {
+    load_catalogue_with_build(ctx, language, verbose, lines, warnings).map(|(loaded, _)| loaded)
+}
+
+/// As [`load_catalogue`], and the branch and the build of the game, for example `stable build 123`.
+///
+/// # Errors
+///
+/// The errors of [`load_catalogue`].
+pub fn load_catalogue_with_build(
+    ctx: &ApiContext,
+    language: &str,
+    verbose: bool,
+    lines: &mut Vec<String>,
+    warnings: &mut dyn WarningSink,
+) -> Result<(Loaded, String), Error> {
     let found = locate_mods(ctx, true, warnings)?;
     let options = load_options(ctx, &found)
         .with_language(language)
@@ -61,5 +76,5 @@ pub fn load_catalogue(
     let loaded = load::load(&found.game, &found.mods, &options, warnings)?;
     lines.extend(config_lines(&loaded.sources));
     lines.extend(model_lines(&loaded.sources));
-    Ok(loaded)
+    Ok((loaded, found.build))
 }

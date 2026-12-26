@@ -15,3 +15,4 @@ pub mod commands;
 pub mod mcp;
 /// CLI definition and command dispatch.
 pub mod run;
+pub mod sheet;

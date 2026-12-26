@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use super::record::{Indexed, ModelRecord, file_changed, is_indexed, problem};
+use super::record::{Indexed, ModelRecord, PictureState, file_changed, is_indexed, problem};
 use crate::error::printable;
 use crate::image::ImageFormat;
 use crate::index::cache::write_unsynced;
@@ -648,11 +648,13 @@ fn finish(
     if !list.inputs_current(loaded, assets) {
         let text =
             "no pictures: a file of the model could not be read or changed while it was drawn";
+        record.picture_state = PictureState::Failed;
         problem(record, text, detail.as_deref(), warnings);
         return Ok(());
     }
     // the PBO can be replaced between the reading for the record and that for the drawing
     if !list.model_is_indexed(loaded, indexed) {
+        record.picture_state = PictureState::Failed;
         file_changed(record, warnings);
         return Ok(());
     }
@@ -715,6 +717,7 @@ pub(super) fn guarded(
         return (result, true);
     }
     record.pictures.clear();
+    record.picture_state = PictureState::Failed;
     problem(record, "no pictures: the drawing stopped", None, warnings);
     (Ok(()), false)
 }
@@ -726,6 +729,7 @@ fn no_pictures(
     detail: Option<&str>,
     warnings: &mut dyn WarningSink,
 ) {
+    record.picture_state = PictureState::Failed;
     if !record.problems.iter().any(|known| known.ends_with(why)) {
         problem(record, &format!("no pictures: {why}"), detail, warnings);
     }
@@ -788,6 +792,7 @@ pub(super) fn make(
         entry
     } else {
         let Some(entry) = loaded.catalogue.model(&record.model) else {
+            record.picture_state = PictureState::Failed;
             return Ok(()); // the record says that the model is not there
         };
         of_model = entry;
@@ -813,6 +818,7 @@ pub(super) fn make(
         if let Some(list) = &list
             && !list.model_is_indexed(loaded, indexed)
         {
+            record.picture_state = PictureState::Failed;
             file_changed(record, warnings);
             return Ok(());
         }
@@ -1075,18 +1081,26 @@ mod tests {
                 &mut warnings,
             )
             .unwrap();
-            (record.pictures.len(), record.is_building, record.problems)
+            (
+                record.pictures.len(),
+                record.picture_state,
+                record.is_building,
+                record.problems,
+            )
         };
         // what was read from the old file does not stay
         let changed = (
             0,
+            PictureState::Failed,
             false,
             vec!["the model file changed after it was indexed".to_owned()],
         );
         // drawn
         assert_eq!(pictures_of(&old), changed);
         // stored by a run that knows the new file
-        assert_eq!(pictures_of(&reload()), (6, true, Vec::new()));
+        // the caller sets the state of drawn pictures
+        let drawn = (6, PictureState::NotAsked, true, Vec::new());
+        assert_eq!(pictures_of(&reload()), drawn);
         assert_eq!(pictures_of(&old), changed);
     }
 }
