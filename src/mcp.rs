@@ -832,19 +832,19 @@ fn tools() -> Value {
         ),
         tool(
             "model_export",
-            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target or select LODs with lods. lods and no_proxies write some of the model, which is a partial export that model_import refuses. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target or select LODs with lods. lods and no_proxies write some of the model, which is a partial export that model_import refuses. A target with the ending .glb gets a GLB file of one LOD, for a 3D editor or a viewer, instead of the JSON; a GLB file has one LOD, so lods can name one LOD only. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
-                ("target", 's', "The JSON file to write."),
+                ("target", 's', "The JSON file to write, or a GLB file."),
                 (
                     "lods",
                     'a',
-                    "The LODs to write, by index, name or kind; all LODs without it."
+                    "The LODs to write, by index, name or kind; all LODs without it, or the first visual LOD of a GLB file."
                 ),
                 (
                     "no_proxies",
                     'b',
-                    "Leave out the proxies; the export is then partial."
+                    "Leave out the proxies; a JSON export is then partial."
                 ),
                 FORCE_ARG,
             ],

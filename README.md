@@ -29,6 +29,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model export` writes a GLB file (binary glTF 2.0) when the target ends with `.glb`, in any case of the letters.
+  The file holds one LOD of the model with its normals, its UV and its textures as materials, and a 3D editor or a
+  viewer opens it. `--lod` names the LOD; without it the command writes the first visual LOD. A GLB file has one
+  LOD, so more than one LOD is an error. The axes become the axes of glTF: x is mirrored and the y and z of the
+  normals turn round, so the faces point out (#215).
 - `model export` writes some LODs of a model and leaves out the proxies (options `--lod` and `--no-proxies`, MCP
   arguments `lods` and `no_proxies`). Such an export is partial: its text has `"partial": true` and the `index` of
   each LOD, and `model import` refuses it (#216).
@@ -693,8 +698,8 @@ Commands:
                 over HTTP, read-only. check finds the faults of MLOD
                 models (files or folders) and diff lists what is different between two of them.
                 edit changes one of them: its proxies, faces, mass and memory points. export
-                writes one as JSON and import makes a model from JSON.
-                check, diff, edit, export and import need no DayZ install.
+                writes one as JSON, or one LOD of it as a GLB file, and import makes a model from
+                JSON. check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -760,9 +765,11 @@ Options:
                                 the model or with two directions after the position:
                                 model=x,y,z;fx,fy,fz;ux,uy,uz.
     --lod <lod>                 model export: the LODs to write, by index, name or kind; all LODs
-                                without it. A value that names no LOD is an error.
-    --no-proxies                model export: leave out the proxies. The export is then partial, and
-                                `model import` refuses it.
+                                without it, or the first visual LOD of a GLB file. A value that
+                                names no LOD is an error. A GLB file has one LOD, so more than one
+                                LOD is an error too.
+    --no-proxies                model export: leave out the proxies. A JSON export is then partial,
+                                and `model import` refuses it.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
                                 visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,
@@ -1000,7 +1007,7 @@ Tools:
   `move_proxies`, `turn_proxies` and `add_proxies`.
 - `model_export`: `dayzmake model export`. It takes `source`, `target`, `force`, `lods` and `no_proxies`. Without
   `target`, the JSON is the result, and a JSON text of more than 200 000 bytes is an error. `lods` and `no_proxies`
-  write a partial export.
+  write a partial export. A `target` with the ending `.glb` gets a GLB file of one LOD instead of the JSON.
 - `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.
 - `model_render`: `dayzmake model render`. It returns the picture as MCP image content and the path of its file. It
   takes `name`, `target`, `view`, `turn`, `background`, `size`, `force`, `mods`, `experimental`, `dayz` and `refresh`.
@@ -1070,7 +1077,9 @@ of the usage line. A failed edit writes nothing.
 
 `dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
 scripts in any language. `--lod` writes the named LODs only, and `--no-proxies` leaves out the proxies. Such an export
-is partial, and `dayzmake model import` refuses it. `dayzmake model import <source> <target>` makes a model from a
+is partial, and `dayzmake model import` refuses it. A target with the ending `.glb` gets a GLB file (binary glTF 2.0)
+of one LOD instead, which Blender and other 3D programs open; the file has the axes of glTF, so it shows the model
+with its front at +z and its faces out. `dayzmake model import <source> <target>` makes a model from a
 whole JSON file again. An unchanged JSON file gives the same model. It gives the same bytes if the source has no bytes
 after its last LOD, because the export does not keep them. The JSON text of a model can have at most 512 MiB. A
 failed import writes nothing.

@@ -4088,6 +4088,104 @@ fn import_refuses_a_partial_export() {
     assert!(!world.0.home.join("b.p3d").exists(), "{err}");
 }
 
+#[test]
+fn export_writes_a_glb_file() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.GLB"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let bytes = fs::read(home.join("a.GLB")).expect("read");
+    assert!(
+        bytes.starts_with(b"glTF"),
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    // No path of this computer is in the file.
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(!text.contains("a.p3d"), "{text}");
+    assert!(!text.contains(&home.display().to_string()), "{text}");
+    // The ending selects the format in any case of its letters.
+    let ran = world.0.run(&["model", "export", "a.p3d", "b.glb"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    assert!(
+        fs::read(home.join("b.glb"))
+            .expect("read")
+            .starts_with(b"glTF")
+    );
+    // An existing target needs -f.
+    let (code, _, err) = world.0.run(&["model", "export", "a.p3d", "a.GLB"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("already exists. Use --force"), "{err}");
+    let ran = world.0.run(&["model", "export", "-f", "a.p3d", "a.GLB"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    // Every other target stays JSON.
+    let ran = world.0.run(&["model", "export", "a.p3d", "a.txt"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let text = fs::read_to_string(home.join("a.txt")).expect("read");
+    assert!(text.starts_with("{\"format\":\"dayzmake-mlod\""), "{text}");
+}
+
+#[test]
+fn export_of_a_glb_file_takes_one_lod() {
+    let world = Edit::new();
+    let home = &world.0.home;
+    // The index and the proxies of a model with one visual LOD.
+    let ran = world.0.run(&[
+        "model",
+        "export",
+        "--lod",
+        "1",
+        "--no-proxies",
+        "a.p3d",
+        "b.glb",
+    ]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let text = String::from_utf8_lossy(&fs::read(home.join("b.glb")).expect("read")).into_owned();
+    assert!(text.contains("Resolution 2"), "{text}");
+    // Without --lod the export takes the first visual LOD.
+    let ran = world.0.run(&["model", "export", "a.p3d", "c.glb"]);
+    assert_eq!(ran, (0, String::new(), String::new()));
+    let text = String::from_utf8_lossy(&fs::read(home.join("c.glb")).expect("read")).into_owned();
+    assert!(text.contains("Resolution 1"), "{text}");
+
+    // Two LODs are one too many, and the command writes nothing.
+    let (code, out, err) = world
+        .0
+        .run(&["model", "export", "--lod", "visual", "a.p3d", "d.glb"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(err, "error: a GLB file has one LOD; --lod selects 2\n");
+    assert!(!home.join("d.glb").exists(), "{err}");
+
+    // A value that names no LOD gives the error of the JSON export.
+    let (code, _, err) = world
+        .0
+        .run(&["model", "export", "--lod", "9", "a.p3d", "e.glb"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("a.p3d: the model has no LOD \"9\"; it has"),
+        "{err}"
+    );
+    assert!(!home.join("e.glb").exists(), "{err}");
+
+    // A LOD without faces.
+    let (code, _, err) = world
+        .0
+        .run(&["model", "export", "--lod", "2", "a.p3d", "f.glb"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(err, "error: a.p3d: the LOD has no faces\n");
+    assert!(!home.join("f.glb").exists(), "{err}");
+
+    // A binarized model has no GLB file.
+    write(&home.join("gate.p3d"), &gate());
+    let (code, _, err) = world.0.run(&["model", "export", "gate.p3d", "gate.glb"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("gate.p3d: this is a binarized ODOL model"),
+        "{err}"
+    );
+    assert!(!home.join("gate.glb").exists(), "{err}");
+}
+
 /// #192: the cache does not keep the warnings of the folder walk. Its key has only the PBOs, so such a warning
 /// would stay after the folder can be read again.
 #[test]

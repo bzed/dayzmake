@@ -34,8 +34,8 @@ navmesh-testing = ["navmesh"]
 # lookup and the stringtables, with their JSON cache through `serde` and the CSV reader `csv`; the shipped
 # corrections of buildings through `toml`.
 index = ["dep:serde", "dep:serde_json", "dep:csv", "dep:toml"]
-# The JSON form of MLOD models (`p3d::json`). `raw_value` gives the text of a number, so that it becomes an `f32`
-# without a step through `f64`.
+# The JSON form of MLOD models (`p3d::json`) and the GLB file of one LOD of such a model (`p3d::glb`, binary
+# glTF 2.0). `raw_value` gives the text of a number, so that it becomes an `f32` without a step through `f64`.
 p3d-json = ["dep:serde", "dep:serde_json", "serde_json/raw_value"]
 
 [dependencies]

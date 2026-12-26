@@ -12,7 +12,8 @@
 //! ([`crate::p3d::ProxyPlacement::facing`]).
 //! [`crate::p3d::check`] finds the faults of a model that DayZ does not report.
 //! [`crate::p3d::diff`] lists what is different between two models.
-//! With the feature `p3d-json`, `p3d::json` writes a model as JSON and reads it again.
+//! With the feature `p3d-json`, `p3d::json` writes a model as JSON and reads it again, and
+//! `p3d::glb` writes one LOD of it as a GLB file (binary glTF 2.0).
 //!
 //! Methods of [`crate::p3d::LOD`] edit selections, properties, masses, memory points, faces,
 //! proxies (with a [`crate::p3d::ProxyPlacement`]) and collision boxes. [`crate::p3d::P3D::transform`]
@@ -34,6 +35,9 @@ use crate::warning::{Warning, WarningSink};
 pub mod check;
 pub mod diff;
 mod edit;
+#[cfg(feature = "p3d-json")]
+#[cfg_attr(docsrs, doc(cfg(feature = "p3d-json")))]
+pub mod glb;
 #[cfg(feature = "p3d-json")]
 #[cfg_attr(docsrs, doc(cfg(feature = "p3d-json")))]
 pub mod json;

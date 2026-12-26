@@ -421,20 +421,23 @@ writes nothing.
 
 ### model_export
 
-Convert an editable (MLOD) model to JSON. It needs no DayZ install.
+Convert an editable (MLOD) model to JSON, or one LOD of it to a GLB file. It needs no DayZ install.
 
 | Argument | Type | Required | Meaning |
 |---|---|---|---|
 | `source` | string | yes | The model file on disk. |
-| `target` | string | no | The JSON file to write. |
-| `lods` | array of strings | no | The LODs to write, by index, name or kind; all of them without it. |
-| `no_proxies` | boolean | no | Leave out the proxies; the export is then partial. |
+| `target` | string | no | The JSON file to write, or a GLB file when the name ends with `.glb`. |
+| `lods` | array of strings | no | The LODs to write, by index, name or kind; all of them without it, or the first visual LOD of a GLB file. |
+| `no_proxies` | boolean | no | Leave out the proxies; a JSON export is then partial. |
 | `force` | boolean | no | Overwrite existing target files. |
 
 Result: Without `target`, the JSON text of [`dayzmake model export`](model.md#dayzmake-model-export). A text of more
 than 200000 bytes is an error, which tells you to give a `target` or to select LODs with `lods`. With `target`,
 `exported <source> to <target>`. `lods` and `no_proxies` write a partial export, which [`model_import`](#model_import)
 refuses.
+
+A `target` with the ending `.glb` gets a GLB file, which a 3D editor or a viewer opens: see
+[the GLB file](model.md#the-glb-file). A GLB file has one LOD, so `lods` can name one LOD only; two LODs are an error.
 
 ### model_import
 

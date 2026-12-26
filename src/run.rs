@@ -102,8 +102,8 @@ Commands:
                 over HTTP, read-only. check finds the faults of MLOD
                 models (files or folders) and diff lists what is different between two of them.
                 edit changes one of them: its proxies, faces, mass and memory points. export
-                writes one as JSON and import makes a model from JSON.
-                check, diff, edit, export and import need no DayZ install.
+                writes one as JSON, or one LOD of it as a GLB file, and import makes a model from
+                JSON. check, diff, edit, export and import need no DayZ install.
     navmesh     Generate DayZ navigation meshes (.nm) from a running DayZDiag navmesh data server
                 or from a capture: probe shows the server's world parameters, generate builds the
                 mesh, info summarises a .nm file.
@@ -169,9 +169,11 @@ Options:
                                 the model or with two directions after the position:
                                 model=x,y,z;fx,fy,fz;ux,uy,uz.
     --lod <lod>                 model export: the LODs to write, by index, name or kind; all LODs
-                                without it. A value that names no LOD is an error.
-    --no-proxies                model export: leave out the proxies. The export is then partial, and
-                                `model import` refuses it.
+                                without it, or the first visual LOD of a GLB file. A value that
+                                names no LOD is an error. A GLB file has one LOD, so more than one
+                                LOD is an error too.
+    --no-proxies                model export: leave out the proxies. A JSON export is then partial,
+                                and `model import` refuses it.
     --check-models              build: warn about the faults of the MLOD models, as `model check` finds them.
     --require-lod <lod>         model check: a LOD that each model must have; a missing one is an error:
                                 visual, view-gunner, view-pilot, view-cargo, shadow-volume, geometry,

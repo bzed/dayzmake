@@ -3016,6 +3016,76 @@ fn mcp_model_edit_adds_boxes() {
     }
 }
 
+/// A model with two visual LODs, each a triangle.
+fn triangle_model() -> Vec<u8> {
+    let mut lod = LOD::new(1.0);
+    lod.points = (0..3).map(|_| Point::new()).collect();
+    lod.points[1].coords = (1.0, 0.0, 0.0);
+    lod.points[2].coords = (0.0, 1.0, 0.0);
+    lod.face_normals.push((0.0, 0.0, -1.0));
+    let mut face = Face::new();
+    face.vertices = (0..3)
+        .map(|index| {
+            let mut vertex = Vertex::new();
+            vertex.point_index = index;
+            vertex
+        })
+        .collect();
+    lod.faces.push(face);
+    let mut model = P3D::new(0x101);
+    let mut second = lod.clone();
+    second.resolution = 2.0;
+    model.lods = vec![lod, second];
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+#[test]
+fn mcp_export_writes_a_glb_file() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("a.p3d"), triangle_model()).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_export",
+                &json!({"source":"a.p3d","target":"a.GLB"}),
+            ),
+            call(
+                2,
+                "model_export",
+                &json!({"source":"a.p3d","target":"a.GLB"}),
+            ),
+            call(
+                3,
+                "model_export",
+                &json!({"source":"a.p3d","target":"a.GLB","force":true,"lods":["0"]}),
+            ),
+            call(
+                4,
+                "model_export",
+                &json!({"source":"a.p3d","target":"b.glb","lods":["visual"]}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert!(!is_error(&r.replies[0]), "{}", text(&r.replies[0]));
+    assert_eq!(text(&r.replies[0]), "exported a.p3d to a.GLB");
+    let bytes = fs::read(tmp.path().join("a.GLB")).expect("read");
+    assert!(bytes.starts_with(b"glTF"), "{}", text(&r.replies[0]));
+    assert!(is_error(&r.replies[1]), "the target exists");
+    assert!(!is_error(&r.replies[2]), "{}", text(&r.replies[2]));
+    // One LOD is enough for a GLB file, and two are one too many.
+    assert!(is_error(&r.replies[3]), "{}", text(&r.replies[3]));
+    assert!(
+        text(&r.replies[3]).contains("a GLB file has one LOD"),
+        "{}",
+        text(&r.replies[3])
+    );
+    assert!(!tmp.path().join("b.glb").exists());
+}
+
 #[test]
 fn mcp_export_and_import() {
     let tmp = tempfile::tempdir().expect("tmp");

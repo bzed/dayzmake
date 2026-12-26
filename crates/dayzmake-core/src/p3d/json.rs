@@ -344,9 +344,9 @@ fn write_lod<W: Write>(out: W, lod: &LOD, index: Option<usize>) -> serde_json::R
 }
 
 /// A buffer that takes at most `limit` bytes.
-struct Bounded {
-    text: Vec<u8>,
-    limit: usize,
+pub(super) struct Bounded {
+    pub(super) text: Vec<u8>,
+    pub(super) limit: usize,
 }
 
 impl Write for Bounded {
@@ -516,7 +516,7 @@ fn to_json_within(model: &P3D, options: &ExportOptions, limit: usize) -> Result<
     String::from_utf8(out.text).map_err(|e| invalid(e.to_string()))
 }
 
-fn check_size(size: Option<u64>) -> Result<(), Error> {
+pub(super) fn check_size(size: Option<u64>) -> Result<(), Error> {
     match size {
         Some(size) if size <= MAX_MODEL_BYTES => Ok(()),
         _ => Err(invalid(too_large())),
@@ -534,7 +534,7 @@ fn total_size<'a>(lods: impl IntoIterator<Item = &'a LOD>) -> Option<u64> {
 }
 
 /// The size of one LOD as MLOD. `None` on overflow.
-fn lod_size(lod: &LOD) -> Option<u64> {
+pub(super) fn lod_size(lod: &LOD) -> Option<u64> {
     let many = |count: usize, size: u64| u64::try_from(count).ok()?.checked_mul(size);
     let mut sum = LOD_BYTES
         .checked_add(many(lod.points.len(), POINT_BYTES)?)?

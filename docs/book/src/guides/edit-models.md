@@ -72,6 +72,32 @@ with the axes of DayZ: x, y (up) and z.
 model is not mirrored. Run `dayzmake inspect` and look at the positions of the proxies. Then look at their
 directions in your editor or in the game. Do not convert a model two times. The second conversion undoes the first.
 
+## Look at the model in Blender or in a viewer
+
+`model export` writes the JSON of a model. A target with the ending `.glb` gives a GLB file instead: one LOD of the
+model as a mesh, which Blender and other 3D programs open.
+
+```text
+$ dayzmake model export crate.p3d crate.glb
+```
+
+1. Start Blender.
+2. Select `File` > `Import` > `glTF 2.0 (.glb)`.
+3. Open `crate.glb`.
+
+The crate stands upright and the faces that you see are the outside. The GLB file has the names of the textures and
+the materials of the model, but no texture image, so Blender shows the surfaces without a picture. It also has one
+LOD only: the first visual LOD, or the LOD that `--lod` names.
+
+```text
+$ dayzmake model export --lod geometry crate.p3d crate_geometry.glb
+```
+
+That file shows the collision shape of the crate, which the game does not draw. Such a file is also a quick way to
+show a model to another person: a GLB file opens in a viewer of a web browser, which needs no DayZ install.
+
+[The GLB file](../reference/model.md#the-glb-file) gives the axes and the limits of an export.
+
 ## Add and remove a proxy
 
 A proxy attaches another model. `--add-proxy` takes the path of that model without `.p3d`, then `=` and the
