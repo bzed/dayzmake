@@ -11,6 +11,10 @@
 //! Two faces that run a shared edge the same way are a warning in a collision LOD. In a visual LOD
 //! they are only a note, because sheets that share points do this without a fault.
 //!
+//! A closed part whose faces point the wrong way is inside out. A collision LOD tests each closed
+//! part of a component alone, and each closed part that no component holds, so that a turned part
+//! which touches a healthy one is found. A visual LOD tests the closed parts of the whole LOD.
+//!
 //! In a collision LOD, each closed part of a component must be convex: no point of the part is
 //! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. The rounding of the
 //! coordinates adds to this distance for a narrow triangle, more for a part far from the origin.
@@ -24,10 +28,12 @@
 
 use std::fmt;
 
-use super::{LOD, P3D};
+use super::{LOD, LodKind, P3D};
 use crate::error::printable;
+use parts::Mesh;
 
 mod collision;
+mod components;
 mod convex;
 mod memory;
 mod names;
@@ -228,8 +234,15 @@ fn check_lod(
     }
     let proxies = parts::proxy_faces(lod);
     names::check(lod, &proxies, options, report);
-    collision::check(lod, &proxies, report);
-    convex::check(lod, &proxies, work, report);
+    // The two checks of a collision LOD test the parts of the components, so this LOD computes
+    // them one time.
+    let (components, skipped) = if lod.kind().is_some_and(LodKind::is_collision) {
+        components::components(&Mesh::without(lod, &proxies))
+    } else {
+        (Vec::new(), 0)
+    };
+    collision::check(lod, &proxies, &components, report);
+    convex::check(lod, &proxies, &components, skipped, work, report);
     normals::check(lod, &proxies, report);
     memory::check(lod, &proxies, visuals, report);
 }

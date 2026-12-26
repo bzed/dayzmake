@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model check` and `build --check-models` test each closed part of a component of a collision LOD alone, so a
+  turned part that touches a healthy one is found. The finding `model-part-inside-out` names the component of the
+  first turned part (#206).
 - The MCP tool `model_check` answers with `isError: true` when it checked no model, or when it did not check a file
   or a folder that you named (#205). The text and the JSON stay the same.
 - Messages show the bidirectional control characters of names from mods as `\u{202e}` and so on (#200).

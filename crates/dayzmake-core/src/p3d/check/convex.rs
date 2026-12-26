@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use super::collision::{self, NO_AREA};
+use super::collision::NO_AREA;
+use super::components::Component;
 use super::parts::{self, Mesh, Part, cross, dot, length, position, sub};
 use super::{Report, Severity, count};
 use crate::error::printable;
-use crate::p3d::{Face, LOD, LodKind, Tagg};
+use crate::p3d::{Face, LOD, LodKind};
 
 /// The largest distance of a point in front of a triangle, in metres, without the share of the
 /// diagonal of the part.
@@ -25,94 +26,34 @@ const ROUNDING: f64 = 4.0;
 /// The largest sum of points times triangles of the parts of a model that are tested.
 const WORK_LIMIT: u64 = 200_000_000;
 
-/// The components of a LOD can use each face this many times on the average, so that a file with
-/// thousands of components on the same faces does not take a long time. Healthy components do not
-/// share faces.
-const FACE_USES: usize = 4;
-
-/// The number of faces that the components of a small LOD can use.
-const MIN_FACE_USES: usize = 100_000;
-
 /// A triangle is very thin below this share of the square of its longest edge.
 const THIN: f64 = 1e-4;
 
 /// The rules `model-part-not-convex`, `model-component-parts` and `model-thin-face`. Only a
-/// collision LOD has them.
-pub(super) fn check(lod: &LOD, proxies: &[bool], work: &mut Work, report: &mut Report<'_>) {
+/// collision LOD has them. `components` and `skipped` are from [`components`](super::components).
+pub(super) fn check(
+    lod: &LOD,
+    proxies: &[bool],
+    components: &[Component],
+    skipped: usize,
+    work: &mut Work,
+    report: &mut Report<'_>,
+) {
     if !lod.kind().is_some_and(LodKind::is_collision) {
         return;
     }
-    let mesh = Mesh::without(lod, proxies);
-    components(&mesh, work, report);
-    thin_faces(&mesh, report);
-}
-
-/// The faces of the selection.
-fn selected(mesh: &Mesh<'_>, tagg: &Tagg) -> Vec<usize> {
-    let points = mesh.lod.points.len();
-    mesh.faces
-        .iter()
-        .copied()
-        .filter(|&face| {
-            tagg.data
-                .get(points.saturating_add(face))
-                .is_some_and(|&byte| byte != 0)
-        })
-        .collect()
-}
-
-/// The work of the test for convex parts, for all LODs of a model.
-#[derive(Default)]
-pub(super) struct Work {
-    /// Points times triangles of the parts that were tested.
-    used: u64,
-    /// A part was above the work limit, so no other part is tested.
-    reached: bool,
-}
-
-/// What the components of one LOD give.
-#[derive(Default)]
-struct Totals {
-    /// The parts that were not tested because of the work limit.
-    untested: usize,
-    /// The components that are above the limit of faces.
-    skipped: usize,
-    /// The components with more than one part, and the name of the first one.
-    several: usize,
-    first_several: Option<String>,
-}
-
-fn components(mesh: &Mesh<'_>, work: &mut Work, report: &mut Report<'_>) {
-    let mut totals = Totals::default();
-    let mut faces_left = mesh
-        .faces
-        .len()
-        .saturating_mul(FACE_USES)
-        .max(MIN_FACE_USES);
-    let named = mesh
-        .lod
-        .taggs
-        .iter()
-        .filter(|tagg| tagg.active != 0 && collision::is_component(&tagg.name));
-    for tagg in named {
-        let faces = selected(mesh, tagg);
-        let Some(left) = faces_left.checked_sub(faces.len()) else {
-            faces_left = 0;
-            totals.skipped = totals.skipped.saturating_add(1);
-            continue;
-        };
-        faces_left = left;
-        let found = parts::parts(&Mesh {
-            lod: mesh.lod,
-            faces,
-        });
-        if found.len() > 1 {
+    let mut totals = Totals {
+        skipped,
+        ..Totals::default()
+    };
+    for component in components {
+        if component.parts.len() > 1 {
             totals.several = totals.several.saturating_add(1);
             totals
                 .first_several
-                .get_or_insert_with(|| tagg.name.clone());
+                .get_or_insert_with(|| component.name.clone());
         }
-        component(mesh.lod, &tagg.name, &found, work, &mut totals, report);
+        not_convex(lod, component, work, &mut totals, report);
     }
 
     let mut untested = Vec::new();
@@ -142,19 +83,42 @@ fn components(mesh: &Mesh<'_>, work: &mut Work, report: &mut Report<'_>) {
             ),
         );
     }
+
+    let mesh = Mesh::without(lod, proxies);
+    thin_faces(&mesh, report);
+}
+
+/// The work of the test for convex parts, for all LODs of a model.
+#[derive(Default)]
+pub(super) struct Work {
+    /// Points times triangles of the parts that were tested.
+    used: u64,
+    /// A part was above the work limit, so no other part is tested.
+    reached: bool,
+}
+
+/// What the components of one LOD give.
+#[derive(Default)]
+struct Totals {
+    /// The parts that were not tested because of the work limit.
+    untested: usize,
+    /// The components that are above the limit of faces.
+    skipped: usize,
+    /// The components with more than one part, and the name of the first one.
+    several: usize,
+    first_several: Option<String>,
 }
 
 /// Tests each closed part of a component alone.
-fn component(
+fn not_convex(
     lod: &LOD,
-    name: &str,
-    parts: &[Part],
+    component: &Component,
     work: &mut Work,
     totals: &mut Totals,
     report: &mut Report<'_>,
 ) {
     let mut worst: Option<(f64, usize)> = None;
-    for part in parts.iter().filter(|part| part.closed) {
+    for part in component.parts.iter().filter(|part| part.closed) {
         if work.reached {
             totals.untested = totals.untested.saturating_add(1);
             continue;
@@ -188,7 +152,7 @@ fn component(
             "model-part-not-convex",
             format!(
                 "{} is not convex: a point is {distance:.3} m in front of face {face}",
-                printable(name)
+                printable(&component.name)
             ),
         );
     }

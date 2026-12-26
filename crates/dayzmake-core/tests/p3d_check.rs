@@ -642,7 +642,7 @@ fn an_inside_out_box_is_an_error_and_one_of_two_is_a_warning() {
     assert_eq!(finding.severity, Severity::Error);
     assert_eq!(
         finding.message,
-        "1 of 1 closed part is inside out; the first has face 0"
+        "1 of 1 closed part is inside out; the first, in \"Component01\", has face 0"
     );
 
     let mut lod = boxed(GEOMETRY);
@@ -655,7 +655,112 @@ fn an_inside_out_box_is_an_error_and_one_of_two_is_a_warning() {
     assert_eq!(finding.severity, Severity::Warning);
     assert_eq!(
         finding.message,
+        "1 of 2 closed parts is inside out; the first, in \"Component02\", has face 6"
+    );
+}
+
+#[test]
+fn a_turned_component_that_touches_a_sound_one_is_found() {
+    // apart, face to face, at one corner
+    for min in [[3.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 1.0]] {
+        let mut lod = component_box(); // the box from 0 to 1
+        add_box(&mut lod, min, min.map(|v| v + 1.0));
+        turn(&mut lod, 6);
+        // the selections of the first box need the new counts
+        lod.taggs.retain(|tagg| !tagg.is_selection());
+        select(
+            &mut lod,
+            "Component01",
+            &[0, 1, 2, 3, 4, 5, 6, 7],
+            &[0, 1, 2, 3, 4, 5],
+        );
+        select(
+            &mut lod,
+            "Component02",
+            &[8, 9, 10, 11, 12, 13, 14, 15],
+            &[6, 7, 8, 9, 10, 11],
+        );
+        let findings = check(lod);
+        let turned: Vec<_> = findings
+            .iter()
+            .filter(|f| f.code == "model-part-inside-out")
+            .collect();
+        assert_eq!(turned.len(), 1, "{min:?}: {findings:?}");
+        assert_eq!(turned[0].severity, Severity::Warning);
+        assert_eq!(
+            turned[0].message,
+            "1 of 2 closed parts is inside out; the first, in \"Component02\", has face 6"
+        );
+    }
+}
+
+#[test]
+fn a_part_in_two_components_counts_one_time() {
+    let mut lod = boxed(GEOMETRY);
+    select_all(&mut lod, "Component01");
+    select_all(&mut lod, "Component02");
+    assert_eq!(found(copy(&lod)), NONE);
+    turn(&mut lod, 0);
+    let finding = one(lod);
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(
+        finding.message,
+        "1 of 1 closed part is inside out; the first, in \"Component01\", has face 0"
+    );
+}
+
+#[test]
+fn a_part_of_a_component_is_not_counted_again_in_the_whole_mesh() {
+    let mut lod = boxed(GEOMETRY);
+    add_box(&mut lod, [1.0, 1.0, 0.0], [2.0, 2.0, 1.0]);
+    let points: Vec<usize> = (0..16).collect();
+    select(&mut lod, "Component01", &points[..8], &[0, 1, 2, 3, 4, 5]);
+    select(&mut lod, "Component02", &points[8..], &[6, 7, 8, 9, 10, 11]);
+    // The boxes touch, so the whole mesh has one closed part that holds both of them.
+    turn(&mut lod, 0);
+    let finding = one(lod);
+    assert_eq!(
+        finding.message,
+        "2 of 2 closed parts are inside out; the first, in \"Component01\", has face 0"
+    );
+}
+
+#[test]
+fn a_turned_part_without_a_component_that_touches_a_component_is_found() {
+    let mut lod = component_box(); // the box from 0 to 1
+    add_box(&mut lod, [1.0, 0.0, 0.0], [3.0, 1.0, 1.0]);
+    turn(&mut lod, 6);
+    lod.taggs.retain(|tagg| !tagg.is_selection());
+    select(
+        &mut lod,
+        "Component01",
+        &[0, 1, 2, 3, 4, 5, 6, 7],
+        &[0, 1, 2, 3, 4, 5],
+    );
+    let findings = check(lod);
+    let finding = findings
+        .iter()
+        .find(|f| f.code == "model-part-inside-out")
+        .unwrap_or_else(|| panic!("{findings:?}"));
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
         "1 of 2 closed parts is inside out; the first has face 6"
+    );
+}
+
+#[test]
+fn a_turned_part_without_a_component_keeps_its_text() {
+    let mut lod = boxed(GEOMETRY);
+    turn(&mut lod, 0);
+    let finding = check(lod)
+        .into_iter()
+        .find(|f| f.code == "model-part-inside-out")
+        .unwrap();
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(
+        finding.message,
+        "1 of 1 closed part is inside out; the first has face 0"
     );
 }
 

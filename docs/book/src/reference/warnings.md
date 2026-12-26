@@ -769,16 +769,19 @@ into the solid. A part is the faces that share corner positions. An open part an
 | collision LOD | error | warning |
 | visual LOD | warning | note |
 
+A collision LOD tests each closed part of a component alone, and each closed part that no component holds. The
+finding names the component of the first turned part, if a component holds it.
+
 In a collision LOD, the game does not collide correctly with such a part. In a visual LOD, the player sees the object
 from inside. A part of a visual LOD can also be a room that the player sees from inside, so one part is only a note.
-The test uses the signed volume of a part. The volume is a sum, so a part that is turned can cancel a healthy part
-that touches it.
+A visual LOD uses the signed volume of the whole part. The volume is a sum, so a part that is turned can cancel a
+healthy part that touches it.
 
 To correct it, turn the faces of the part around (in Object Builder, select the part and reverse its faces). If the
 whole model comes from Blender, check the settings of the export.
 
 ```text
-box.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first has face 0 [model-part-inside-out]
+box.p3d: error: LOD 1 (Geometry): 1 of 1 closed part is inside out; the first, in "Component01", has face 0 [model-part-inside-out]
 ```
 
 ## model-part-not-convex

@@ -200,6 +200,9 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   "Geometry" or "view-geometry", without regard to case. `p3d::LodKind::resolution` gives the number
   of a named LOD. `p3d::P3D::find_lods` gives the LODs of a model with an index, a name or a kind,
   in file order.
+- `p3d::check` (#206): a collision LOD tests each closed part of a component alone for the direction of its faces,
+  and each closed part that no component holds. Before, the volume of the whole mesh hid a turned part that touches a
+  healthy one. The finding `model-part-inside-out` names the component of the first turned part.
 - New: `sheet::PictureOptions::max_work`, the limit of work for all pictures of one model. A model above it has no
   pictures. There is no limit for a whole run.
 - `error::printable` also escapes the bidirectional control characters, the line and paragraph separators and the
