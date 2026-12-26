@@ -25,8 +25,8 @@ use crate::index::headers::Located;
 use crate::index::load::Loaded;
 use crate::index::recorded::{Noted, Recorded};
 use crate::render::{
-    Assets, Budget, DRAWING_FORMAT, LookupAssets, RenderOptions, SceneOptions, Theme, Turn, View,
-    WARNINGS, entry_scene_options, hex, model_scene, render,
+    Assets, Budget, DRAWING_FORMAT, LookupAssets, RenderOptions, Scene, SceneOptions, Theme, Turn,
+    View, WARNINGS, entry_scene_options, hex, model_scene, render, work as render_work,
 };
 use crate::warning::WarningSink;
 
@@ -40,6 +40,10 @@ const UNUSED_AGE: Duration = Duration::from_mins(10);
 const RENEW_AGE: Duration = Duration::from_mins(5);
 /// A temporary file of this age was left by a process that was stopped; a write takes much less.
 const OLD_TEMP: Duration = Duration::from_hours(1);
+/// The default of [`PictureOptions::max_work`]: about five times the most that a model of the game needs.
+const MAX_MODEL_WORK: u64 = 1 << 29;
+/// The pixels of the picture that [`PictureOptions::max_work`] counts for.
+const WORK_PIXELS: f64 = 400.0 * 400.0;
 /// The length of a name without its extension: a SHA-1 as hex digits.
 const NAME: usize = 40;
 
@@ -82,7 +86,8 @@ impl Shot {
 /// # What is drawn again
 ///
 /// A model is drawn again when its list is missing or damaged, when [`PictureOptions::tool_version`], the
-/// version of this library, the version of its drawing, the shots, [`PictureOptions::render`] or the textures and
+/// version of this library, the version of its drawing, the shots, [`PictureOptions::render`],
+/// [`PictureOptions::max_work`] or the textures and
 /// materials of the class differ, or when an item of the list differs: a file that the drawing asked for is in
 /// another PBO, its PBO has another size or time, its place in the PBO moved, or a file that was not there is
 /// there now. Also when a proxy that was left out is no slot or seat any more, or a drawn proxy is one now. A
@@ -116,6 +121,13 @@ pub struct PictureOptions {
     pub refresh: bool,
     /// Draw the pictures that are not stored or not current. With false, a record has its stored pictures or none.
     pub draw: bool,
+    /// The most work that all pictures of one model may take together: the number of samples of its triangles, each
+    /// counted with the maps that it reads, and of their rows. A model that needs more has no pictures and a
+    /// problem that says so. It is a number of work and not of time, so the result is the same on each computer
+    /// and for each number of threads. The number is for pictures of 400 x 400 pixels; with larger pictures the
+    /// limit grows with their pixels. The default, 2^29, is about five times what the largest model of the game
+    /// needs.
+    pub max_work: u64,
 }
 
 impl PictureOptions {
@@ -129,6 +141,7 @@ impl PictureOptions {
             render: RenderOptions::new(400, 400, None),
             refresh: false,
             draw: true,
+            max_work: MAX_MODEL_WORK,
         }
     }
 
@@ -153,6 +166,13 @@ impl PictureOptions {
         self
     }
 
+    /// Sets [`PictureOptions::max_work`].
+    #[must_use]
+    pub fn with_max_work(mut self, max_work: u64) -> Self {
+        self.max_work = max_work;
+        self
+    }
+
     /// Sets [`PictureOptions::draw`].
     #[must_use]
     pub fn with_draw(mut self, draw: bool) -> Self {
@@ -168,6 +188,27 @@ impl PictureOptions {
         if self.draw {
             fs::create_dir_all(&self.dir)
                 .map_err(|why| error!("cannot make the folder {}: {why}", self.dir.display()))?;
+        }
+        Ok(())
+    }
+
+    /// An error when the pictures of the scene need more work than [`PictureOptions::max_work`] together.
+    fn check_work(&self, scene: &Scene) -> Result<(), Error> {
+        let pixels = f64::from(self.render.width) * f64::from(self.render.height);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a limit; the last digits do not matter"
+        )]
+        let limit = self.max_work as f64 * (pixels / WORK_PIXELS).max(1.0);
+        let mut work = 0.0;
+        for shot in &self.shots {
+            work += render_work(scene, &self.render_of(*shot))?;
+            if work > limit {
+                return Err(error!(
+                    "the pictures of the model need too much work: more than {limit:.0} samples and rows (the \
+                     work limit of a model)"
+                ));
+            }
         }
         Ok(())
     }
@@ -572,6 +613,7 @@ fn draw(
         Some(Ok(model)) => model_scene(&model, &mut recorder, scene_options, &mut sink)
             .and_then(|scene| {
                 skipped.clone_from(&scene.skipped);
+                options.check_work(&scene)?;
                 options
                     .shots
                     .iter()
@@ -770,7 +812,7 @@ fn key_of(options: &PictureOptions, scene: &SceneOptions) -> Result<String, Erro
         render.background,
     );
     let class = (&scene.textures, &scene.materials);
-    let bytes = serde_json::to_vec(&(versions, look, shots, class))
+    let bytes = serde_json::to_vec(&(versions, look, shots, class, options.max_work))
         .map_err(|why| error!("{}: {why}", printable(&scene.model_path)))?;
     Ok(hex(&Sha1::digest(bytes)))
 }

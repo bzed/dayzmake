@@ -248,6 +248,8 @@ says the expected disk use before it starts and stops with an error when the dis
   to stderr.
 - The folder of a catalogue and its versions must be folders of the user that others cannot write to, so that a
   prepared folder in a shared place is not served.
+- The six pictures of a model have a limit of work together (2^29 samples, about five times the largest model of the
+  game). A run has none: a limit for each mod would depend on which pictures are stored already.
 - The process never writes below the game or a mod. It writes only the caches.
 - Default is loopback. For the public, the guide describes a reverse proxy with TLS, or an upload of a `sheet` folder.
 - The pictures show models of Bohemia Interactive and of mod authors. The guide says that the publisher must have the

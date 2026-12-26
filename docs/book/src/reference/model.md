@@ -922,6 +922,13 @@ The side list of a page shows at most 200 folders of other models, those around 
 names only the first, the last and some of the other pages. A name or description of a class with more than 500
 characters is cut and ends with `(cut)`.
 
+The pictures of one model have a limit of work: the samples of the triangles in all six pictures together. It is
+about five times what the largest model of the game needs. A model above the limit has no pictures, and its page says
+why. The limit counts work and not time, so it is the same on each computer.
+
+There is no such limit for a whole mod or a whole run. A hostile mod with many models just below the limit can keep
+the processor busy for hours. Give only mods that you trust to `-m`.
+
 ### The folder of a sheet
 
 The command writes only into a folder that is missing, empty, or has a sheet. A folder with a sheet needs `-f`.
