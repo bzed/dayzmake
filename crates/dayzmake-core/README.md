@@ -196,6 +196,9 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::check` (#209): the new code `model-no-surface-material` finds faces of a collision LOD without a material.
+  In a Fire Geometry LOD this is a warning. In a Geometry LOD or a View Geometry LOD it is a note, and only when no
+  Fire Geometry LOD of the model has a face.
 - `p3d::check` (#208): the new code `model-no-lod` tells which LODs a model does not have. A missing visual
   LOD, Geometry LOD or Memory LOD is a note for the model, and it comes before the findings of the LODs.
   `p3d::check::CheckOptions::required_lods` names the LODs that a model must have, and a missing one of them is an error.

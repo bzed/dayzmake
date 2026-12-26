@@ -29,6 +29,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model check` tells about faces of a collision LOD without a material (`model-no-surface-material`). In a Fire
+  Geometry LOD this is a warning. In a Geometry LOD or a View Geometry LOD it is a note, and only when the model has
+  no Fire Geometry LOD with a face (#209).
 - `model check` tells which LODs a model does not have (`model-no-lod`): a visual LOD, a Geometry LOD or a Memory
   LOD. A missing one of them is a note for the model. The new option `--require-lod` (MCP argument `require_lods`)
   names the LODs that each model must have, and a missing one of them is an error (#208).

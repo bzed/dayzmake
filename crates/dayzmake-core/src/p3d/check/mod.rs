@@ -26,6 +26,12 @@
 //! parts has a limit of work for the whole model; a note tells about the parts and components of a
 //! LOD that it did not test.
 //!
+//! A face of a collision LOD without a material has no surface for the sound and the particles of
+//! a hit. In a Fire Geometry LOD this is a warning. In a Geometry LOD or a View Geometry LOD the
+//! game uses the faces for the hits only when the model has no Fire Geometry LOD with a face, so
+//! the finding is a note, and it is there only then. Most models of the game have no material in
+//! the Geometry LOD.
+//!
 //! The source of the rules is [py3d-dayz](https://github.com/willy92wins/py3d-dayz) (MIT licence,
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
 //! the licence text.
@@ -40,6 +46,7 @@ mod collision;
 mod components;
 mod convex;
 mod lods;
+mod materials;
 mod memory;
 mod names;
 mod normals;
@@ -68,6 +75,7 @@ const CODES: &[&str] = &[
     "model-no-component",
     "model-no-lod",
     "model-no-pos-center",
+    "model-no-surface-material",
     "model-normals-against-winding",
     "model-normals-budget",
     "model-normals-mixed",
@@ -221,6 +229,8 @@ impl P3D {
         // the LODs of the model come before the LODs
         lods::check(self, options, &mut findings);
         let visuals = memory::Visuals::new(self);
+        // the Fire Geometry LODs do not change, so read them one time for all LODs
+        let fire_faces = materials::has_fire_faces(self);
         let mut work = convex::Work::default();
         for (index, lod) in self.lods.iter().enumerate() {
             let mut report = Report {
@@ -228,7 +238,7 @@ impl P3D {
                 index,
                 name: lod.name(),
             };
-            check_lod(lod, options, &visuals, &mut work, &mut report);
+            check_lod(lod, options, &visuals, fire_faces, &mut work, &mut report);
         }
         findings
     }
@@ -238,6 +248,7 @@ fn check_lod(
     lod: &LOD,
     options: &CheckOptions,
     visuals: &memory::Visuals,
+    fire_faces: bool,
     work: &mut convex::Work,
     report: &mut Report<'_>,
 ) {
@@ -259,6 +270,7 @@ fn check_lod(
         (Vec::new(), 0)
     };
     collision::check(lod, &proxies, &components, report);
+    materials::check(lod, &proxies, fire_faces, report);
     convex::check(lod, &proxies, &components, skipped, work, report);
     normals::check(lod, &proxies, report);
     memory::check(lod, &proxies, visuals, report);

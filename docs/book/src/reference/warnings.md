@@ -753,6 +753,32 @@ To correct it, add a point to the Memory LOD and give it the selection `pos cent
 box.p3d: note: LOD 1 (Memory): the LOD has no point "pos center" [model-no-pos-center]
 ```
 
+## model-no-surface-material
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: warning or note. A face of a collision LOD has no material. The triangle of a proxy does not count. A
+material name of only spaces is a name, not an empty one.
+
+The game uses the material of a face for the surface of a hit: the sound, the particles and the penetration of the
+bullet. A face without a material has no surface.
+
+In a Fire Geometry LOD the finding is a warning. The game uses these faces for the hits.
+
+In a Geometry LOD or a View Geometry LOD the game uses the faces for the hits only when the model has no Fire
+Geometry LOD with a face. The finding there is a note, and it is there only then. Most models of the game have no
+material in these LODs, so a warning would be wrong for them. Because it is a note, `model check` shows it only with
+`-v`, and `build --check-models` never raises it.
+
+The command gives one finding for each LOD, and it names the first face.
+
+```text
+box.p3d: warning: LOD 2 (Fire Geometry): 2 of 6 faces have no material; the first is face 3 [model-no-surface-material]
+```
+
+To correct it, give each face of the collision LODs the material of its surface. In Object Builder, select the face
+and set its material.
+
 ## model-normals-against-winding
 
 Raised by: `model check`, `build --check-models`.

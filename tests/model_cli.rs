@@ -2080,6 +2080,7 @@ fn mlod_box(component: bool, autocenter: bool) -> Vec<u8> {
     lod.face_normals.push((0.0, 0.0, 0.0));
     for side in SIDES {
         let mut face = Face::new();
+        face.material = "m.rvmat".into();
         face.vertices = side
             .iter()
             .map(|&index| {

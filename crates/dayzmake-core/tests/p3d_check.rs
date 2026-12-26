@@ -18,6 +18,7 @@ fn triangle(resolution: f32) -> LOD {
     lod.points = (0..3).map(|_| Point::new()).collect();
     lod.face_normals.push((0.0, 0.0, 0.0));
     let mut face = Face::new();
+    face.material = "m.rvmat".into();
     face.vertices = (0..3)
         .map(|index| {
             let mut vertex = Vertex::new();
@@ -471,6 +472,7 @@ fn codes_are_the_ones_of_the_spec() {
             "model-no-component",
             "model-no-lod",
             "model-no-pos-center",
+            "model-no-surface-material",
             "model-normals-against-winding",
             "model-normals-budget",
             "model-normals-mixed",
@@ -482,7 +484,7 @@ fn codes_are_the_ones_of_the_spec() {
             "model-unknown-lod",
         ]
     );
-    assert_eq!(codes().len(), 30);
+    assert_eq!(codes().len(), 31);
 }
 
 const VIEW_GEOMETRY: f32 = 6.0e15;
@@ -505,9 +507,10 @@ fn point(coords: [f32; 3]) -> Point {
     point
 }
 
-/// Adds a face on the points with these indices.
+/// Adds a face on the points with these indices. Its material is `m.rvmat`.
 fn add_face(lod: &mut LOD, corners: &[usize]) {
     let mut face = Face::new();
+    face.material = "m.rvmat".into();
     face.vertices = corners
         .iter()
         .map(|&index| {
@@ -1157,6 +1160,97 @@ fn a_lod_without_faces_has_no_component_finding() {
     add_proxy(&mut lod, "proxy:dz\\a.001");
     select_all(&mut lod, "component_x");
     assert_eq!(found(lod), NONE);
+}
+
+/// The LOD with the material of each face cleared.
+fn without_materials(mut lod: LOD) -> LOD {
+    for face in &mut lod.faces {
+        face.material.clear();
+    }
+    lod
+}
+
+/// The [`component_box`] as the LOD of the resolution `resolution`.
+fn component_box_of(resolution: f32) -> LOD {
+    let mut lod = component_box();
+    lod.resolution = resolution;
+    lod
+}
+
+/// The findings of all these LODs, without the finding about the LODs that the model has not.
+fn check_all(lods: Vec<LOD>) -> Vec<Finding> {
+    without_no_lod(model(lods).check(&CheckOptions::new()))
+}
+
+#[test]
+fn fire_geometry_without_material_warns() {
+    let mut lod = component_box_of(FIRE_GEOMETRY);
+    lod.faces[3].material.clear();
+    lod.faces[5].material.clear();
+    let finding = one(lod);
+    assert_eq!(finding.code, "model-no-surface-material");
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "2 of 6 faces have no material; the first is face 3"
+    );
+
+    let mut lod = component_box_of(FIRE_GEOMETRY);
+    lod.faces[2].material.clear();
+    assert_eq!(
+        one(lod).message,
+        "1 of 6 faces has no material; the first is face 2"
+    );
+
+    // A name of spaces is a name.
+    let mut lod = component_box_of(FIRE_GEOMETRY);
+    lod.faces[2].material = " ".into();
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn geometry_without_material_is_a_note_only_without_fire_geometry() {
+    for resolution in [GEOMETRY, VIEW_GEOMETRY] {
+        let finding = one(without_materials(component_box_of(resolution)));
+        assert_eq!(finding.code, "model-no-surface-material", "{resolution}");
+        assert_eq!(finding.severity, Severity::Note, "{resolution}");
+        assert_eq!(
+            finding.message,
+            "6 of 6 faces have no material; the first is face 0"
+        );
+
+        // The game uses these LODs for the hits only when no Fire Geometry LOD has faces.
+        assert_eq!(
+            check_all(vec![
+                without_materials(component_box_of(resolution)),
+                component_box_of(FIRE_GEOMETRY),
+            ]),
+            Vec::new(),
+            "{resolution}"
+        );
+        let findings = check_all(vec![
+            without_materials(component_box_of(resolution)),
+            LOD::new(FIRE_GEOMETRY),
+        ]);
+        assert_eq!(findings.len(), 1, "{resolution} {findings:?}");
+        assert_eq!(findings[0].severity, Severity::Note, "{resolution}");
+    }
+}
+
+#[test]
+fn a_proxy_triangle_needs_no_material() {
+    let mut lod = boxed(FIRE_GEOMETRY);
+    add_proxy(&mut lod, "proxy:dz\\a.001");
+    select_all(&mut lod, "Component01");
+    // the triangle of the proxy is the last face
+    let last = lod.faces.len().saturating_sub(1);
+    lod.faces[last].material.clear();
+    assert_eq!(found(lod), NONE);
+}
+
+#[test]
+fn a_visual_lod_needs_no_surface_material() {
+    assert_eq!(found(without_materials(boxed(1.0))), NONE);
 }
 
 /// A visual LOD of `count` separate triangles. The normals of the first `agreeing` of them agree
