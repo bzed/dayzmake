@@ -1006,7 +1006,8 @@ Version 3: 660 models, 3,960 of 3,960 pictures
 ```
 
 The second number is that of six pictures for each model. A model that cannot be drawn has no pictures, so the number
-of drawn pictures can stay lower. The catalogue is complete when no more `Version` lines come.
+of drawn pictures can stay lower. The command has no line that says that the catalogue is complete. A model that waits
+for its pictures says `Not drawn yet` on its page.
 
 Notes and warnings go to standard error. The command gives each warning only once. Each time that it makes the
 catalogue, it gives at most ten new warnings of each name, and then the number of the other new ones. So a problem
@@ -1030,8 +1031,9 @@ again at the next check.
 
 The command does not start when the game or a mod of `-m` is not there. An error before the first version also ends
 the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves
-to another Steam library is found at the next check, also when its old folder stays. A mod that you install later is
-found when another file changes, or at the next start.
+to another Steam library is found at the next check, also when its empty old folder stays. When the old folder still has
+the files of the game, start the command again. A mod that you install later is found when another file changes, or at
+the next start.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
 once.
@@ -1053,8 +1055,9 @@ the newest complete version.
 
 The pictures and the versions are in the folder `sheet` of the [cache](environment.md). A file that did not change
 is a hard link, so a version needs little disk space. The command says how much disk the missing pictures need. For
-the buildings, that is about 0.3 GB, and with `--all` about 2.2 GB. It stops the run when less than 1 GB would stay
-free. It deletes the versions that it does not keep, and the pictures that no kept version uses.
+the buildings, that is about 0.3 GB, and with `--all` about 2.2 GB. It stops the run when it finds that less than 1 GB
+would stay free. This is an estimate, and the command looks at the disk only from time to time while it draws. So the
+free space can become less than 1 GB for a short time. It deletes the versions that it does not keep, and the pictures that no kept version uses.
 
 You can delete the cache while the command runs. The next check says so and makes the catalogue again.
 

@@ -6,8 +6,8 @@
 //! in it (or "not found"), the proxies that were left out, the warnings and the names of the pictures. A picture is
 //! a lossless WebP file, named by the SHA-1 of its content.
 //!
-//! The drawing work of one model has a limit, [`PictureOptions::max_work`]. A model above it has no pictures, and
-//! its record has a problem that says so.
+//! The drawing work of one model has a limit, [`PictureOptions::max_work`], which grows with the size of the pictures.
+//! A model above it has no pictures, and its record has a problem that says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

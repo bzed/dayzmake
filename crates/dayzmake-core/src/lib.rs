@@ -25,8 +25,9 @@
 //! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
 //! - `sheet`: one record for each model of a selection (the buildings, all models or named models), with its
 //!   measurements, classes, building shape, floor plan and pictures (features `index` and `render`). The drawing
-//!   work of one model has a limit: a model above `sheet::PictureOptions::max_work` has no pictures. The method
-//!   `with_max_work` sets it.
+//!   work of one model has a limit, and a model above it has no pictures. `sheet::PictureOptions::max_work` is the
+//!   limit for pictures of up to 400 x 400 pixels; it grows with the number of pixels. The method `with_max_work`
+//!   sets it.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, and the floor plans of `plan` as pictures, drawn on the

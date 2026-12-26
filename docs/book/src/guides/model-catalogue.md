@@ -45,8 +45,9 @@ new folder.
 
 1. Run `dayzmake model serve`. It prints `Serving http://127.0.0.1:8765/`.
 2. Open this address in a browser.
-3. Wait until no more `Version` lines come. A model that cannot be drawn has no pictures, so the last line can show a
-   lower number, for example `3,948 of 3,960 pictures`. The page of such a model says why.
+3. Wait until no page says `Not drawn yet`. The `Version` lines show the number of drawn pictures. A model that cannot
+   be drawn has no pictures, so the last number can be lower, for example `3,948 of 3,960 pictures`. The page of such a
+   model says why.
 4. Press Ctrl-C to stop the server.
 
 The command does not start when the game or a mod of `-m` is not there. Put the cache on a local disk. The server
