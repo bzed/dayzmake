@@ -103,6 +103,8 @@ Other models    |  dz\structures\residential\houses\house_1w10.p3d   (click copi
 - *Show*: all, can be entered, cannot be entered, sizes differ much, corrected, outdated correction. *Find* searches the paths and class names of all
   groups and links to the hits.
 - The bar shows the x and z of the pointer over a plan.
+- A side list has at most 200 folders, those around the current one; a line at each end goes to a list of all
+  folders, 200 on a page. So the size of the site grows with the number of models, not with its square.
 - Buildings are in the 23 categories of the Náves sheet, the smallest first. Other models (`--all`, or a named model
   that is not a building) are in groups by folder. A group with more than 200 models has more than one page.
 - An *Excluded* list at the end has the models that a correction leaves out, each with its page.

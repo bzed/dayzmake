@@ -189,9 +189,7 @@ pub(super) fn write_record(
 
 /// Writes the lists of the site and finishes its version.
 pub(super) fn finish_site(mut store: Store, pages: Pages) -> Result<Manifest, Error> {
-    for file in pages.finish()? {
-        store.write(file)?;
-    }
+    pages.finish(&mut |file| store.write(file))?;
     store.finish()
 }
 

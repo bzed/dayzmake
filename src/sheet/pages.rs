@@ -24,6 +24,9 @@ const SVG: &str = "image/svg+xml";
 const MOST_ITEMS: usize = 2000;
 /// Most characters of the file name in the name of a page.
 const SLUG_STEM: usize = 64;
+/// Most characters of a name or description of a class: each class of a config can have one long text of a class
+/// that it derives from.
+const MOST_TEXT: usize = 500;
 /// The pixels of 1 m in a plan at the normal scale, as [`Plan::to_svg`] sets them.
 const PIXELS_PER_M: f64 = 12.0;
 
@@ -176,12 +179,15 @@ impl Pages {
         Ok(files)
     }
 
-    /// The list pages, the style, the script and the search index.
+    /// Gives the list pages, the style, the script and the search index to `write`, one file at a time.
     ///
     /// # Errors
     ///
-    /// The search index cannot be written as JSON.
-    pub fn finish(mut self) -> Result<Vec<GeneratedFile>, Error> {
+    /// The search index cannot be written as JSON, or the error of `write`.
+    pub fn finish(
+        mut self,
+        write: &mut dyn FnMut(GeneratedFile) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         self.cards.sort_by(|a, b| {
             a.group
                 .cmp(&b.group)
@@ -190,34 +196,96 @@ impl Pages {
         });
         let index = search_index(&self.cards)?;
         let search = asset(&index, "js");
-        let mut files = vec![
-            GeneratedFile::new(self.css.clone(), include_str!("page.css").into(), CSS),
-            GeneratedFile::new(self.script.clone(), include_str!("page.js").into(), SCRIPT),
-            GeneratedFile::new(search.clone(), index.into_bytes(), SCRIPT),
-        ];
+        write(GeneratedFile::new(
+            self.css.clone(),
+            include_str!("page.css").into(),
+            CSS,
+        ))?;
+        write(GeneratedFile::new(
+            self.script.clone(),
+            include_str!("page.js").into(),
+            SCRIPT,
+        ))?;
+        write(GeneratedFile::new(
+            search.clone(),
+            index.into_bytes(),
+            SCRIPT,
+        ))?;
         let groups: Vec<&[Card]> = self.cards.chunk_by(|a, b| a.group == b.group).collect();
+        let side = Side::new(&groups);
         let per_page = self.options.per_page.max(1);
         for (at, cards) in groups.iter().enumerate() {
             let Some(group) = cards.first().map(|card| &card.group) else {
                 continue;
             };
-            let pages: Vec<&[Card]> = cards.chunks(per_page).collect();
-            for (number, shown) in (1..).zip(&pages) {
-                let list = |root| {
-                    self.list_page(&groups, cards, shown, (number, pages.len()), root, &search)
+            let of = cards.len().div_ceil(per_page);
+            let inside = cards.iter().filter(|card| card.flags.contains('i')).count();
+            for (number, shown) in (1..).zip(cards.chunks(per_page)) {
+                let group = GroupPage {
+                    group,
+                    models: cards.len(),
+                    inside,
+                    shown,
+                    number,
+                    of,
                 };
-                files.push(GeneratedFile::new(group.file(number), list("../"), HTML));
+                let list = |root| self.list_page(&side, &group, root, &search);
+                write(GeneratedFile::new(
+                    group.group.file(number),
+                    list("../"),
+                    HTML,
+                ))?;
                 if at == 0 && number == 1 {
-                    files.push(GeneratedFile::new("index.html", list(""), HTML));
+                    write(GeneratedFile::new("index.html", list(""), HTML))?;
                 }
+            }
+        }
+        if side.cut {
+            let of = side.folders.len().div_ceil(MOST_FOLDERS);
+            for (number, shown) in (1..).zip(side.folders.chunks(MOST_FOLDERS)) {
+                let page = self.folders_page(&side, shown, (number, of), &search);
+                write(GeneratedFile::new(folders_file(number), page, HTML))?;
             }
         }
         if groups.is_empty() {
             let body = "<main id=\"content\"><h1>No models</h1><p>There is no model in this sheet.</p></main>";
             let page = self.fill("", "No models", body, "", "0 models", "normal", "");
-            files.push(GeneratedFile::new("index.html", page, HTML));
+            write(GeneratedFile::new("index.html", page, HTML))?;
         }
-        Ok(files)
+        Ok(())
+    }
+
+    /// A page of the list of all folders, for the folders that a side list does not show.
+    fn folders_page(
+        &self,
+        side: &Side,
+        shown: &[(Group, usize)],
+        (number, of): (usize, usize),
+        search: &str,
+    ) -> Vec<u8> {
+        let root = "../";
+        let mut body = String::from("<div class=\"columns\">\n");
+        side_list(&mut body, side, None, root);
+        body.push_str("<main id=\"content\">\n");
+        body.push_str(SEARCH_HITS);
+        body.push_str("<div id=\"group\">\n<h1>Folders</h1>\n");
+        push(
+            &mut body,
+            format_args!(
+                "<p class=\"about\">{} folders of other models.</p>\n",
+                side.folders.len()
+            ),
+        );
+        pager(&mut body, &folders_file, number, of, root);
+        body.push_str("<ul>\n");
+        for (group, models) in shown {
+            link(&mut body, group, &group.title(), *models, false, root);
+        }
+        body.push_str("</ul>\n");
+        pager(&mut body, &folders_file, number, of, root);
+        body.push_str("</div>\n</main>\n</div>");
+        let total = models(self.cards.len());
+        self.fill(root, "Folders", &body, search, &total, "normal", FILTERS)
     }
 
     #[expect(
@@ -270,54 +338,48 @@ impl Pages {
         .into_bytes()
     }
 
-    fn list_page(
-        &self,
-        groups: &[&[Card]],
-        cards: &[Card],
-        shown: &[Card],
-        (number, of): (usize, usize),
-        root: &str,
-        search: &str,
-    ) -> Vec<u8> {
-        let Some(group) = cards.first().map(|card| &card.group) else {
-            return Vec::new();
-        };
+    fn list_page(&self, side: &Side, page: &GroupPage<'_>, root: &str, search: &str) -> Vec<u8> {
+        let &GroupPage {
+            group,
+            models: number_of_models,
+            inside,
+            shown,
+            number,
+            of,
+        } = page;
         let mut body = String::from("<div class=\"columns\">\n");
-        side_list(&mut body, groups, group, root);
+        side_list(&mut body, side, Some(group), root);
         let title = group.title();
+        body.push_str("<main id=\"content\">\n");
+        body.push_str(SEARCH_HITS);
         push(
             &mut body,
-            format_args!(
-                "<main id=\"content\">\n<section id=\"hits\" aria-labelledby=\"hits-head\" hidden>\
-             <h1 id=\"hits-head\">Models found</h1><p><output id=\"found\"></output> <span id=\"more\"></span></p>\
-             <ul id=\"list\"></ul></section>\n<div id=\"group\">\n<h1>{}</h1>\n",
-                text(&title)
-            ),
+            format_args!("<div id=\"group\">\n<h1>{}</h1>\n", text(&title)),
         );
-        let inside = cards.iter().filter(|card| card.flags.contains('i')).count();
         let about = match group {
             Group::Excluded => {
                 "A correction leaves these models out. Each one has its page.".to_string()
             }
             Group::Folder(_) => format!(
                 "{}, sorted by size. {inside} can be entered.",
-                models(cards.len())
+                models(number_of_models)
             ),
             Group::Category(_) => format!(
                 "{}, the smallest first. {inside} can be entered.",
-                models(cards.len())
+                models(number_of_models)
             ),
         };
         push(&mut body, format_args!("<p class=\"about\">{about}</p>\n"));
         explain(&mut body, self.options.cut);
         legend(&mut body);
-        pager(&mut body, group, number, of, root);
+        let file = |page| group.file(page);
+        pager(&mut body, &file, number, of, root);
         body.push_str("<ul class=\"cards\">\n");
         for card in shown {
             list_card(&mut body, card, root);
         }
         body.push_str("</ul>\n");
-        pager(&mut body, group, number, of, root);
+        pager(&mut body, &file, number, of, root);
         body.push_str("</div>\n</main>\n</div>");
         let total = self.cards.len();
         self.fill(
@@ -379,6 +441,23 @@ impl Pages {
     }
 }
 
+/// One page of a group.
+struct GroupPage<'a> {
+    group: &'a Group,
+    /// The number of models of the group, and of those that can be entered.
+    models: usize,
+    inside: usize,
+    /// The models of this page.
+    shown: &'a [Card],
+    number: usize,
+    of: usize,
+}
+
+/// The place of the list of the models that the search of the script finds.
+const SEARCH_HITS: &str = "<section id=\"hits\" aria-labelledby=\"hits-head\" hidden>\
+<h1 id=\"hits-head\">Models found</h1><p><output id=\"found\"></output> <span id=\"more\"></span></p>\
+<ul id=\"list\"></ul></section>\n";
+
 const FILTERS: &str = "<label>Find <input id=\"find\" type=\"search\" placeholder=\"part of the path or class\" \
 autocomplete=\"off\"></label>\n<label>Show <select id=\"show\">\n<option value=\"\">all</option>\n\
 <option value=\"in\">can be entered</option>\n<option value=\"out\">cannot be entered</option>\n\
@@ -424,52 +503,12 @@ fn legend(out: &mut String) {
     );
 }
 
-/// The side list: the categories with their numbers, then the folders, then the excluded models.
-fn side_list(out: &mut String, groups: &[&[Card]], current: &Group, root: &str) {
-    let found: BTreeMap<&Group, usize> = groups
-        .iter()
-        .filter_map(|cards| Some((&cards.first()?.group, cards.len())))
-        .collect();
-    let link = |out: &mut String, group: &Group| {
-        let number = found.get(group).copied().unwrap_or_default();
-        let title = group.title();
-        if number == 0 {
-            push(
-                out,
-                format_args!("<li><span>{}</span> <b>0</b></li>\n", text(&title)),
-            );
-            return;
-        }
-        let here = if group == current {
-            " aria-current=\"page\""
-        } else {
-            ""
-        };
-        push(
-            out,
-            format_args!(
-                "<li><a href=\"{root}{}\"{here}>{}</a> <b>{number}</b></li>\n",
-                group.file(1),
-                text(&title)
-            ),
-        );
-    };
-    out.push_str("<nav aria-label=\"Groups\" class=\"groups\">\n");
-    if found.keys().any(|g| matches!(g, Group::Category(_))) {
-        out.push_str("<ul>\n");
-        for category in Category::ALL {
-            link(out, &Group::Category(*category));
-        }
-        out.push_str("</ul>\n");
-    }
-    folder_list(out, &found, current, root);
-    if found.contains_key(&Group::Excluded) {
-        out.push_str("<ul>\n");
-        link(out, &Group::Excluded);
-        out.push_str("</ul>\n");
-    }
-    out.push_str("</nav>\n");
-}
+/// Most folders in the side list of a page, and on one page of the list of the folders.
+const MOST_FOLDERS: usize = 200;
+/// Most characters of the name of a folder in a list.
+const FOLDER_NAME: usize = 120;
+/// Most pages of a list that the pager names all of them.
+const MOST_PAGE_LINKS: usize = 20;
 
 /// The first two parts of a folder: the folders of the side list are grouped by them.
 fn parent(folder: &str) -> &str {
@@ -480,65 +519,255 @@ fn parent(folder: &str) -> &str {
         .unwrap_or(folder)
 }
 
-/// The folders in groups. Only the group of the current page lists its folders, so that a page stays small with many
-/// folders; each other group is a link to its first folder.
-fn folder_list(out: &mut String, found: &BTreeMap<&Group, usize>, current: &Group, root: &str) {
-    let mut parents: BTreeMap<&str, Vec<(&Group, usize)>> = BTreeMap::new();
-    for (group, number) in found {
-        if let Group::Folder(folder) = group {
-            let folders = parents.entry(parent(folder)).or_default();
-            folders.push((group, *number));
+/// What the side lists of all pages need. It is made once, so that a page costs only what it shows.
+struct Side {
+    /// The number of models of each category and of the excluded ones.
+    numbers: BTreeMap<Group, usize>,
+    /// The folders and their numbers of models, those of one parent in a row.
+    folders: Vec<(Group, usize)>,
+    parents: Vec<Parent>,
+    /// The parent and the place in `folders` of each folder.
+    places: BTreeMap<Group, (usize, usize)>,
+    /// A list of some page does not have all folders, so the sheet has pages that list them.
+    cut: bool,
+}
+
+/// The folders with one [`parent`]: those from `start` on, `count` of them.
+struct Parent {
+    name: String,
+    start: usize,
+    count: usize,
+    models: usize,
+}
+
+impl Side {
+    fn new(groups: &[&[Card]]) -> Self {
+        let mut numbers = BTreeMap::new();
+        let mut grouped: BTreeMap<&str, Vec<(&Group, usize)>> = BTreeMap::new();
+        for cards in groups {
+            let Some(card) = cards.first() else { continue };
+            if let Group::Folder(folder) = &card.group {
+                let folders = grouped.entry(parent(folder)).or_default();
+                folders.push((&card.group, cards.len()));
+            } else {
+                numbers.insert(card.group.clone(), cards.len());
+            }
+        }
+        let mut folders = Vec::new();
+        let mut parents = Vec::new();
+        let mut places = BTreeMap::new();
+        for (name, of_parent) in grouped {
+            let start = folders.len();
+            let (count, models) = (
+                of_parent.len(),
+                of_parent.iter().map(|(_, number)| number).sum(),
+            );
+            for (group, number) in of_parent {
+                places.insert(group.clone(), (parents.len(), folders.len()));
+                folders.push((group.clone(), number));
+            }
+            parents.push(Parent {
+                name: name.to_string(),
+                start,
+                count,
+                models,
+            });
+        }
+        // the longest list is that with the largest parent open
+        let largest = parents.iter().map(|p| p.count).max().unwrap_or(0);
+        let cut = (parents.len() + largest).saturating_sub(1) > MOST_FOLDERS;
+        Self {
+            numbers,
+            folders,
+            parents,
+            places,
+            cut,
         }
     }
-    if parents.is_empty() {
-        return;
-    }
-    let open = match current {
-        Group::Folder(folder) => Some(parent(folder)),
-        _ => None,
-    };
-    let item = |group: &Group, title: &str, number: usize| {
-        let here = if group == current && open.is_some() {
-            " aria-current=\"page\""
-        } else {
-            ""
-        };
-        format!(
+}
+
+fn link(out: &mut String, group: &Group, title: &str, number: usize, here: bool, root: &str) {
+    let here = if here { " aria-current=\"page\"" } else { "" };
+    push(
+        out,
+        format_args!(
             "<li><a href=\"{root}{}\"{here}>{}</a> <b>{number}</b></li>\n",
             group.file(1),
-            text(title)
-        )
-    };
-    out.push_str("<h2>Other models</h2>\n<ul>\n");
-    for (name, folders) in parents {
-        let total: usize = folders.iter().map(|(_, number)| number).sum();
-        let title = if name.is_empty() { "No folder" } else { name };
-        if open == Some(name) {
+            text(&short(title, FOLDER_NAME))
+        ),
+    );
+}
+
+/// The side list: the categories with their numbers, then the folders, then the excluded models.
+fn side_list(out: &mut String, side: &Side, current: Option<&Group>, root: &str) {
+    let fixed = |out: &mut String, group: &Group| {
+        let number = side.numbers.get(group).copied().unwrap_or_default();
+        let title = group.title();
+        if number == 0 {
             push(
                 out,
-                format_args!(
-                    "<li><details open><summary>{} <b>{total}</b></summary>\n<ul>\n",
-                    text(title)
-                ),
+                format_args!("<li><span>{}</span> <b>0</b></li>\n", text(&title)),
             );
-            for (group, number) in folders {
-                out.push_str(&item(group, &group.title(), number));
+            return;
+        }
+        link(out, group, &title, number, current == Some(group), root);
+    };
+    out.push_str("<nav aria-label=\"Groups\" class=\"groups\">\n");
+    if side.numbers.keys().any(|g| matches!(g, Group::Category(_))) {
+        out.push_str("<ul>\n");
+        for category in Category::ALL {
+            fixed(out, &Group::Category(*category));
+        }
+        out.push_str("</ul>\n");
+    }
+    folder_list(out, side, current, root);
+    if side.numbers.contains_key(&Group::Excluded) {
+        out.push_str("<ul>\n");
+        fixed(out, &Group::Excluded);
+        out.push_str("</ul>\n");
+    }
+    out.push_str("</nav>\n");
+}
+
+/// The folders in groups. Only the group of the current page lists its folders, so that a page stays small with many
+/// folders; each other group is a link to its first folder. The list has at most [`MOST_FOLDERS`] entries, those
+/// around the current page; a link at each end leads to the list of the folders.
+fn folder_list(out: &mut String, side: &Side, current: Option<&Group>, root: &str) {
+    if side.parents.is_empty() {
+        return;
+    }
+    let place = current.and_then(|group| side.places.get(group)).copied();
+    let open = place.and_then(|(at, _)| Some((at, side.parents.get(at)?)));
+    // the entries: the parents, with the folders of the open one in its place
+    let (length, here) = match (open, place) {
+        (Some((at, open)), Some((_, folder))) => (
+            side.parents.len() - 1 + open.count,
+            at + folder.saturating_sub(open.start),
+        ),
+        _ => (side.parents.len(), 0),
+    };
+    let first = here
+        .saturating_sub(MOST_FOLDERS / 2)
+        .min(length.saturating_sub(MOST_FOLDERS));
+    let end = length.min(first + MOST_FOLDERS);
+    // the parent of an entry and, for the open parent, the folder
+    let entry = |number: usize| match open {
+        Some((at, open)) if number >= at && number < at + open.count => {
+            (at, Some(open.start + number - at))
+        }
+        Some((at, open)) if number >= at => (number + 1 - open.count, None),
+        _ => (number, None),
+    };
+    // the folders before an entry, in the order of the list of the folders
+    let before = |number: usize| match entry(number) {
+        (_, Some(folder)) => folder,
+        (at, None) => side
+            .parents
+            .get(at)
+            .map_or(side.folders.len(), |parent| parent.start),
+    };
+    let (shown_from, shown_to) = (
+        before(first),
+        if end < length {
+            before(end)
+        } else {
+            side.folders.len()
+        },
+    );
+    out.push_str("<h2>Other models</h2>\n<ul>\n");
+    more(
+        out,
+        shown_from,
+        "before",
+        shown_from.saturating_sub(1),
+        root,
+    );
+    let mut details = false;
+    for number in first..end {
+        let (at, folder) = entry(number);
+        let Some(parent) = side.parents.get(at) else {
+            continue;
+        };
+        let title = if parent.name.is_empty() {
+            "No folder"
+        } else {
+            &parent.name
+        };
+        if let Some((group, models)) = folder.and_then(|folder| side.folders.get(folder)) {
+            if !details {
+                push(
+                    out,
+                    format_args!(
+                        "<li><details open><summary>{} <b>{}</b></summary>\n<ul>\n",
+                        text(&short(title, FOLDER_NAME)),
+                        parent.models
+                    ),
+                );
+                details = true;
             }
-            out.push_str("</ul></details></li>\n");
-        } else if let Some((first, _)) = folders.first() {
-            // the link to another group is not the current page
-            out.push_str(&item(first, title, total));
+            let here = current == Some(group);
+            link(out, group, &group.title(), *models, here, root);
+        } else {
+            if details {
+                out.push_str("</ul></details></li>\n");
+                details = false;
+            }
+            if let Some((group, _)) = side.folders.get(parent.start) {
+                // the link to another group is not the current page
+                link(out, group, title, parent.models, false, root);
+            }
         }
     }
+    if details {
+        out.push_str("</ul></details></li>\n");
+    }
+    let after = side.folders.len().saturating_sub(shown_to);
+    more(out, after, "after", shown_to, root);
     out.push_str("</ul>\n");
 }
 
-fn pager(out: &mut String, group: &Group, number: usize, of: usize, root: &str) {
+/// The link to the page of the list of the folders that has the folder at `place`, for `number` folders that the
+/// side list does not show.
+fn more(out: &mut String, number: usize, word: &str, place: usize, root: &str) {
+    if number == 0 {
+        return;
+    }
+    push(
+        out,
+        format_args!(
+            "<li><a href=\"{root}{}\">{number} more folders {word}</a></li>\n",
+            folders_file(place / MOST_FOLDERS + 1)
+        ),
+    );
+}
+
+/// The file of a page of the list of the folders.
+fn folders_file(page: usize) -> String {
+    match page {
+        0 | 1 => "g/folders.html".to_string(),
+        _ => format!("g/folders-{page}.html"),
+    }
+}
+
+/// The links to the pages of a list. A long list names the first and last page, those near the current one and
+/// those in steps of powers of ten, so that the links of all pages stay short and each page is soon reached.
+fn pager(out: &mut String, file: &dyn Fn(usize) -> String, number: usize, of: usize, root: &str) {
     if of < 2 {
         return;
     }
+    let pages: BTreeSet<usize> = if of <= MOST_PAGE_LINKS {
+        (1..=of).collect()
+    } else {
+        let near = number.saturating_sub(4).max(1)..=of.min(number.saturating_add(4));
+        let steps = [10, 100, 1000, 10_000, 100_000]
+            .into_iter()
+            .flat_map(|step| [number.saturating_sub(step), number.saturating_add(step)]);
+        near.chain(steps.filter(|page| (1..=of).contains(page)))
+            .chain([1, of])
+            .collect()
+    };
     out.push_str("<nav aria-label=\"Pages\"><p>Page: ");
-    for page in 1..=of {
+    for page in pages {
         let here = if page == number {
             " aria-current=\"page\""
         } else {
@@ -546,7 +775,7 @@ fn pager(out: &mut String, group: &Group, number: usize, of: usize, root: &str) 
         };
         push(
             out,
-            format_args!("<a href=\"{root}{}\"{here}>{page}</a> ", group.file(page)),
+            format_args!("<a href=\"{root}{}\"{here}>{page}</a> ", file(page)),
         );
     }
     out.push_str("</p></nav>\n");
@@ -774,7 +1003,7 @@ fn named(record: &ModelRecord) -> Option<String> {
     let class = with_name()
         .find(|c| c.placeable)
         .or_else(|| with_name().next())?;
-    Some(class.display_name.clone())
+    Some(short(&class.display_name, MOST_TEXT))
 }
 
 /// "1 door, 2 openings".
@@ -1617,8 +1846,8 @@ fn lists(out: &mut String, record: &ModelRecord) {
             vec![
                 text(&class.class).to_string(),
                 text(&class.source).to_string(),
-                text(&class.display_name).to_string(),
-                text(&class.description).to_string(),
+                text(&short(&class.display_name, MOST_TEXT)).to_string(),
+                text(&short(&class.description, MOST_TEXT)).to_string(),
                 notes.join(", "),
             ]
         })
@@ -1834,6 +2063,14 @@ fn slug(path: &str) -> String {
         .collect();
     let hash = sha1_hex(lower.as_bytes());
     format!("{stem}_{}", hash.get(..10).unwrap_or(&hash))
+}
+
+/// The first `most` characters of the text, with a note when there are more.
+fn short(value: &str, most: usize) -> String {
+    match value.char_indices().nth(most) {
+        Some((cut, _)) => format!("{} (cut)", value.get(..cut).unwrap_or_default()),
+        None => value.to_string(),
+    }
 }
 
 /// Two decimals, never `-0.00`.

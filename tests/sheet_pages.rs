@@ -128,7 +128,12 @@ fn pages_with(options: PageOptions, records: &[ModelRecord]) -> BTreeMap<String,
     for record in records {
         files.extend(pages.add(record).unwrap());
     }
-    files.extend(pages.finish().unwrap());
+    pages
+        .finish(&mut |file| {
+            files.push(file);
+            Ok(())
+        })
+        .unwrap();
     let mut all = BTreeMap::new();
     for file in files {
         let text = String::from_utf8(file.body).unwrap();
@@ -1058,4 +1063,125 @@ fn a_label_far_from_its_door_has_a_line_to_it() {
             .any(|(x, _)| line.starts_with(&format!("x1=\"{:.0}\" y1=\"300\"", x * 100.0)));
         assert!(door, "{line}");
     }
+}
+
+/// The bytes of all files of a sheet of these records.
+fn bytes(options: PageOptions, records: &[ModelRecord]) -> usize {
+    pages_with(options, records).values().map(String::len).sum()
+}
+
+/// A model of the folder `at` without values: a damaged one.
+fn damaged(folder: &str) -> ModelRecord {
+    ModelRecord::new(format!("{folder}\\a.p3d"))
+}
+
+/// Folders below one parent and folders that each have a parent of their own.
+fn many_folders(count: usize) -> Vec<ModelRecord> {
+    (0..count)
+        .map(|at| match at % 2 {
+            0 => damaged(&format!("dz\\one\\f{at:05}")),
+            _ => damaged(&format!("dz\\p{at:05}\\x")),
+        })
+        .collect()
+}
+
+#[test]
+fn the_output_grows_with_the_number_of_folders_and_pages() {
+    let small = bytes(options(), &many_folders(1000));
+    let large = bytes(options(), &many_folders(2000));
+    assert!(large < small * 22 / 10, "{small} {large}");
+    // one folder with many pages
+    let one = |count: usize| {
+        let records: Vec<ModelRecord> = (0..count)
+            .map(|at| ModelRecord::new(format!("dz\\a\\b\\{at}.p3d")))
+            .collect();
+        bytes(options().with_per_page(1), &records)
+    };
+    let (small, large) = (one(1000), one(2000));
+    assert!(large < small * 22 / 10, "{small} {large}");
+}
+
+/// The files that the links of `from` and of the pages behind them lead to.
+fn reached(files: &BTreeMap<String, String>, from: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::from([from.to_string()]);
+    let mut todo = vec![from.to_string()];
+    while let Some(path) = todo.pop() {
+        for link in links(&files[&path]) {
+            let link = match link.strip_prefix("../") {
+                Some(below) => below,
+                None => link,
+            };
+            if link.ends_with(".html") && found.insert(link.to_string()) {
+                assert!(files.contains_key(link), "{path}: {link}");
+                todo.push(link.to_string());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn each_page_of_many_folders_is_reached_by_links() {
+    let mut records = many_folders(900);
+    records.extend((0..30).map(|at| ModelRecord::new(format!("dz\\one\\many\\{at}.p3d"))));
+    let files = pages_with(options().with_per_page(1), &records);
+    let found = reached(&files, "index.html");
+    let missing: Vec<&String> = files
+        .keys()
+        .filter(|path| path.ends_with(".html") && !found.contains(*path))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{} {:?}",
+        missing.len(),
+        &missing[..missing.len().min(5)]
+    );
+    for (path, text) in files.iter().filter(|(path, _)| path.starts_with("g/")) {
+        let nav = text.split("<nav aria-label=\"Groups\"").nth(1).unwrap();
+        let nav = nav.split("</nav>").next().unwrap();
+        assert!(
+            count(nav, "g/dir_") <= 200,
+            "{path}: {}",
+            count(nav, "g/dir_")
+        );
+    }
+    assert!(
+        files
+            .values()
+            .any(|text| text.contains("more folders after"))
+    );
+    assert!(
+        files
+            .values()
+            .any(|text| text.contains("more folders before"))
+    );
+    // a sheet with few folders has no list of the folders
+    let few = pages(&many_folders(200));
+    assert!(!few.keys().any(|path| path.starts_with("g/folders")));
+    assert!(!few.values().any(|text| text.contains("more folders")));
+}
+
+#[test]
+fn long_texts_of_the_config_are_cut_and_say_so() {
+    let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    house.classes = vec![
+        ClassUse::new("CfgVehicles/Land_House", "vanilla")
+            .with_placeable(true)
+            .with_texts("n".repeat(100_000), "d".repeat(100_000)),
+    ];
+    let files = pages(&[house]);
+    for (path, text) in &files {
+        assert!(!text.contains(&"n".repeat(501)), "{path}");
+        assert!(!text.contains(&"d".repeat(501)), "{path}");
+    }
+    let page = model_pages(&files)[0].1;
+    assert!(page.contains(&format!("{} (cut)", "d".repeat(500))), "cut");
+    let long = format!("dz\\a\\{}\\m.p3d", "f".repeat(5000));
+    let files = pages(&[ModelRecord::new(long)]);
+    let nav = files["index.html"]
+        .split("<nav aria-label=\"Groups\"")
+        .nth(1)
+        .unwrap();
+    let nav = nav.split("</nav>").next().unwrap();
+    assert!(!nav.contains(&"f".repeat(200)), "{nav}");
 }

@@ -917,6 +917,11 @@ plan, six pictures of 400 px, the doors and all measurements. A model that canno
 the reason, and the command gives the warning [`sheet-model`](warnings.md#sheet-model). The same inputs give the
 same files. The pages have no time and no path of your computer.
 
+The side list of a page shows at most 200 folders of other models, those around the current folder. A line such as
+`350 more folders after` goes to a list of all folders, with 200 folders on a page. A list with more than 20 pages
+names only the first, the last and some of the other pages. A name or description of a class with more than 500
+characters is cut and ends with `(cut)`.
+
 ### The folder of a sheet
 
 The command writes only into a folder that is missing, empty, or has a sheet. A folder with a sheet needs `-f`.
