@@ -222,21 +222,91 @@ pub(super) fn catalogue_folder<'a>(
         }
     }
     let folder = sheet_dir()?.join(hex(&hash.finalize()));
-    own_folder(&folder)?;
+    make_own_folder(&folder)?;
     Ok(folder)
 }
 
-/// An error when something else than a folder of the cache is at `path`: files in it are replaced and removed, so
-/// a symbolic link must not lead elsewhere.
+/// Makes the folder of the cache at `path`, not writable for others whatever the umask is, and checks it as
+/// [`own_folder`] does.
+pub(super) fn make_own_folder(path: &Path) -> Result<(), Error> {
+    own_folder(path)?;
+    folder_builder()
+        .recursive(true)
+        .create(path)
+        .map_err(|why| {
+            error!(
+                "cannot make {}: {why}",
+                printable(&path.display().to_string())
+            )
+        })?;
+    own_folder(path)
+}
+
+/// Makes folders of the cache: on Unix with the mode 0775, from which the umask can only take bits away.
+pub(super) fn folder_builder() -> fs::DirBuilder {
+    #[cfg_attr(not(unix), expect(unused_mut, reason = "Windows has no mode"))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o775);
+    }
+    builder
+}
+
+/// An error when something else than a folder of the cache is at `path`: files in it are replaced, removed and
+/// served, so a symbolic link must not lead elsewhere. On Unix also an error for a folder that another user owns or
+/// that all users can write to: its files can be those of another user.
 pub(super) fn own_folder(path: &Path) -> Result<(), Error> {
     let shown = || printable(&path.display().to_string());
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(meta) if meta.is_dir() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt as _;
+                let user = rustix::process::geteuid().as_raw();
+                if let Some(why) = foreign(meta.uid(), meta.mode(), user) {
+                    return Err(error!(
+                        "{} {why}; remove it, or set DAYZMAKE_CACHE to a folder of your own",
+                        shown()
+                    ));
+                }
+            }
+            Ok(())
+        }
         Ok(_) => Err(error!(
             "{} is a symbolic link or no folder; remove it",
             shown()
         )),
         Err(why) if why.kind() == ErrorKind::NotFound => Ok(()),
         Err(why) => Err(error!("{}: {why}", shown())),
+    }
+}
+
+/// Why a folder of the user `owner` with this mode is not one of the user `user`. A group that can write to it is
+/// usual, with a umask of 002.
+#[cfg(unix)]
+fn foreign(owner: u32, mode: u32, user: u32) -> Option<&'static str> {
+    if owner != user {
+        Some("is a folder of another user")
+    } else if mode & 0o002 != 0 {
+        Some("is a folder that others can write to")
+    } else {
+        None
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::foreign;
+
+    #[test]
+    fn a_folder_of_another_user_or_open_for_others_is_foreign() {
+        assert_eq!(foreign(1000, 0o40700, 1000), None);
+        assert_eq!(foreign(1000, 0o40775, 1000), None);
+        assert!(foreign(1001, 0o40700, 1000).is_some());
+        assert!(foreign(0, 0o40755, 1000).is_some());
+        assert!(foreign(1000, 0o40777, 1000).is_some());
+        assert!(foreign(1000, 0o41777, 1000).is_some());
     }
 }

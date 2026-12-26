@@ -328,6 +328,42 @@ fn a_link_in_place_of_the_picture_folder_is_refused() {
 }
 
 #[test]
+fn a_picture_folder_that_others_can_write_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let world = World::new();
+    // with an open umask, the folders that the command makes are still not open for others
+    let out = world.out("first");
+    let status = Command::new("sh")
+        .args([
+            "-c",
+            "umask 0; exec \"$0\" model sheet --dayz \"$1\" \"$2\"",
+        ])
+        .arg(env!("CARGO_BIN_EXE_dayzmake"))
+        .arg(&world.game)
+        .arg(&out)
+        .env("STEAM_ROOT", world.tmp.path().join("nosteam"))
+        .env("DAYZMAKE_CACHE", &world.cache)
+        .env("HOME", &world.home)
+        .current_dir(&world.home)
+        .output()
+        .expect("run");
+    assert!(status.status.success(), "{status:?}");
+    let folder = fs::read_dir(world.cache.join("sheet"))
+        .expect("picture folders")
+        .next()
+        .expect("one")
+        .expect("entry")
+        .path();
+    for made in [world.cache.join("sheet"), folder.clone()] {
+        let mode = fs::metadata(&made).expect("metadata").permissions().mode();
+        assert_eq!(mode & 0o002, 0, "{}", made.display());
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o777)).expect("chmod");
+    let stderr = world.refused(&[], &world.out("sheet"), &[]);
+    assert!(stderr.contains("others can write to"), "{stderr}");
+}
+
+#[test]
 fn a_folder_with_other_files_is_refused() {
     let world = World::new();
     let out = world.out("sheet");

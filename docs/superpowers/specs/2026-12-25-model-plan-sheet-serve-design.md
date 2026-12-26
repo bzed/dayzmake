@@ -246,6 +246,8 @@ says the expected disk use before it starts and stops with an error when the dis
 - All texts from game and mod files are escaped. They are untrusted.
 - Generated files hold no local path. Warnings on the page name only the path inside the game. The full text goes
   to stderr.
+- The folder of a catalogue and its versions must be folders of the user that others cannot write to, so that a
+  prepared folder in a shared place is not served.
 - The process never writes below the game or a mod. It writes only the caches.
 - Default is loopback. For the public, the guide describes a reverse proxy with TLS, or an upload of a `sheet` folder.
 - The pictures show models of Bohemia Interactive and of mod authors. The guide says that the publisher must have the

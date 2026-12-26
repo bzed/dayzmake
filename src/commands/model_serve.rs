@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use self::kept::{Kept, Published, remove_others};
 use super::model::LANGUAGE;
-use super::model_sheet::{self, Chosen, catalogue_folder, own_folder};
+use super::model_sheet::{self, Chosen, catalogue_folder, make_own_folder, own_folder};
 use crate::api::ApiContext;
 use crate::api::models::{Loaded, load_catalogue_with_build, locate_sources};
 use crate::serve::{Limits, Server, Version, serve};
@@ -704,13 +704,11 @@ impl Serving {
             ));
         }
         let versions = self.folder.join(VERSIONS);
-        own_folder(&versions)?;
-        fs::create_dir_all(&versions)
-            .map_err(|why| error!("cannot make {}: {why}", shown(&versions)))?;
+        make_own_folder(&versions)?;
         // a failed run can have left the folder of the next number: a version is always written into a new folder
         let (number, folder) = loop {
             let folder = versions.join(self.next.to_string());
-            match fs::create_dir(&folder) {
+            match model_sheet::folder_builder().create(&folder) {
                 Ok(()) => break (self.next, folder),
                 Err(why) if why.kind() == ErrorKind::AlreadyExists => {
                     self.next = self.next.saturating_add(1);
@@ -865,8 +863,7 @@ struct Lock {
 impl Lock {
     /// The lock of the folder of a catalogue, which no other process holds.
     fn take(folder: &Path) -> Result<Self, Error> {
-        own_folder(folder)?;
-        fs::create_dir_all(folder).map_err(|why| error!("cannot make {}: {why}", shown(folder)))?;
+        make_own_folder(folder)?;
         let path = folder.join(LOCK);
         let mut options = File::options();
         options.write(true);

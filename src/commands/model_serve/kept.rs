@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::commands::model_sheet::own_folder;
 use crate::serve::Version;
 use crate::sheet::{Manifest, finished};
 
@@ -125,6 +126,10 @@ impl Kept {
                 for entry in entries {
                     let entry = entry?;
                     if let Some(number) = number_of(&entry.file_name()) {
+                        // a version that another user could have made is not served
+                        if entry.file_type()?.is_dir() {
+                            own_folder(&entry.path())?;
+                        }
                         numbers.insert(number, entry.path());
                     }
                 }

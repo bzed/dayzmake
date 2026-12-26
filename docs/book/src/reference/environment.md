@@ -75,7 +75,7 @@ there).
 |---|---|
 | `$PBOPREFIX$`, `$PREFIX$` | In a source folder: the prefix and header extensions of the PBO (see [Header extensions](header-extensions.md)). `unpack` writes `$PBOPREFIX$`. |
 | `$NOBIN$`, `$NOBIN-NOTEST$` | In a source folder: they switch off rapification and binarization for `build`. |
-| `<cache>/vanilla-<branch>.json` | The index of the game scripts. `<cache>` is `$DAYZMAKE_CACHE`, else `$XDG_CACHE_HOME/dayzmake/api`, else `$HOME/.cache/dayzmake/api` (`%LOCALAPPDATA%\dayzmake\api` on Windows). dayzmake creates the folder with mode `0700`. |
+| `<cache>/vanilla-<branch>.json` | The index of the game scripts. `<cache>` is `$DAYZMAKE_CACHE`, else `$XDG_CACHE_HOME/dayzmake/api`, else `$HOME/.cache/dayzmake/api` (`%LOCALAPPDATA%\dayzmake\api` on Windows). dayzmake creates the folder with mode `0700`. Do not put the cache in a folder where other users can write. |
 | `<cache>/mod-<name>-<branch>-<hash>.json` | The index of one mod. |
 | `<cache>/config-vanilla-<branch>.json`, `<cache>/config-mod-<name>-<branch>-<hash>.json` | The config index of the game and of one mod (`api config` and `model`). |
 | `<cache>/shapes-vanilla-<branch>.json`, `<cache>/shapes-mod-<name>-<branch>-<hash>.json` | The sizes of the models of the game and of one mod (`model`). |
@@ -92,6 +92,11 @@ more warning of this name says so. To see all warnings of a build, use `--refres
 dayzmake shows at most ten warnings of each name. If dayzmake cannot find or write the cache folder, it gives a
 warning ([`api-cache`](warnings.md#api-cache)). The query still runs on the index that dayzmake built in memory.
 You can delete cache files at any time. `--refresh` rebuilds them. `api update` rebuilds the script indexes.
+
+Do not put the cache in a folder where other users can write. They can prepare files that dayzmake then reads and
+serves. On Linux and macOS, `model sheet` and `model serve` stop with an error for a folder of a catalogue that
+another user owns, or that all users can write to. A folder that the group can write to is accepted. This check is
+only for the folders of the catalogues and of their versions.
 
 ## Network
 

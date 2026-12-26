@@ -1152,6 +1152,42 @@ fn a_link_in_place_of_the_catalogue_is_refused() {
 }
 
 #[test]
+fn a_cache_folder_that_others_can_write_is_refused() {
+    let Some(world) = isolated("a_cache_folder_that_others_can_write_is_refused") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.update();
+    drop(run);
+    let folder = world.catalogues()[0].clone();
+    let versions = folder.join("versions");
+    let version = names(&versions)
+        .first()
+        .map(|name| versions.join(name))
+        .expect("a version");
+    let open = || {
+        let mut args = ServeArgs::default();
+        args.listen = Some("127.0.0.1:0");
+        Serving::open(
+            world.context(),
+            args,
+            Settings::default(),
+            &mut |_| {},
+            &mut Warnings::new(),
+        )
+    };
+    for prepared in [&folder, &versions, &version] {
+        read_only(prepared, 0o777);
+        let error = open().err().expect("others can write").to_string();
+        assert!(error.contains("others can write to"), "{error}");
+        assert!(prepared.exists());
+        // a group, as with a umask of 002, is fine
+        read_only(prepared, 0o775);
+        drop(open().expect("the group can write"));
+    }
+}
+
+#[test]
 fn only_versions_are_removed() {
     let Some(world) = isolated("only_versions_are_removed") else {
         return;
