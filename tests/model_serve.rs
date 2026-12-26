@@ -18,7 +18,7 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -1019,11 +1019,9 @@ fn a_skipped_mod_is_said_once() {
     assert_eq!(notes.matches("skipping mod cf").count(), 1, "{notes}");
 }
 
-#[test]
-fn a_game_that_moves_is_found_again() {
-    let Some(world) = isolated("a_game_that_moves_is_found_again") else {
-        return;
-    };
+/// The game is in a Steam library, is served, and moves to another library. With `leave_folder`, the empty
+/// folder of the game stays where it was, as Steam can leave it.
+fn serve_a_game_that_moves(world: &World, leave_folder: bool) {
     let steam = world.root.join("nosteam");
     let second = world.root.join("library");
     let manifest = b"\"AppState\"\n{\n\t\"installdir\"\t\"DayZ\"\n\t\"buildid\"\t\"1\"\n}\n";
@@ -1065,8 +1063,109 @@ fn a_game_that_moves_is_found_again() {
         second.join("steamapps/appmanifest_221100.acf"),
     )
     .expect("manifest");
+    if leave_folder {
+        fs::create_dir(steam.join("steamapps/common/DayZ")).expect("old folder");
+    }
     serving.check(&mut |line| lines.push(line), &mut warnings);
     assert!(!lines.is_empty(), "{:?}", warnings.warnings());
+}
+
+#[test]
+fn a_game_that_moves_is_found_again() {
+    let Some(world) = isolated("a_game_that_moves_is_found_again") else {
+        return;
+    };
+    serve_a_game_that_moves(&world, false);
+}
+
+#[test]
+fn a_game_that_moves_and_leaves_its_folder_is_found_again() {
+    let Some(world) = isolated("a_game_that_moves_and_leaves_its_folder_is_found_again") else {
+        return;
+    };
+    serve_a_game_that_moves(&world, true);
+}
+
+/// The reads of the free space until [`lose_lock`] removes the lock file; 0 for never.
+static LOSE_AT: AtomicU64 = AtomicU64::new(0);
+/// Whether that read then fails, so that the write of the version fails.
+static LOSE_FAILS: AtomicBool = AtomicBool::new(false);
+
+fn lose_lock(folder: &Path) -> std::io::Result<u64> {
+    let left = LOSE_AT.load(Ordering::Relaxed);
+    LOSE_AT.store(left.saturating_sub(1), Ordering::Relaxed);
+    if left == 1 {
+        fs::remove_file(folder.join("serve.lock"))?;
+        if LOSE_FAILS.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("no free space to read"));
+        }
+    }
+    Ok(1 << 50)
+}
+
+/// Loses the lock while the version after a complete run is written; with `fails`, the write fails too.
+fn lose_the_lock_during_a_write(world: &World, fails: bool) {
+    LOSE_FAILS.store(fails, Ordering::Relaxed);
+    let mut run = Run::open(world, &[], Settings::default().with_free_space(lose_lock));
+    run.update();
+    run.take();
+    let versions = world.catalogues()[0].join("versions");
+    assert_eq!(names(&versions), ["1", "2"]);
+    // the first read is that of the run before the versions, the second that of the write of the version
+    LOSE_AT.store(2, Ordering::Relaxed);
+    let error = run
+        .serving
+        .update(&mut |line| panic!("{line}"), &mut run.warnings)
+        .expect_err("no lock")
+        .to_string();
+    assert!(error.contains("removed during the run"), "{error}");
+    // nothing is removed by its path: another process can own the path now
+    assert_eq!(names(&versions), ["1", "2", "3"]);
+}
+
+#[test]
+fn a_lock_that_is_lost_during_a_write_publishes_nothing() {
+    let Some(world) = isolated("a_lock_that_is_lost_during_a_write_publishes_nothing") else {
+        return;
+    };
+    lose_the_lock_during_a_write(&world, false);
+}
+
+#[test]
+fn a_write_that_fails_without_the_lock_removes_nothing() {
+    let Some(world) = isolated("a_write_that_fails_without_the_lock_removes_nothing") else {
+        return;
+    };
+    lose_the_lock_during_a_write(&world, true);
+}
+
+#[test]
+fn a_failure_without_a_version_says_so_again() {
+    let Some(world) = isolated("a_failure_without_a_version_says_so_again") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default().with_free_space(free));
+    run.update();
+    world.structures(&[("a.p3d", 1.5), ("b.p3d", 1.75)]);
+    FREE.store(900_000_000, Ordering::Relaxed);
+    run.check();
+    run.check();
+    let notes = run.notes();
+    assert_eq!(
+        notes
+            .matches("the last version stays: not enough disk")
+            .count(),
+        1,
+        "{notes}"
+    );
+    // the cache is lost: the same reason, but no version stays
+    fs::remove_dir_all(world.cache.join("sheet")).expect("delete");
+    run.check();
+    run.check();
+    let notes = run.notes();
+    let none = "The update failed, and there is no version to serve: not enough disk";
+    assert_eq!(notes.matches(none).count(), 1, "{notes}");
+    assert_eq!(run.get("/").0, 404);
 }
 
 #[test]

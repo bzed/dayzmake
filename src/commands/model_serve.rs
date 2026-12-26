@@ -244,8 +244,8 @@ pub struct Serving {
     redraw: bool,
     /// The warnings that were found, see [`Once`].
     said: BTreeSet<[u8; 20]>,
-    /// The failure that was said last.
-    failure: Option<String>,
+    /// The failure that was said last: whether there was a version, and the reason.
+    failure: Option<(bool, String)>,
     _server: Server,
     /// Locked as long as this lives; [`None`] when it was lost and could not be taken again.
     lock: Option<Lock>,
@@ -432,6 +432,11 @@ impl Serving {
         self.interval
     }
 
+    /// Whether the lock file is still the locked one.
+    fn is_locked(&self) -> bool {
+        self.lock.as_ref().is_some_and(Lock::is_own)
+    }
+
     /// Whether there is a version to serve.
     fn has_version(&self) -> bool {
         self.kept.current().is_some()
@@ -477,17 +482,17 @@ impl Serving {
         }
     }
 
-    /// Whether the game folder of the last load is gone and the game is in another one.
+    /// Whether the game is now in another folder than that of the last load. The old folder can still be there:
+    /// Steam can leave it empty. With `--dayz`, the folder is always the same.
     fn has_moved(&self) -> bool {
         // the warnings of the search come again with the run
-        !self.game.is_dir()
-            && locate_sources(&self.ctx, &mut Silent)
-                .is_ok_and(|sources| sources.first().is_some_and(|(_, game)| *game != self.game))
+        locate_sources(&self.ctx, &mut Silent)
+            .is_ok_and(|sources| sources.first().is_some_and(|(_, game)| *game != self.game))
     }
 
     /// Drops the complete version whose time is over at `now`, see [`Settings::keep_complete`].
     pub fn expire(&mut self, now: Instant) {
-        if self.lock.as_ref().is_some_and(Lock::is_own) && self.kept.expire(now) {
+        if self.is_locked() && self.kept.expire(now) {
             self.serve_kept();
             remove_others(&self.folder.join(VERSIONS), &self.kept.folders());
         }
@@ -496,7 +501,7 @@ impl Serving {
     /// Makes sure that the lock file and the current version are the own ones. When the cache was removed, takes
     /// the lock again and reads what is there; true then.
     fn hold(&mut self, warnings: &mut dyn WarningSink) -> Result<bool, Error> {
-        let own = self.lock.as_ref().is_some_and(Lock::is_own);
+        let own = self.is_locked();
         if own && self.kept.current().is_none_or(Published::is_there) {
             return Ok(false);
         }
@@ -523,13 +528,18 @@ impl Serving {
         *self.served.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(self.kept.table());
     }
 
-    /// Says why the last version stays, once for each reason.
+    /// Says why the run failed and whether a version stays, once for each reason and state.
     fn fail(&mut self, why: &Error, warnings: &mut dyn WarningSink) {
         let why = printable(&why.to_string());
-        let reason = reason_of(&why);
+        let reason = (self.has_version(), reason_of(&why));
         if self.failure.as_ref() != Some(&reason) {
+            let state = if reason.0 {
+                "the last version stays"
+            } else {
+                "there is no version to serve"
+            };
             warnings.warn(Warning::note(format!(
-                "The update failed, and the last version stays: {why}"
+                "The update failed, and {state}: {why}"
             )));
             self.failure = Some(reason);
         }
@@ -761,10 +771,9 @@ impl Serving {
         complete: bool,
         out: &mut dyn FnMut(String),
     ) -> Result<(), Error> {
-        if !self.lock.as_ref().is_some_and(Lock::is_own) {
-            return Err(error!(
-                "the cache of the catalogue was removed during the run"
-            ));
+        let removed = || error!("the cache of the catalogue was removed during the run");
+        if !self.is_locked() {
+            return Err(removed());
         }
         let versions = self.folder.join(VERSIONS);
         make_own_folder(&versions)?;
@@ -779,12 +788,15 @@ impl Serving {
                 Err(why) => return Err(error!("cannot make {}: {why}", shown(&folder))),
             }
         };
-        let manifest = self
-            .write_version(&folder, source, records, complete)
-            .inspect_err(|_| {
-                // what stays is removed after the next version
-                let _ = fs::remove_dir_all(&folder);
-            })?;
+        let written = self.write_version(&folder, source, records, complete);
+        // a write takes long; without the lock, the paths below the folder can be those of another process
+        if !self.is_locked() {
+            return Err(removed());
+        }
+        let manifest = written.inspect_err(|_| {
+            // what stays is removed after the next version
+            let _ = fs::remove_dir_all(&folder);
+        })?;
         let drawn = records.iter().map(|r| r.pictures.len()).sum();
         let version = Published {
             folder,
@@ -835,7 +847,7 @@ impl Serving {
 
     /// Removes the pictures that the run and the kept versions do not use.
     fn remove_pictures(&self, models: Vec<String>, warnings: &mut dyn WarningSink) {
-        if !self.lock.as_ref().is_some_and(Lock::is_own) {
+        if !self.is_locked() {
             return;
         }
         let keep = self
