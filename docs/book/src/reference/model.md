@@ -884,6 +884,62 @@ Make the selections with Find Components in Object Builder before you use the pl
 Rules compute the doors and openings from the collision mesh, so they can
 be wrong. See [Shipped corrections](#shipped-corrections).
 
+## dayzmake model sheet
+
+Write a catalogue of models into a folder, as static web pages. Use it to choose buildings for a map. The guide
+[A catalogue of models](../guides/model-catalogue.md) shows the work.
+
+<div class="synopsis">
+
+```text
+dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-v`, `--verbose` | off | Print one line for each source that was read. |
+| `-f`, `--force` | off | Replace the sheet that the folder has. |
+| `--experimental` | off | Use the experimental branch. |
+| `--dayz <dir>` | the Steam install | A DayZ client or server folder. The pages then say `build unknown`. |
+| `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
+| `--refresh` | off | Read all models and configs again, and draw all pictures again. |
+| `--all` | off | All models, not only the buildings. |
+| `--threads <n>` | 4 | The threads that read and draw. Without it, 4 or the number of processors when that is smaller. |
+
+Without a `<name>`, the sheet has the buildings. With names, it has exactly these models. A name is a class name, a
+model path or a regular expression on the model path, tried in this sequence. A name without a model is an error.
+`--all` together with a name is an error.
+
+The sheet has one list page for each group of models and one page for each model. A page of a model has the floor
+plan, six pictures of 400 px, the doors and all measurements. A model that cannot be read or drawn has a page with
+the reason, and the command gives the warning [`sheet-model`](warnings.md#sheet-model). The same inputs give the
+same files. The pages have no time and no path of your computer.
+
+### The folder of a sheet
+
+The command writes only into a folder that is missing, empty, or has a sheet. A folder with a sheet needs `-f`.
+
+- `sheet.json` lists each file of the sheet with its size, its SHA-1 and its content type. The command writes it
+  last.
+- While the command writes, the folder has no `sheet.json`. It has `sheet.partial`, which names the files of the
+  sheet. So a later run knows a folder of a run that did not finish. Run the command again with `-f`.
+- The command replaces and removes only files that `sheet.json` or `sheet.partial` name. It leaves all other
+  files. It stops with an error when another file is at the path of a file of the sheet.
+- The command stops with an error when `sheet.json` or `sheet.partial` is damaged, or names a path that leaves the
+  folder or goes through a symbolic link.
+- A run that was stopped by force can leave a temporary file with `.dayzmake-tmp-` in its name. You can delete it.
+
+```text
+$ dayzmake model sheet catalogue
+Sheet:      660 models, 5207 files in catalogue
+```
+
+The pictures are also kept in the [cache](environment.md), in the folder `sheet`. There is one folder for each
+selection, list of mods and branch. A later run draws a model again only when a file of its pictures changed.
+This cache has no limit of its size. You can delete it at any time.
+
 ## dayzmake model find
 
 Search all objects by words, a regular expression and size.

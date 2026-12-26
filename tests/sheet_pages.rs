@@ -1010,3 +1010,52 @@ fn a_small_model_has_a_size_that_is_not_zero() {
     let files = pages(&[thing("dz\\a\\b\\pen.p3d", 0.04)]);
     assert!(files["index.html"].contains("0.04 \u{d7} 0.04 m, 1.00 m high"));
 }
+
+/// A building with these ways in and no inner door.
+fn with_doors(at: &[(f64, f64)]) -> ModelRecord {
+    let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let shape = &mut house.building.as_mut().unwrap().shape;
+    shape.inner_doors.clear();
+    shape.entrances = at
+        .iter()
+        .map(|&at| Entrance::new(at, (0.0, -1.0), 0.5, EntranceKind::Opening))
+        .collect();
+    house
+}
+
+#[test]
+fn a_plan_numbers_at_most_500_doors_and_says_so() {
+    let row = |count: u32| -> Vec<(f64, f64)> {
+        (0..count).map(|at| (f64::from(at) * 5.0, -3.0)).collect()
+    };
+    let sentence = "The plan numbers the first 500 doors.";
+    let page = one_model_page(&[with_doors(&row(500))]);
+    assert_eq!(numbers_of(&page).len(), 500);
+    assert!(!page.contains(sentence));
+    let page = one_model_page(&[with_doors(&row(501))]);
+    assert_eq!(numbers_of(&page).len(), 500);
+    assert!(page.contains(sentence));
+}
+
+#[test]
+fn a_label_far_from_its_door_has_a_line_to_it() {
+    let overlay = |page: &str| {
+        let part = page.split("class=\"numbers\"").nth(1).unwrap();
+        part.split("</svg>").next().unwrap().to_string()
+    };
+    let page = one_model_page(&[with_doors(&[(0.0, -3.0)])]);
+    assert!(!overlay(&page).contains("<line "), "{page}");
+    // a crowd of doors: some labels have to stand farther away
+    let crowd: Vec<(f64, f64)> = (0..12).map(|at| (f64::from(at) * 0.6, -3.0)).collect();
+    let drawn = overlay(&one_model_page(&[with_doors(&crowd)]));
+    let labels = drawn.matches("<rect ").count();
+    let lines: Vec<&str> = drawn.split("<line ").skip(1).collect();
+    assert!(!lines.is_empty() && lines.len() < labels, "{drawn}");
+    for line in lines {
+        // it starts at its door
+        let door = crowd
+            .iter()
+            .any(|(x, _)| line.starts_with(&format!("x1=\"{:.0}\" y1=\"300\"", x * 100.0)));
+        assert!(door, "{line}");
+    }
+}

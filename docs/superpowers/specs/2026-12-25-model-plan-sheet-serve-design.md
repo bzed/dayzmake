@@ -206,12 +206,15 @@ A model without a Geometry LOD has no plan. `model plan` then gives an error, an
   during an update), the server keeps the last version and the command prints why.
 - Output has no timestamps. The page shows the build of the game and the names of the mods.
 
-Estimates from 668 pictures of 400 px (120 kB each, about 0.12 s each):
+Measured with `model sheet` of the game (build 27408730, pictures of 400 px, on a machine with a load of 10 to 15):
 
-| | Models | Pictures | First run, 4 threads | Disk |
-|---|---|---|---|---|
-| buildings | about 600 | 3,600 | 2 minutes | 0.4 GB |
-| all | about 10,600 | 64,000 | 30 minutes | 8 GB |
+| | Models | Files | First run | Folder | Picture cache | Peak memory |
+|---|---|---|---|---|---|---|
+| buildings, 4 threads | 660 | 5,207 (3,905 pictures) | 67 s | 0.29 GB | 0.26 GB | 1.2 GB |
+| all, 2 threads | 10,623 | 69,370 | 10 minutes | 2.2 GB | 2.2 GB | 1.1 GB |
+
+A second run of the buildings with stored pictures takes 9 s. So a sheet needs its folder and the same size again in the
+cache.
 
 The pictures are lossless WebP. For 300 pictures of 50 buildings, it needs 32 % less space than PNG (66 kB and
 97 kB for each picture). `serve --all`

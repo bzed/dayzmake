@@ -92,7 +92,7 @@ In file …/badmod/addons/entry.pbo: warning: skipping the stringtable stringtab
 
 Raised by: `api`, `model` (also the pictures of `model render`), `mcp` (also `model_render`).
 
-dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower. When `model render` or `model_render` cannot store a picture, it still gives the picture.
+dayzmake cannot find, create or write the cache folder, or it cannot write a cache file. The query still runs on the new index. The next run is slower. When `model render` or `model_render` cannot store a picture, it still gives the picture. `model sheet` gives this warning when it cannot remove the unused pictures of its cache.
 
 ```text
 warning: cannot create the cache directory /proc/nope/x: No such file or directory (os error 2); the index is built without a cache [api-cache]
@@ -1015,7 +1015,8 @@ warning: The textures need more than 536870912 bytes; "dz\data\a_co.paa" and the
 
 ## sheet-model
 
-Raised by: the library function `sheet::sheet` of `dayzmake-core` (features `index` and `render`).
+Raised by: `model sheet`, and the library function `sheet::sheet` of `dayzmake-core` (features `index` and
+`render`).
 
 A part of the record of a model is missing. The model is not found, or it does not read, or it has no floor plan.
 The record of the model has the reason in `problems`. The function raises one warning for each problem. The warning

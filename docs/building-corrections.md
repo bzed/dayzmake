@@ -270,6 +270,7 @@ agent writes the data file and runs `accept`.
    must be empty. A `missing` model that you keep for one release can stay. `not_reviewed` can have the models that
    step 3 lets you leave. `status` says `0 to do` and exits with 0 only when all six lists are empty.
 2. Run `building-corrections show` again for each model with a changed entry, and look at `plan.png`.
+   For a view of all changed models, run `dayzmake model sheet <folder> <model>...` and read their pages.
 3. Run `make test`.
 4. Commit with the subject `fix(core): corrections for DayZ build <n>`. In the body, give the numbers of the changed,
    added, removed and accepted entries, and the lengths of the lists that are left.

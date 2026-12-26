@@ -19,6 +19,8 @@ pub mod model_edit;
 pub mod model_json;
 /// `model plan`: the floor plan of a model.
 pub mod model_plan;
+/// `model sheet`: a catalogue of models in a folder.
+pub mod model_sheet;
 /// `dayzmake navmesh`.
 pub mod navmesh;
 /// `dayzmake inspect` for models.

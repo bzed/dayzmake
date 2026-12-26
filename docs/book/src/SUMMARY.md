@@ -13,6 +13,7 @@
 - [Textures and model checks](guides/textures.md)
 - [Looking up the script API](guides/script-api.md)
 - [Placing objects](guides/place-objects.md)
+- [A catalogue of models](guides/model-catalogue.md)
 - [Editing models](guides/edit-models.md)
 - [Navigation meshes for a terrain mod](guides/navmesh.md)
 - [Using dayzmake from an MCP client](guides/mcp.md)

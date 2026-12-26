@@ -39,6 +39,7 @@ Usage:
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+    dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -74,7 +75,8 @@ Commands:
                 mods lists the installed mods.
     model       The size, the ground, the placement height, the pictures and the floor plans of
                 models: info, render and plan for one class, model path or .p3d file, find to
-                search all models of the game and of the mods. check finds the faults of MLOD
+                search all models of the game and of the mods. sheet writes a catalogue of
+                models as web pages into a folder. check finds the faults of MLOD
                 models (files or folders) and diff lists what is different between two of them.
                 edit changes one of them: its proxies, faces, mass and memory points. export
                 writes one as JSON and import makes a model from JSON.
@@ -130,7 +132,8 @@ Options:
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
     --all                       api sub: include indirect subclasses. model find: also list the classes
-                                      that cannot be placed (scope 0 or missing).
+                                      that cannot be placed (scope 0 or missing). model sheet: all models,
+                                      not only the buildings.
     --regex <regex>             model find: a regular expression on the names, folders and descriptions.
     --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
                                       part is no limit (x2x limits the height).
@@ -164,6 +167,8 @@ Options:
     --skip-existing             navmesh generate: leave out the tiles that --base already has.
     --checkpoint <n>            navmesh generate: save the target after every n finished tiles (0: off).
     --threads <n>               navmesh generate: builder threads, at most 256 (default: cores - 1, at least 1).
+                                model sheet: threads that read and draw (default: 4, or the number of
+                                processors when that is smaller).
     --connections <n>           navmesh generate: connections to the data servers, at most 256 (default: one per server).
     --sea-level <m>             navmesh generate: sea level in metres instead of the server's deep sea height.
     --doors <state>             navmesh generate: door state baked into the mesh: closed (default), open or enabled.

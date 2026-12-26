@@ -1,7 +1,8 @@
 //! The static pages of a catalogue of models, made from the records of [`dayzmake_core::sheet`].
 //!
 //! [`Pages`] takes one [`ModelRecord`](dayzmake_core::sheet::ModelRecord) at a time and gives the files of the
-//! site. It reads and writes no file. The same records give the same bytes.
+//! site. It reads and writes no file. The same records give the same bytes. [`Store`] writes the files into the
+//! folder of a sheet.
 //!
 //! All texts of a record come from files of the game or of a mod, so they are untrusted. The pages escape them and
 //! show control characters and bidirectional control characters as `\u{..}`. No page has an inline script or an
@@ -10,8 +11,11 @@
 //! The pages name the pictures of a record as [`picture_path`] does. The caller puts the pictures there.
 
 mod pages;
+mod store;
 
 pub use pages::Pages;
+pub(crate) use store::hex;
+pub use store::{Manifest, ManifestFile, Store};
 
 use dayzmake_core::plan::PlanOptions;
 use dayzmake_core::sheet::Picture;
