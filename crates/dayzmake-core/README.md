@@ -132,6 +132,7 @@ The `sheet` module needs the features `index` and `render`. It gives the data of
   `SheetOptions` has the number of threads, the options of the plan and the filter of the buildings.
 
 A model that cannot be read has a record that says why, and the warning `sheet-model`.
+A model file that changed after `index::load` also has such a record, without a plan, a building or pictures.
 
 With `SheetOptions::pictures`, each record also has six pictures of its model: front, right, back, left and two
 angled views, as lossless WebP files of 400 pixels in a folder of the caller (`PictureOptions`). The pictures show
@@ -195,6 +196,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `render::LookupAssets`: in 0.7.3, the files of a PBO whose header did not fit any more in the 256 MiB of the kept
+  headers were errors. Now the headers that were used longest ago are dropped to make room.
 - New module `index::load` (#200):
   - `load` gives the catalogue of a game folder and of mod folders, with the files, the config, the folder of each
     source and the stamps of the PBOs (`Inputs`, with `current` for the stamps of now). `LoadOptions` has the
