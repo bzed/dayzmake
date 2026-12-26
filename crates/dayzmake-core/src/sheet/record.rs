@@ -1,8 +1,9 @@
 //! The record of one model.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Error;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::pictures::{self, Picture, PictureOptions};
@@ -37,9 +38,13 @@ pub struct ClassUse {
     /// axes of the file.
     pub reversed: bool,
     /// The name of the class in the game; empty without one.
-    pub display_name: String,
-    /// The short description of the class; empty without one.
-    pub description: String,
+    ///
+    /// The texts of one run are shared: classes that inherit one text hold one copy of it, so the copies of all
+    /// records of a hostile mod cannot take more memory than its texts.
+    pub display_name: Arc<str>,
+    /// The short description of the class; empty without one. Its copies are shared as those of
+    /// [`ClassUse::display_name`].
+    pub description: Arc<str>,
     /// The start state of the class hides all parts, as
     /// [`CatalogueEntry::all_parts_hidden`](crate::index::catalogue::CatalogueEntry::all_parts_hidden).
     pub all_parts_hidden: bool,
@@ -54,8 +59,8 @@ impl ClassUse {
             source: source.into(),
             placeable: false,
             reversed: false,
-            display_name: String::new(),
-            description: String::new(),
+            display_name: Arc::from(""),
+            description: Arc::from(""),
             all_parts_hidden: false,
         }
     }
@@ -78,8 +83,8 @@ impl ClassUse {
     #[must_use]
     pub fn with_texts(
         mut self,
-        display_name: impl Into<String>,
-        description: impl Into<String>,
+        display_name: impl Into<Arc<str>>,
+        description: impl Into<Arc<str>>,
     ) -> Self {
         self.display_name = display_name.into();
         self.description = description.into();
@@ -340,6 +345,8 @@ pub fn sheet(
     let classes = classes(loaded);
     let candidates = Candidates::new(loaded, &options.buildings);
     let indexed = indexed(loaded);
+    // one run of the drawings: the limits of work of the mods, and the proxies that its models share
+    let run = pictures.map(|pictures| pictures::Run::new(loaded, pictures, &indexed));
     let with_classes = |model: &str, mut done: Done| {
         done.0.classes = classes.get(&model_key(model)).cloned().unwrap_or_default();
         done
@@ -356,17 +363,20 @@ pub fn sheet(
                 record_of(loaded, model, options, &indexed, assets, &mut raised);
             record.is_building = candidates.contains(&record.model, &record.source)
                 && record.building.as_ref().is_some_and(|b| is_short(&b.shape));
-            let drawn = pictures.filter(|_| !changed).map_or(Ok(()), |options| {
-                let class = textured.get(&model_key(&record.model)).copied();
-                let (made, whole) =
-                    pictures::guarded(&mut record, &mut raised, |record, warnings| {
-                        pictures::make(loaded, record, class, options, &indexed, assets, warnings)
-                    });
-                if !whole {
-                    *assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+            let drawn = match (&run, changed) {
+                (Some(run), false) => {
+                    let class = textured.get(&model_key(&record.model)).copied();
+                    let (made, whole) =
+                        pictures::guarded(&mut record, &mut raised, |record, warnings| {
+                            run.make(record, class, assets, warnings)
+                        });
+                    if !whole {
+                        *assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+                    }
+                    made
                 }
-                made
-            });
+                _ => Ok(()),
+            };
             if pictures.is_some() {
                 if changed {
                     record.picture_state = PictureState::Failed;
@@ -410,15 +420,27 @@ fn set_picture_state(record: &mut ModelRecord) {
 }
 
 /// The classes that use each model, by the key of the model, in the order of [`class_order`].
+///
+/// The texts of the classes of one run are shared: a text that two classes have, also one that they inherit from
+/// one class, is one `Arc` for the whole run. The clone of the classes of a record then copies no text.
 fn classes(loaded: &Loaded) -> BTreeMap<String, Vec<ClassUse>> {
     let mut classes: BTreeMap<String, Vec<ClassUse>> = BTreeMap::new();
+    let mut texts: BTreeSet<Arc<str>> = BTreeSet::new();
+    let mut share = |text: &str| -> Arc<str> {
+        if let Some(known) = texts.get(text) {
+            return Arc::clone(known);
+        }
+        let text: Arc<str> = Arc::from(text);
+        texts.insert(Arc::clone(&text));
+        text
+    };
     for entry in loaded.catalogue.entries() {
         if let Some(class) = &entry.class {
             let of_model = classes.entry(model_key(&entry.model)).or_default();
             let class = ClassUse::new(class, &entry.source)
                 .with_placeable(entry.placeable)
                 .with_reversed(entry.reversed)
-                .with_texts(&entry.display_name, &entry.description)
+                .with_texts(share(&entry.display_name), share(&entry.description))
                 .with_all_parts_hidden(entry.all_parts_hidden);
             of_model.push(class);
         }

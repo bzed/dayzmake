@@ -155,6 +155,13 @@ all parts in the axes of the model file, with the textures of the first placeabl
   asked for, with their PBOs. The names that it did not find are in the list too.
 - With `PictureOptions::draw` off, a run draws nothing and gives only the stored pictures.
 - One folder is for one selection, one set of mods and one set of options.
+- The drawing work has two limits: `PictureOptions::max_work` for one model, and `PictureOptions::max_mod_work` for
+  all models of one mod together. Each model of the mod gets an equal part: the limit divided by the number of model
+  files of the mod, which comes from the catalogue and not from the selection. A model of the game that draws a
+  `.p3d` file of a mod has a quarter of `max_work` instead, which is enough for the models of the game. A model above a limit has no pictures, and its problem names the limit.
+- A proxy model that many models use is read once for a whole run: the run keeps at most 64 MiB of proxy models,
+  with at most 16 MiB for one file.
+- The texts of the classes are shared: classes that inherit one name or one description hold one `Arc` of it.
 - Call `sheet::remove_unused_pictures` only after a complete run. It removes the lists of other models and the
   pictures that no list names. Give it the SHA-1 of each picture that you still use (`UnusedOptions`). A picture
   that is younger than 10 minutes stays.
@@ -271,7 +278,24 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   and each closed part that no component holds. Before, the volume of the whole mesh hid a turned part that touches a
   healthy one. The finding `model-part-inside-out` names the component of the first turned part.
 - New: `sheet::PictureOptions::max_work`, the limit of work for all pictures of one model. A model above it has no
-  pictures. There is no limit for a whole run.
+  pictures. The models of one mod have a second limit together, `sheet::PictureOptions::max_mod_work`.
+- New: `sheet::PictureOptions::max_mod_work`, the limit of work for all models of one mod together. Each model of
+  the mod gets an equal part: the limit divided by the number of model files that the source of the model wins in the
+  catalogue. The part does not depend on the number of threads, on the selection or on the stored pictures, so the
+  same inputs give the same pictures. A mod that gets one model more draws a model that it had only when the smaller
+  part changes whether that model has pictures. The
+  work of a model for this limit is the work of its shots and the bytes of its `.p3d` files, and the bytes alone stop
+  the reading of more proxy models. A model above its part has no pictures, and its problem says so. The stored
+  lists are made again, because `LIST_FORMAT` is 2.
+- A model of the game that draws a `.p3d` file of a mod has a quarter of `sheet::PictureOptions::max_work` instead of
+  a part of the limit of the mod. The quarter is enough for the models of the game. The problem names this limit,
+  and not the mod.
+- `sheet::ClassUse::display_name` and `sheet::ClassUse::description` are `Arc<str>`, a breaking change: a run keeps
+  one copy of each text, so classes that inherit one text share it. `ClassUse::with_texts` takes
+  `impl Into<Arc<str>>`.
+- `sheet` reads the bytes of a proxy model once for all models of one run, also with several threads. A run keeps at
+  most 64 MiB, with at most 16 MiB for one file, and the file that was used longest ago leaves first. A hit gives the
+  same bytes as a reading, so it changes no picture and no list.
 - `error::printable` also escapes the bidirectional control characters, the line and paragraph separators and the
   characters without a width, so that a name from a mod cannot turn or hide text on a terminal. New:
   `error::is_deceptive`, the list of these characters.

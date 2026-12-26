@@ -15,6 +15,7 @@ mod house_mlod;
 use std::fs::{self, File};
 use std::io::{Cursor, Error};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use dayzmake_core::building::{BuildingFilter, Category, Meshes};
 use dayzmake_core::index::cache::CacheOptions;
@@ -102,6 +103,14 @@ class CfgVehicles {
         descriptionShort = "A hall.";
         model = "\DZ\Structures\HALL.p3d";
     };
+    class Land_Texts : HouseNoDestruct {
+        scope = 0;
+        displayName = "Shared name";
+        descriptionShort = "One text for three classes.";
+        model = "\dz\structures\texts.p3d";
+    };
+    class Land_Texts_A : Land_Texts { scope = 2; };
+    class Land_Texts_B : Land_Texts { scope = 0; };
 };
 "#;
 
@@ -142,6 +151,7 @@ impl Install {
                 ("walls\\room.p3d", &room),
                 ("tiny.p3d", &block(2.0, 3.0, 2.0)),
                 ("flat.p3d", &block(5.0, 1.0, 5.0)),
+                ("texts.p3d", &block(5.0, 1.0, 5.0)),
                 ("long.p3d", &block(160.0, 3.0, 4.0)),
                 ("broken.p3d", b"MLOD and nothing"),
             ],
@@ -500,9 +510,40 @@ fn a_class_use_has_the_texts_of_the_class() {
     let record = one(&install.load(), "Land_Hall_Too");
     let class = &record.classes[1];
     assert_eq!(class.class, "CfgVehicles/Land_Hall_Too");
-    assert_eq!(class.display_name, "Hall");
-    assert_eq!(class.description, "A hall.");
+    assert_eq!(&*class.display_name, "Hall");
+    assert_eq!(&*class.description, "A hall.");
     assert!(!class.all_parts_hidden);
+}
+
+#[test]
+fn two_classes_with_one_inherited_text_share_it() {
+    let install = Install::new();
+    let record = one(&install.load(), "Land_Texts_A");
+    let classes: Vec<_> = record.classes.iter().map(|c| c.class.as_str()).collect();
+    assert_eq!(
+        classes,
+        [
+            "CfgVehicles/Land_Texts",
+            "CfgVehicles/Land_Texts_A",
+            "CfgVehicles/Land_Texts_B"
+        ]
+    );
+    // the three classes inherit the texts of `Land_Texts`: the record keeps one copy of them
+    let first = &record.classes[0];
+    assert_eq!(&*first.display_name, "Shared name");
+    assert_eq!(&*first.description, "One text for three classes.");
+    for class in &record.classes[1..] {
+        assert!(
+            Arc::ptr_eq(&class.display_name, &first.display_name),
+            "{}",
+            class.class
+        );
+        assert!(
+            Arc::ptr_eq(&class.description, &first.description),
+            "{}",
+            class.class
+        );
+    }
 }
 
 #[test]

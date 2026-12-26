@@ -16,7 +16,9 @@ to choose buildings for a map. There are two commands:
 
 The first run draws six pictures of each model. For the buildings, it needs some minutes and about 0.3 GB of disk
 space, and the same again in the cache. Later runs use the stored pictures.
-They draw a model again only when a file of its pictures changed.
+They draw a model again when a file of its pictures changed, and when its part of the work limit of its mod gives
+another verdict now: pictures, or no pictures. A model of the game keeps its pictures when a mod adds a proxy model
+to it, unless it needs more than a quarter of the limit of one model.
 
 To select other models, do one of these:
 

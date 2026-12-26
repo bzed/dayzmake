@@ -30,9 +30,12 @@
 //! - [`plan`]: the floor plan of a model from its meshes and marks of doors and openings, as SVG (and as pixels in `render`).
 //! - `sheet`: one record for each model of a selection (the buildings, all models or named models), with its
 //!   measurements, classes, building shape, floor plan and pictures (features `index` and `render`). The drawing
-//!   work of one model has a limit, and a model above it has no pictures. `sheet::PictureOptions::max_work` is the
-//!   limit for pictures of up to 400 x 400 pixels; it grows with the number of pixels. The method `with_max_work`
-//!   sets it.
+//!   work has two limits: `sheet::PictureOptions::max_work` for one model, and
+//!   `sheet::PictureOptions::max_mod_work` for all models of one mod together. Each model of the mod gets an equal
+//!   part: the limit divided by the number of model files of the mod. A model of the game that draws a `.p3d` file
+//!   of a mod has a quarter of `max_work` instead. The limits are for pictures of up to 400 x 400 pixels, and they
+//!   grow with the number of pixels. A model above a limit has no pictures. The methods `with_max_work` and
+//!   `with_max_mod_work` set the limits.
 //! - [`measure`]: the shape of a model (ODOL or MLOD): its boxes, its parts that animations can hide, how
 //!   it stands on the ground and the height to place it at.
 //! - `render`: scenes from models and their pictures, and the floor plans of `plan` as pictures, drawn on the

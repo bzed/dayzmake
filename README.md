@@ -91,6 +91,13 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   the game or a mod changes (#200).
 - New command `model sheet`: a catalogue of the buildings, of all models or of named models as web pages in a
   folder, with plans, pictures, sizes and doors (#200).
+- `model sheet` gives the models of one mod a limit of work together: each model of the mod gets an equal part, the
+  limit divided by the number of model files of the mod, and a model above its part has no pictures. A model of the
+  game that draws a proxy model of a mod has a quarter of the limit of one model instead, which is enough for the
+  models of the game. A hostile mod with many models just below the limit of one model can therefore not keep the
+  processor busy for hours (#225).
+- `model sheet` reads a proxy model that many models use once for a whole run. It also keeps the texts of the
+  classes once, also when many classes inherit one text (#225).
 - New command `model plan` (MCP tool `model_plan`): the floor plan of a class, a model path or a `.p3d` file as SVG
   or PNG, with the doors and openings of a building (#200).
 - dayzmake has corrections of building models of the game, which `model plan` and `model_plan` apply. A `Corrected:`
