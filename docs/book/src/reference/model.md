@@ -131,7 +131,7 @@ $ dayzmake model check --json mod/lamp.p3d
 |---|---|
 | `models` | A list of `{path, error, findings}`, one for each file that was checked or has an error. |
 | `error` | Why the file was not checked, else `null`. |
-| `findings` | A list of `{severity, code, lod, lod_name, message}`. `lod` is the index of the LOD in the file, from 0. |
+| `findings` | A list of `{severity, code, lod, lod_name, message}`. `lod` is the index of the LOD in the file, from 0. `lod` and `lod_name` are `null` for a finding about the model, such as `model-no-lod`. |
 | `skipped_binarized` | The number of binarized models in folders that were left out. |
 | `errors`, `warnings`, `notes` | The numbers of the summary. `errors` also counts the files with an error. |
 

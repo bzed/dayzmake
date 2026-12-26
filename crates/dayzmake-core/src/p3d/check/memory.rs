@@ -201,25 +201,15 @@ fn no_direction(
             continue;
         };
         let mut points = corners(lod, axis);
-        let Some(first) = points.next() else {
-            few.push(&axis.name);
-            continue;
-        };
-        let mut at_least_two = false;
-        let mut same = true;
-        for point in points {
-            at_least_two = true;
-            if point != first {
-                same = false;
-            }
-        }
-        if !at_least_two {
+        let (Some(first), Some(second)) = (points.next(), points.next()) else {
             if vehicle && is_wheel_axis(&lower) {
                 axles.push(&axis.name);
             } else {
                 few.push(&axis.name);
             }
-        } else if same {
+            continue;
+        };
+        if first == second && points.all(|point| point == first) {
             one_place.push(&axis.name);
         }
     }

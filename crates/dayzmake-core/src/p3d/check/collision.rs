@@ -209,7 +209,8 @@ struct Solid<'a> {
 /// The solids of a collision LOD are the closed parts of each component and the closed parts of the
 /// faces that remain. The volume of a part is a sum, so a turned part that
 /// touches a healthy one cancels it in the whole mesh; each component is tested alone, so that
-/// this does not hide the turned part.
+/// this does not hide the turned part. Components that share faces can leave an open remainder, so
+/// a turned part of the whole mesh is a solid too when none of its own solids is turned.
 fn inside_out(
     mesh: &Mesh<'_>,
     parts: &[Part],
@@ -255,6 +256,21 @@ fn inside_out(
             component: None,
             part,
         });
+    }
+    if !covered.is_empty() {
+        let turned: BTreeSet<usize> = solids
+            .iter()
+            .filter(|solid| solid.part.volume > 0.0)
+            .filter_map(|solid| solid.part.faces.first().copied())
+            .collect();
+        for part in parts.iter().filter(|part| part.closed && part.volume > 0.0) {
+            if !part.faces.iter().any(|face| turned.contains(face)) {
+                solids.push(Solid {
+                    component: None,
+                    part,
+                });
+            }
+        }
     }
     solids.sort_by_key(|solid| solid.part.faces.first().copied().unwrap_or(usize::MAX));
 

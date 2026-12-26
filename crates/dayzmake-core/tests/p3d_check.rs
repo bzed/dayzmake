@@ -836,6 +836,50 @@ fn a_turned_part_without_a_component_that_touches_a_component_is_found() {
     );
 }
 
+/// The components are two sound tetrahedrons that share the face 0. The other faces of the mesh
+/// belong to a larger turned tetrahedron on the same base, and they are open without the face 0.
+#[test]
+fn a_turned_mesh_under_components_that_share_a_face_is_found() {
+    let mut lod = LOD::new(GEOMETRY);
+    lod.points = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.2, 0.2, 1.0],
+        [0.6, 0.2, 1.0],
+        [0.2, 0.2, 10.0],
+    ]
+    .map(point)
+    .into();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    for corners in [
+        [0, 1, 2],
+        [1, 0, 3],
+        [2, 1, 3],
+        [0, 2, 3],
+        [1, 0, 4],
+        [2, 1, 4],
+        [0, 2, 4],
+        [0, 1, 5],
+        [1, 2, 5],
+        [2, 0, 5],
+    ] {
+        add_face(&mut lod, &corners);
+    }
+    select(&mut lod, "Component01", &[0, 1, 2, 3], &[0, 1, 2, 3]);
+    select(&mut lod, "Component02", &[0, 1, 2, 4], &[0, 4, 5, 6]);
+    let findings = check(lod);
+    let finding = findings
+        .iter()
+        .find(|f| f.code == "model-part-inside-out")
+        .unwrap_or_else(|| panic!("{findings:?}"));
+    assert_eq!(finding.severity, Severity::Warning);
+    assert_eq!(
+        finding.message,
+        "1 of 3 closed parts is inside out; the first has face 0"
+    );
+}
+
 #[test]
 fn a_turned_part_without_a_component_keeps_its_text() {
     let mut lod = boxed(GEOMETRY);
@@ -2437,6 +2481,12 @@ fn a_wheel_axis_with_fewer_than_two_points_warns_with_the_profile() {
         format!("{few}; the first is \"wheel_1_1_axis\""),
     )];
     assert_eq!(axis("wheel_1_1_axis", &[0.0], &vehicle()), one_point);
+    // A selection without a point has fewer than two points too.
+    assert_eq!(axis("wheel_1_1_axis", &[], &vehicle()), one_point);
+    assert_eq!(
+        axis("wheel_1_1_axis", &[], &CheckOptions::new())[0].0,
+        Severity::Note
+    );
     // Without the profile it is a note.
     assert_eq!(
         axis("wheel_1_1_axis", &[0.0], &CheckOptions::new()),
