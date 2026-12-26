@@ -1659,6 +1659,98 @@ fn a_weighted_turn_blends_the_normal_with_the_turned_normal() {
 }
 
 #[test]
+fn a_reflection_keeps_the_faces_on_their_side() {
+    let mirror = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let mut p3d = moving_boxes();
+    let mut wanted = p3d.clone();
+    // the normals have the length 1, so both methods give the same model
+    wanted.transform(&mirror).unwrap();
+    p3d.apply_movement(&Movement::new(mirror, [0.0; 3]))
+        .unwrap();
+    assert_eq!(p3d, wanted);
+    assert_eq!(facing_findings(&p3d), [""; 0]);
+
+    // only the LOD of the movement gets the other order of the corners
+    let mut one = moving_boxes();
+    let mut movement = Movement::new(mirror, [0.0; 3]);
+    movement.lods = Some(vec![0]);
+    one.apply_movement(&movement).unwrap();
+    assert_eq!(one.lods[0], wanted.lods[0]);
+    assert_eq!(one.lods[1], moving_boxes().lods[1]);
+}
+
+#[test]
+fn a_weighted_turn_of_a_proxy_is_refused() {
+    // all three points of the proxy have the weight byte 128, so a part of the way gives edges
+    // of other lengths
+    let half = || {
+        let mut l = lod();
+        let data = weights(&[(5, 128), (6, 128), (7, 128)], &[]);
+        l.taggs.push(Tagg::new(1, "half", data));
+        model(l)
+    };
+    let mut movement = Movement::new(TURN_Y, [0.0; 3]);
+    movement.selection = Some("half".to_string());
+    movement.weighted = true;
+    let mut p3d = half();
+    let error = p3d.apply_movement(&movement).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("proxy:dz\\x.001"), "{error}");
+    assert_eq!(p3d, half());
+
+    // a move and a scale keep the shape of the triangle
+    let scale = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]];
+    movement.matrix = scale;
+    movement.offset = [1.0, 0.0, 0.0];
+    let before = p3d.lods[0].proxy("proxy:dz\\x.001").unwrap();
+    p3d.apply_movement(&movement).unwrap();
+    let after = p3d.lods[0].proxy("proxy:dz\\x.001").unwrap();
+    for (new, old) in after
+        .frame
+        .iter()
+        .flatten()
+        .zip(before.frame.iter().flatten())
+    {
+        assert!((new - old).abs() <= 1e-5, "{after:?}");
+    }
+    // without weighted, the turn goes all the way
+    movement.matrix = TURN_Y;
+    movement.weighted = false;
+    p3d.apply_movement(&movement).unwrap();
+}
+
+#[test]
+fn a_movement_that_rounds_a_proxy_triangle_is_refused() {
+    let mut l = lod();
+    l.add_proxy("small", 1, &ProxyPlacement::at([0.0; 3]))
+        .unwrap();
+    let mut p3d = model(l);
+    let start = p3d.clone();
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    // at 32768 m a step of f32 is larger than the triangle
+    let error = p3d
+        .apply_movement(&Movement::new(identity, [32768.0; 3]))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("proxy:small.001"), "{error}");
+    assert_eq!(p3d, start);
+    // a place where the triangle keeps its shape
+    p3d.apply_movement(&Movement::new(identity, [100.0; 3]))
+        .unwrap();
+    let proxy = p3d.lods[0].proxy("proxy:small.001").unwrap();
+    assert_eq!(proxy.position, [100.0; 3]);
+
+    // a triangle that is flat before the movement stays as it is and is no error
+    let mut l = lod();
+    for point in 5..8 {
+        l.points[point].coords = (1.0, 1.0, 1.0);
+    }
+    model(l)
+        .apply_movement(&Movement::new(identity, [32768.0; 3]))
+        .unwrap();
+}
+
+#[test]
 fn a_movement_refuses() {
     let scale_two = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0]];
     let mirror = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];

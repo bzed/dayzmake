@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::io::Error;
 
 use super::super::check::parts::{cross, dot, length, sub};
-use super::super::proxy::{narrow_value, triangle_of};
+use super::super::proxy::{frame_of, narrow_value, triangle_of};
 use super::{
     Data, LOD, P3D, Pick, TagData, Tags, Touch, Weights, normal_key, picked_faces, refused,
 };
@@ -222,9 +222,66 @@ fn turn_normals(lod: &mut LOD, unit: &[[f64; 3]; 3], shares: Option<&[f64]>) -> 
     Ok(())
 }
 
-/// Refuses a proxy triangle that the selection takes only in part, and, with `weighted`, a proxy
-/// triangle whose points have weights that differ: the triangle would lose its shape.
-fn check_proxies(lod: &LOD, shares: &[f64], weighted: bool) -> Result<(), Error> {
+/// The triangle of a proxy before the movement, for [`check_shapes`].
+struct ProxyShape {
+    /// The name of the selection.
+    name: String,
+    /// The points of the triangle, in the order of its corners.
+    points: [usize; 3],
+    /// The corners in the order anchor, +y, +z. [`None`] if the order is not clear.
+    order: Option<[usize; 3]>,
+}
+
+/// The coordinates of the three points.
+fn corners_of(lod: &LOD, points: [usize; 3]) -> [[f64; 3]; 3] {
+    points.map(|point| {
+        lod.points.get(point).map_or([f64::NAN; 3], |point| {
+            <[f32; 3]>::from(point.coords).map(f64::from)
+        })
+    })
+}
+
+/// The triangles of the proxies of `lod`. A triangle without area is not in the list.
+fn proxy_shapes(lod: &LOD) -> Vec<ProxyShape> {
+    let counts = lod.counts();
+    lod.taggs
+        .iter()
+        .filter(|tagg| tagg.active != 0 && proxy_path(&tagg.name).is_some())
+        .filter_map(|tagg| {
+            // a selection that has not the shape of a proxy is no proxy
+            let (_, points) = triangle_of(lod, tagg, counts).ok()?;
+            let (order, _, ambiguous) = frame_of(corners_of(lod, points))?;
+            Some(ProxyShape {
+                name: tagg.name.clone(),
+                points,
+                order: (!ambiguous).then_some(order),
+            })
+        })
+        .collect()
+}
+
+/// Refuses a movement after which the reader finds no axes, or other axes, in the triangle of a
+/// proxy. The step of `f32` is large far from the zero, so a small triangle can lose its shape.
+fn check_shapes(lod: &LOD, shapes: &[ProxyShape]) -> Result<(), Error> {
+    for shape in shapes {
+        let new = frame_of(corners_of(lod, shape.points)).map(|(order, _, _)| order);
+        let same = new.is_some_and(|new| shape.order.is_none_or(|old| old == new));
+        if !same {
+            return Err(refused(format!(
+                "LOD {}: proxy \"{}\": the rounding of f32 at the new position changes the shape \
+                 of its triangle, which is too small there",
+                lod.name(),
+                printable(&shape.name)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a proxy triangle that the selection takes only in part. With `weighted`, it also
+/// refuses a triangle whose points have weights that differ, and, if the movement turns, a
+/// triangle that goes only a part of the way: the triangle would lose its shape.
+fn check_proxies(lod: &LOD, shares: &[f64], weighted: bool, turn: bool) -> Result<(), Error> {
     let counts = lod.counts();
     for tagg in &lod.taggs {
         if tagg.active == 0 || proxy_path(&tagg.name).is_none() {
@@ -254,6 +311,14 @@ fn check_proxies(lod: &LOD, shares: &[f64], weighted: bool) -> Result<(), Error>
                     context()
                 )));
             }
+            // a part of the way to a turned position is nearer to the axis of the turn
+            if turn && weights.iter().any(|&share| share < 1.0) {
+                return Err(refused(format!(
+                    "{}: its points have a weight below 1, so the weighted turn would change the \
+                     shape of its triangle",
+                    context()
+                )));
+            }
         }
     }
     Ok(())
@@ -275,7 +340,8 @@ impl P3D {
     /// keeps its bytes. With `weighted`, a point with the weight `w` goes the share `w` of the way
     /// and its normal is `n + w * (R * n - n)` with the length of `n`. Without `weighted`, each
     /// point of the selection moves all the way. A proxy moves with its triangle, so a selection
-    /// that takes only a part of the triangle of a proxy is an error.
+    /// that takes only a part of the triangle of a proxy is an error. With `weighted`, a proxy can
+    /// move and scale a part of the way, but not turn a part of the way.
     ///
     /// The edit reads each LOD before it changes the first one, so a model does not change when a
     /// part of the movement fails.
@@ -286,8 +352,9 @@ impl P3D {
     /// the scale 0, or is not a rotation or reflection times one scale (relative tolerance 1e-6);
     /// if the offset is not finite; if the movement names a LOD that the model does not have; if
     /// the selection is in none of these LODs; if a reflection comes with a selection; if a proxy
-    /// triangle is only in part in the selection, or its points have weights that differ; or if a
-    /// finite point gets a position that does not fit in `f32`.
+    /// triangle is only in part in the selection, or a weighted movement would change its shape; if
+    /// the rounding to `f32` changes the shape of a proxy triangle; or if a finite point gets a
+    /// position that does not fit in `f32`.
     ///
     /// Returns an error of kind `InvalidData` if the edit cannot keep a tag: an `#Animation#` that
     /// does not decode and, for a reflection, a `#UVSet#` that does not decode or an unknown
@@ -320,7 +387,7 @@ impl P3D {
             }
             found = true;
             if movement.selection.is_some() {
-                check_proxies(lod, &shares, movement.weighted)?;
+                check_proxies(lod, &shares, movement.weighted, turn)?;
             }
             let touch = if reflection {
                 Touch::Corners
@@ -328,6 +395,7 @@ impl P3D {
                 Touch::Points
             };
             let mut tags = Tags::read(lod, touch)?;
+            let triangles = proxy_shapes(lod);
             let mut count = 0usize;
             for (index, &share) in shares.iter().enumerate() {
                 if share <= 0.0 {
@@ -339,6 +407,7 @@ impl P3D {
                 point.coords = moved_point(movement, point.coords, share, &name)?;
                 count = count.saturating_add(1);
             }
+            check_shapes(lod, &triangles)?;
             tags.map_frames(|index, position| {
                 let share = shares.get(index).copied().unwrap_or_default();
                 if share <= 0.0 {

@@ -989,8 +989,8 @@ Tools:
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
   `scale`, `rotate`, `move`, `only_lods`, `only_selection`, `weighted`, `double_sided`, `triangulate`,
-  `remove_properties`, `properties`, `property_lod`, `add_boxes`, `box_material`, `mass`, `memory_points` and
-  `add_proxies`.
+  `remove_properties`, `properties`, `property_lod`, `add_boxes`, `box_material`, `mass`, `memory_points`,
+  `move_proxies`, `turn_proxies` and `add_proxies`.
 - `model_export`: `dayzmake model export`. It takes `source`, `target` and `force`. Without `target`, the JSON is the
   result, and a JSON text of more than 200 000 bytes is an error.
 - `model_import`: `dayzmake model import`. It takes `source`, `target` and `force`.

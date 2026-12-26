@@ -719,8 +719,10 @@ not count.
 Without components, the game has no collision for the LOD. Players and bullets go through the object.
 
 To correct it, select each closed convex part and give it the name `Component01`, `Component02` and so on. In Object
-Builder, use "Find components". With `dayzmake model edit`, `--add-box` makes a box as the next free component (see
-[Add a simple collision shape](../guides/edit-models.md#add-a-simple-collision-shape)).
+Builder, use "Find components". Or remove the faces and add boxes with `--add-box` of `dayzmake model edit`, which
+gives each box a component (see
+[Add a simple collision shape](../guides/edit-models.md#add-a-simple-collision-shape)). A box alone is not
+sufficient: the faces that the LOD already has get no component from it.
 
 ```text
 box.p3d: error: LOD 1 (Geometry): 6 faces and no selection "Component01", "Component02" and so on [model-no-component]

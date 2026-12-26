@@ -406,7 +406,9 @@ or value, so the command refuses it.
   of the selection moves all the way; with `--weighted`, it goes the share of its weight of the way, which gives a
   smooth change of shape. The command refuses a selection that takes only a part of the triangle of a proxy, and,
   with `--weighted`, a triangle of a proxy whose three points have weights that differ: the triangle would lose its
-  shape.
+  shape. For the same reason, it refuses `--weighted` with `--rotate` when the points of a proxy have a weight below 1.
+- A proxy triangle is usually very small. Far from the zero, the numbers of the file are too coarse for it. If a
+  movement would change the axes of a proxy in this way, the command refuses it and names the proxy.
 - `--double-sided` adds a twin for each face of each visual LOD. A proxy triangle gets no twin. If you run it two
   times on one model, the second run adds twins again, also for the first twins.
 - `--triangulate` splits each quad of each LOD. UVs, textures and selections stay with their corners and faces.
