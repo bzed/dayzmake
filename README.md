@@ -31,6 +31,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 - New command `model plan` (MCP tool `model_plan`): the floor plan of a class, a model path or a `.p3d` file as SVG
   or PNG, with the doors and openings of a building (#200).
+- dayzmake has corrections of building models of the game, which `model plan` and `model_plan` apply. A `Corrected:`
+  line says which values they change (#200).
 - dayzmake-core: the new module `building` tells which models are buildings. It gets their outline, entrances and
   inner doors, and their category, style and number of storeys (#200).
 - dayzmake-core: the new module `plan` draws floor plans as SVG, and `render::render_plan` as pictures (#200).
@@ -855,7 +857,8 @@ empty; the command says how many attachment slots. Macro maps are not applied, s
 `model plan` draws the view from above into an SVG or PNG file, by the extension of the target. It has the floors, the
 walls cut at 1.2 m (`--cut`), the zero of the author, and for a building its doors and openings. An outside door has a
 filled arrow outwards, an opening a hollow arrow, each with the height of the sill. For a model that is no building, the
-command says that it does not search doors. `--cut` changes only the cut walls and the inner doors. A `.p3d` file, editable (MLOD)
+command says that it does not search doors. A model of the game can have a shipped correction of its doors, category,
+style or storeys, and the command says so in a `Corrected:` line. `--cut` changes only the cut walls and the inner doors. A `.p3d` file, editable (MLOD)
 or binarized, needs no DayZ install. So you can check a house before you binarize it.
 
 `To place:` gives `y = ground + n` for each way of placing the object. A class name, a model path and the world file

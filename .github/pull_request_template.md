@@ -19,3 +19,5 @@ Tick each item, or write "n/a" and the reason. See *Pull requests* in `AGENTS.md
 ## Checks
 
 - [ ] `make check` passes.
+- [ ] For a change of the building finder, the rules or the corrections: I ran `building-corrections status` and
+      followed `docs/building-corrections.md`.

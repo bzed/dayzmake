@@ -806,11 +806,12 @@ $ dayzmake model plan barrel.p3d barrel.svg
 error: barrel.p3d has no Geometry LOD, so it has no plan
 ```
 
-Without `-v`, the command prints only two kinds of lines:
+Without `-v`, the command prints only three kinds of lines:
 
 - the `Turned:` lines of a [turned class](#turned-classes), because the plan of such a class has the axes of the model
   file, not those of the game,
-- a `No doors:` line for a model [without doors](#models-without-doors).
+- a `No doors:` line for a model [without doors](#models-without-doors),
+- a `Corrected:` line for a model with a [shipped correction](#shipped-corrections).
 
 ```text
 $ dayzmake model plan Land_House_2W03 house.svg
@@ -840,6 +841,27 @@ The number at an arrow is the height of the sill in metres over the zero of the 
 doors and openings, at any height. It has an inner door only when the cut goes through its leaf. A PNG plan also has
 a bar of 10 m.
 
+#### Shipped corrections
+
+The rules that find doors and openings can be wrong. dayzmake has corrections for some models of the game, and the plan
+of such a model shows the corrected ways in. A `.p3d` file on disk never has a correction. A mod that has a model at
+the path of a game model can get the correction of the game model.
+
+The line names the values that the correction gives. They can be `category`, `style`, `storeys`, `entrances` and
+`exclusion`. A model with `exclusion` is not a building to use, but the command draws its plan.
+
+```text
+$ dayzmake model plan 'dz\structures\industrial\farms\barn_metal_big.p3d' barn.svg
+Corrected:  entrances (shipped correction).
+```
+
+A correction was made for one version of the model. After the model changes, the doors and the storeys of the plan are
+computed again, and the line says it:
+
+```text
+Corrected:  category, style. The shipped correction is for another version of the model: its entrances and storeys do not count.
+```
+
 #### Models without doors
 
 The command searches doors and openings only in a building. A building here meets all of these conditions:
@@ -860,7 +882,7 @@ No doors:   the Geometry LOD has no selections Component01, Component02, ... wit
 Make the selections with Find Components in Object Builder before you use the plan to check a model.
 
 Rules compute the doors and openings from the collision mesh, so they can
-be wrong.
+be wrong. See [Shipped corrections](#shipped-corrections).
 
 ## dayzmake model find
 

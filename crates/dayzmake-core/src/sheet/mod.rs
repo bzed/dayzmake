@@ -12,6 +12,15 @@
 //! [`select`] and [`sheet`] read the models with several threads. [`sheet`] calls the callback on the thread of
 //! the caller, in the order of the models. The records and the warnings are the same for each number of threads.
 //!
+//! # Corrections
+//!
+//! [`ModelRecord::building`] has the values with the correction of the model
+//! ([`SheetOptions::corrections`], by default [`Corrections::shipped`](crate::building::Corrections::shipped)), and
+//! in [`Building::computed`](crate::building::Building::computed) those without. The floor plan shows the corrected
+//! entrances. A model that a correction leaves out has a record too, with
+//! [`Building::excluded`](crate::building::Building::excluded).
+//! [`apply_correction`](crate::building::apply_correction) is the rule; a caller with loot usages calls it itself.
+//!
 //! # Pictures
 //!
 //! With [`SheetOptions::pictures`], each record also has the pictures of its model ([`Shot::SIX`] without other
@@ -106,5 +115,5 @@ mod record;
 mod select;
 
 pub use pictures::{Picture, PictureOptions, Shot, UnusedOptions, remove_unused_pictures};
-pub use record::{Building, ClassUse, ModelRecord, Place, ProxyUse, SheetOptions, sheet};
+pub use record::{ClassUse, ModelRecord, Place, ProxyUse, SheetOptions, sheet};
 pub use select::{SelectOptions, Selection, select};

@@ -3211,6 +3211,28 @@ fn plan_of_a_class_a_path_and_a_loose_file() {
     assert_eq!(class, loose);
 }
 
+/// The house of the tests at the path of a game model that has a shipped correction of its category and style.
+#[test]
+fn the_plan_of_a_catalogue_model_names_its_shipped_correction() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/hotel.pbo"),
+        &support::raw_pbo(
+            &[("hotel.p3d", &house_file())],
+            &[("prefix", "dz\\structures\\specific\\hotel")],
+        ),
+    );
+    let (_, out) = world.plan("dz/structures/specific/hotel/hotel.p3d", "hotel.svg", &[]);
+    assert_eq!(
+        out,
+        "Corrected:  category, style. The shipped correction is for another version of the model: its \
+         entrances and storeys do not count.\n"
+    );
+    // a loose file has no correction
+    write(&world.home.join("hotel.p3d"), &house_file());
+    assert_eq!(world.plan("hotel.p3d", "loose.svg", &[]).1, "");
+}
+
 #[test]
 fn an_mlod_file_has_a_plan() {
     let world = World::new();

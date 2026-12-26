@@ -63,6 +63,7 @@ winreg = "0.52"
 tempfile = "3.27"
 insta = { version = "1.49.0", features = ["json"] }
 lzo1x = "0.2.2"
+toml_edit = "0.25.22"
 
 [lints]
 workspace = true

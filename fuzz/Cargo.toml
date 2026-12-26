@@ -148,3 +148,10 @@ path = "fuzz_targets/building_shape.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "corrections_parse"
+path = "fuzz_targets/corrections_parse.rs"
+test = false
+doc = false
+bench = false
