@@ -950,6 +950,80 @@ The pictures are also kept in the [cache](environment.md), in the folder `sheet`
 selection, list of mods and branch. A later run draws a model again only when a file of its pictures changed.
 This cache has no limit of its size. You can delete it at any time.
 
+## dayzmake model serve
+
+Serve the catalogue of [`model sheet`](#dayzmake-model-sheet) over HTTP and keep it current.
+
+<div class="synopsis">
+
+```text
+dayzmake model serve [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] [--listen <address>] [--interval <s>] [<name>]...
+```
+
+</div>
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-v`, `--verbose` | off | Print one line for each source that was read, to standard error. |
+| `--experimental` | off | Use the experimental branch. |
+| `--dayz <dir>` | the Steam install | A DayZ client or server folder. |
+| `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
+| `--refresh` | off | Read all models and configs again, and draw all pictures again, at the first run. |
+| `--all` | off | All models, not only the buildings. |
+| `--threads <n>` | 4 | The threads that read and draw, as for `model sheet`. |
+| `--listen <address>` | `127.0.0.1:8765` | An IP address with a port, for example `[::1]:8765`. A host name is not accepted. Port 0 takes a free port. |
+| `--interval <s>` | 60 | The seconds between two checks for changes, at least 5. |
+
+A `<name>` selects models as for `model sheet`. The command ends only when you stop it, for example with Ctrl-C.
+
+Standard output has one line with the address, then one line for each new version:
+
+```text
+$ dayzmake model serve
+Serving http://127.0.0.1:8765/
+Version 1: 660 models, 0 of 3,960 pictures
+Version 2: 660 models, 3,450 of 3,960 pictures
+Version 3: 660 models, 3,960 of 3,960 pictures
+```
+
+Notes and warnings go to standard error. The command gives each warning only once.
+
+### How the catalogue stays current
+
+1. The command reads the game and the mods. It makes a first version with the pictures that are stored.
+2. It draws the other pictures. It makes a new version at most once a minute, and one when all pictures are drawn.
+   A model without a picture says `Not drawn yet`.
+3. At each interval, it compares the size and the time of all PBOs. A change counts when two checks in a row see the
+   same files, because Steam writes for some time.
+4. Then it starts again at step 1. It reads the list of the mods again. It draws a model again only when a file of
+   its pictures changed.
+
+A run that fails keeps the last version, and the command says why in one line. Examples are a game that an update
+removed, a full disk and a name that has no model. The command tries again at the next check. An error before the
+first version ends the command. A file that changes during a run also ends that run, so that no version has mixed
+files. A mod that you install later is found when another file changes, or at the next start.
+
+The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
+once. The server keeps the files of the version before the current one, so that a page which a visitor loaded before
+the change still works.
+
+### The disk
+
+The pictures and the versions are in the folder `sheet` of the [cache](environment.md). A file that did not change
+is a hard link, so a version needs little disk space. The command says how much disk the missing pictures need. For
+the buildings, that is about 0.3 GB, and with `--all` about 2.2 GB. It stops the run when less than 1 GB would stay
+free. It deletes the versions before the last two, and the pictures that no version uses.
+
+Only one `model serve` can use a catalogue at a time. A second one with the same game, mods and selection ends with
+an error.
+
+### The server
+
+The server answers `GET` and `HEAD` for the files of the catalogue. All other paths are 404, and all other methods
+are 405. It writes nothing for a request and reads no file that is not in the catalogue. It has no TLS and no login.
+With an address that is not loopback, the command gives a note: the pages are visible for others and show pictures
+of the models of the game and the mods. Make sure that you have the right to show them.
+
 ## dayzmake model find
 
 Search all objects by words, a regular expression and size.

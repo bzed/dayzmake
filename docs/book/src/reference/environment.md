@@ -80,7 +80,8 @@ there).
 | `<cache>/config-vanilla-<branch>.json`, `<cache>/config-mod-<name>-<branch>-<hash>.json` | The config index of the game and of one mod (`api config` and `model`). |
 | `<cache>/shapes-vanilla-<branch>.json`, `<cache>/shapes-mod-<name>-<branch>-<hash>.json` | The sizes of the models of the game and of one mod (`model`). |
 | `<cache>/pictures/<sha1>.png`, `<sha1>.json` | The pictures of `model render`, at most 256 MiB together. The `.json` file has the warnings of its picture and the number of empty attachment slots. |
-| `<cache>/sheet/<sha1>/` | The pictures of `model sheet`, one folder for each selection, list of mods and branch. It has no size limit. |
+| `<cache>/sheet/<sha1>/` | The pictures of `model sheet` and `model serve`, one folder for each selection, list of mods and branch. It has no size limit. |
+| `<cache>/sheet/<sha1>/versions/<n>/`, `serve.lock` | The versions that `model serve` serves, and the file that it locks. It keeps the last two versions. |
 | `<cache>/pictures/.size` | The total size of the pictures and the time when dayzmake last read the folder. All programs that use the folder share it. |
 | `*.biprivatekey`, `*.bikey`, `*.bisign` | Keys and signatures. dayzmake writes private keys with mode `0600`. |
 
@@ -94,4 +95,5 @@ You can delete cache files at any time. `--refresh` rebuilds them. `api update` 
 
 ## Network
 
-dayzmake never uses the network.
+`model serve` listens for HTTP requests, by default only on the loopback address `127.0.0.1:8765` (`--listen`). No
+command connects to the network, but `navmesh` to its data server.

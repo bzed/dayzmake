@@ -2,7 +2,6 @@
 //! `dayzmake-core`, the pages from [`crate::sheet`]; this module chooses the models and writes each file when it
 //! is made.
 
-use std::fs;
 use std::io::Error;
 use std::path::{Path, PathBuf};
 
@@ -10,9 +9,9 @@ use sha1::{Digest, Sha1};
 
 use super::model::LANGUAGE;
 use crate::api::ApiContext;
-use crate::api::cache::cache_dir;
+use crate::api::cache::sheet_dir;
 use crate::api::models::{Loaded, load_catalogue_with_build, source_names};
-use crate::sheet::{GeneratedFile, PageOptions, Pages, Store, hex, picture_path};
+use crate::sheet::{Manifest, PageOptions, Pages, Store, hex, picture_path};
 use dayzmake_core::building::BuildingFilter;
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
@@ -49,54 +48,23 @@ pub fn cmd_sheet(
     verbose: bool,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<String>, Error> {
-    if args.all && !args.names.is_empty() {
-        return Err(error!("--all takes all models; give it or names, not both"));
-    }
-    let threads = args
-        .threads
-        .map(|threads| {
-            let number = threads.parse().ok().filter(|number: &usize| *number > 0);
-            number.ok_or_else(|| {
-                error!(
-                    "--threads must be a number from 1, not \"{}\"",
-                    printable(threads)
-                )
-            })
-        })
-        .transpose()?;
+    let threads = check_args(args.all, args.names, args.threads)?;
     let mut store = Store::open(folder, args.force)?;
 
     let mut lines = Vec::new();
     let (loaded, build) = load_catalogue_with_build(ctx, LANGUAGE, verbose, &mut lines, warnings)?;
-    let (selection, title) = if args.all {
-        (Selection::All, "Models")
-    } else if args.names.is_empty() {
-        let filter = BuildingFilter::default();
-        (Selection::Buildings(filter), "Building models")
-    } else {
-        (Selection::Names(args.names.to_vec()), "Models")
-    };
-    let mut options = SheetOptions::default();
-    let mut select_options = SelectOptions::default();
-    if let Some(threads) = threads {
-        options = options.with_threads(threads);
-        select_options = select_options.with_threads(threads);
-    }
-    let models = select(&loaded, &selection, &select_options)?;
-    let pictures = picture_folder(ctx, &loaded, &args)?;
-    let options = options.with_pictures(
+    let chosen = Chosen::new(args.all, args.names, threads);
+    let models = select(&loaded, &chosen.selection, &chosen.select)?;
+    let roots = loaded.sources.iter().map(|source| {
+        let root = loaded.roots.get(&source.name).map(PathBuf::as_path);
+        (source.name.as_str(), root)
+    });
+    let pictures = catalogue_folder(ctx, args.all, args.names, roots)?;
+    let options = chosen.sheet.with_pictures(
         PictureOptions::new(pictures.clone(), env!("CARGO_PKG_VERSION")).with_refresh(ctx.refresh),
     );
 
-    let mods = source_names(&loaded)
-        .into_iter()
-        .filter(|name| name != "vanilla")
-        .collect();
-    let mut pages = Pages::new(
-        PageOptions::new(title, build)
-            .with_mods(mods)
-            .with_cut(options.plan.cut),
-    );
+    let mut pages = pages(&loaded, chosen.title, &build, options.plan.cut);
     let mut problems = 0_usize;
     sheet(
         &loaded,
@@ -110,10 +78,7 @@ pub fn cmd_sheet(
         },
         warnings,
     )?;
-    for file in pages.finish()? {
-        store.write(file)?;
-    }
-    let manifest = store.finish()?;
+    let manifest = finish_site(store, pages)?;
     // the run is complete; what it did not name can go
     if let Err(why) = remove_unused_pictures(&pictures, &UnusedOptions::new(models.clone())) {
         warnings.warn(Warning::new(
@@ -139,8 +104,76 @@ pub fn cmd_sheet(
     Ok(lines)
 }
 
+/// The number of threads of `--threads`, after the check of the names against `--all`.
+pub(super) fn check_args(
+    all: bool,
+    names: &[String],
+    threads: Option<&str>,
+) -> Result<Option<usize>, Error> {
+    if all && !names.is_empty() {
+        return Err(error!("--all takes all models; give it or names, not both"));
+    }
+    threads
+        .map(|threads| {
+            let number = threads.parse().ok().filter(|number: &usize| *number > 0);
+            number.ok_or_else(|| {
+                error!(
+                    "--threads must be a number from 1, not \"{}\"",
+                    printable(threads)
+                )
+            })
+        })
+        .transpose()
+}
+
+/// The models of a catalogue, the name of its site and how its records are made.
+pub(super) struct Chosen {
+    pub(super) selection: Selection,
+    pub(super) title: &'static str,
+    pub(super) select: SelectOptions,
+    pub(super) sheet: SheetOptions,
+}
+
+impl Chosen {
+    pub(super) fn new(all: bool, names: &[String], threads: Option<usize>) -> Self {
+        let (selection, title) = if all {
+            (Selection::All, "Models")
+        } else if names.is_empty() {
+            let filter = BuildingFilter::default();
+            (Selection::Buildings(filter), "Building models")
+        } else {
+            (Selection::Names(names.to_vec()), "Models")
+        };
+        let mut sheet = SheetOptions::default();
+        let mut select = SelectOptions::default();
+        if let Some(threads) = threads {
+            sheet = sheet.with_threads(threads);
+            select = select.with_threads(threads);
+        }
+        Self {
+            selection,
+            title,
+            select,
+            sheet,
+        }
+    }
+}
+
+/// The pages of a catalogue of the models that `loaded` has, with plans cut at `cut`.
+pub(super) fn pages(loaded: &Loaded, title: &str, build: &str, cut: f64) -> Pages {
+    let mods = source_names(loaded)
+        .into_iter()
+        .filter(|name| name != "vanilla")
+        .collect();
+    Pages::new(PageOptions::new(title, build).with_mods(mods).with_cut(cut))
+}
+
 /// Writes the page, the plan and the pictures of a model.
-fn write_record(store: &mut Store, pages: &mut Pages, record: &ModelRecord) -> Result<(), Error> {
+pub(super) fn write_record(
+    store: &mut Store,
+    pages: &mut Pages,
+    record: &ModelRecord,
+) -> Result<(), Error> {
     for file in pages.add(record)? {
         store.write(file)?;
     }
@@ -148,24 +181,26 @@ fn write_record(store: &mut Store, pages: &mut Pages, record: &ModelRecord) -> R
         let Some(path) = picture_path(picture) else {
             continue;
         };
-        if store.has(&path) {
-            continue;
-        }
-        let body = fs::read(&picture.file).map_err(|why| {
-            let file = printable(&picture.file.display().to_string());
-            error!("cannot read the picture {file}: {why}")
-        })?;
-        store.write(GeneratedFile::new(path, body, "image/webp"))?;
+        store.copy(&path, &picture.file, &picture.sha1, "image/webp")?;
     }
     Ok(())
 }
 
-/// The folder of the pictures in the cache: one for each selection, set of mods and branch of a game. The options
-/// of the pictures are fixed, and a list in the folder says which version made a picture.
-fn picture_folder(
+/// Writes the lists of the site and finishes its version.
+pub(super) fn finish_site(mut store: Store, pages: Pages) -> Result<Manifest, Error> {
+    for file in pages.finish()? {
+        store.write(file)?;
+    }
+    store.finish()
+}
+
+/// The folder of a catalogue in the cache: one for each selection, set of mods and branch of a game. `sources`
+/// are the game and the mods in their order, which says which file wins, with their folders.
+pub(super) fn catalogue_folder<'a>(
     ctx: &ApiContext,
-    loaded: &Loaded,
-    args: &SheetArgs<'_>,
+    all: bool,
+    names: &[String],
+    sources: impl IntoIterator<Item = (&'a str, Option<&'a Path>)>,
 ) -> Result<PathBuf, Error> {
     let mut hash = Sha1::new();
     let mut add = |part: &[u8]| {
@@ -173,20 +208,19 @@ fn picture_folder(
         hash.update([0]);
     };
     add(ctx.branch.name().as_bytes());
-    add(if args.all { b"all" } else { b"" });
-    let mut names: Vec<&String> = args.names.iter().collect();
+    add(if all { b"all" } else { b"" });
+    let mut names: Vec<&String> = names.iter().collect();
     names.sort();
     names.dedup();
     for name in names {
         add(name.as_bytes());
     }
-    // the mods in their order, which says which file wins
-    for source in &loaded.sources {
+    for (name, root) in sources {
         add(b"source");
-        add(source.name.as_bytes());
-        if let Some(root) = loaded.roots.get(&source.name) {
+        add(name.as_bytes());
+        if let Some(root) = root {
             add(root.as_os_str().as_encoded_bytes());
         }
     }
-    Ok(cache_dir()?.join("sheet").join(hex(&hash.finalize())))
+    Ok(sheet_dir()?.join(hex(&hash.finalize())))
 }

@@ -4,7 +4,8 @@
 //! of a request becomes a part of a file path, a header, a body or a message; the query and the `Host` of a
 //! request are ignored. All other paths are 404 and all other methods are 405. A file is opened when it is
 //! requested. A file that is missing, is a symbolic link or has another size than the table says is 404. A file
-//! that cannot be opened for another reason, such as no free file descriptor, is 503. The server writes nothing, reads no body of a request and has no TLS: put a reverse proxy in front of it for that.
+//! that cannot be opened for another reason, such as no free file descriptor, is 503. The server writes nothing,
+//! reads no body of a request and has no TLS: put a reverse proxy in front of it for that.
 //!
 //! [`Limits`] bound the number of connections, the size of the head of a request, the time for it and the time
 //! without progress. A connection over the limit of connections is closed at once. While the server waits for a

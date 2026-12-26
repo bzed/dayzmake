@@ -15,7 +15,7 @@ mod store;
 
 pub use pages::Pages;
 pub use store::{Manifest, ManifestFile, Store};
-pub(crate) use store::{hex, is_sheet_path};
+pub(crate) use store::{finished, hex, is_sheet_path};
 
 use dayzmake_core::plan::PlanOptions;
 use dayzmake_core::sheet::Picture;

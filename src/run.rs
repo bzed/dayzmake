@@ -8,7 +8,7 @@ use crate::cli_io::{AtomicTarget, Input, Output, StdoutState, open_input};
 use crate::cli_warnings::{PrintError, PrintWarnings};
 use crate::commands::{
     binarize, config, extract, model, model_check, model_diff, model_edit, model_json, model_plan,
-    model_sheet, navmesh, p3d, paa, pbo, sign,
+    model_serve, model_sheet, navmesh, p3d, paa, pbo, sign,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::ErrorExt;
@@ -61,6 +61,7 @@ Usage:
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
+    dayzmake model serve [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] [--listen <address>] [--interval <s>] [<name>]...
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
     dayzmake navmesh probe [-v] [--json] [--server <host>] [--tile <x,z>]
     dayzmake navmesh generate [-v] [-f] [--server <host>]... [--capture <dzgeo>] [--record <dzgeo>] [--range <x0,z0,x1,z1>] [--base <nm>] [--skip-existing] [--checkpoint <n>] [--threads <n>] [--connections <n>] [--sea-level <m>] [--doors <state>] [--no-links] [--no-island-filter] [--seed <x,y,z>] <target>
@@ -97,7 +98,8 @@ Commands:
     model       The size, the ground, the placement height, the pictures and the floor plans of
                 models: info, render and plan for one class, model path or .p3d file, find to
                 search all models of the game and of the mods. sheet writes a catalogue of
-                models as web pages into a folder. check finds the faults of MLOD
+                models as web pages into a folder. serve keeps that catalogue current and serves it
+                over HTTP, read-only. check finds the faults of MLOD
                 models (files or folders) and diff lists what is different between two of them.
                 edit changes one of them: its proxies, faces, mass and memory points. export
                 writes one as JSON and import makes a model from JSON.
@@ -145,7 +147,7 @@ Options:
                                 first run can take a while: each mod is indexed once, then cached), a
                                 workshop id, a mod name or @dir name (see `api mods`) or a directory.
                                 Without -m only vanilla is queried.
-    --refresh                   api, model: rebuild the cached index. model render, model sheet: also draw
+    --refresh                   api, model: rebuild the cached index. model render, sheet, serve: also draw
                                 the pictures again.
     --max <n>                   api: print at most n lines (or JSON items). model: show at most n
                                       results, or n items of each list. [default: 120]
@@ -153,7 +155,7 @@ Options:
     --mods-only                 api class: show only what the mods declare.
     --class <class>             api find: search only the members of this class or enum.
     --all                       api sub: include indirect subclasses. model find: also list the classes
-                                      that cannot be placed (scope 0 or missing). model sheet: all models,
+                                      that cannot be placed (scope 0 or missing). model sheet, serve: all models,
                                       not only the buildings.
     --regex <regex>             model find: a regular expression on the names, folders and descriptions.
     --min-size <WxHxL>          model find: the smallest width, height and length in metres; an empty
@@ -188,8 +190,12 @@ Options:
     --skip-existing             navmesh generate: leave out the tiles that --base already has.
     --checkpoint <n>            navmesh generate: save the target after every n finished tiles (0: off).
     --threads <n>               navmesh generate: builder threads, at most 256 (default: cores - 1, at least 1).
-                                model sheet: threads that read and draw (default: 4, or the number of
+                                model sheet, serve: threads that read and draw (default: 4, or the number of
                                 processors when that is smaller).
+    --listen <address>          model serve: the IP address and port to listen on; 127.0.0.1:8765 without
+                                it. Port 0 takes a free port.
+    --interval <s>              model serve: seconds between two checks for changed files, at least 5; 60
+                                without it.
     --connections <n>           navmesh generate: connections to the data servers, at most 256 (default: one per server).
     --sea-level <m>             navmesh generate: sea level in metres instead of the server's deep sea height.
     --doors <state>             navmesh generate: door state baked into the mesh: closed (default), open or enabled.
@@ -232,6 +238,9 @@ pub struct Args {
     cmd_render: bool,
     cmd_plan: bool,
     cmd_sheet: bool,
+    cmd_serve: bool,
+    flag_listen: Option<String>,
+    flag_interval: Option<String>,
     arg_folder: String,
     flag_cut: Option<String>,
     cmd_check: bool,
@@ -801,6 +810,9 @@ fn run_model(
     if args.cmd_sheet {
         return run_sheet(args, &ctx, out, warnings);
     }
+    if args.cmd_serve {
+        return run_serve(args, ctx, out, warnings);
+    }
     if args.cmd_render {
         return run_render(args, &ctx, out, warnings);
     }
@@ -892,6 +904,31 @@ fn run_sheet(
         writeln!(out, "{line}")?;
     }
     Ok(())
+}
+
+/// `dayzmake model serve`: it ends only with the process.
+fn run_serve(
+    args: &Args,
+    ctx: api::ApiContext,
+    out: &mut dyn Write,
+    warnings: &mut dyn WarningSink,
+) -> Result<(), Error> {
+    model_serve::cmd_serve(
+        ctx,
+        model_serve::ServeArgs {
+            names: &args.arg_name,
+            all: args.flag_all,
+            threads: args.flag_threads.as_deref(),
+            listen: args.flag_listen.as_deref(),
+            interval: args.flag_interval.as_deref(),
+            verbose: args.flag_verbose,
+        },
+        &mut |line| {
+            // a reader of stdout that is gone does not stop the server
+            let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+        },
+        warnings,
+    )
 }
 
 /// `dayzmake model render`: the picture goes to the target; with `-v` the sources and the cache file are
