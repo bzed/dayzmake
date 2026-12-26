@@ -20,7 +20,7 @@ const show = by("show");
 if (find && show && Array.isArray(window.models)) {
   // [slug, path, classes, flags, group]
   const wanted = {
-    in: "i", out: "o", corrected: "c", outdated: "u",
+    in: "i", out: "o", corrected: "c", outdated: "u", differ: "d",
   };
   const filter = () => {
     const words = find.value.toLowerCase().replaceAll("/", "\\").split(/\s+/).filter(Boolean);

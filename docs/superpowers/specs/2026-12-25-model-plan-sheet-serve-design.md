@@ -101,7 +101,7 @@ Other models    |  dz\structures\residential\houses\house_1w10.p3d   (click copi
 
 - The large plan and six pictures: front, right, back and left without perspective, and the angled view at 0 and 180 degrees.
 - A table of all doors and openings: kind (outside door, opening, inner door), place x and z, direction, width, sill,
-  steps, whether it leads to a floor.
+  steps. Whether a way in leads to a floor is known for the building, not for each door.
 - All measurements of `model info`: visible size and box, collision size and box, the size with parts, the centre, the
   ground, the placement heights for each method, the roadway heights, the memory points, the proxies, the animations.
 - For a building also: outline, smallest rectangle, foundation depth, height of the floor, storeys, category, style.

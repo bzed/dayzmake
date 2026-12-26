@@ -26,7 +26,8 @@
 //! With [`SheetOptions::pictures`], each record also has the pictures of its model ([`Shot::SIX`] without other
 //! shots), as lossless WebP files in [`PictureOptions::dir`]. A later run draws only the models whose inputs
 //! changed: see [`PictureOptions`]. With [`PictureOptions::draw`] off, a run draws nothing and gives only the
-//! stored pictures, for a first version of a catalogue. One folder is for one selection, one set of mods and one
+//! stored pictures, for a first version of a catalogue. [`ModelRecord::picture_state`] says why a record has no
+//! pictures. One folder is for one selection, one set of mods and one
 //! set of options.
 //!
 //! [`remove_unused_pictures`] removes what a complete run does not need: the lists of other models and the pictures
@@ -115,5 +116,5 @@ mod record;
 mod select;
 
 pub use pictures::{Picture, PictureOptions, Shot, UnusedOptions, remove_unused_pictures};
-pub use record::{ClassUse, ModelRecord, Place, ProxyUse, SheetOptions, sheet};
+pub use record::{ClassUse, ModelRecord, PictureState, Place, ProxyUse, SheetOptions, sheet};
 pub use select::{SelectOptions, Selection, select};

@@ -18,7 +18,7 @@ use dayzmake_core::building::{
 use dayzmake_core::index::catalogue::Whole;
 use dayzmake_core::measure::{Anchor, Bounds, Ground, Measurement, ModelShape, Placement};
 use dayzmake_core::plan::{Plan, PlanOptions, marks_of};
-use dayzmake_core::sheet::{ClassUse, ModelRecord, Picture, Place, ProxyUse, Shot};
+use dayzmake_core::sheet::{ClassUse, ModelRecord, Picture, PictureState, Place, ProxyUse, Shot};
 
 #[path = "../crates/dayzmake-core/tests/support/house.rs"]
 #[expect(clippy::unwrap_used, reason = "helpers of the tests")]
@@ -99,6 +99,7 @@ fn record(model: &str, category: Category, half: (f64, f64)) -> ModelRecord {
     );
     record.building = Some(building);
     record.is_building = true;
+    record.picture_state = PictureState::Drawn;
     record.pictures = Shot::SIX
         .iter()
         .enumerate()
@@ -209,7 +210,7 @@ fn the_list_has_plan_two_pictures_sizes_and_doors() {
     assert!(index.contains(&format!("img/{:040x}.webp", 4)));
     assert!(index.contains(&format!("img/{:040x}.webp", 5)));
     assert!(
-        index.contains("12.0 \u{d7} 6.0 m, 6.1 m high, 1 storey"),
+        index.contains("12.0 \u{d7} 6.0 m, highest point 6.1 m above the zero, 1 storey"),
         "{index}"
     );
     assert!(index.contains("can be entered"));
@@ -261,7 +262,7 @@ fn the_model_page_has_six_pictures_and_every_measurement() {
         "Smallest rectangle",
         "Foundation depth",
         "Floor",
-        "Height",
+        "Highest point",
         "Storeys",
         "Category",
         "Style",
@@ -275,6 +276,7 @@ fn the_model_page_has_six_pictures_and_every_measurement() {
         // visible size and box, collision, with parts
         "W 12.00 (x), H 6.10 (y), L 6.00 (z) m",
         "from (-6.00, -0.30, -3.00) to (6.00, 5.80, 3.00)",
+        "from (-6.00, 1.70, -3.00) to (6.00, 7.80, 3.00)",
         "W 11.80, H 6.00, L 5.80 m",
         "from (-5.90, -0.30, -2.90) to (5.90, 5.70, 2.90)",
         "W 12.00, H 6.10, L 6.50 m",
@@ -451,16 +453,16 @@ fn buildings_by_category_smallest_first_then_folders() {
     let nav = nav.split("</nav>").next().unwrap();
     let house = nav.find("g/house.html").unwrap();
     let shed = nav.find("g/shed.html").unwrap();
-    let folder = nav.find("dz\\structures\\walls<").unwrap();
+    let folder = nav.find("dz\\structures</a>").unwrap();
     assert!(house < shed && shed < folder, "{nav}");
-    // two spellings of a folder are one group
-    assert_eq!(count(nav, "walls<"), 1, "{nav}");
     let group = files
         .iter()
         .find(|(path, _)| path.starts_with("g/dir_"))
         .unwrap()
         .1;
     assert!(group.contains("wall.p3d") && group.contains("gate.p3d"));
+    // two spellings of a folder are one group
+    assert_eq!(count(group, ">dz\\structures\\walls</a>"), 1, "{group}");
 }
 
 #[test]
@@ -629,20 +631,272 @@ fn there_is_no_inline_script_or_style() {
 fn a_missing_picture_says_not_drawn_yet() {
     let mut record = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
     record.pictures.clear();
+    record.picture_state = PictureState::Waiting;
+    // a problem does not change that a picture only waits
+    record.problems = vec!["something else".to_string()];
     let files = pages(&[record.clone()]);
     assert_eq!(count(&files["index.html"], "Not drawn yet"), 2);
     let page = model_pages(&files)[0].1;
     assert_eq!(count(page, "Not drawn yet"), 6);
     assert!(!page.contains("src=\"../img/"));
+}
 
+#[test]
+fn a_missing_picture_or_plan_says_why() {
+    let mut record = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    record.pictures.clear();
     record.plan = None;
     record.building = None;
-    record.problems = vec!["no plan: the model has no Geometry LOD".to_string()];
+    record.picture_state = PictureState::Failed;
+    record.problems = vec!["the model cannot be read: damaged".to_string()];
+    let files = pages(&[record.clone()]);
+    for text in [
+        &files["index.html"],
+        files
+            .values()
+            .find(|t| t.contains("<h2>Pictures</h2>"))
+            .unwrap(),
+    ] {
+        assert!(text.contains("No picture, see the problems"), "{text}");
+        assert!(
+            !text.contains("Not drawn yet") && !text.contains("No collision mesh"),
+            "{text}"
+        );
+        assert!(text.contains("No plan, see the problems"), "{text}");
+    }
+
+    record.problems.clear();
+    record.no_collision_mesh = true;
+    record.picture_state = PictureState::NotAsked;
     let files = pages(&[record]);
     let page = model_pages(&files)[0].1;
     assert!(page.contains("No collision mesh"), "{page}");
-    assert!(page.contains("no plan: the model has no Geometry LOD"));
-    assert!(page.contains("No picture"));
+    assert!(page.contains("No pictures in this sheet"), "{page}");
+}
+
+#[test]
+fn values_have_their_origin_and_both_values() {
+    let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let page = one_model_page(std::slice::from_ref(&house));
+    for text in [
+        "value + centre = value from the zero of the author",
+        "From the zero of the author",
+        "From the centre, as <code>model info</code> gives it",
+        // the memory point (1.0, 1.5, -2.0) of the file with the centre (0, 2, 0)
+        "(1.00, 3.50, -2.00)",
+        "(1.00, 1.50, -2.00)",
+        // the Roadway heights, all on one line
+        "y = 2.45, 5.00 m",
+        "y = 0.45, 3.00 m",
+        "Positions in metres from the zero of the author",
+        "H is from the lowest to the highest point of the mesh",
+    ] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    // a model without a centre has one value
+    let shape = house.shape.as_mut().unwrap();
+    shape.center = None;
+    let page = one_model_page(&[house]);
+    assert!(!page.contains("From the centre"), "{page}");
+    assert_eq!(count(&page, "(1.00, 1.50, -2.00)"), 1, "{page}");
+}
+
+fn numbers_of(page: &str) -> Vec<String> {
+    let overlay = page.split("class=\"numbers\"").nth(1).unwrap();
+    let overlay = overlay.split("</svg>").next().unwrap();
+    overlay
+        .split("</text>")
+        .filter(|part| part.contains("<text"))
+        .map(|part| part.rsplit('>').next().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn door_numbers_do_not_hide_each_other() {
+    let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let shape = &mut house.building.as_mut().unwrap().shape;
+    shape.inner_doors.clear();
+    let at = |x: f64, sill: f64| {
+        let mut door = Entrance::new((x, -3.0), (0.0, -1.0), 1.2, EntranceKind::Door);
+        door.sill = sill;
+        door
+    };
+    // two storeys at one place, one more 0.7 m beside them, one far away
+    shape.entrances = vec![at(0.0, 0.0), at(3.0, 0.0), at(0.0, 3.0), at(0.7, 0.0)];
+    let page = one_model_page(&[house]);
+    assert_eq!(numbers_of(&page), ["1, 3, 4", "2"]);
+}
+
+#[test]
+fn sizes_that_differ_much_are_marked() {
+    let mut differs = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    // 12 m visible, 9 m of collision: 3 m and 25 %
+    differs.measurement.as_mut().unwrap().collision =
+        Some(Bounds::new([-4.5, -0.3, -2.9], [4.5, 5.7, 2.9]));
+    let mut small = record("dz\\s\\b.p3d", Category::House, (6.0, 3.0));
+    // 2 m of 12 m are less than 20 %
+    small.measurement.as_mut().unwrap().collision =
+        Some(Bounds::new([-5.0, -0.3, -2.9], [5.0, 5.7, 2.9]));
+    let files = pages(&[differs, small]);
+    assert!(files["index.html"].contains("<option value=\"differ\">sizes differ much</option>"));
+    let search = files
+        .values()
+        .find(|t| t.starts_with("window.models"))
+        .unwrap();
+    let rows: Vec<Vec<String>> = serde_json::from_str(
+        search
+            .trim_start_matches("window.models = ")
+            .trim_end()
+            .trim_end_matches(';'),
+    )
+    .unwrap();
+    assert!(
+        rows[0][3].contains('d') && !rows[1][3].contains('d'),
+        "{rows:?}"
+    );
+    let script = files.values().find(|t| t.contains("const wanted")).unwrap();
+    assert!(script.contains("differ: \"d\""));
+}
+
+/// A record that is no building, with this visible size along x and z.
+fn thing(model: &str, size: f32) -> ModelRecord {
+    let mut record = record(model, Category::Special, (6.0, 3.0));
+    record.is_building = false;
+    record.building = None;
+    record.measurement.as_mut().unwrap().visual =
+        Some(Bounds::new([0.0, 0.0, 0.0], [size, 1.0, size]));
+    record
+}
+
+#[test]
+fn a_folder_is_sorted_by_the_visible_size() {
+    let files = pages(&[
+        thing("dz\\a\\b\\large.p3d", 9.0),
+        thing("dz\\a\\b\\small.p3d", 1.0),
+    ]);
+    let index = &files["index.html"];
+    assert!(
+        index.find("small.p3d").unwrap() < index.find("large.p3d").unwrap(),
+        "{index}"
+    );
+}
+
+#[test]
+fn folders_are_grouped_and_only_the_open_group_is_listed() {
+    let files = pages(&[
+        thing("dz\\gear\\tools\\a.p3d", 1.0),
+        thing("dz\\gear\\food\\b.p3d", 1.0),
+        thing("dz\\gear food\\x\\c.p3d", 1.0),
+        thing("dz\\plants\\tree\\d.p3d", 1.0),
+        thing("dz\\plants\\bush\\e.p3d", 1.0),
+    ]);
+    // the page of one folder of `dz\gear`
+    let page = files
+        .iter()
+        .find(|(path, text)| path.starts_with("g/dir_") && text.contains("<h1>dz\\gear\\food</h1>"))
+        .unwrap()
+        .1;
+    let nav = page.split("<nav aria-label=\"Groups\"").nth(1).unwrap();
+    let nav = nav.split("</nav>").next().unwrap();
+    assert!(
+        nav.contains("<details open><summary>dz\\gear <b>2</b></summary>"),
+        "{nav}"
+    );
+    assert!(
+        nav.contains(">dz\\gear\\food<") && nav.contains(">dz\\gear\\tools<"),
+        "{nav}"
+    );
+    assert_eq!(count(nav, "<details"), 1, "{nav}");
+    assert!(nav.contains(">dz\\plants</a> <b>2</b>"), "{nav}");
+    assert!(
+        !nav.contains("plants\\tree") && !nav.contains("plants\\bush"),
+        "{nav}"
+    );
+}
+
+#[test]
+fn the_two_pictures_of_a_card_stay_together() {
+    let files = pages(&[record("dz\\s\\a.p3d", Category::House, (6.0, 3.0))]);
+    let index = &files["index.html"];
+    let shots = index.split("<div class=\"shots\">").nth(1).unwrap();
+    let shots = shots.split("</div>").next().unwrap();
+    assert_eq!(count(shots, "<figure class=\"shot\">"), 2, "{index}");
+}
+
+#[test]
+fn a_building_that_cannot_be_entered_says_why() {
+    let mut closed = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    closed.building.as_mut().unwrap().shape.enterable = false;
+    let files = pages(&[closed]);
+    assert!(
+        files["index.html"]
+            .contains("<strong>cannot be entered</strong>: no way in leads to a floor")
+    );
+}
+
+#[test]
+fn a_value_that_follows_from_a_correction_says_so() {
+    let mut record = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let building = record.building.as_mut().unwrap();
+    building.kind = Kind::new(Category::Shed, Style::Village, 1);
+    building.computed.kind = Kind::new(Category::House, Style::Village, 2);
+    building.correction = CorrectionState::Current;
+    building.corrected = vec![Field::Category];
+    let page = one_model_page(&[record]);
+    assert!(page.contains("shed (corrected; computed: house)"), "{page}");
+    assert!(
+        page.contains("1 (follows from the corrected category; computed: 2)"),
+        "{page}"
+    );
+}
+
+#[test]
+fn an_inner_door_above_the_cut_says_that_it_is_not_on_the_plan() {
+    let house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let shown = one_model_page(std::slice::from_ref(&house));
+    assert!(!shown.contains("not on the plan"), "{shown}");
+    let files = pages_with(options().with_cut(2.5), &[house]);
+    let page = model_pages(&files)[0].1;
+    assert!(
+        page.contains("<td>Inner door (not on the plan)</td>"),
+        "{page}"
+    );
+    assert_eq!(numbers_of(page), ["1", "2"]);
+    assert!(files["index.html"].contains("walls cut 2.5&#160;m"));
+}
+
+#[test]
+fn the_plan_of_a_model_page_scrolls_with_the_keyboard() {
+    let page = one_model_page(&[record("dz\\s\\a.p3d", Category::House, (6.0, 3.0))]);
+    assert!(
+        page.contains("<div class=\"scroll\" role=\"region\" aria-label=\"Plan\" tabindex=\"0\">"),
+        "{page}"
+    );
+}
+
+#[test]
+fn long_lists_say_what_they_leave_out() {
+    let mut house = record("dz\\s\\a.p3d", Category::House, (6.0, 3.0));
+    let shape = &mut house.building.as_mut().unwrap().shape;
+    shape.inner_doors.clear();
+    shape.entrances = (0..2003)
+        .map(|at| {
+            Entrance::new(
+                (f64::from(at) * 5.0, 0.0),
+                (0.0, -1.0),
+                1.0,
+                EntranceKind::Door,
+            )
+        })
+        .collect();
+    shape.outline = vec![(0.0, 0.0); 2001];
+    let files = pages(&[house]);
+    assert!(
+        files["index.html"].contains("3 more are not on the page"),
+        "door list"
+    );
+    let page = model_pages(&files)[0].1;
+    assert!(page.contains("1 more are not on the page"), "outline");
 }
 
 #[test]
@@ -652,10 +906,18 @@ fn the_same_records_give_the_same_bytes() {
         record("dz\\s\\b.p3d", Category::Shed, (2.0, 2.0)),
     ];
     assert_eq!(pages(&records), pages(&records));
+    let reversed = [records[1].clone(), records[0].clone()];
+    assert_eq!(pages(&records), pages(&reversed));
 }
 
 #[test]
 fn a_sheet_without_models_has_a_first_page() {
     let files = pages(&[]);
     assert!(files["index.html"].contains("No models"));
+}
+
+#[test]
+fn a_small_model_has_a_size_that_is_not_zero() {
+    let files = pages(&[thing("dz\\a\\b\\pen.p3d", 0.04)]);
+    assert!(files["index.html"].contains("0.04 \u{d7} 0.04 m, 1.00 m high"));
 }

@@ -13,10 +13,11 @@ mod pages;
 
 pub use pages::Pages;
 
+use dayzmake_core::plan::PlanOptions;
 use dayzmake_core::sheet::Picture;
 
 /// What the pages of a sheet say besides the records.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PageOptions {
     /// The name of the site, in the head of each page.
@@ -27,10 +28,14 @@ pub struct PageOptions {
     pub mods: Vec<String>,
     /// Most models on one list page; 0 counts as 1.
     pub per_page: usize,
+    /// The height at which the plans cut the walls, as
+    /// [`PlanOptions::cut`](dayzmake_core::plan::PlanOptions::cut) of the run that makes the records.
+    pub cut: f64,
 }
 
 impl PageOptions {
-    /// The options of a site with this name for this build of the game, without mods and with 200 models on a page.
+    /// The options of a site with this name for this build of the game, without mods, with 200 models on a page
+    /// and the default cut.
     #[must_use]
     pub fn new(title: impl Into<String>, game: impl Into<String>) -> Self {
         Self {
@@ -38,6 +43,7 @@ impl PageOptions {
             game: game.into(),
             mods: Vec::new(),
             per_page: 200,
+            cut: PlanOptions::default().cut,
         }
     }
 
@@ -45,6 +51,13 @@ impl PageOptions {
     #[must_use]
     pub fn with_mods(mut self, mods: Vec<String>) -> Self {
         self.mods = mods;
+        self
+    }
+
+    /// Sets [`PageOptions::cut`].
+    #[must_use]
+    pub fn with_cut(mut self, cut: f64) -> Self {
+        self.cut = cut;
         self
     }
 

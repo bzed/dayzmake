@@ -138,6 +138,21 @@ impl ProxyUse {
     }
 }
 
+/// What became of the pictures of a record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PictureState {
+    /// The run had no [`SheetOptions::pictures`].
+    #[default]
+    NotAsked,
+    /// [`ModelRecord::pictures`] has them.
+    Drawn,
+    /// [`PictureOptions::draw`] is off and no valid pictures are stored: a run that draws can give them.
+    Waiting,
+    /// The model cannot be drawn; [`ModelRecord::problems`] says why.
+    Failed,
+}
+
 /// What is known about one model, from [`sheet`].
 ///
 /// The values are those of the whole model in the axes of its file. A value that the model does not give is
@@ -175,12 +190,17 @@ pub struct ModelRecord {
     /// The floor plan; [`None`] without a Geometry LOD, or with a problem. Its doors and openings are those of the
     /// corrected shape.
     pub plan: Option<Plan>,
+    /// The model has no Geometry LOD, so it has no plan. Without a plan and with this false, a problem is the
+    /// reason.
+    pub no_collision_mesh: bool,
     /// Why parts of the record are missing. The texts name paths in the game only.
     pub problems: Vec<String>,
     /// The pictures of the model, in the order of [`PictureOptions::shots`]. Empty without
     /// [`SheetOptions::pictures`], with a problem, and with [`PictureOptions::draw`] off when no valid pictures
     /// are stored.
     pub pictures: Vec<Picture>,
+    /// Why [`ModelRecord::pictures`] is as it is.
+    pub picture_state: PictureState,
 }
 
 impl ModelRecord {
@@ -199,8 +219,10 @@ impl ModelRecord {
             building: None,
             is_building: false,
             plan: None,
+            no_collision_mesh: false,
             problems: Vec::new(),
             pictures: Vec::new(),
+            picture_state: PictureState::NotAsked,
         }
     }
 }
@@ -335,6 +357,9 @@ pub fn sheet(
                 }
                 made
             });
+            if pictures.is_some() {
+                set_picture_state(&mut record);
+            }
             with_classes(model, (record, raised.into_warnings(), drawn))
         },
         |model| {
@@ -346,6 +371,9 @@ pub fn sheet(
                 None,
                 &mut raised,
             );
+            if pictures.is_some() {
+                record.picture_state = PictureState::Failed;
+            }
             with_classes(model, (record, raised.into_warnings(), Ok(())))
         },
         &mut |(record, raised, drawn)| {
@@ -356,6 +384,16 @@ pub fn sheet(
             each(record)
         },
     )
+}
+
+/// The state of the pictures of a record that was asked for them: the drawing sets [`PictureState::Failed`], all
+/// else follows from the list of pictures.
+fn set_picture_state(record: &mut ModelRecord) {
+    if !record.pictures.is_empty() {
+        record.picture_state = PictureState::Drawn;
+    } else if record.picture_state != PictureState::Failed {
+        record.picture_state = PictureState::Waiting;
+    }
 }
 
 /// The classes that use each model, by the key of the model, in the order of the catalogue.
@@ -460,6 +498,7 @@ fn record_of(
 /// The plan and the building of the model in `bytes`. The property `map` is that of the shape of the record.
 fn draw(record: &mut ModelRecord, bytes: &[u8], options: &SheetOptions) -> Result<(), Error> {
     let Some(meshes) = Meshes::read(bytes)? else {
+        record.no_collision_mesh = true;
         return Ok(());
     };
     let building = building_shape(&meshes)?.map(|shape| {

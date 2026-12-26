@@ -219,6 +219,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - `sheet::SheetOptions::pictures` and `sheet::ModelRecord::pictures` (#200): lossless WebP pictures of each model
   (`PictureOptions`, `Shot`, `Picture`), which are drawn again only when an input differs, and
   `sheet::remove_unused_pictures` (`UnusedOptions`).
+- `sheet::ModelRecord::picture_state` (`PictureState`) says why a record has no pictures, and
+  `sheet::ModelRecord::no_collision_mesh` that a model has no plan because it has no Geometry LOD.
 - New warning `sheet-model`: a part of the record of a model is missing.
 - New in `building` (feature `index`, #200): `Corrections`, the corrections of building models, with the 102
   entries of `data/building-corrections.toml`, and `fingerprint`, which ties an entry to a version of its model.

@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
-use super::record::{ModelRecord, problem};
+use super::record::{ModelRecord, PictureState, problem};
 use crate::error::printable;
 use crate::image::ImageFormat;
 use crate::index::cache::write_unsynced;
@@ -613,6 +613,7 @@ fn finish(
     if !list.inputs_current(loaded, assets) {
         let text =
             "no pictures: a file of the model could not be read or changed while it was drawn";
+        record.picture_state = PictureState::Failed;
         problem(record, text, detail.as_deref(), warnings);
         return Ok(());
     }
@@ -674,6 +675,7 @@ pub(super) fn guarded(
         return (result, true);
     }
     record.pictures.clear();
+    record.picture_state = PictureState::Failed;
     problem(record, "no pictures: the drawing stopped", None, warnings);
     (Ok(()), false)
 }
@@ -685,6 +687,7 @@ fn no_pictures(
     detail: Option<&str>,
     warnings: &mut dyn WarningSink,
 ) {
+    record.picture_state = PictureState::Failed;
     if !record.problems.iter().any(|known| known.ends_with(why)) {
         problem(record, &format!("no pictures: {why}"), detail, warnings);
     }
@@ -746,6 +749,7 @@ pub(super) fn make(
         entry
     } else {
         let Some(entry) = loaded.catalogue.model(&record.model) else {
+            record.picture_state = PictureState::Failed;
             return Ok(()); // the record says that the model is not there
         };
         of_model = entry;

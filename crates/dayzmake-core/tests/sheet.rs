@@ -25,7 +25,9 @@ use dayzmake_core::measure::{Anchor, Placement, placement_height};
 use dayzmake_core::odol::RESOLUTION_GEOMETRY;
 use dayzmake_core::p3d::{P3D, Tagg};
 use dayzmake_core::pbo::PBO;
-use dayzmake_core::sheet::{ModelRecord, SelectOptions, Selection, SheetOptions, select, sheet};
+use dayzmake_core::sheet::{
+    ModelRecord, PictureState, SelectOptions, Selection, SheetOptions, select, sheet,
+};
 use dayzmake_core::warning::{Warning, Warnings};
 use house::{Block, model, wall};
 use tempfile::TempDir;
@@ -374,6 +376,12 @@ fn a_damaged_model_has_a_problem_and_the_rest_goes_on() {
     assert_eq!(list.len(), 3);
     assert!(!list[0].problems.is_empty() && list[0].shape.is_none() && list[0].plan.is_none());
     assert_eq!(list[1].problems, ["model not found"]);
+    // no pictures were asked for, and no missing mesh is the reason of a missing plan
+    assert!(
+        list.iter()
+            .all(|r| r.picture_state == PictureState::NotAsked)
+    );
+    assert!(list.iter().all(|r| !r.no_collision_mesh));
     assert_eq!(list[1].classes[0].class, "CfgVehicles/Land_Gone");
     assert_eq!(list[2].problems, Vec::<String>::new());
     assert!(

@@ -45,6 +45,8 @@ output { font-variant-numeric: tabular-nums; }
 
 .columns { display: grid; grid-template-columns: 13rem minmax(0, 1fr); align-items: start; }
 .groups { position: sticky; top: 3.6rem; max-height: calc(100vh - 3.6rem); overflow: auto; padding: .8rem .8rem 2rem 1rem; }
+.groups details { width: 100%; }
+.groups details ul { padding-left: .8rem; }
 .groups h2 { font-size: 1rem; margin: .9rem 0 .3rem; }
 .groups ul { list-style: none; margin: 0; padding: 0; }
 .groups li { display: flex; justify-content: space-between; gap: .6rem; padding: .15rem 0; overflow-wrap: anywhere; }
@@ -78,17 +80,18 @@ h2 { font-size: 1.25rem; margin: 2rem 0 .5rem; }
 .scroll { max-width: 100%; overflow: auto; }
 .plan-stack { display: grid; width: max-content; zoom: var(--zoom); }
 .plan-stack > * { grid-area: 1 / 1; display: block; }
-.media .shot { margin: 0; }
-.shot img, .missing { display: block; width: 9.5rem; max-width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; border-radius: 4px; }
+.shots { display: flex; flex: 0 1 19.6rem; min-width: 0; gap: .6rem; }
+.media .shot { margin: 0; flex: 0 1 9.5rem; min-width: 0; }
+.shot img, .missing { display: block; width: 100%; max-width: 9.5rem; height: auto; aspect-ratio: 1; object-fit: contain; border-radius: 4px; }
 .missing { display: flex; align-items: center; justify-content: center; text-align: center; padding: .5rem; border: 1px dashed var(--edge); color: var(--quiet); }
 
 .pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 25rem)); gap: .8rem; }
 .pictures figure { margin: 0; }
-.pictures img, .pictures .missing { width: 100%; }
+.pictures img, .pictures .missing { width: 100%; max-width: none; }
 figcaption { font-size: .87rem; color: var(--quiet); }
 
 .numbers { pointer-events: none; overflow: visible; }
-.numbers circle { fill: var(--ink); stroke: var(--card); stroke-width: 10; }
+.numbers rect { fill: var(--ink); stroke: var(--card); stroke-width: 10; }
 .numbers text { fill: var(--card); font-size: 70px; font-weight: bold; text-anchor: middle; }
 
 .mark { font-weight: bold; color: var(--opening); }
@@ -123,5 +126,4 @@ thead th { background: var(--card); white-space: nowrap; }
   main { padding: .5rem .8rem 2rem; width: 100%; }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .facts dd { margin-bottom: .4rem; }
-  .shot img, .media .missing { width: 9.8rem; }
 }

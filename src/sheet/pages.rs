@@ -9,9 +9,9 @@ use sha1::{Digest, Sha1};
 use dayzmake_core::building::{
     Building, BuildingShape, Category, CorrectionState, Entrance, EntranceKind, Field, InnerDoor,
 };
-use dayzmake_core::measure::{Anchor, Bounds, Ground, ModelFormat, Placement};
-use dayzmake_core::plan::{Plan, PlanOptions};
-use dayzmake_core::sheet::{ModelRecord, Shot};
+use dayzmake_core::measure::{Anchor, Bounds, Ground, ModelFormat, ModelShape, Placement};
+use dayzmake_core::plan::Plan;
+use dayzmake_core::sheet::{ModelRecord, PictureState, Shot};
 
 use super::{GeneratedFile, PageOptions, picture_path};
 
@@ -125,9 +125,13 @@ struct Card {
     model: String,
     slug: String,
     classes: String,
-    /// `i` can be entered, `o` cannot, `c` corrected, `u` outdated correction.
+    /// `i` can be entered, `o` cannot, `c` corrected, `u` outdated correction, `d` sizes differ
+    /// much.
     flags: String,
     plan: Option<Drawing>,
+    /// What stands in place of a missing plan or picture.
+    no_plan: &'static str,
+    no_picture: &'static str,
     pictures: Vec<(&'static str, Option<String>)>,
     /// The lines under the name, as HTML.
     facts: String,
@@ -305,7 +309,7 @@ impl Pages {
             ),
         };
         push(&mut body, format_args!("<p class=\"about\">{about}</p>\n"));
-        body.push_str(EXPLAIN);
+        explain(&mut body, self.options.cut);
         legend(&mut body);
         pager(&mut body, group, number, of, root);
         body.push_str("<ul class=\"cards\">\n");
@@ -343,7 +347,7 @@ impl Pages {
         );
         push(&mut body, format_args!("{}", card.facts));
         problems(&mut body, record);
-        plan_part(&mut body, record, card, name);
+        plan_part(&mut body, record, card, name, self.options.cut);
         body.push_str("<h2>Pictures</h2>\n<div class=\"pictures\">\n");
         for (shot, caption) in SIDES {
             let path = card
@@ -355,13 +359,13 @@ impl Pages {
                 &mut body,
                 format_args!(
                     "<figure>{}<figcaption>{caption}</figcaption></figure>\n",
-                    picture(path, root, &format!("{name}: {caption}"), record)
+                    picture(path, root, &format!("{name}: {caption}"), card.no_picture)
                 ),
             );
         }
         body.push_str("</div>\n");
         if let Some(building) = &record.building {
-            doors(&mut body, building);
+            doors(&mut body, building, self.options.cut);
         }
         measurements(&mut body, record);
         if let Some(building) = &record.building {
@@ -379,13 +383,21 @@ const FILTERS: &str = "<label>Find <input id=\"find\" type=\"search\" placeholde
 autocomplete=\"off\"></label>\n<label>Show <select id=\"show\">\n<option value=\"\">all</option>\n\
 <option value=\"in\">can be entered</option>\n<option value=\"out\">cannot be entered</option>\n\
 <option value=\"corrected\">corrected</option>\n<option value=\"outdated\">outdated correction</option>\n\
+<option value=\"differ\">sizes differ much</option>\n\
 </select></label>\n";
 
-const EXPLAIN: &str = "<p class=\"about\">Each plan shows the model from above, x to the right and z up, all in one \
-scale. Dark lines are the walls cut 1.2&#160;m over the zero, light lines all edges of the collision mesh, the \
-dashed frame is the smallest rectangle around the body, the cross is the zero. The number at an arrow is the height \
-of the sill in metres. The values are computed from the model. A value of a shipped correction is marked \
-<em>corrected</em>.</p>\n";
+fn explain(out: &mut String, cut: f64) {
+    push(
+        out,
+        format_args!(
+            "<p class=\"about\">Each plan shows the model from above, x to the right and z up, all in one scale. \
+             Dark lines are the walls cut {cut}&#160;m over the zero, light lines all edges of the collision mesh, \
+             the dashed frame is the smallest rectangle around the body, the cross is the zero. The number at an \
+             arrow is the height of the sill in metres. The values are computed from the model. A value of a shipped \
+             correction is marked <em>corrected</em>.</p>\n"
+        ),
+    );
+}
 
 /// The forms of the marks of a plan.
 fn legend(out: &mut String) {
@@ -450,19 +462,75 @@ fn side_list(out: &mut String, groups: &[&[Card]], current: &Group, root: &str) 
         }
         out.push_str("</ul>\n");
     }
-    if found.keys().any(|g| matches!(g, Group::Folder(_))) {
-        out.push_str("<h2>Other models</h2>\n<ul>\n");
-        for group in found.keys().filter(|g| matches!(g, Group::Folder(_))) {
-            link(out, group);
-        }
-        out.push_str("</ul>\n");
-    }
+    folder_list(out, &found, current, root);
     if found.contains_key(&Group::Excluded) {
         out.push_str("<ul>\n");
         link(out, &Group::Excluded);
         out.push_str("</ul>\n");
     }
     out.push_str("</nav>\n");
+}
+
+/// The first two parts of a folder: the folders of the side list are grouped by them.
+fn parent(folder: &str) -> &str {
+    folder
+        .match_indices('\\')
+        .nth(1)
+        .and_then(|(at, _)| folder.get(..at))
+        .unwrap_or(folder)
+}
+
+/// The folders in groups. Only the group of the current page lists its folders, so that a page stays small with many
+/// folders; each other group is a link to its first folder.
+fn folder_list(out: &mut String, found: &BTreeMap<&Group, usize>, current: &Group, root: &str) {
+    let mut parents: BTreeMap<&str, Vec<(&Group, usize)>> = BTreeMap::new();
+    for (group, number) in found {
+        if let Group::Folder(folder) = group {
+            let folders = parents.entry(parent(folder)).or_default();
+            folders.push((group, *number));
+        }
+    }
+    if parents.is_empty() {
+        return;
+    }
+    let open = match current {
+        Group::Folder(folder) => Some(parent(folder)),
+        _ => None,
+    };
+    let item = |group: &Group, title: &str, number: usize| {
+        let here = if group == current && open.is_some() {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        format!(
+            "<li><a href=\"{root}{}\"{here}>{}</a> <b>{number}</b></li>\n",
+            group.file(1),
+            text(title)
+        )
+    };
+    out.push_str("<h2>Other models</h2>\n<ul>\n");
+    for (name, folders) in parents {
+        let total: usize = folders.iter().map(|(_, number)| number).sum();
+        let title = if name.is_empty() { "No folder" } else { name };
+        if open == Some(name) {
+            push(
+                out,
+                format_args!(
+                    "<li><details open><summary>{} <b>{total}</b></summary>\n<ul>\n",
+                    text(title)
+                ),
+            );
+            for (group, number) in folders {
+                out.push_str(&item(group, &group.title(), number));
+            }
+            out.push_str("</ul></details></li>\n");
+        } else if let Some((first, _)) = folders.first() {
+            // the link to another group is not the current page
+            out.push_str(&item(first, title, total));
+        }
+    }
+    out.push_str("</ul>\n");
 }
 
 fn pager(out: &mut String, group: &Group, number: usize, of: usize, root: &str) {
@@ -499,8 +567,12 @@ fn list_card(out: &mut String, card: &Card, root: &str) {
                 ),
             );
         }
-        None => out.push_str("<p class=\"missing\">No collision mesh, no plan</p>\n"),
+        None => push(
+            out,
+            format_args!("<p class=\"missing\">{}</p>\n", card.no_plan),
+        ),
     }
+    out.push_str("<div class=\"shots\">\n");
     for (shot, path) in card
         .pictures
         .iter()
@@ -511,10 +583,7 @@ fn list_card(out: &mut String, card: &Card, root: &str) {
             .find(|(side, _)| side == shot)
             .map_or("", |(_, caption)| caption);
         let alt = format!("{name}: {caption}");
-        let shown = match path {
-            Some(path) => image(path, root, &alt),
-            None => "<p class=\"missing\">Not drawn yet</p>".to_string(),
-        };
+        let shown = picture(path.as_deref(), root, &alt, card.no_picture);
         push(
             out,
             format_args!("<figure class=\"shot\">{shown}</figure>\n"),
@@ -523,7 +592,7 @@ fn list_card(out: &mut String, card: &Card, root: &str) {
     push(
         out,
         format_args!(
-            "</div>\n<h2><a href=\"{root}m/{}.html\">{}</a></h2>\n{}{}<p><code class=\"path\">{}</code></p>\n\
+            "</div>\n</div>\n<h2><a href=\"{root}m/{}.html\">{}</a></h2>\n{}{}<p><code class=\"path\">{}</code></p>\n\
              <p><a href=\"{root}m/{0}.html\">All pictures and measurements of {1}</a></p>\n</li>\n",
             card.slug,
             text(name),
@@ -542,11 +611,31 @@ fn image(path: &str, root: &str, alt: &str) -> String {
 }
 
 /// The picture, or why there is none.
-fn picture(path: Option<&str>, root: &str, alt: &str, record: &ModelRecord) -> String {
+fn picture(path: Option<&str>, root: &str, alt: &str, missing: &str) -> String {
     match path {
         Some(path) => image(path, root, alt),
-        None if record.problems.is_empty() => "<p class=\"missing\">Not drawn yet</p>".to_string(),
-        None => "<p class=\"missing\">No picture yet, see the problems above</p>".to_string(),
+        None => format!("<p class=\"missing\">{missing}</p>"),
+    }
+}
+
+/// Why a record has no picture.
+fn no_picture(record: &ModelRecord) -> &'static str {
+    match record.picture_state {
+        PictureState::NotAsked => "No pictures in this sheet",
+        PictureState::Waiting => "Not drawn yet",
+        PictureState::Failed => "No picture, see the problems",
+        _ => "No picture",
+    }
+}
+
+/// Why a record has no plan.
+fn no_plan(record: &ModelRecord) -> &'static str {
+    if record.no_collision_mesh {
+        "No collision mesh, no plan"
+    } else if record.problems.is_empty() {
+        "No plan"
+    } else {
+        "No plan, see the problems"
     }
 }
 
@@ -563,7 +652,10 @@ fn card(record: &ModelRecord, plan: Option<Drawing>) -> Card {
         }
     };
     let mut flags = String::new();
-    let area = building.map_or(0.0, |b| {
+    let size = record.measurement.and_then(|m| m.visual).map(|b| b.size());
+    // without a building shape, the visible size along x and z
+    let mut area = size.map_or(0.0, |[x, _, z]| f64::from(x) * f64::from(z));
+    if let Some(b) = building {
         flags.push(if b.shape.enterable { 'i' } else { 'o' });
         if !b.corrected.is_empty() {
             flags.push('c');
@@ -571,8 +663,11 @@ fn card(record: &ModelRecord, plan: Option<Drawing>) -> Card {
         if b.correction == CorrectionState::Outdated {
             flags.push('u');
         }
-        b.shape.rect.half.0 * b.shape.rect.half.1
-    });
+        area = 4.0 * b.shape.rect.half.0 * b.shape.rect.half.1;
+    }
+    if differ_much(record) {
+        flags.push('d');
+    }
     let pictures = Shot::SIX
         .iter()
         .map(|shot| {
@@ -589,11 +684,25 @@ fn card(record: &ModelRecord, plan: Option<Drawing>) -> Card {
         classes: classes.join(" "),
         flags,
         plan,
+        no_plan: no_plan(record),
+        no_picture: no_picture(record),
         pictures,
         facts: facts(record),
         door_list: building.map_or_else(String::new, |b| door_list(&b.shape)),
         ways: building.map_or_else(|| "no doors".to_string(), |b| counted(&b.shape)),
     }
+}
+
+/// The visible and the collision box differ in one axis by more than 1 m and by more than 20 % of the larger one.
+fn differ_much(record: &ModelRecord) -> bool {
+    let boxes = record.measurement.and_then(|m| m.visual.zip(m.collision));
+    boxes.is_some_and(|(visual, collision)| {
+        visual
+            .size()
+            .into_iter()
+            .zip(collision.size())
+            .any(|(v, c)| (v - c).abs() > 1.0 && (v - c).abs() > 0.2 * v.max(c))
+    })
 }
 
 /// The lines under the name of a model.
@@ -608,7 +717,8 @@ fn facts(record: &ModelRecord) -> String {
         push(
             &mut out,
             format_args!(
-                "<p>{:.1} \u{d7} {:.1} m, {:.1} m high, {storeys} {}</p>\n<p>Style {}, {}</p>\n",
+                "<p>{:.1} \u{d7} {:.1} m, highest point {:.1} m above the zero, {storeys} {}</p>\n\
+                 <p>Style {}, {}</p>\n",
                 2.0 * length,
                 2.0 * width,
                 b.shape.height,
@@ -616,8 +726,10 @@ fn facts(record: &ModelRecord) -> String {
                 b.kind.style.key(),
                 if b.shape.enterable {
                     "can be entered"
-                } else {
+                } else if b.shape.entrances.is_empty() {
                     "<strong>cannot be entered</strong>"
+                } else {
+                    "<strong>cannot be entered</strong>: no way in leads to a floor"
                 },
             ),
         );
@@ -641,7 +753,7 @@ fn facts(record: &ModelRecord) -> String {
     {
         push(
             &mut out,
-            format_args!("<p>{x:.1} \u{d7} {z:.1} m, {y:.1} m high</p>\n"),
+            format_args!("<p>{x:.2} \u{d7} {z:.2} m, {y:.2} m high</p>\n"),
         );
     }
     if !record.problems.is_empty() {
@@ -726,7 +838,15 @@ fn door_list(shape: &BuildingShape) -> String {
     for line in ways.chain(inner).take(MOST_ITEMS) {
         push(&mut out, format_args!("<li>{line}</li>\n"));
     }
-    out.push_str("</ul></details>\n");
+    out.push_str("</ul>");
+    left_out(
+        &mut out,
+        shape
+            .entrances
+            .len()
+            .saturating_add(shape.inner_doors.len()),
+    );
+    out.push_str("</details>\n");
     out
 }
 
@@ -759,21 +879,23 @@ fn facing(dir: (f64, f64)) -> String {
     }
 }
 
-fn plan_part(out: &mut String, record: &ModelRecord, card: &Card, name: &str) {
+fn plan_part(out: &mut String, record: &ModelRecord, card: &Card, name: &str, cut: f64) {
     out.push_str("<h2>Plan</h2>\n");
     let Some(drawing) = &card.plan else {
-        out.push_str("<p>No collision mesh: there is no plan.</p>\n");
+        push(out, format_args!("<p>{}.</p>\n", card.no_plan));
         return;
     };
     let alt = format!("Plan of {name} from above, {}", card.ways);
     let numbers = record
         .building
         .as_ref()
-        .map_or_else(String::new, |b| overlay(&b.shape, drawing));
+        .map_or_else(String::new, |b| overlay(&b.shape, drawing, cut));
     push(
         out,
         format_args!(
-            "<div class=\"scroll\">{}</div>\n<p><a href=\"../{}\">Open the plan (SVG)</a></p>\n",
+            "<div class=\"scroll\" role=\"region\" aria-label=\"Plan\" tabindex=\"0\">{}</div>\n\
+             <p class=\"about\">x to the right and z up, in metres from the zero of the author.</p>\n\
+             <p><a href=\"../{}\">Open the plan (SVG)</a></p>\n",
             drawing.stack("../", &alt, &numbers),
             drawing.path
         ),
@@ -781,14 +903,58 @@ fn plan_part(out: &mut String, record: &ModelRecord, card: &Card, name: &str) {
     legend(out);
 }
 
-/// The inner doors that the plan shows: those that its cut goes through.
-fn shown_inner(door: &InnerDoor) -> bool {
-    let cut = PlanOptions::default().cut;
+/// Whether the plan shows an inner door: the cut goes through it.
+fn shown_inner(door: &InnerDoor, cut: f64) -> bool {
     door.sill < cut && cut < door.top
 }
 
+/// Half the height of a number on the plan, in metres.
+const BADGE: f64 = 0.52;
+
+/// The numbers of the doors of one place.
+struct Badge {
+    x: f64,
+    z: f64,
+    numbers: Vec<usize>,
+}
+
+impl Badge {
+    fn label(&self) -> String {
+        let numbers: Vec<String> = self.numbers.iter().map(usize::to_string).collect();
+        numbers.join(", ")
+    }
+
+    /// Half the width in metres: a circle for one digit, longer for a longer label.
+    fn half_width(&self) -> f64 {
+        let characters = self.label().chars().fold(0.0, |sum, _| sum + 1.0);
+        BADGE.max(0.19 * characters + 0.2)
+    }
+
+    fn hides(&self, other: &Badge) -> bool {
+        (self.x - other.x).abs() < self.half_width() + other.half_width()
+            && (self.z - other.z).abs() < 2.0 * BADGE
+    }
+}
+
+/// Adds a number; numbers that would hide each other get one label, at the place of the first.
+fn add_badge(badges: &mut Vec<Badge>, mut new: Badge) {
+    // a longer label can reach a further one; each turn takes one label out, so this ends
+    while let Some(at) = badges.iter().position(|old| old.hides(&new)) {
+        let old = badges.remove(at);
+        let mut numbers = old.numbers;
+        numbers.append(&mut new.numbers);
+        numbers.sort_unstable();
+        new = Badge {
+            x: old.x,
+            z: old.z,
+            numbers,
+        };
+    }
+    badges.push(new);
+}
+
 /// The numbers of the doors of the table, on the plan.
-fn overlay(shape: &BuildingShape, drawing: &Drawing) -> String {
+fn overlay(shape: &BuildingShape, drawing: &Drawing, cut: f64) -> String {
     let [west, north, width, depth] = drawing.bounds;
     let (w, h) = drawing.size();
     // inside the building, so that the arrow and the height of the sill stay free
@@ -799,21 +965,38 @@ fn overlay(shape: &BuildingShape, drawing: &Drawing) -> String {
     let inner = shape
         .inner_doors
         .iter()
-        .map(|d| shown_inner(d).then_some((d.at.0 + d.dir.0 * 0.9, d.at.1 + d.dir.1 * 0.9)));
-    let mut marks = String::new();
+        .map(|d| shown_inner(d, cut).then_some((d.at.0 + d.dir.0 * 0.9, d.at.1 + d.dir.1 * 0.9)));
+    let mut badges = Vec::new();
     for (number, at) in (1..).zip(outer.chain(inner).take(MOST_ITEMS)) {
-        let Some((x, z)) = at else { continue };
+        if let Some((x, z)) = at {
+            let numbers = vec![number];
+            add_badge(&mut badges, Badge { x, z, numbers });
+        }
+    }
+    if badges.is_empty() {
+        return String::new();
+    }
+    badges.sort_by_key(|badge| badge.numbers.first().copied());
+    let mut marks = String::new();
+    for badge in &badges {
+        let (x, y, half) = (
+            badge.x * 100.0,
+            -badge.z * 100.0,
+            badge.half_width() * 100.0,
+        );
         push(
             &mut marks,
             format_args!(
-                "<circle cx=\"{0:.0}\" cy=\"{1:.0}\" r=\"52\"/><text x=\"{0:.0}\" y=\"{1:.0}\" dy=\".35em\">{number}</text>",
-                x * 100.0,
-                -z * 100.0
+                "<rect x=\"{:.0}\" y=\"{:.0}\" width=\"{:.0}\" height=\"{:.0}\" rx=\"{:.0}\"/>\
+                 <text x=\"{x:.0}\" y=\"{y:.0}\" dy=\".35em\">{}</text>",
+                x - half,
+                y - BADGE * 100.0,
+                2.0 * half,
+                2.0 * BADGE * 100.0,
+                BADGE * 100.0,
+                badge.label(),
             ),
         );
-    }
-    if marks.is_empty() {
-        return marks;
     }
     format!(
         "<svg class=\"numbers\" viewBox=\"{:.0} {:.0} {:.0} {:.0}\" width=\"{w:.0}\" height=\"{h:.0}\" \
@@ -861,7 +1044,8 @@ fn left_out(out: &mut String, total: usize) {
     }
 }
 
-fn door_rows(entrances: &[Entrance], inner: &[InnerDoor]) -> Vec<Vec<String>> {
+/// The rows of a table of doors. With `plan`, an inner door that the plan at this cut does not show says so.
+fn door_rows(entrances: &[Entrance], inner: &[InnerDoor], plan: Option<f64>) -> Vec<Vec<String>> {
     let outer = entrances.iter().map(|e| {
         let kind = match e.kind {
             EntranceKind::Opening => "Opening",
@@ -883,8 +1067,13 @@ fn door_rows(entrances: &[Entrance], inner: &[InnerDoor]) -> Vec<Vec<String>> {
         } else {
             "z"
         };
+        let kind = if plan.is_some_and(|cut| !shown_inner(d, cut)) {
+            "Inner door (not on the plan)"
+        } else {
+            "Inner door"
+        };
         [
-            "Inner door".to_string(),
+            kind.to_string(),
             number(d.at.0),
             number(d.at.1),
             format!("across {across}"),
@@ -910,14 +1099,14 @@ const DOOR_HEADS: [&str; 8] = [
     "Steps",
 ];
 
-fn doors(out: &mut String, building: &Building) {
+fn doors(out: &mut String, building: &Building, cut: f64) {
     let shape = &building.shape;
     out.push_str("<h2>Doors and openings</h2>\n");
     let corrected = building.corrected.contains(&Field::Entrances);
     push(
         out,
         format_args!(
-            "<p class=\"about\">Positions in metres in the axes of the model file. The direction of a door or an \
+            "<p class=\"about\">Positions in metres from the zero of the author, along the axes of the model file. The direction of a door or an \
              opening points out of the building. {}</p>\n",
             if shape.enterable {
                 "At least one way in leads to a floor."
@@ -926,7 +1115,7 @@ fn doors(out: &mut String, building: &Building) {
             }
         ),
     );
-    let rows = door_rows(&shape.entrances, &shape.inner_doors);
+    let rows = door_rows(&shape.entrances, &shape.inner_doors, Some(cut));
     if rows.is_empty() {
         out.push_str("<p>No doors and no openings.</p>\n");
     } else {
@@ -939,11 +1128,12 @@ fn doors(out: &mut String, building: &Building) {
     }
     if corrected {
         let computed = &building.computed.shape;
-        let rows = door_rows(&computed.entrances, &computed.inner_doors);
+        // the numbers of the plan are those of the table above
+        let rows = door_rows(&computed.entrances, &computed.inner_doors, None);
         table(
             out,
             "computed-doors",
-            "Computed doors and openings",
+            "Computed doors and openings (not numbered on the plan)",
             &DOOR_HEADS,
             &rows,
         );
@@ -956,7 +1146,15 @@ fn fact(out: &mut String, label: &str, value: impl Display) {
 }
 
 fn measurements(out: &mut String, record: &ModelRecord) {
-    out.push_str("<h2>Measurements</h2>\n<dl class=\"facts\">\n");
+    out.push_str("<h2>Measurements</h2>\n<p class=\"about\">");
+    out.push_str(if centre_of(record).is_some() {
+        "The model is centred: the values of its file count from its centre, and value + centre = value from the \
+         zero of the author. The plan, the pictures, the doors and the building values count from the zero of the \
+         author. <code>model info</code> counts from the centre."
+    } else {
+        "All values count from the zero of the author."
+    });
+    out.push_str("</p>\n<dl class=\"facts\">\n");
     if let Some(name) = named(record) {
         fact(out, "Name", text(&name));
     }
@@ -978,33 +1176,23 @@ fn measurements(out: &mut String, record: &ModelRecord) {
         "Model",
         format_args!("{}{format}{from}", text(&record.model)),
     );
+    let centre = centre_of(record);
     let mesh = record.measurement.unwrap_or_default();
     let boxed = |bounds: Option<Bounds>, axes: bool| {
         bounds.map_or_else(
             || "none".to_string(),
-            |b| {
-                format!(
-                    "{}, box from {} to {}",
-                    sizes(b.size(), axes),
-                    point(b.min),
-                    point(b.max)
-                )
-            },
+            |b| format!("{}{}", sizes(b.size(), axes), boxes(b, centre)),
         )
     };
-    fact(out, "Size", boxed(mesh.visual, true));
+    let visible = boxed(mesh.visual, true);
+    fact(
+        out,
+        "Size",
+        format_args!("{visible}<br>H is from the lowest to the highest point of the mesh."),
+    );
     fact(out, "Collision", boxed(mesh.collision, false));
     if let Some(whole) = &record.whole {
-        let mut value = whole
-            .measurement
-            .visual
-            .map_or_else(|| "none".to_string(), |b| sizes(b.size(), false));
-        if let Some(b) = whole.measurement.visual {
-            push(
-                &mut value,
-                format_args!(", box from {} to {}", point(b.min), point(b.max)),
-            );
-        }
+        let mut value = boxed(whole.measurement.visual, false);
         if !whole.left_out.is_empty() {
             let names: Vec<String> = whole
                 .left_out
@@ -1014,11 +1202,11 @@ fn measurements(out: &mut String, record: &ModelRecord) {
                 .collect();
             push(
                 &mut value,
-                format_args!(" (not complete, left out: {})", names.join(", ")),
+                format_args!("<br>Not complete, left out: {}", names.join(", ")),
             );
         }
         if whole.cut {
-            value.push_str(" (not complete: a limit cut the proxies)");
+            value.push_str("<br>Not complete: a limit cut the proxies.");
         }
         fact(out, "With parts", value);
     }
@@ -1049,6 +1237,34 @@ fn measurements(out: &mut String, record: &ModelRecord) {
     fact(out, "Ground", ground(record));
     fact(out, "To place", placement(record));
     out.push_str("</dl>\n");
+}
+
+/// The centre that the values of the file count from; [`None`] when they count from the zero of the author.
+fn centre_of(record: &ModelRecord) -> Option<[f32; 3]> {
+    let centre = record.shape.as_ref()?.center?;
+    centre.iter().any(|v| v.abs() > 0.005).then_some(centre)
+}
+
+/// A point of the file, counted from the zero of the author.
+fn from_zero([x, y, z]: [f32; 3], [cx, cy, cz]: [f32; 3]) -> [f32; 3] {
+    [x + cx, y + cy, z + cz]
+}
+
+const FROM_ZERO: &str = "From the zero of the author";
+const FROM_CENTRE: &str = "From the centre, as <code>model info</code> gives it";
+
+/// The corners of a box, from both origins when they differ.
+fn boxes(bounds: Bounds, centre: Option<[f32; 3]>) -> String {
+    let Some(centre) = centre else {
+        return format!(", box from {} to {}", point(bounds.min), point(bounds.max));
+    };
+    format!(
+        "<br>{FROM_ZERO}: box from {} to {}<br>{FROM_CENTRE}: box from {} to {}",
+        point(from_zero(bounds.min, centre)),
+        point(from_zero(bounds.max, centre)),
+        point(bounds.min),
+        point(bounds.max),
+    )
 }
 
 fn ground(record: &ModelRecord) -> String {
@@ -1146,21 +1362,29 @@ fn method_text(methods: &[Placement]) -> &'static str {
     }
 }
 
-/// The value, and the computed one when a correction made another.
-fn compared(value: &str, computed: &str, corrected: bool) -> String {
-    if value != computed {
-        format!("{value} (corrected; computed: {computed})")
-    } else if corrected {
-        format!("{value} (corrected)")
-    } else {
-        value.to_string()
+/// The value, and the computed one when it differs. A value that differs and that the correction does not set
+/// follows from one that it sets.
+fn compared(value: &str, computed: &str, corrected: bool, from: &str) -> String {
+    match (corrected, value != computed) {
+        (true, true) => format!("{value} (corrected; computed: {computed})"),
+        (true, false) => format!("{value} (corrected)"),
+        (false, true) => {
+            format!("{value} (follows from the corrected {from}; computed: {computed})")
+        }
+        (false, false) => value.to_string(),
     }
 }
 
 fn building_facts(out: &mut String, building: &Building) {
     let (shape, computed) = (&building.shape, &building.computed);
-    out.push_str("<h2>Building</h2>\n<dl class=\"facts\">\n");
-    let has = |field| building.corrected.contains(&field);
+    out.push_str(
+        "<h2>Building</h2>\n<p class=\"about\">Positions and heights in metres from the zero of the author.</p>\n\
+         <dl class=\"facts\">\n",
+    );
+    let has = |wanted| building.corrected.contains(&wanted);
+    // what a value that the correction does not set follows from
+    let from: Vec<&str> = building.corrected.iter().map(|f| field(*f)).collect();
+    let from = from.join(" and ");
     fact(
         out,
         "Category",
@@ -1168,6 +1392,7 @@ fn building_facts(out: &mut String, building: &Building) {
             building.kind.category.key(),
             computed.kind.category.key(),
             has(Field::Category),
+            &from,
         ),
     );
     fact(
@@ -1177,6 +1402,7 @@ fn building_facts(out: &mut String, building: &Building) {
             building.kind.style.key(),
             computed.kind.style.key(),
             has(Field::Style),
+            &from,
         ),
     );
     fact(
@@ -1186,6 +1412,7 @@ fn building_facts(out: &mut String, building: &Building) {
             &building.kind.storeys.to_string(),
             &computed.kind.storeys.to_string(),
             has(Field::Storeys),
+            &from,
         ),
     );
     let (length, width) = shape.rect.half;
@@ -1208,8 +1435,14 @@ fn building_facts(out: &mut String, building: &Building) {
         .take(MOST_ITEMS)
         .map(|(x, z)| format!("({}, {})", number(*x), number(*z)))
         .collect();
-    fact(out, "Outline", outline.join(" "));
-    fact(out, "Height", format_args!("{} m", number(shape.height)));
+    let mut outline = outline.join(" ");
+    left_out(&mut outline, shape.outline.len());
+    fact(out, "Outline", outline);
+    fact(
+        out,
+        "Highest point",
+        format_args!("{} m above the zero of the author", number(shape.height)),
+    );
     fact(
         out,
         "Foundation depth",
@@ -1234,6 +1467,36 @@ fn problems(out: &mut String, record: &ModelRecord) {
         push(out, format_args!("<li>{}</li>\n", text(problem)));
     }
     out.push_str("</ul>\n");
+}
+
+/// The Roadway heights, on one line for each origin.
+fn roadway(out: &mut String, shape: Option<&ModelShape>, centre: Option<[f32; 3]>) {
+    out.push_str("<h2>Roadway heights</h2>\n");
+    let heights = shape.map_or(&[][..], |s| &s.roadway_heights);
+    if heights.is_empty() {
+        out.push_str("<p>None.</p>\n");
+        return;
+    }
+    let line = |lift: f32| {
+        let values: Vec<String> = heights
+            .iter()
+            .take(MOST_ITEMS)
+            .map(|h| number(f64::from(h + lift)))
+            .collect();
+        format!("y = {} m", values.join(", "))
+    };
+    match centre {
+        Some([_, lift, _]) => push(
+            out,
+            format_args!(
+                "<p>{FROM_ZERO}: {}</p>\n<p>{FROM_CENTRE}: {}</p>\n",
+                line(lift),
+                line(0.0)
+            ),
+        ),
+        None => push(out, format_args!("<p>{FROM_ZERO}: {}</p>\n", line(0.0))),
+    }
+    left_out(out, heights.len());
 }
 
 /// The lists of the page: the classes, the Roadway heights, the memory points, the animations and the proxies.
@@ -1275,26 +1538,27 @@ fn lists(out: &mut String, record: &ModelRecord) {
         &["Class", "Source", "Name", "Description", "Notes"],
         classes,
     );
-    let heights = shape.map_or_else(Vec::new, |s| {
-        s.roadway_heights
-            .iter()
-            .map(|h| vec![format!("y = {} m", number(f64::from(*h)))])
-            .collect()
-    });
-    section(out, "roadway", "Roadway heights", &["Height"], heights);
+    let centre = centre_of(record);
+    roadway(out, shape, centre);
     let points = shape.map_or_else(Vec::new, |s| {
         s.memory_points
             .iter()
-            .map(|(name, at)| vec![text(name).to_string(), point(*at)])
+            .map(|(name, at)| {
+                let mut row = vec![text(name).to_string()];
+                if let Some(centre) = centre {
+                    row.push(point(from_zero(*at, centre)));
+                }
+                row.push(point(*at));
+                row
+            })
             .collect()
     });
-    section(
-        out,
-        "memory",
-        "Memory points",
-        &["Name", "Position (x, y, z)"],
-        points,
-    );
+    let heads: &[&str] = if centre.is_some() {
+        &["Name", "From the zero of the author (x, y, z)", FROM_CENTRE]
+    } else {
+        &["Name", "Position from the zero of the author (x, y, z)"]
+    };
+    section(out, "memory", "Memory points", heads, points);
     let animations = shape.map_or_else(Vec::new, |s| {
         s.animations
             .iter()
