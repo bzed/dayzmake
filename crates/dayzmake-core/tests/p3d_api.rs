@@ -1,7 +1,7 @@
 //! Building an MLOD model from scratch and reading it back.
 use std::io::Cursor;
 
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, LodKind, P3D, Point, Tagg, Vertex};
 
 #[test]
 fn build_write_and_read_back_a_model() {
@@ -170,4 +170,33 @@ fn a_tagg_name_with_nul_is_rejected_and_nothing_written() {
         assert!(out.is_empty(), "{msg}");
         assert!(msg.contains("NUL"), "{msg}");
     }
+}
+
+#[test]
+fn lod_kinds_have_names() {
+    for (name, kind) in [
+        ("Geometry", LodKind::Geometry),
+        ("view-geometry", LodKind::ViewGeometry),
+        ("FIRE_GEOMETRY", LodKind::FireGeometry),
+        ("memory", LodKind::Memory),
+        ("visual", LodKind::Visual),
+        ("View - Pilot", LodKind::ViewPilot),
+    ] {
+        assert_eq!(LodKind::from_name(name), Some(kind), "{name}");
+    }
+    assert_eq!(LodKind::from_name("geo"), None);
+    assert_eq!(LodKind::Geometry.resolution(), Some(1.0e13));
+    assert_eq!(LodKind::Visual.resolution(), None);
+    assert_eq!(LodKind::ShadowVolume.resolution(), None);
+}
+
+#[test]
+fn lods_are_found_by_index_name_and_kind() {
+    let mut model = P3D::new(0x101);
+    model.lods = [1.0, 2.0, 1.0e13, 1.0e13].map(LOD::new).to_vec();
+    assert_eq!(model.find_lods("0"), [0]);
+    assert_eq!(model.find_lods("Resolution 2"), [1]);
+    assert_eq!(model.find_lods("visual"), [0, 1]);
+    assert_eq!(model.find_lods("geometry"), [2, 3]);
+    assert!(model.find_lods("9").is_empty() && model.find_lods("memory").is_empty());
 }

@@ -196,6 +196,10 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d`: find LODs by name (#208). `p3d::LodKind::from_name` gives the kind of a name: "visual",
+  "Geometry" or "view-geometry", without regard to case. `p3d::LodKind::resolution` gives the number
+  of a named LOD. `p3d::P3D::find_lods` gives the LODs of a model with an index, a name or a kind,
+  in file order.
 - New: `sheet::PictureOptions::max_work`, the limit of work for all pictures of one model. A model above it has no
   pictures. There is no limit for a whole run.
 - `error::printable` also escapes the bidirectional control characters, the line and paragraph separators and the

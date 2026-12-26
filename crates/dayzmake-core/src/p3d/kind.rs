@@ -18,6 +18,14 @@ pub(super) const NAMED: &[(f32, LodKind, &str)] = &[
     (7.0e15, LodKind::FireGeometry, "Fire Geometry"),
 ];
 
+/// A name that is compared with the names of the LODs: lower case, without space, `-` and `_`.
+pub(super) fn normalised(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// The entry of [`NAMED`] whose number is within 1/10000 of `resolution`.
 pub(super) fn named(resolution: f32) -> Option<&'static (f32, LodKind, &'static str)> {
     NAMED
@@ -82,6 +90,39 @@ impl LodKind {
             self,
             LodKind::Geometry | LodKind::ViewGeometry | LodKind::FireGeometry
         )
+    }
+
+    /// The kind with this name, or `None` for a name that is no kind.
+    ///
+    /// The method accepts `visual` and the names of the named LODs (`Geometry`, `View - Pilot`,
+    /// `Shadow Volume`, ...), without regard to case. A space, `-` and `_` are equal, so
+    /// `view-geometry` and `FIRE_GEOMETRY` give [`LodKind::ViewGeometry`] and
+    /// [`LodKind::FireGeometry`].
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<LodKind> {
+        let wanted = normalised(name);
+        if wanted == "visual" {
+            return Some(LodKind::Visual);
+        }
+        NAMED
+            .iter()
+            .find(|(_, _, well_known)| normalised(well_known) == wanted)
+            .map(|&(_, kind, _)| kind)
+    }
+
+    /// The number of the named LOD of this kind, or `None` for a kind that has many numbers.
+    ///
+    /// The visual LODs are numbered from 0 and the shadow volumes from 1e4, so these two kinds
+    /// have no one number.
+    #[must_use]
+    pub fn resolution(self) -> Option<f32> {
+        if matches!(self, LodKind::Visual | LodKind::ShadowVolume) {
+            return None;
+        }
+        NAMED
+            .iter()
+            .find(|(_, kind, _)| *kind == self)
+            .map(|&(resolution, _, _)| resolution)
     }
 }
 
