@@ -365,13 +365,13 @@ mod records {
     use std::fs::{self, File};
 
     use dayzmake_core::building::{
-        Category, CorrectionState, Corrections, Field, Meshes, Style, fingerprint,
+        Building, Category, CorrectionState, Corrections, Field, Meshes, Style, fingerprint,
     };
     use dayzmake_core::index::cache::CacheOptions;
     use dayzmake_core::index::load::{LoadOptions, load};
     use dayzmake_core::index::steam::Branch;
     use dayzmake_core::pbo::PBO;
-    use dayzmake_core::sheet::{Building, ModelRecord, SheetOptions, sheet};
+    use dayzmake_core::sheet::{ModelRecord, SheetOptions, sheet};
     use dayzmake_core::warning::Warnings;
 
     use super::house::{house, model, wall};

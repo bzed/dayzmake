@@ -202,7 +202,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   - `load_config` gives only the merged config.
 - New: `index::mods::unique_names` and `index::mods::ModSource::cache_key`.
 - New: `index::cache::CacheOptions::without_dir`, for a program that finds no cache directory.
-- New module `building` (no feature; with `index`, its types but the meshes have the `serde` traits), for #200:
+- New module `building` (no feature; with `index`, the types of the filter, the shape and the kind have the `serde`
+  traits, but not the meshes and the corrections), for #200:
   - `Meshes` and `building_shape`: the outline, height, foundation, floor, entrances and inner doors of an MLOD or
     binarized building model.
   - `BuildingFilter`: which models are buildings, by their path.

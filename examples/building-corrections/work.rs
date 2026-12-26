@@ -5,19 +5,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Error, Write as _};
+use std::io::{Error, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
 use dayzmake_core::building::{
-    Building, BuildingFilter, BuildingShape, Correction, CorrectionOptions, CorrectionState,
-    Corrections, Entrance, EntranceKind, Fingerprint, KindOptions, MadeFor, Meshes,
-    apply_correction, building_shape, fingerprint, kind,
+    Building, BuildingFilter, BuildingShape, Computed, Correction, CorrectionOptions,
+    CorrectionState, Corrections, Entrance, EntranceKind, Fingerprint, KindOptions, MadeFor,
+    Meshes, apply_correction, building_shape, fingerprint, kind,
 };
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 use dayzmake_core::image::{self, ImageFormat, Rgba, RgbaImage};
 use dayzmake_core::index::catalogue::model_key;
 use dayzmake_core::index::load::Loaded;
+use dayzmake_core::index::steam::Branch;
 use dayzmake_core::plan::{Plan, PlanOptions, marks_of};
 use dayzmake_core::render::{Assets, LookupAssets, RenderOptions, render_plan};
 use dayzmake_core::sheet::{
@@ -43,6 +44,7 @@ Options:
     --dayz <dir>      DayZ client or server folder (else the Steam install)
     --experimental    use the experimental branch
     --data <file>     another data file (else the one of this worktree)
+    --size <px>       show: the width and height of the six pictures, 64 to 4096 (400)
 
 See docs/building-corrections.md.";
 
@@ -55,6 +57,8 @@ pub struct Args {
     pub experimental: bool,
     /// `--data`.
     pub data: Option<PathBuf>,
+    /// `--size`.
+    pub size: Option<u32>,
     /// What to do.
     pub command: Command,
 }
@@ -85,6 +89,7 @@ impl Args {
     /// Reads the arguments after the name of the program.
     pub fn parse(args: &[String]) -> Result<Self, Error> {
         let (mut dayz, mut experimental, mut data, mut json) = (None, false, None, false);
+        let mut size = None;
         let mut words = Vec::new();
         let mut rest = args.iter();
         while let Some(arg) = rest.next() {
@@ -96,6 +101,7 @@ impl Args {
             match arg.as_str() {
                 "--dayz" => dayz = Some(value()?),
                 "--data" => data = Some(value()?),
+                "--size" => size = Some(picture_side(&value()?)?),
                 "--experimental" => experimental = true,
                 "--json" => json = true,
                 option if option.starts_with('-') => {
@@ -125,13 +131,27 @@ impl Args {
                 ));
             }
         };
+        if size.is_some() && !matches!(command, Command::Show { .. }) {
+            return Err(error!("--size is for show\n{USAGE}"));
+        }
         Ok(Self {
             dayz,
             experimental,
             data,
+            size,
             command,
         })
     }
+}
+
+/// The value of `--size`.
+fn picture_side(value: &Path) -> Result<u32, Error> {
+    let side: u32 = value
+        .to_str()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| error!("--size needs a number of pixels\n{USAGE}"))?;
+    RenderOptions::new(side, side, None).check()?;
+    Ok(side)
 }
 
 /// What stands for the version of a new entry, which has no `made_for` yet: no model has it.
@@ -185,16 +205,25 @@ pub struct Status {
     pub missing: Vec<String>,
     /// Buildings or entries whose model cannot be read.
     pub unreadable: Vec<String>,
+    /// Current models whose version has no label of the stable branch, after a promotion of the experimental one.
+    pub other_branch: Vec<String>,
+    /// Entries with values that are not necessary, and the names of these values. Not a part of the work count.
+    pub redundant: Vec<(String, Vec<&'static str>)>,
 }
 
 impl Status {
-    fn kinds(&self) -> [(&'static str, &'static str, &[String]); 5] {
+    fn kinds(&self) -> [(&'static str, &'static str, &[String]); 6] {
         [
             ("outdated", "outdated", &self.outdated),
             ("not_reviewed", "not reviewed", &self.not_reviewed),
             ("without_effect", "without effect", &self.without_effect),
             ("missing", "missing model", &self.missing),
             ("unreadable", "unreadable", &self.unreadable),
+            (
+                "other_branch_only",
+                "accepted for the other branch only",
+                &self.other_branch,
+            ),
         ]
     }
 
@@ -218,6 +247,17 @@ impl Status {
             lines.push(format!("{name} ({}):", list.len()));
             lines.extend(list.iter().map(|model| format!("  {}", printable(model))));
         }
+        if !self.redundant.is_empty() {
+            lines.push(format!(
+                "values that are not necessary, low priority ({}):",
+                self.redundant.len()
+            ));
+            lines.extend(
+                self.redundant.iter().map(|(model, fields)| {
+                    format!("  {}: {}", printable(model), fields.join(", "))
+                }),
+            );
+        }
         lines.push(format!("current: {}", self.current));
         lines.push(format!("{} to do", self.todo()));
         lines
@@ -231,6 +271,11 @@ impl Status {
         for (key, _, list) in self.kinds() {
             answer.insert(key.into(), list.to_vec().into());
         }
+        let redundant = self
+            .redundant
+            .iter()
+            .map(|(model, fields)| serde_json::json!({ "model": model, "fields": fields }));
+        answer.insert("redundant".into(), redundant.collect());
         serde_json::Value::Object(answer).to_string()
     }
 }
@@ -241,25 +286,90 @@ fn existing(loaded: &Loaded, path: &str) -> Option<String> {
     (!entry.model_source.is_empty()).then(|| entry.model.trim_start_matches(['\\', '/']).into())
 }
 
-fn meshes(assets: &mut LookupAssets<'_>, model: &str) -> Option<Meshes> {
-    let bytes = assets.read(model)?.ok()?;
-    Meshes::read(&bytes).ok()?
+/// The collision mesh and the floors of the model; the error says why there are none.
+fn meshes(assets: &mut LookupAssets<'_>, model: &str) -> Result<Meshes, Error> {
+    let failed = |why: &dyn std::fmt::Display| {
+        error!("{}: the model cannot be read: {why}", printable(model))
+    };
+    let bytes = assets
+        .read(model)
+        .ok_or_else(|| failed(&"model not found"))?
+        .map_err(|why| failed(&why))?;
+    Meshes::read(&bytes)
+        .map_err(|why| failed(&why))?
+        .ok_or_else(|| error!("{}: the model has no collision mesh", printable(model)))
 }
 
 /// Whether the correction gives nothing that the finder and the rules do not give.
 fn without_effect(path: &str, building: &Building, correction: &Correction) -> bool {
     let computed = &building.computed;
-    // a program with loot usages gets another style than dayzmake, when the path does not decide it
-    let style_holds = correction.style.is_none()
-        || ["Town", "Village", "Farm"].iter().all(|usage| {
-            let known = KindOptions::default().with_usage(vec![(*usage).to_string()]);
-            kind(path, &computed.shape, &known).style == computed.kind.style
-        });
+    let style_holds = correction.style.is_none() || path_decides_style(path, computed);
     !building.excluded
         && building.kind == computed.kind
         && building.shape.enterable == computed.shape.enterable
         && same_ways(&building.shape.entrances, &computed.shape.entrances)
         && style_holds
+}
+
+/// A program with loot usages gets another style than dayzmake, when the path does not decide it.
+fn path_decides_style(path: &str, computed: &Computed) -> bool {
+    ["Town", "Village", "Farm"].iter().all(|usage| {
+        let known = KindOptions::default().with_usage(vec![(*usage).to_string()]);
+        kind(path, &computed.shape, &known).style == computed.kind.style
+    })
+}
+
+/// The values of a current correction without which the building is the same.
+fn redundant(
+    path: &str,
+    building: &Building,
+    correction: &Correction,
+    known: &KindOptions,
+) -> Vec<&'static str> {
+    let Some(version) = correction.made_for.first().map(|made| made.fingerprint) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for name in ["category", "style", "storeys", "entrances"] {
+        let mut less = correction.clone();
+        let given = match name {
+            "category" => less.category.take().is_some(),
+            "style" => less.style.take().is_some(),
+            "storeys" => less.storeys.take().is_some(),
+            _ => less.entrances.take().is_some(),
+        };
+        if !given || name == "style" && !path_decides_style(path, &building.computed) {
+            continue;
+        }
+        // as a current correction, whatever the version of the model is
+        let options = CorrectionOptions::new(known.clone()).with_correction(&less, version);
+        let other = apply_correction(path, building.computed.shape.clone(), &options);
+        if other.kind == building.kind
+            && other.shape.enterable == building.shape.enterable
+            && same_ways(&other.shape.entrances, &building.shape.entrances)
+        {
+            found.push(name);
+        }
+    }
+    found
+}
+
+/// What the rules know of the model of `record`: its property `map`.
+fn kind_options(record: &ModelRecord) -> KindOptions {
+    let map = record.shape.as_ref().and_then(|shape| {
+        let mut all = shape.properties.iter();
+        all.find(|(name, _)| name.eq_ignore_ascii_case("map"))
+    });
+    match map {
+        Some((_, map)) if !map.is_empty() => KindOptions::default().with_map(map.clone()),
+        _ => KindOptions::default(),
+    }
+}
+
+/// Whether `version` of a list of the stable branch needs the label of the stable branch.
+fn needs_label(versions: &[MadeFor], version: Fingerprint, on: Branch) -> bool {
+    let mut same = versions.iter().filter(|v| v.fingerprint == version);
+    on == Branch::Stable && !same.any(|v| branch(&v.build) == on.name())
 }
 
 fn same_ways(a: &[Entrance], b: &[Entrance]) -> bool {
@@ -284,6 +394,7 @@ fn same_ways(a: &[Entrance], b: &[Entrance]) -> bool {
 pub fn status(
     loaded: &Loaded,
     file: &Path,
+    on: Branch,
     warnings: &mut dyn WarningSink,
 ) -> Result<Status, Error> {
     let (_, data) = read(file)?;
@@ -307,7 +418,7 @@ pub fn status(
     let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
     let options = SheetOptions::default().with_corrections(Some(data.clone()));
     let mut each = |record: ModelRecord| {
-        sort(&data, &record, &mut assets, &mut status);
+        sort(&data, &record, on, &mut assets, &mut status);
         Ok(())
     };
     sheet(loaded, &models, &options, &mut each, warnings)?;
@@ -317,9 +428,11 @@ pub fn status(
         &mut status.without_effect,
         &mut status.missing,
         &mut status.unreadable,
+        &mut status.other_branch,
     ] {
         list.sort();
     }
+    status.redundant.sort();
     Ok(status)
 }
 
@@ -327,37 +440,58 @@ pub fn status(
 fn sort(
     data: &Corrections,
     record: &ModelRecord,
+    on: Branch,
     assets: &mut LookupAssets<'_>,
     status: &mut Status,
 ) {
     let path = model_key(&record.model);
-    let correction = data.get(&path);
-    let reviewed = data.reviewed(&path);
+    // the reason of an error is for `show`
+    let now = |assets: &mut LookupAssets<'_>| {
+        meshes(assets, &record.model)
+            .ok()
+            .map(|meshes| fingerprint(&meshes))
+    };
     if record.plan.is_none() && !record.problems.is_empty() {
         status.unreadable.push(path);
-    } else if let Some(correction) = correction {
+    } else if let Some(correction) = data.get(&path) {
         match &record.building {
             Some(building) if building.correction == CorrectionState::Outdated => {
                 status.outdated.push(path);
             }
-            Some(building) if !without_effect(&path, building, correction) => status.current += 1,
+            Some(building) if !without_effect(&path, building, correction) => {
+                let fields = redundant(&path, building, correction, &kind_options(record));
+                if !fields.is_empty() {
+                    status.redundant.push((path.clone(), fields));
+                }
+                let labels = correction.made_for.iter();
+                let promoted = labels.map(|v| branch(&v.build)).any(|b| b != on.name())
+                    && now(assets).is_some_and(|now| needs_label(&correction.made_for, now, on));
+                if promoted {
+                    status.other_branch.push(path);
+                } else {
+                    status.current += 1;
+                }
+            }
             Some(_) => status.without_effect.push(path),
             // the finder sees no building, so nothing of the entry counts; first say that the model changed
             None => {
-                let now = meshes(assets, &record.model).map(|meshes| fingerprint(&meshes));
-                if now.is_some_and(|now| !correction.is_made_for(now)) {
+                if now(assets).is_some_and(|now| !correction.is_made_for(now)) {
                     status.outdated.push(path);
                 } else {
                     status.without_effect.push(path);
                 }
             }
         }
-    } else if let Some(versions) = reviewed {
-        let now = meshes(assets, &record.model).map(|meshes| fingerprint(&meshes));
-        if versions.iter().any(|v| Some(v.fingerprint) == now) {
-            status.current += 1;
-        } else {
-            status.not_reviewed.push(path);
+    } else if let Some(versions) = data.reviewed(&path) {
+        match now(assets) {
+            Some(now) if versions.iter().any(|v| v.fingerprint == now) => {
+                if needs_label(versions, now, on) {
+                    status.other_branch.push(path);
+                } else {
+                    status.current += 1;
+                }
+            }
+            _ => status.not_reviewed.push(path),
         }
     } else if record.is_building {
         status.not_reviewed.push(path);
@@ -420,21 +554,73 @@ fn toml_ways(ways: &[Entrance]) -> Vec<String> {
     lines
 }
 
+/// What `show` takes besides the model.
+#[derive(Debug, Clone, Default)]
+pub struct ShowOptions {
+    /// Where the pictures go; without it, a folder of the model below the temporary folder.
+    pub folder: Option<PathBuf>,
+    /// The width and height of the six pictures; 400 without it.
+    pub size: Option<u32>,
+}
+
+/// The pictures that `show` writes, without `.png`.
+const PICTURES: [&str; 8] = [
+    "plan",
+    "plan-computed",
+    "front",
+    "right",
+    "back",
+    "left",
+    "angled",
+    "angled_back",
+];
+
+/// The name of the folder of a model: its whole path, so that two models with one file name have two.
+pub fn folder_name(model: &str) -> String {
+    let key = model_key(model);
+    let key = key.strip_suffix(".p3d").unwrap_or(&key);
+    key.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Makes `folder` and removes the pictures of an earlier call.
+fn empty(folder: &Path) -> Result<(), Error> {
+    fs::create_dir_all(folder).map_err(|why| error!("cannot make {}: {why}", folder.display()))?;
+    for name in PICTURES {
+        let old = folder.join(format!("{name}.png"));
+        match fs::remove_file(&old) {
+            Err(why) if why.kind() != ErrorKind::NotFound => {
+                return Err(error!("cannot remove {}: {why}", old.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The record of the model, with its six pictures as PNG files in `folder`: not every viewer opens WebP.
 fn pictures(
     loaded: &Loaded,
     model: &str,
     folder: &Path,
+    size: Option<u32>,
     warnings: &mut dyn WarningSink,
 ) -> Result<ModelRecord, Error> {
-    fs::create_dir_all(folder).map_err(|why| error!("cannot make {}: {why}", folder.display()))?;
     let drawn = tempfile::tempdir().map_err(|why| error!("no temporary folder: {why}"))?;
+    let mut pictures = PictureOptions::new(drawn.path().to_path_buf(), "building-corrections");
+    if let Some(side) = size {
+        pictures = pictures.with_render(RenderOptions::new(side, side, None));
+    }
     let options = SheetOptions::default()
         .with_corrections(None)
-        .with_pictures(PictureOptions::new(
-            drawn.path().to_path_buf(),
-            "building-corrections",
-        ));
+        .with_pictures(pictures);
     let mut record = None;
     let mut each = |found| {
         record = Some(found);
@@ -460,7 +646,11 @@ fn values(building: Option<&Building>, correction: Option<&Correction>, lines: &
     };
     let computed = &building.computed;
     let value = |name: &str, computed: &str, data: &str| {
-        format!("{name}: computed {computed}, with the entry {data}")
+        if correction.is_some() {
+            format!("{name}: computed {computed}, with the entry {data}")
+        } else {
+            format!("{name}: {computed}")
+        }
     };
     lines.push(value(
         "category",
@@ -477,7 +667,9 @@ fn values(building: Option<&Building>, correction: Option<&Correction>, lines: &
         &computed.kind.storeys.to_string(),
         &building.kind.storeys.to_string(),
     ));
-    lines.push(format!("excluded by the entry: {}", building.excluded));
+    if correction.is_some() {
+        lines.push(format!("excluded by the entry: {}", building.excluded));
+    }
     lines.push(value(
         "can be entered",
         yes(computed.shape.enterable),
@@ -498,7 +690,7 @@ pub fn show(
     loaded: &Loaded,
     file: &Path,
     name: &str,
-    folder: &Path,
+    options: &ShowOptions,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<String>, Error> {
     let (_, data) = read(file)?;
@@ -506,12 +698,17 @@ pub fn show(
     let key = model_key(&model);
     let shown = printable(&model);
     let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
-    let meshes = meshes(&mut assets, &model)
-        .ok_or_else(|| error!("{shown}: the model cannot be read or has no collision mesh"))?;
+    let meshes = meshes(&mut assets, &model)?;
     let version = fingerprint(&meshes);
-    let computed = building_shape(&meshes)?;
+    let computed = building_shape(&meshes).map_err(|why| error!("{shown}: {why}"))?;
 
-    let record = pictures(loaded, &model, folder, warnings)?;
+    let folder = options.folder.clone().unwrap_or_else(|| {
+        let base = std::env::temp_dir().join("building-corrections");
+        base.join(folder_name(&key))
+    });
+    let folder = folder.as_path();
+    empty(folder)?;
+    let record = pictures(loaded, &model, folder, options.size, warnings)?;
 
     // what the data give: the entry as `accept` would make it current, or the computed values
     let correction = data.get(&key);
@@ -520,14 +717,7 @@ pub fn show(
         entry.made_for.push(MadeFor::new(version, "shown"));
         entry
     });
-    let map = record.shape.as_ref().and_then(|shape| {
-        let mut all = shape.properties.iter();
-        all.find(|(name, _)| name.eq_ignore_ascii_case("map"))
-    });
-    let mut known = KindOptions::default();
-    if let Some((_, map)) = map.filter(|(_, map)| !map.is_empty()) {
-        known = known.with_map(map.clone());
-    }
+    let known = kind_options(&record);
     let applied = computed.clone().map(|shape| {
         let mut options = CorrectionOptions::new(known);
         if let Some(entry) = &made_current {
@@ -540,11 +730,10 @@ pub fn show(
         applied.as_ref().map(|b| &b.shape),
         &folder.join("plan.png"),
     )?;
-    write_plan(
-        &meshes,
-        computed.as_ref(),
-        &folder.join("plan-computed.png"),
-    )?;
+    if correction.is_some() {
+        let to = folder.join("plan-computed.png");
+        write_plan(&meshes, computed.as_ref(), &to)?;
+    }
 
     let mut lines = vec![
         format!("model: {shown}"),
@@ -561,7 +750,11 @@ pub fn show(
     lines.extend(record.problems.iter().map(|p| format!("problem: {p}")));
     values(applied.as_ref(), correction, &mut lines);
     lines.push(format!("pictures in {}:", folder.display()));
-    lines.push("  plan.png (with the entry), plan-computed.png (without)".to_string());
+    lines.push(if correction.is_some() {
+        "  plan.png (with the entry), plan-computed.png (without)".to_string()
+    } else {
+        "  plan.png".to_string()
+    });
     lines.extend(record.pictures.iter().map(|p| format!("  {}.png", p.shot)));
     Ok(lines)
 }
@@ -715,7 +908,7 @@ fn text(picture: &mut RgbaImage, left: u32, top: u32, words: &str) {
 
 /// Writes the fingerprint and `build` (`stable 27408730`) of each model of `names` to the data file `file`: to the
 /// entry of the model, else to the list of reviewed models. It replaces the fingerprint of the same branch and
-/// keeps that of the other branch. It changes nothing when one name is wrong.
+/// keeps that of the other branch, also when that is the same fingerprint. It changes nothing when one name is wrong.
 pub fn accept(
     loaded: &Loaded,
     file: &Path,
@@ -730,18 +923,14 @@ pub fn accept(
     let mut found = Vec::new();
     for name in names {
         let model = resolve(loaded, name)?;
-        let meshes = meshes(&mut assets, &model).ok_or_else(|| {
-            error!(
-                "{}: the model cannot be read or has no collision mesh",
-                printable(&model)
-            )
-        })?;
+        let meshes = meshes(&mut assets, &model)?;
         found.push((model_key(&model), fingerprint(&meshes)));
     }
     // the table of the reviewed models goes to the end, also after comments
     let mut text = before.clone();
-    let without_table = data.iter_reviewed().next().is_none()
-        && !text.lines().any(|line| line.trim_end() == "[reviewed]");
+    let without_table = before
+        .parse::<DocumentMut>()
+        .is_ok_and(|document| !document.contains_key("reviewed"));
     if without_table && found.iter().any(|(key, _)| data.get(key).is_none()) {
         text.push_str("\n[reviewed]\n");
     }
@@ -762,6 +951,10 @@ pub fn accept(
             printable(key),
             if corrected { "correction" } else { "reviewed" }
         ));
+        lines.extend(
+            data.get(key)
+                .and_then(|entry| kept(key, entry, *version, build)),
+        );
     }
     let after = document.to_string();
     Corrections::parse(&completed(&after))
@@ -770,6 +963,25 @@ pub fn accept(
         write(file, &after)?;
     }
     Ok(lines)
+}
+
+/// The note when the other branch keeps a version of another model for values that count only for that model.
+fn kept(key: &str, entry: &Correction, version: Fingerprint, build: &str) -> Option<String> {
+    if entry.entrances.is_none() && entry.storeys.is_none() {
+        return None;
+    }
+    let other = entry.made_for.iter().find(|made| {
+        branch(&made.build) != branch(build)
+            && made.fingerprint != version
+            // the placeholder of a new entry
+            && made.build != "new"
+    })?;
+    Some(format!(
+        "note: {} keeps the version of {}, which is another model: when you changed its entrances or storeys, \
+         check that branch with `show`, or remove its version",
+        printable(key),
+        printable(&other.build)
+    ))
 }
 
 /// Puts the version into the entry of the model; a new entry gets `made_for` as its first line.
@@ -832,16 +1044,17 @@ fn put(versions: &mut Array, print: &str, build: &str) {
         let table = value.as_inline_table()?;
         Some(table.get(name)?.as_str()?.to_string())
     };
+    let own = |v: &Value| field(v, "build").is_some_and(|b| branch(&b) == branch(build));
     if versions
         .iter()
-        .any(|v| field(v, "fingerprint").as_deref() == Some(print))
+        .any(|v| own(v) && field(v, "fingerprint").as_deref() == Some(print))
     {
         return;
     }
     let same: Vec<usize> = versions
         .iter()
         .enumerate()
-        .filter(|(_, v)| field(v, "build").is_some_and(|b| branch(&b) == branch(build)))
+        .filter(|(_, v)| own(v))
         .map(|(at, _)| at)
         .collect();
     let Some((&first, more)) = same.split_first() else {

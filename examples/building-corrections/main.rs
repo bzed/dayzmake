@@ -66,7 +66,7 @@ fn run() -> Result<(Vec<String>, u8), Error> {
         load_catalogue(&context, "english", false, &mut Vec::new(), &mut warnings)?;
     let answer = match args.command {
         Command::Status { json } => {
-            let status = work::status(&loaded, &data, &mut warnings)?;
+            let status = work::status(&loaded, &data, branch, &mut warnings)?;
             let lines = if json {
                 vec![status.json()]
             } else {
@@ -75,14 +75,12 @@ fn run() -> Result<(Vec<String>, u8), Error> {
             (lines, status.exit_status())
         }
         Command::Show { model, folder } => {
-            let folder = folder.unwrap_or_else(|| {
-                // the last part of a model path, or the class
-                let name = model.rsplit(['\\', '/']).next().unwrap_or_default();
-                let name = name.trim_end_matches(".p3d");
-                std::env::temp_dir().join("building-corrections").join(name)
-            });
+            let options = work::ShowOptions {
+                folder,
+                size: args.size,
+            };
             (
-                work::show(&loaded, &data, &model, &folder, &mut warnings)?,
+                work::show(&loaded, &data, &model, &options, &mut warnings)?,
                 0,
             )
         }

@@ -14,8 +14,8 @@ mod house_mlod;
 mod work;
 
 use std::fs::{self, File};
-use std::io::Cursor;
-use std::path::PathBuf;
+use std::io::{Cursor, Error};
+use std::path::{Path, PathBuf};
 
 use dayzmake_core::building::{KindOptions, Meshes, building_shape, fingerprint, kind};
 use dayzmake_core::index::cache::CacheOptions;
@@ -62,11 +62,15 @@ struct Install {
 impl Install {
     /// A game with the same house at each of `models`.
     fn new(models: &[&str]) -> Self {
+        Self::of(models, &model())
+    }
+
+    /// A game with the model `bytes` at each of `models`.
+    fn of(models: &[&str], bytes: &[u8]) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let game = tmp.path().join("game");
         fs::create_dir_all(game.join("addons")).unwrap();
         fs::create_dir_all(tmp.path().join("cache")).unwrap();
-        let bytes = model();
         let write = |name: &str, prefix: &str, entries: &[(String, Vec<u8>)]| {
             let mut pbo = PBO::new();
             pbo.set_header_extension("prefix", prefix);
@@ -85,14 +89,14 @@ impl Install {
         );
         let files: Vec<_> = models
             .iter()
-            .map(|name| (format!("residential\\houses\\{name}.p3d"), bytes.clone()))
+            .map(|name| (format!("residential\\houses\\{name}.p3d"), bytes.to_vec()))
             .collect();
         write("s.pbo", "dz\\structures", &files);
         let cache = CacheOptions::new(tmp.path().join("cache"), "test");
         let options = LoadOptions::new(cache, Branch::Stable, "stable build 222");
         let loaded = load(&game, &[], &options, &mut Warnings::new()).unwrap();
-        let meshes = Meshes::read(&bytes).unwrap().unwrap();
-        let print = fingerprint(&meshes).to_string();
+        let meshes = Meshes::read(bytes).ok().flatten();
+        let print = meshes.map_or_else(String::new, |meshes| fingerprint(&meshes).to_string());
         Self { tmp, loaded, print }
     }
 
@@ -101,6 +105,20 @@ impl Install {
         fs::write(&file, text).unwrap();
         file
     }
+}
+
+fn stable(install: &Install, data: &Path) -> Result<work::Status, Error> {
+    work::status(&install.loaded, data, Branch::Stable, &mut Warnings::new())
+}
+
+/// `show` of the model `name` into `folder`, as one text.
+fn show(install: &Install, data: &Path, name: &str, folder: &Path) -> Result<String, Error> {
+    let options = work::ShowOptions {
+        folder: Some(folder.to_path_buf()),
+        size: None,
+    };
+    let lines = work::show(&install.loaded, data, name, &options, &mut Warnings::new())?;
+    Ok(lines.join("\n"))
 }
 
 /// The category that the rules give the house at `name`.
@@ -138,7 +156,7 @@ fn status_lists_each_kind_once() {
         entry("gone", OTHER, "exclude = true"),
         reviewed("e", &install.print),
     ));
-    let status = work::status(&install.loaded, &data, &mut Warnings::new()).unwrap();
+    let status = stable(&install, &data).unwrap();
     assert_eq!(status.outdated, [path("b")]);
     assert_eq!(status.not_reviewed, [path("d")]);
     assert_eq!(status.without_effect, [path("c")]);
@@ -164,7 +182,7 @@ fn status_with_nothing_to_do_and_of_a_changed_review() {
         entry("a", &install.print, "exclude = true"),
         reviewed("b", &install.print),
     ));
-    let status = work::status(&install.loaded, &data, &mut Warnings::new()).unwrap();
+    let status = stable(&install, &data).unwrap();
     assert_eq!(status.exit_status(), 0);
     assert_eq!(status.text().last().unwrap(), "0 to do");
 
@@ -173,7 +191,7 @@ fn status_with_nothing_to_do_and_of_a_changed_review() {
         entry("a", &install.print, "exclude = true"),
         reviewed("b", OTHER),
     ));
-    let status = work::status(&install.loaded, &data, &mut Warnings::new()).unwrap();
+    let status = stable(&install, &data).unwrap();
     assert_eq!(status.not_reviewed, [path("b")]);
 }
 
@@ -294,15 +312,7 @@ fn show_writes_the_plan_with_and_without_the_correction_and_six_pictures() {
         "entrances = [{ at = [0.0, 9.0], dir = [0, 1], width = 3.0, kind = \"opening\" }]",
     ));
     let folder = install.tmp.path().join("show");
-    let lines = work::show(
-        &install.loaded,
-        &data,
-        "Land_A",
-        &folder,
-        &mut Warnings::new(),
-    )
-    .unwrap();
-    let text = lines.join("\n");
+    let text = show(&install, &data, "Land_A", &folder).unwrap();
     assert!(text.contains("outdated"), "{text}");
     assert!(
         text.contains("at = [0.00, 9.00], dir = [0.000, 1.000], width = 3.00"),
@@ -331,7 +341,7 @@ fn a_new_entry_needs_no_fingerprint_until_accept() {
     let new = |name: &str| format!("[model.'{}']\nexclude = true  # why\n", path(name));
     let before = format!("{}\n{}\n[reviewed]\n", new("a"), new("b"));
     let data = install.data(&before);
-    let status = work::status(&install.loaded, &data, &mut Warnings::new()).unwrap();
+    let status = stable(&install, &data).unwrap();
     assert_eq!(status.outdated, [path("a"), path("b")]);
     work::accept(&install.loaded, &data, &[path("a")], BUILD).unwrap();
     let made_for = format!(
@@ -341,4 +351,209 @@ fn a_new_entry_needs_no_fingerprint_until_accept() {
     let header = format!("[model.'{}']\n", path("a"));
     let after = before.replace(&header, &format!("{header}{made_for}"));
     assert_eq!(fs::read_to_string(&data).unwrap(), after);
+}
+
+/// A closed room of 8 m x 8 m: another building than the house.
+fn room() -> Vec<u8> {
+    let walls = [
+        house::wall(-4.0, -4.0, 4.0, -4.0),
+        house::wall(-4.0, 4.0, 4.0, 4.0),
+        house::wall(-4.0, -4.0, -4.0, 4.0),
+        house::wall(4.0, -4.0, 4.0, 4.0),
+    ];
+    house_mlod::mlod(&house::model(&walls, &[], &[]))
+}
+
+fn version(print: &str, build: &str) -> String {
+    format!("{{ fingerprint = \"{print}\", build = \"{build}\" }}")
+}
+
+/// An experimental build becomes the stable one, and then a new experimental build changes the model.
+#[test]
+fn accept_after_a_promotion_keeps_the_stable_model() {
+    let promoted = Install::new(&["a"]);
+    let header = format!("[model.'{}']\nmade_for = [", path("a"));
+    let data = promoted.data(&format!(
+        "{header}{}, {}]\nexclude = true\n",
+        version(OTHER, "stable 1"),
+        version(&promoted.print, "experimental 2")
+    ));
+    let status = stable(&promoted, &data).unwrap();
+    assert_eq!(status.other_branch, [path("a")]);
+    assert_eq!((status.current, status.todo()), (0, 1));
+    assert_eq!(status.outdated, Vec::<String>::new());
+    // no work on the experimental branch
+    let status = work::status(
+        &promoted.loaded,
+        &data,
+        Branch::Experimental,
+        &mut Warnings::new(),
+    );
+    assert_eq!(status.unwrap().todo(), 0);
+
+    work::accept(&promoted.loaded, &data, &[path("a")], BUILD).unwrap();
+    assert_eq!(
+        fs::read_to_string(&data).unwrap(),
+        format!(
+            "{header}{}, {}]\nexclude = true\n",
+            version(&promoted.print, BUILD),
+            version(&promoted.print, "experimental 2")
+        )
+    );
+    assert_eq!(stable(&promoted, &data).unwrap().todo(), 0);
+
+    let next = Install::of(&["a"], &room());
+    work::accept(&next.loaded, &data, &[path("a")], "experimental 9").unwrap();
+    assert_eq!(
+        fs::read_to_string(&data).unwrap(),
+        format!(
+            "{header}{}, {}]\nexclude = true\n",
+            version(&promoted.print, BUILD),
+            version(&next.print, "experimental 9")
+        )
+    );
+    assert_eq!(stable(&promoted, &data).unwrap().todo(), 0);
+}
+
+#[test]
+fn accept_says_when_the_other_branch_keeps_values_of_another_version() {
+    let install = Install::new(&["a", "b"]);
+    let entry = |name: &str, lines: &str| {
+        format!(
+            "[model.'{}']\nmade_for = [{}]\n{lines}\n",
+            path(name),
+            version(OTHER, "experimental 2")
+        )
+    };
+    let data = install.data(&format!(
+        "{}{}",
+        entry("a", "entrances = []"),
+        entry("b", "category = \"shed\"")
+    ));
+    let lines = work::accept(&install.loaded, &data, &[path("a"), path("b")], BUILD).unwrap();
+    let notes: Vec<_> = lines.iter().filter(|l| l.starts_with("note:")).collect();
+    assert_eq!(notes.len(), 1, "{lines:?}");
+    assert!(
+        notes[0].contains("a.p3d") && notes[0].contains("experimental 2"),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_model_that_cannot_be_read_says_why() {
+    // a model without a Geometry LOD
+    let mut model = P3D::read(&mut Cursor::new(model())).unwrap();
+    model
+        .lods
+        .retain(|lod| lod.resolution.total_cmp(&1.0).is_eq());
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).unwrap();
+    let install = Install::of(&["a"], &bytes);
+    let data = install.data("");
+    let why = show(&install, &data, &path("a"), &install.tmp.path().join("s")).unwrap_err();
+    assert!(why.to_string().contains("has no collision mesh"), "{why}");
+
+    // a coordinate of the Geometry LOD that no reader takes
+    let mut model = P3D::read(&mut Cursor::new(self::model())).unwrap();
+    model.lods[0].points[0].coords.0 = 5000.0;
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).unwrap();
+    let install = Install::of(&["a"], &bytes);
+    let data = install.data("");
+    let why = show(&install, &data, &path("a"), &install.tmp.path().join("s")).unwrap_err();
+    assert!(why.to_string().contains("1000"), "{why}");
+    let why = work::accept(&install.loaded, &data, &[path("a")], BUILD).unwrap_err();
+    assert!(why.to_string().contains("1000"), "{why}");
+}
+
+#[test]
+fn status_names_the_values_that_an_entry_does_not_need() {
+    let install = Install::new(&["a"]);
+    let category = computed_category("a");
+    let data = install.data(&entry(
+        "a",
+        &install.print,
+        &format!("category = \"{category}\"\nstoreys = 1\nexclude = true"),
+    ));
+    let status = stable(&install, &data).unwrap();
+    assert_eq!((status.current, status.todo()), (1, 0));
+    assert_eq!(status.redundant, [(path("a"), vec!["category", "storeys"])]);
+    let text = status.text();
+    assert!(
+        text.iter().any(|l| l.ends_with("category, storeys")),
+        "{text:?}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&status.json()).unwrap();
+    assert_eq!(json["redundant"][0]["fields"][1], "storeys");
+}
+
+#[test]
+fn accept_reads_a_commented_reviewed_table_without_entries() {
+    let install = Install::new(&["a"]);
+    let before = "# top\n[reviewed]  # none yet\n";
+    let data = install.data(before);
+    work::accept(&install.loaded, &data, &[path("a")], BUILD).unwrap();
+    let line = format!("'{}' = [{}]\n", path("a"), version(&install.print, BUILD));
+    assert_eq!(
+        fs::read_to_string(&data).unwrap(),
+        format!("{before}{line}")
+    );
+}
+
+#[test]
+fn show_without_an_entry_has_one_plan_and_no_old_pictures() {
+    let install = Install::new(&["a"]);
+    let data = install.data("");
+    let folder = install.tmp.path().join("s");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("plan-computed.png"), b"old").unwrap();
+    fs::write(folder.join("mine.png"), b"kept").unwrap();
+    let text = show(&install, &data, &path("a"), &folder).unwrap();
+    assert!(
+        !text.contains("with the entry") && !text.contains("plan-computed"),
+        "{text}"
+    );
+    assert!(text.contains("category: "), "{text}");
+    assert!(!folder.join("plan-computed.png").exists());
+    assert!(folder.join("plan.png").exists() && folder.join("mine.png").exists());
+}
+
+#[test]
+fn show_takes_a_picture_size_and_a_folder_for_each_path() {
+    let install = Install::new(&["a"]);
+    let data = install.data("");
+    let options = work::ShowOptions {
+        folder: Some(install.tmp.path().join("s")),
+        size: Some(640),
+    };
+    work::show(
+        &install.loaded,
+        &data,
+        &path("a"),
+        &options,
+        &mut Warnings::new(),
+    )
+    .unwrap();
+    let front = dayzmake_core::image::open(install.tmp.path().join("s/front.png")).unwrap();
+    assert_eq!(front.to_rgba8().dimensions(), (640, 640));
+
+    assert_eq!(
+        work::folder_name(r"dz\structures\a\x.p3d"),
+        "dz_structures_a_x"
+    );
+    assert_ne!(
+        work::folder_name(r"dz\structures\a\x.p3d"),
+        work::folder_name(r"dz\structures_bliss\a\x.p3d")
+    );
+    let args = |list: &[&str]| {
+        let list: Vec<String> = list.iter().map(ToString::to_string).collect();
+        work::Args::parse(&list)
+    };
+    assert_eq!(
+        args(&["--size", "640", "show", "m"]).unwrap().size,
+        Some(640)
+    );
+    assert!(args(&["--size", "5", "show", "m"]).is_err());
+    assert!(args(&["--size", "x", "show", "m"]).is_err());
+    assert!(args(&["--size", "640", "status"]).is_err());
 }
