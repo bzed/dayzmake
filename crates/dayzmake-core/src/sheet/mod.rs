@@ -16,8 +16,9 @@
 //!
 //! [`ModelRecord::building`] has the values with the correction of the model
 //! ([`SheetOptions::corrections`], by default [`Corrections::shipped`](crate::building::Corrections::shipped)), and
-//! in [`Building::computed`](crate::building::Building::computed) those without. The floor plan shows the corrected entrances. A model that a correction
-//! leaves out has a record too, with [`Building::excluded`](crate::building::Building::excluded).
+//! in [`Building::computed`](crate::building::Building::computed) those without. The floor plan shows the corrected
+//! entrances. A model that a correction leaves out has a record too, with
+//! [`Building::excluded`](crate::building::Building::excluded).
 //! [`apply_correction`](crate::building::apply_correction) is the rule; a caller with loot usages calls it itself.
 //!
 //! # Pictures

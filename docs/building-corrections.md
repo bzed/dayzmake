@@ -134,7 +134,9 @@ A way in is a place where a person walks from outside into the building.
   width.
 - An opening without a door: a gap or a hole of at least 0.8 m width, free from 0.4 m to 1.2 m over its floor, with a
   roof over it and 1 m or more of floor behind it. The finder looks for openings on floors from -0.4 m to 1.6 m over
-  the zero. Add a higher opening only when a stair of the model goes to it. A ladder alone does not make one.
+  the zero. Add a higher opening only when a person can walk to it: by a stair of the model, or by another model that
+  the game puts beside it, such as separate stairs or a deck. In the second case, name that model in the comment of the
+  entry. A ladder alone does not make one. Keep the higher openings of entries whose comment gives such a reason.
 - A window is no way in: its lower edge is more than 0.4 m over the floor.
 - A roof on posts has an opening on each open side.
 - A door between two rooms is no way in.
@@ -254,6 +256,8 @@ Run `building-corrections accept '<model>' '<model>'...` for the models that you
 - It replaces the version of the same branch and keeps the version of the other branch. When that one is of another
   version of the model and the entry has `entrances` or `storeys`, `accept` prints a `note:` line. Then check that
   branch, or remove its version (step 7).
+- When an experimental build becomes the stable one, run `accept` on the stable branch first and with
+  `--experimental` after it. Else the version of the stable branch is lost, and `status` lists the model as `outdated`.
 - It takes the build from the Steam install. With `--dayz`, the folder must be an install of Steam.
 
 For more than 30 models, share them between agents. Give each agent a list of models and its own picture folder
@@ -263,9 +267,8 @@ agent writes the data file and runs `accept`.
 ## 9. Verify and commit
 
 1. Run `building-corrections status`. The lists `outdated`, `without_effect`, `unreadable` and `other_branch_only`
-   must be empty. A
-   `missing` model that you keep for one release can stay. `not_reviewed` can have the models that step 3 lets you
-   leave. `status` says `0 to do` and exits with 0 only when all six lists are empty.
+   must be empty. A `missing` model that you keep for one release can stay. `not_reviewed` can have the models that
+   step 3 lets you leave. `status` says `0 to do` and exits with 0 only when all six lists are empty.
 2. Run `building-corrections show` again for each model with a changed entry, and look at `plan.png`.
 3. Run `make test`.
 4. Commit with the subject `fix(core): corrections for DayZ build <n>`. In the body, give the numbers of the changed,
