@@ -203,9 +203,9 @@ pub(crate) fn triangle_of(
 
 const THREE_POINTS: &str = "the selection must have the three points of its face";
 
-/// The proxy of the selection `tagg`, or the reason why it is not one.
-fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, String> {
-    let (_, indices) = triangle_of(lod, tagg, counts)?;
+/// The face of the selection `tagg` and its proxy, or the reason why it is not one.
+fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<(usize, Proxy), String> {
+    let (face, indices) = triangle_of(lod, tagg, counts)?;
     let mut triangle = [[0.0f32; 3]; 3];
     for (corner, index) in triangle.iter_mut().zip(indices) {
         *corner = lod
@@ -236,15 +236,18 @@ fn read(lod: &LOD, tagg: &Tagg, path: &str, counts: LodCounts) -> Result<Proxy, 
         .and_then(|rest| rest.strip_prefix('.'))
         // A number that is too large for `u32` gives no index.
         .and_then(|number| number.parse().ok());
-    Ok(Proxy {
-        selection: tagg.name.clone(),
-        model: model.to_string(),
-        index,
-        position,
-        frame: frame.map(narrow),
-        size,
-        ambiguous,
-    })
+    Ok((
+        face,
+        Proxy {
+            selection: tagg.name.clone(),
+            model: model.to_string(),
+            index,
+            position,
+            frame: frame.map(narrow),
+            size,
+            ambiguous,
+        },
+    ))
 }
 
 /// The place, the direction and the size of a proxy, for [`LOD::add_proxy`] and
@@ -427,7 +430,8 @@ impl LOD {
             .map(|(tagg, path)| {
                 let proxy = (tagg.active != 0)
                     .then(|| read(self, tagg, path, counts).ok())
-                    .flatten();
+                    .flatten()
+                    .map(|(_, proxy)| proxy);
                 (
                     tagg.name.as_str(),
                     path,
@@ -450,7 +454,24 @@ impl LOD {
             .filter_map(|tagg| {
                 let path = proxy_path(&tagg.name)?;
                 // The list has the well-formed proxies only.
-                read(self, tagg, path, counts).ok()
+                read(self, tagg, path, counts).ok().map(|(_, proxy)| proxy)
+            })
+            .collect()
+    }
+
+    /// The index of the tag and the index of the face of each well-formed proxy, in file order.
+    ///
+    /// Two selections can name the same face: then each of them is in the list.
+    pub(crate) fn proxies_with_selections(&self) -> Vec<(usize, usize)> {
+        let counts = self.counts();
+        self.taggs
+            .iter()
+            .enumerate()
+            .filter(|(_, tagg)| tagg.active != 0)
+            .filter_map(|(index, tagg)| {
+                let path = proxy_path(&tagg.name)?;
+                let (face, _) = read(self, tagg, path, counts).ok()?;
+                Some((index, face))
             })
             .collect()
     }
@@ -481,6 +502,7 @@ impl LOD {
             ));
         };
         read(self, tagg, path, self.counts())
+            .map(|(_, proxy)| proxy)
             .map_err(|reason| invalid(format!("{}: {reason}", context())))
     }
 }

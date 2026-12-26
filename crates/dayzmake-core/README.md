@@ -21,7 +21,7 @@ limits recursion.
 | `navmesh-testing` | no | `navmesh::testing`: a fake navmesh data server (`FakeServer`, `Faults`) and the synthetic 3x3 world (`synthetic_world`), for tests of programs that call `navmesh::generate::generate` with `Source::Servers` |
 | `no-replace` | with `navmesh` | the `persist` module: `persist::rename_new`, a rename that does not replace what is at the target (`tempfile`) |
 | `render` | no | the `render` module: `render::render` draws a scene (triangles, textures, the height of the ground) into an image, with four views or one, on the processor. `render::render_plan` draws a floor plan of `plan`. `render::model_scene` builds a scene from a model. They read no files themselves. It enables `image`. With `index`, also `render::LookupAssets`, `render::entry_scene_options`, `render::PictureCache` and the `sheet` module |
-| `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it (`serde` and `serde_json`) |
+| `p3d-json` | no | the `p3d::json` module: `to_json` writes an MLOD model as JSON and `from_json` reads it; the `p3d::glb` module: `to_glb` writes one LOD of a model as a GLB file (`serde` and `serde_json`) |
 | `index` | no | the `index` module: the config index of an install and of mods (with a class lookup), the file index of an install or a mod (with a path lookup and the models of an install), the catalogue of models and classes with their sizes and its search, the stringtables, mod discovery and the Steam lookup, with their JSON cache (`serde`, `serde_json` and `csv`). It has the corrections of building models (`toml`). `index::load::load` gives the catalogue, the files and the config of a game folder and of mod folders in one call. It also gives the `serde` traits to the types of the filter, the shape and the kind of `building`, but not to the meshes and the corrections |
 
 With `default-features = false`, the crate builds without `sign`, `image` and `navmesh`. You can still read and
@@ -50,6 +50,17 @@ that comes back gives the same bytes. The limits are 256 MiB of MLOD data and 51
 `to_json` gives. `from_json` stops as soon as the model is too large. The [API
 documentation](https://docs.rs/dayzmake-core) of the module gives the format. The commands `dayzmake model export` and
 `dayzmake model import` use these functions.
+
+`p3d::json::to_json_with` writes the LODs and the proxies that a `p3d::json::ExportOptions` names, so a script can
+read one LOD of a large model, or a model without its proxies. Such an export is partial: its text has
+`"partial": true` and the `index` of each LOD, and `from_json` refuses it. `p3d::LOD::without_proxies` gives the copy
+of a LOD without its well-formed proxies.
+
+`p3d::glb::to_glb` writes one LOD of a model as a GLB file, which Blender and other 3D programs open. A
+`p3d::glb::GlbOptions` names the LOD and says whether the proxies are in the file. The file has one mesh with the
+triangles of the LOD, its normals and its textures as materials, and no selection, no other LOD and no LOD
+number. The axes change: x is mirrored, so the faces point out as glTF needs, and y and z of each normal turn
+round. A LOD can have at most 10 000 different pairs of texture and material, and the whole file at most 4 GiB.
 
 ## Pictures of models
 
@@ -198,6 +209,16 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `p3d::glb::to_glb` (#215) writes one LOD of an MLOD model as a GLB file (binary glTF 2.0), which a 3D editor or a
+  viewer opens. `p3d::glb::GlbOptions` names the LOD, and it leaves the proxies out. The file holds the triangles of
+  the LOD with their normals and their textures as materials; it has no selection, no other LOD and no LOD number.
+  The axes of an MLOD model change to the axes of glTF: x is mirrored, so the faces point out, and the y and z of
+  the normals turn round.
+- `p3d::LOD::without_proxies` (#216) gives a copy of a LOD without its well-formed proxies: their faces, their
+  selections, and the points that nothing else uses. A point stays if another face, a sharp edge or another selection
+  uses it, and the normals stay. `p3d::json::to_json_with` and the new
+  `p3d::json::ExportOptions` write some LODs, or a model without its proxies, which is a partial export that
+  `p3d::json::from_json` refuses.
 - `measure::ModelShape::memory_points` is a breaking change: each selection now has all its points, in the order of
   the file, where it had the first one. When the selections of a model have
   more than 65,536 points together, each selection keeps only its first point.

@@ -832,10 +832,20 @@ fn tools() -> Value {
         ),
         tool(
             "model_export",
-            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
+            "Convert an MLOD model (editable .p3d file) to JSON, for scripts that read or change models. Without a target, the JSON is the answer; more than 200000 bytes are an error, then give a target or select LODs with lods. lods and no_proxies write some of the model, which is a partial export that model_import refuses. A target with the ending .glb gets a GLB file of one LOD, for a 3D editor or a viewer, instead of the JSON; a GLB file has one LOD, so lods can name one LOD only. model_import makes the same model again, with the same bytes if the source has no bytes after its last LOD. Binarized (ODOL) models cannot be exported. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
-                ("target", 's', "The JSON file to write."),
+                ("target", 's', "The JSON file to write, or a GLB file."),
+                (
+                    "lods",
+                    'a',
+                    "The LODs to write, by index, name or kind; all LODs without it, or the first visual LOD of a GLB file."
+                ),
+                (
+                    "no_proxies",
+                    'b',
+                    "Leave out the proxies; a JSON export is then partial."
+                ),
                 FORCE_ARG,
             ],
             &["source"],
@@ -1641,8 +1651,12 @@ fn model_export_call(args: &Args) -> Result<String, Error> {
     let source = path_arg(args, "source")?;
     let target = opt_path(args, "target")?;
     let force = bool_arg(args, "force")?;
+    let export = model_json::ExportArgs {
+        lods: strs_arg(args, "lods")?,
+        no_proxies: bool_arg(args, "no_proxies")?,
+    };
     let shown = printable(&source.display().to_string());
-    let Some(text) = model_json::cmd_export(&source, target.as_deref(), force)? else {
+    let Some(text) = model_json::cmd_export(&source, target.as_deref(), force, &export)? else {
         let target = target.unwrap_or_default();
         return Ok(format!(
             "exported {shown} to {}",
@@ -1652,7 +1666,8 @@ fn model_export_call(args: &Args) -> Result<String, Error> {
     // a cut JSON text is of no use
     if text.len() > MAX_OUTPUT {
         return Err(error!(
-            "the JSON of {shown} has more than {MAX_OUTPUT} bytes; give a target"
+            "the JSON of {shown} has more than {MAX_OUTPUT} bytes; give a target, or select LODs \
+             with lods"
         ));
     }
     Ok(text)

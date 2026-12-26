@@ -4,6 +4,10 @@
 //! accepts and that is in the two limits, `write` gives the same bytes before and after the two
 //! calls.
 //!
+//! [`to_json_with`] writes some LODs, or the model without its proxies, as [`ExportOptions`] say.
+//! Such an export is partial: its text has `"partial": true` and the `index` of each LOD, and
+//! [`from_json`] refuses it.
+//!
 //! The limits are 256 MiB of MLOD data and [`MAX_JSON_BYTES`] of text. Both functions refuse a
 //! larger model or text. So [`from_json`] reads each text that [`to_json`] gives.
 //!
@@ -31,15 +35,20 @@
 //! - A tag has a typed form only if it is active (the active byte is 1) and if the typed form
 //!   gives the same bytes. Each other tag is `raw`, with its bytes in hexadecimal.
 //! - A number that is not finite is a string with its bits, for example `"0x7fc00000"`.
+//! - `index` is the index of the LOD in the whole model. Only a partial export has it, and
+//!   [`from_json`] ignores it.
+//! - `partial` is `true` in a partial export, and [`from_json`] refuses such a text. A whole
+//!   export does not have the field.
 //!
 //! All other fields are necessary, and an unknown field is an error. [`to_json`] puts each LOD on
 //! its own line.
 //!
 //! [`Weights`]: super::Weights
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
-use std::io::{self, Error, Write};
+use std::io::{self, Error, ErrorKind, Write};
 use std::marker::PhantomData;
 use std::ops::Range;
 
@@ -57,6 +66,9 @@ pub const MAX_JSON_BYTES: usize = 1 << 29;
 
 const FORMAT: &str = "dayzmake-mlod";
 const FORMAT_VERSION: u32 = 1;
+
+/// The reason why [`from_json`] refuses a partial export.
+const PARTIAL: &str = "this is a partial export; import needs an export with all LODs and proxies";
 
 /// The most characters of a message of the JSON parser that an error shows.
 const MESSAGE_CHARS: usize = 200;
@@ -178,6 +190,8 @@ impl Serialize for Hex<'_> {
 
 #[derive(Serialize)]
 struct LodOut<'a, P: Serialize, N: Serialize, F: Serialize, T: Serialize> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
     resolution: Num,
     name: &'a str,
     version: [u32; 2],
@@ -301,9 +315,10 @@ impl Serialize for TagOut<'_> {
     }
 }
 
-fn write_lod<W: Write>(out: W, lod: &LOD) -> serde_json::Result<()> {
+fn write_lod<W: Write>(out: W, lod: &LOD, index: Option<usize>) -> serde_json::Result<()> {
     let counts = lod.counts();
     let lod_out = LodOut {
+        index,
         resolution: Num(lod.resolution),
         name: &lod.name(),
         version: [lod.version_major, lod.version_minor],
@@ -329,9 +344,9 @@ fn write_lod<W: Write>(out: W, lod: &LOD) -> serde_json::Result<()> {
 }
 
 /// A buffer that takes at most `limit` bytes.
-struct Bounded {
-    text: Vec<u8>,
-    limit: usize,
+pub(super) struct Bounded {
+    pub(super) text: Vec<u8>,
+    pub(super) limit: usize,
 }
 
 impl Write for Bounded {
@@ -362,21 +377,119 @@ impl Write for Bounded {
     }
 }
 
+/// What a JSON export writes.
+///
+/// [`ExportOptions::new`] writes the whole model, with its proxies. A text of such an export is
+/// one that [`from_json`] reads.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ExportOptions {
+    /// The LODs to write, by the index of each in the model; [`None`] writes all LODs.
+    ///
+    /// The LODs go in the order of the file, also if this list has another order, and an index
+    /// that is here twice counts one time. An export of some LODs is partial, also if the list
+    /// has all of them.
+    pub lods: Option<Vec<usize>>,
+    /// Whether the export writes the proxies: their faces, their selections, and the points that
+    /// nothing else uses, see [`LOD::without_proxies`].
+    ///
+    /// An export without the proxies is partial.
+    pub proxies: bool,
+}
+
+impl ExportOptions {
+    /// All LODs, with their proxies.
+    #[must_use]
+    pub fn new() -> Self {
+        ExportOptions {
+            lods: None,
+            proxies: true,
+        }
+    }
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        ExportOptions::new()
+    }
+}
+
 /// Writes `model` as JSON, see the [module](self) for the format.
+///
+/// This is [`to_json_with`] with [`ExportOptions::new`], so the text has all LODs and their
+/// proxies.
 ///
 /// # Errors
 ///
 /// Returns an error of kind `InvalidData` if [`P3D::write`] refuses the model, if the model has
 /// more than 256 MiB of MLOD data, or if the text would have more than [`MAX_JSON_BYTES`].
 pub fn to_json(model: &P3D) -> Result<String, Error> {
-    to_json_within(model, MAX_JSON_BYTES)
+    to_json_with(model, &ExportOptions::new())
 }
 
-fn to_json_within(model: &P3D, limit: usize) -> Result<String, Error> {
-    for (index, lod) in model.lods.iter().enumerate() {
-        lod.validate(index)?;
+/// Writes the LODs and the proxies that `options` names, see the [module](self) for the format.
+///
+/// An export of some LODs, or without the proxies, is partial: its text has `"partial": true`
+/// after `version`, and each LOD has its `index` in front. [`from_json`] refuses such a text.
+/// The text of a whole export is the one of [`to_json`], byte for byte.
+///
+/// Only the LODs that the export writes count for the limits.
+///
+/// # Errors
+///
+/// Returns an error of kind `InvalidInput` if `options.lods` has an index that the model has not.
+/// Returns an error of kind `InvalidData` if [`P3D::write`] refuses a LOD that the export writes,
+/// if that LOD cannot be written without its proxies (see [`LOD::without_proxies`]), if the LODs
+/// have more than 256 MiB of MLOD data, or if the text would have more than [`MAX_JSON_BYTES`].
+pub fn to_json_with(model: &P3D, options: &ExportOptions) -> Result<String, Error> {
+    to_json_within(model, options, MAX_JSON_BYTES)
+}
+
+/// The LODs that an export writes, with the index of each in the file, in the order of the file.
+fn exported<'a>(model: &'a P3D, options: &ExportOptions) -> Result<Vec<(usize, &'a LOD)>, Error> {
+    let Some(lods) = &options.lods else {
+        return Ok(model.lods.iter().enumerate().collect());
+    };
+    let mut wanted = vec![false; model.lods.len()];
+    for &index in lods {
+        let slot = wanted.get_mut(index).ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidInput,
+                format!("the model has no LOD {index}, it has {}", model.lods.len()),
+            )
+        })?;
+        *slot = true;
     }
-    check_size(model_size(model))?;
+    Ok(model
+        .lods
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| wanted.get(*index) == Some(&true))
+        .collect())
+}
+
+/// The LODs that an export writes, without their proxies if the options say so, ready to write.
+fn prepared<'a>(
+    model: &'a P3D,
+    options: &ExportOptions,
+) -> Result<Vec<(usize, Cow<'a, LOD>)>, Error> {
+    let mut lods = Vec::new();
+    for (index, lod) in exported(model, options)? {
+        lod.validate(index)?;
+        let lod = if options.proxies {
+            Cow::Borrowed(lod)
+        } else {
+            Cow::Owned(lod.without_proxies()?)
+        };
+        lods.push((index, lod));
+    }
+    Ok(lods)
+}
+
+fn to_json_within(model: &P3D, options: &ExportOptions, limit: usize) -> Result<String, Error> {
+    let lods = prepared(model, options)?;
+    check_size(total_size(lods.iter().map(|(_, lod)| lod.as_ref())))?;
+    let partial = options.lods.is_some() || !options.proxies;
 
     let mut out = Bounded {
         text: Vec::new(),
@@ -384,22 +497,26 @@ fn to_json_within(model: &P3D, limit: usize) -> Result<String, Error> {
     };
     write!(
         out,
-        "{{\"format\":\"{FORMAT}\",\"format_version\":{FORMAT_VERSION},\"version\":{},\"lods\":[",
+        "{{\"format\":\"{FORMAT}\",\"format_version\":{FORMAT_VERSION},\"version\":{}",
         model.version
     )?;
-    for (index, lod) in model.lods.iter().enumerate() {
-        out.write_all(if index == 0 { b"\n" } else { b",\n" })?;
-        // The error of the buffer comes back with its kind.
-        write_lod(&mut out, lod).map_err(Error::from)?;
+    if partial {
+        out.write_all(b",\"partial\":true")?;
     }
-    if !model.lods.is_empty() {
+    out.write_all(b",\"lods\":[")?;
+    for (at, (index, lod)) in lods.iter().enumerate() {
+        out.write_all(if at == 0 { b"\n" } else { b",\n" })?;
+        // The error of the buffer comes back with its kind.
+        write_lod(&mut out, lod, partial.then_some(*index)).map_err(Error::from)?;
+    }
+    if !lods.is_empty() {
         out.write_all(b"\n")?;
     }
     out.write_all(b"]}\n")?;
     String::from_utf8(out.text).map_err(|e| invalid(e.to_string()))
 }
 
-fn check_size(size: Option<u64>) -> Result<(), Error> {
+pub(super) fn check_size(size: Option<u64>) -> Result<(), Error> {
     match size {
         Some(size) if size <= MAX_MODEL_BYTES => Ok(()),
         _ => Err(invalid(too_large())),
@@ -410,28 +527,31 @@ fn too_large() -> String {
     format!("the model has more than {MAX_MODEL_BYTES} bytes as MLOD")
 }
 
-/// The size of the model as MLOD. `None` on overflow.
-fn model_size(model: &P3D) -> Option<u64> {
+/// The size of these LODs as MLOD, with the header of the file. `None` on overflow.
+fn total_size<'a>(lods: impl IntoIterator<Item = &'a LOD>) -> Option<u64> {
+    lods.into_iter()
+        .try_fold(FILE_BYTES, |sum, lod| sum.checked_add(lod_size(lod)?))
+}
+
+/// The size of one LOD as MLOD. `None` on overflow.
+pub(super) fn lod_size(lod: &LOD) -> Option<u64> {
     let many = |count: usize, size: u64| u64::try_from(count).ok()?.checked_mul(size);
-    model.lods.iter().try_fold(FILE_BYTES, |sum, lod| {
-        let mut sum = sum
-            .checked_add(LOD_BYTES)?
-            .checked_add(many(lod.points.len(), POINT_BYTES)?)?
-            .checked_add(many(lod.face_normals.len(), NORMAL_BYTES)?)?
-            .checked_add(many(lod.faces.len(), FACE_BYTES)?)?;
-        for face in &lod.faces {
-            sum = sum
-                .checked_add(many(face.texture.len(), 1)?)?
-                .checked_add(many(face.material.len(), 1)?)?;
-        }
-        for tagg in &lod.taggs {
-            sum = sum
-                .checked_add(TAG_BYTES)?
-                .checked_add(many(tagg.name.len(), 1)?)?
-                .checked_add(many(tagg.data.len(), 1)?)?;
-        }
-        Some(sum)
-    })
+    let mut sum = LOD_BYTES
+        .checked_add(many(lod.points.len(), POINT_BYTES)?)?
+        .checked_add(many(lod.face_normals.len(), NORMAL_BYTES)?)?
+        .checked_add(many(lod.faces.len(), FACE_BYTES)?)?;
+    for face in &lod.faces {
+        sum = sum
+            .checked_add(many(face.texture.len(), 1)?)?
+            .checked_add(many(face.material.len(), 1)?)?;
+    }
+    for tagg in &lod.taggs {
+        sum = sum
+            .checked_add(TAG_BYTES)?
+            .checked_add(many(tagg.name.len(), 1)?)?
+            .checked_add(many(tagg.data.len(), 1)?)?;
+    }
+    Some(sum)
 }
 
 // The reader. It charges the MLOD size of each part to a budget while it reads, and stops when the
@@ -987,6 +1107,8 @@ object!(LodSeed, LOD, |seed, map| {
     let mut lod = LOD::new(0.0);
     let mut tags = Tags::default();
     let (mut resolution, mut version, mut flags, mut name) = (None::<Num>, None, None, None);
+    // The index of the LOD in the file: only a partial export has it, and import ignores it.
+    let mut given = None::<u64>;
     let (mut points, mut normals, mut faces, mut tagged) = (false, false, false, false);
     while let Some(key) = map.next_key::<String>()? {
         match key.as_str() {
@@ -998,6 +1120,10 @@ object!(LodSeed, LOD, |seed, map| {
             "name" => {
                 once(name.is_some(), "name")?;
                 name = Some(map.next_value::<Option<String>>()?.is_some());
+            }
+            "index" => {
+                once(given.is_some(), "index")?;
+                given = Some(map.next_value()?);
             }
             "version" => {
                 once(version.is_some(), "version")?;
@@ -1074,6 +1200,7 @@ object!(LodSeed, LOD, |seed, map| {
 const LOD_FIELDS: &[&str] = &[
     "resolution",
     "name",
+    "index",
     "version",
     "flags",
     "points",
@@ -1194,11 +1321,20 @@ object!(FileSeed, FileJson, |seed, map| {
     let budget = seed.0;
     budget.charge(FILE_BYTES)?;
     let (mut format, mut format_version, mut version, mut lods) = (None, None, None, None);
+    let mut partial = None::<bool>;
     while let Some(key) = map.next_key::<String>()? {
         match key.as_str() {
             "format" => {
                 once(format.is_some(), "format")?;
                 format = Some(map.next_value()?);
+            }
+            // The export writes this field before the LODs, so the import stops there.
+            "partial" => {
+                once(partial.is_some(), "partial")?;
+                if map.next_value::<bool>()? {
+                    return Err(de::Error::custom(PARTIAL));
+                }
+                partial = Some(false);
             }
             "format_version" => {
                 once(format_version.is_some(), "format_version")?;
@@ -1215,7 +1351,7 @@ object!(FileSeed, FileJson, |seed, map| {
             other => {
                 return Err(de::Error::unknown_field(
                     other,
-                    &["format", "format_version", "version", "lods"],
+                    &["format", "format_version", "version", "partial", "lods"],
                 ));
             }
         }
@@ -1269,6 +1405,7 @@ fn check_header(format: &str, format_version: u32) -> Result<(), Error> {
 /// - A number does not fit in its field.
 /// - A typed tag does not agree with the counts of its LOD, or a selection has an index out of
 ///   range or two times.
+/// - The text is a partial export, see [`to_json_with`].
 /// - [`P3D::write`] refuses the model.
 /// - The model has more than 256 MiB of MLOD data.
 pub fn from_json(text: &str) -> Result<P3D, Error> {
@@ -1377,7 +1514,7 @@ mod tests {
         let mut bytes = Vec::new();
         model.write(&mut bytes).expect("write");
         let size = u64::try_from(bytes.len()).expect("size");
-        assert_eq!(model_size(&model), Some(size));
+        assert_eq!(total_size(&model.lods), Some(size));
 
         let text = to_json(&model).expect("to JSON");
         assert_eq!(read_within(&text, size).expect("enough"), model);
@@ -1405,9 +1542,13 @@ mod tests {
     fn the_writer_stops_at_the_limit_of_the_text() {
         let model = model();
         let text = to_json(&model).expect("to JSON");
-        assert_eq!(to_json_within(&model, text.len()).expect("fits"), text);
+        let options = ExportOptions::new();
+        assert_eq!(
+            to_json_within(&model, &options, text.len()).expect("fits"),
+            text
+        );
         for limit in [0, 100, text.len() - 1] {
-            let error = to_json_within(&model, limit).expect_err("limit");
+            let error = to_json_within(&model, &options, limit).expect_err("limit");
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert!(
                 error

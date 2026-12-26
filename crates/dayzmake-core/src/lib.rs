@@ -18,7 +18,9 @@
 //!   [`p3d::diff`] compares two MLOD models. Methods of [`p3d::LOD`] edit them, their proxies and their collision
 //!   boxes. A [`p3d::ProxyPlacement`] gives the place of a proxy from its axes or from two directions of the attached
 //!   model. [`p3d::P3D`] transforms models, moves them as a [`p3d::Movement`] says, and converts them from the axes
-//!   of Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again.
+//!   of Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again;
+//!   `p3d::json::to_json_with` writes some LODs or leaves the proxies out, and `p3d::glb` writes one LOD of
+//!   the model as a GLB file (binary glTF 2.0).
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,
 //!   proxies, bones, hide animations), with the meshes on request.
 //! - [`building`]: which models are buildings (by their path), the outline, the foundation, the entrances and the
@@ -77,8 +79,8 @@
 //!   plan into an image and enables `image`.
 //!   With `index`, it has `render::LookupAssets`, `render::entry_scene_options`, `render::PictureCache` and the
 //!   `sheet` module too.
-//! - `p3d-json`: the `p3d::json` module, the JSON form of MLOD models. It adds the `serde` and `serde_json`
-//!   dependencies.
+//! - `p3d-json`: the `p3d::json` and `p3d::glb` modules, the JSON form of MLOD models and the GLB file of one
+//!   LOD of such a model. It adds the `serde` and `serde_json` dependencies.
 //! - `no-replace`: the `persist` module. `navmesh` enables it. It adds the `tempfile` dependency.
 //! - `navmesh-testing`: `navmesh::testing`, a fake navmesh data server and a synthetic world for tests.
 //! - `index`: the `index` module: the config index, the class lookup (`index::config_query`), the file index
