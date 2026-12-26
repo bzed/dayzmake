@@ -55,6 +55,9 @@ image = { version = "0.25", default-features = false, features = ["bmp", "dds", 
 dayzmake-core = { path = "crates/dayzmake-core", version = "0.7.3", features = ["index", "no-replace", "p3d-json", "render"] }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 sha1 = { version = "0.11.0", default-features = false }
+hyper = { version = "1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "time", "sync"] }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1.11"

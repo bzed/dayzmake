@@ -453,7 +453,7 @@ impl Store {
 
 /// Whether a sheet has files with paths like `path`. No such path leaves the folder, and none is a name of a
 /// device or ends in a dot, which Windows drops.
-fn is_sheet_path(path: &str) -> bool {
+pub(crate) fn is_sheet_path(path: &str) -> bool {
     if path == "index.html" {
         return true;
     }
