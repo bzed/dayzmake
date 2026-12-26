@@ -1018,11 +1018,16 @@ that a later change adds is shown, and an update without a new problem gives no 
 4. Then it starts again at step 1. It reads the list of the mods again. It draws a model again only when a file of
    its pictures changed.
 
-A run that fails keeps the last version, and the command says why in one line. It says the same reason once, until
-a check finds all in order. Examples are a game that an update removed, a full disk and a name that has no model.
-The command tries again at the next check. An error before the first version ends the command. A file that changes
-during a run also ends that run, so that no version has mixed files. A mod that you install later is found when
-another file changes, or at the next start.
+A run that fails keeps the last version, and the command says `The update failed, and the last version stays` with
+the reason. When there is no version, it says `The update failed, and there is no version to serve`. This occurs when
+the cache was lost and a new version cannot be made. The command says the same reason once, until a check finds all
+in order. Examples are a game that an update removed, a full disk and a name that has no model. The command tries
+again at the next check.
+
+The command does not start when the game or a mod of `-m` is not there. An error before the first version also ends
+the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves
+to another Steam library is found at the next check, also when its old folder stays. A mod that you install later is
+found when another file changes, or at the next start.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
 once.
@@ -1048,6 +1053,9 @@ the buildings, that is about 0.3 GB, and with `--all` about 2.2 GB. It stops the
 free. It deletes the versions that it does not keep, and the pictures that no kept version uses.
 
 You can delete the cache while the command runs. The next check says so and makes the catalogue again.
+
+Put the cache on a local disk. The server reads each file on its one thread. A disk that does not answer, such as a
+network share, stops all answers.
 
 The folder `sheet`, the folder of a catalogue, its `versions` folder and its `serve.lock` cannot be symbolic links.
 To put the cache on another disk, set `DAYZMAKE_CACHE`.

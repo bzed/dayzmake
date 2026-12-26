@@ -49,6 +49,9 @@ new folder.
    lower number, for example `3,948 of 3,960 pictures`. The page of such a model says why.
 4. Press Ctrl-C to stop the server.
 
+The command does not start when the game or a mod of `-m` is not there. Put the cache on a local disk. The server
+reads each file on one thread, and a network share that does not answer stops all answers.
+
 The pages are there after some seconds, without the pictures that are not drawn yet. Load a page again to see the
 new pictures. You select models with names, `--all` and `-m` as for `model sheet`. These options control the server:
 
