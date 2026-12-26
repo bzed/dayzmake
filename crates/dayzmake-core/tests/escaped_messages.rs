@@ -235,3 +235,16 @@ fn binarized_description_names_the_file_it_cannot_open() {
     let err = dayzmake_core::binarize::binarized_description(&path).unwrap_err();
     assert_escaped(&err.to_string(), "miss\\u{1b}ing.p3d");
 }
+
+#[test]
+fn printable_escapes_the_characters_that_turn_or_hide_text() {
+    use dayzmake_core::error::{is_deceptive, printable};
+    let turned = "a\u{202e}b\u{2066}c\u{200b}d\u{200f}e\u{61c}f\u{feff}g\u{2028}h\n\u{1b}";
+    assert_eq!(
+        printable(turned),
+        "a\\u{202e}b\\u{2066}c\\u{200b}d\\u{200f}e\\u{61c}f\\u{feff}g\\u{2028}h\\n\\u{1b}"
+    );
+    assert_eq!(turned.chars().filter(|c| is_deceptive(*c)).count(), 9);
+    let text = "H\u{e4}user \u{5bb6} \u{1f3e0} \\ \"x\"";
+    assert_eq!(printable(text), text);
+}

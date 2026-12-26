@@ -75,6 +75,16 @@ pub fn pictures() -> Result<PictureCache, Error> {
     ))
 }
 
+/// The folder of the catalogues: the folder `sheet` of [`cache_dir`]. It has one folder for each selection, set of
+/// mods and branch, with the pictures of `model sheet` and the versions of `model serve`.
+///
+/// # Errors
+///
+/// As [`cache_dir`].
+pub fn sheet_dir() -> Result<PathBuf, Error> {
+    Ok(cache_dir()?.join("sheet"))
+}
+
 /// The options of the index cache of this program: [`cache_dir`], or no cache with the reason when there is
 /// none.
 #[must_use]

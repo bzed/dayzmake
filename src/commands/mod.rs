@@ -19,6 +19,8 @@ pub mod model_edit;
 pub mod model_json;
 /// `model plan`: the floor plan of a model.
 pub mod model_plan;
+/// `model serve`: a catalogue of models over HTTP.
+pub mod model_serve;
 /// `model sheet`: a catalogue of models in a folder.
 pub mod model_sheet;
 /// `dayzmake navmesh`.

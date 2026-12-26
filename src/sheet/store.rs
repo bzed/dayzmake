@@ -7,7 +7,7 @@
 //!
 //! A store takes only a folder that is missing, empty, or has `sheet.json` or `sheet.partial`; the last needs
 //! `force`. The content of these two is untrusted. A path in them must be a path that a sheet has: `index.html`,
-//! `a/<sha1>.css` or `.js`, `g/<group>.html`, `m/<name>_<10 hex digits>.html`, `img/<sha1>.webp` or
+//! `a/<sha1>.css` or `.js`, `g/<group>.html`, `m/<name>_<40 hex digits>.html`, `img/<sha1>.webp` or
 //! `plan/<sha1>.svg`, and no folder on the way can be a symbolic link. The store replaces or removes a file only
 //! when the file still has the size and the SHA-1 that one of the two names for it. A file that is missing is no
 //! error. Another file with the same bytes as the new one is not taken over. The store never writes through a
@@ -98,6 +98,15 @@ pub struct Store {
     waiting: Vec<(String, Vec<u8>)>,
     /// `sheet.partial`, from the first change of the folder on.
     partial: Option<File>,
+    /// Whether files are shared by hard links; see [`Store::sharing`].
+    sharing: Option<Sharing>,
+}
+
+/// What a store that shares files takes them from.
+#[derive(Debug)]
+struct Sharing {
+    /// The folder and the manifest of the version before.
+    earlier: Option<(PathBuf, Manifest)>,
 }
 
 impl Store {
@@ -117,6 +126,7 @@ impl Store {
             manifest: Manifest::default(),
             waiting: Vec::new(),
             partial: None,
+            sharing: None,
         };
         match fs::metadata(dir) {
             Ok(meta) if !meta.is_dir() => return Err(error!("{shown} is no folder")),
@@ -163,6 +173,93 @@ impl Store {
         Ok(store)
     }
 
+    /// Makes the store share files by hard links, for the versions of a served catalogue: a file that the version
+    /// `earlier` has with the same content, and each file of [`Store::copy`]. So the store must write into a folder
+    /// of its own, and no program may change a shared file in place. A file system without hard links gets copies.
+    #[must_use]
+    pub(crate) fn sharing(mut self, earlier: Option<(&Path, &Manifest)>) -> Self {
+        self.sharing = Some(Sharing {
+            earlier: earlier.map(|(dir, manifest)| (dir.to_path_buf(), manifest.clone())),
+        });
+        self
+    }
+
+    /// Puts the content of the file `source` at `path`: a hard link when the store shares files, else a copy.
+    /// `sha1` is that of the content.
+    ///
+    /// # Errors
+    ///
+    /// `source` cannot be read, and the errors of [`Store::write`].
+    pub(crate) fn copy(
+        &mut self,
+        path: &str,
+        source: &Path,
+        sha1: &str,
+        content_type: &'static str,
+    ) -> Result<(), Error> {
+        if self.has(path) {
+            return Ok(());
+        }
+        let shown = || printable(&source.display().to_string());
+        if self.sharing.is_some() {
+            let size = fs::metadata(source)
+                .map_err(|why| error!("cannot read {}: {why}", shown()))?
+                .len();
+            let entry = ManifestFile {
+                size,
+                sha1: sha1.to_string(),
+                content_type: content_type.to_string(),
+            };
+            if self.link(path, source, entry)? {
+                return Ok(());
+            }
+        }
+        let body = fs::read(source).map_err(|why| error!("cannot read {}: {why}", shown()))?;
+        self.write(GeneratedFile::new(path, body, content_type))
+    }
+
+    /// Links the file `source`, which has the size of `entry`, to `path`. False when no link can be made.
+    fn link(&mut self, path: &str, source: &Path, entry: ManifestFile) -> Result<bool, Error> {
+        let target = self.target(path)?;
+        let fits = fs::symlink_metadata(source)
+            .is_ok_and(|meta| meta.is_file() && meta.len() == entry.size);
+        if !fits {
+            return Ok(false);
+        }
+        self.begin()?;
+        // before the lists name the content: a file at the target is for the writing to check against them
+        if fs::symlink_metadata(&target).is_ok() {
+            return Ok(false);
+        }
+        self.name(path, (entry.size, entry.sha1.clone()))?;
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|why| failed(parent, &why))?;
+        }
+        // a file system without hard links, or a file that came just now, is for the writing to see
+        if fs::hard_link(source, &target).is_err() {
+            return Ok(false);
+        }
+        // the source can be older than this process, with a umask that took no bit
+        #[cfg(unix)]
+        close_for_others(&target)?;
+        self.manifest.files.insert(path.to_string(), entry);
+        Ok(true)
+    }
+
+    /// Names a content of a file in `sheet.partial`, before the file is there.
+    fn name(&mut self, path: &str, content: Content) -> Result<(), Error> {
+        let contents = self.known.entry(path.to_string()).or_default();
+        if !contents.contains(&content) {
+            if let Some(partial) = &mut self.partial {
+                partial
+                    .write_all(line(&content, path).as_bytes())
+                    .map_err(|why| failed(&self.dir.join(PARTIAL), &why))?;
+            }
+            contents.insert(content);
+        }
+        Ok(())
+    }
+
     /// Whether this version has the file at `path` already.
     #[must_use]
     pub fn has(&self, path: &str) -> bool {
@@ -192,6 +289,17 @@ impl Store {
                 Err(error!("two files of the sheet have the path {path}"))
             };
         }
+        let earlier = self.sharing.as_ref().and_then(|s| s.earlier.as_ref());
+        let shared = earlier
+            .filter(|(_, manifest)| manifest.files.get(&path) == Some(&entry))
+            .map(|(dir, _)| dir.join(&path));
+        // the bytes, not only the size: the earlier version can have been changed since
+        if let Some(source) = shared
+            && fs::read(&source).is_ok_and(|there| there == body)
+            && self.link(&path, &source, entry.clone())?
+        {
+            return Ok(());
+        }
         // before the check of the file, so that the time between the check and the change is short
         self.begin()?;
         let same = match fs::symlink_metadata(&target) {
@@ -203,16 +311,7 @@ impl Store {
             Err(why) if why.kind() == ErrorKind::NotFound => false,
             Err(why) => return Err(failed(&target, &why)),
         };
-        let content = (entry.size, entry.sha1.clone());
-        let contents = self.known.entry(path.clone()).or_default();
-        if !contents.contains(&content) {
-            if let Some(partial) = &mut self.partial {
-                partial
-                    .write_all(line(&content, &path).as_bytes())
-                    .map_err(|why| failed(&self.dir.join(PARTIAL), &why))?;
-            }
-            contents.insert(content);
-        }
+        self.name(&path, (entry.size, entry.sha1.clone()))?;
         self.manifest.files.insert(path.clone(), entry);
         if !same {
             self.waiting.push((path, body));
@@ -467,6 +566,16 @@ impl Store {
     }
 }
 
+/// The manifest of a finished version in the folder `dir`; [`None`] without one that can be read.
+pub(crate) fn finished(dir: &Path) -> Option<Manifest> {
+    let path = dir.join(MANIFEST);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MOST_BYTES {
+        return None;
+    }
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
 /// The first [`MOST_NAMED`] of `paths`, for an error.
 fn named(paths: &[&str]) -> String {
     let names = paths.iter().take(MOST_NAMED);
@@ -479,7 +588,7 @@ fn named(paths: &[&str]) -> String {
 
 /// Whether a sheet has files with paths like `path`. No such path leaves the folder, and none is a name of a
 /// device or ends in a dot, which Windows drops.
-fn is_sheet_path(path: &str) -> bool {
+pub(crate) fn is_sheet_path(path: &str) -> bool {
     if path == "index.html" {
         return true;
     }
@@ -509,7 +618,7 @@ fn is_sheet_path(path: &str) -> bool {
         }
         ("m", "html") => stem
             .rsplit_once('_')
-            .is_some_and(|(name, hash)| word(name) && hex_digits(hash, 10)),
+            .is_some_and(|(name, hash)| word(name) && hex_digits(hash, 40)),
         _ => false,
     }
 }
@@ -553,6 +662,21 @@ fn failed(path: &Path, why: &dyn std::fmt::Display) -> Error {
     error!("{}: {why}", printable(&path.display().to_string()))
 }
 
+/// Takes the write bit of all users from the file at `path`.
+#[cfg(unix)]
+fn close_for_others(path: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = fs::symlink_metadata(path)
+        .map_err(|why| failed(path, &why))?
+        .permissions()
+        .mode();
+    if mode & 0o002 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7775))
+            .map_err(|why| failed(path, &why))?;
+    }
+    Ok(())
+}
+
 /// A target for `path` with all bytes, not committed. It replaces a link at `path` and never follows it.
 fn written(path: &Path, bytes: &[u8]) -> Result<AtomicTarget, Error> {
     let mut target = AtomicTarget::create_no_follow(path)?;
@@ -572,4 +696,54 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         let _ = write!(out, "{byte:02x}");
         out
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GeneratedFile, Manifest, ManifestFile, Store, fs};
+
+    #[test]
+    fn a_file_in_the_way_of_a_link_is_not_taken_over() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let source = tmp.path().join("source");
+        fs::write(&source, b"same").expect("source");
+        let out = tmp.path().join("sheet");
+        let earlier = Manifest::default();
+        let mut store = Store::open(&out, false)
+            .expect("open")
+            .sharing(Some((tmp.path(), &earlier)));
+        // the folder of the sheet first, then the file of somebody else
+        store.begin().expect("begin");
+        fs::write(out.join("index.html"), b"same").expect("foreign");
+        let entry = ManifestFile::new(b"same", "text/html");
+        let error = store
+            .copy("index.html", &source, &entry.sha1, "text/html")
+            .expect_err("the sheet did not write it");
+        assert!(error.to_string().contains("index.html"), "{error}");
+        drop(store);
+        // so no later run removes it
+        let store = Store::open(&out, true).expect("open");
+        store.finish().expect("finish");
+        assert_eq!(fs::read(out.join("index.html")).expect("read"), b"same");
+    }
+
+    #[test]
+    fn a_changed_file_of_the_earlier_version_is_not_shared() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let page = || GeneratedFile::new("index.html", b"right".to_vec(), "text/html");
+        let first = tmp.path().join("1");
+        let mut store = Store::open(&first, false).expect("open").sharing(None);
+        store.write(page()).expect("write");
+        let earlier = store.finish().expect("finish");
+        // other bytes of the same size
+        fs::write(first.join("index.html"), b"wrong").expect("change");
+        let second = tmp.path().join("2");
+        let mut store = Store::open(&second, false)
+            .expect("open")
+            .sharing(Some((&first, &earlier)));
+        store.write(page()).expect("write");
+        store.finish().expect("finish");
+        assert_eq!(fs::read(second.join("index.html")).expect("read"), b"right");
+        assert_eq!(fs::read(first.join("index.html")).expect("read"), b"wrong");
+    }
 }

@@ -75,12 +75,13 @@ there).
 |---|---|
 | `$PBOPREFIX$`, `$PREFIX$` | In a source folder: the prefix and header extensions of the PBO (see [Header extensions](header-extensions.md)). `unpack` writes `$PBOPREFIX$`. |
 | `$NOBIN$`, `$NOBIN-NOTEST$` | In a source folder: they switch off rapification and binarization for `build`. |
-| `<cache>/vanilla-<branch>.json` | The index of the game scripts. `<cache>` is `$DAYZMAKE_CACHE`, else `$XDG_CACHE_HOME/dayzmake/api`, else `$HOME/.cache/dayzmake/api` (`%LOCALAPPDATA%\dayzmake\api` on Windows). dayzmake creates the folder with mode `0700`. |
+| `<cache>/vanilla-<branch>.json` | The index of the game scripts. `<cache>` is `$DAYZMAKE_CACHE`, else `$XDG_CACHE_HOME/dayzmake/api`, else `$HOME/.cache/dayzmake/api` (`%LOCALAPPDATA%\dayzmake\api` on Windows). dayzmake creates the folder with mode `0700`. Do not put the cache in a folder where other users can write. |
 | `<cache>/mod-<name>-<branch>-<hash>.json` | The index of one mod. |
 | `<cache>/config-vanilla-<branch>.json`, `<cache>/config-mod-<name>-<branch>-<hash>.json` | The config index of the game and of one mod (`api config` and `model`). |
 | `<cache>/shapes-vanilla-<branch>.json`, `<cache>/shapes-mod-<name>-<branch>-<hash>.json` | The sizes of the models of the game and of one mod (`model`). |
 | `<cache>/pictures/<sha1>.png`, `<sha1>.json` | The pictures of `model render`, at most 256 MiB together. The `.json` file has the warnings of its picture and the number of empty attachment slots. |
-| `<cache>/sheet/<sha1>/` | The pictures of `model sheet`, one folder for each selection, list of mods and branch. It has no size limit. |
+| `<cache>/sheet/<sha1>/` | The pictures of `model sheet` and `model serve`, one folder for each selection, list of mods and branch. It has no size limit. |
+| `<cache>/sheet/<sha1>/versions/<n>/`, `serve.lock` | The versions that `model serve` serves, and the file that it locks. It keeps the last two versions and the newest complete ones (see [Old pages](model.md#old-pages)). |
 | `<cache>/pictures/.size` | The total size of the pictures and the time when dayzmake last read the folder. All programs that use the folder share it. |
 | `*.biprivatekey`, `*.bikey`, `*.bisign` | Keys and signatures. dayzmake writes private keys with mode `0600`. |
 
@@ -92,6 +93,15 @@ dayzmake shows at most ten warnings of each name. If dayzmake cannot find or wri
 warning ([`api-cache`](warnings.md#api-cache)). The query still runs on the index that dayzmake built in memory.
 You can delete cache files at any time. `--refresh` rebuilds them. `api update` rebuilds the script indexes.
 
+Do not put the cache in a folder where other users can write. They can prepare files that dayzmake then reads and
+serves. On Linux and macOS, `model sheet` and `model serve` stop with an error for a folder of a catalogue that
+another user owns, or that all users can write to. A folder that the group can write to is accepted. This check is
+only for the folder `sheet` of the cache, the folders of the catalogues and those of their versions.
+
+`model serve` also takes the write permission of all users from each file and folder that it makes, whatever your
+umask is. The folder of a `model sheet` follows your umask.
+
 ## Network
 
-dayzmake never uses the network.
+`model serve` listens for HTTP requests, by default only on the loopback address `127.0.0.1:8765` (`--listen`). No
+command connects to the network, but `navmesh` to its data server.

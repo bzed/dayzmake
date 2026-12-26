@@ -3,6 +3,7 @@
 //! The catalogue is [`dayzmake_core::index::load`]; this module chooses the game and the mods.
 
 use std::io::Error;
+use std::path::PathBuf;
 
 use dayzmake_core::error::printable;
 use dayzmake_core::index::load::{self, SourceInfo};
@@ -55,6 +56,23 @@ pub fn load_catalogue(
     warnings: &mut dyn WarningSink,
 ) -> Result<Loaded, Error> {
     load_catalogue_with_build(ctx, language, verbose, lines, warnings).map(|(loaded, _)| loaded)
+}
+
+/// The game folder, as `vanilla`, and the folders of the selected mods, by their names, as [`load_catalogue`]
+/// reads them. It reads no model and no config.
+///
+/// # Errors
+///
+/// Returns an error when the install or a selected mod is missing.
+pub fn locate_sources(
+    ctx: &ApiContext,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<(String, PathBuf)>, Error> {
+    let found = locate_mods(ctx, true, warnings)?;
+    let mods = found.mods.into_iter().map(|m| (m.name, m.dir));
+    Ok(std::iter::once(("vanilla".to_string(), found.game))
+        .chain(mods)
+        .collect())
 }
 
 /// As [`load_catalogue`], and the branch and the build of the game, for example `stable build 123`.

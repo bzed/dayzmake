@@ -238,7 +238,8 @@ impl KindOptions {
 ///
 /// - Category, by the first of these rules that fits:
 ///   1. The value `church`, `chapel` or `hospital` of `map`. The value `busstop` gives [`Category::Special`].
-///   2. A military model, a model of a dam and a part of a plant are [`Category::Special`].
+///   2. A model with the word `military` or `dams` in the name of a folder (`military`, `military_base`) and a part of
+///      a plant are [`Category::Special`].
 ///   3. A `houseblock` is a [`Category::RowHouse`], and one for a corner is [`Category::Special`].
 ///   4. The words of the file name, then those of the folders.
 ///   5. A house of `residential\houses` over 250 m2, or with 4 storeys or more, is an [`Category::Apartment`]. Another
