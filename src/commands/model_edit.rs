@@ -11,8 +11,8 @@ use dayzmake_core::error::{ErrorExt, printable};
 use dayzmake_core::p3d::{LOD, LodKind, Movement, P3D, ProxyPlacement};
 
 use self::values::{
-    BoxEdit, Corners, Directions, added, box_edit, movement, number, placed, placed_points,
-    property, property_name, turned,
+    BoxEdit, CopyEdit, Corners, Directions, added, box_edit, copy_edit, movement, number, placed,
+    placed_points, property, property_name, turned,
 };
 use super::model_check::{ModelFile, binarized, read_model};
 use crate::cli_io::AtomicTarget;
@@ -58,6 +58,10 @@ pub struct Edits {
     pub add_boxes: Vec<String>,
     /// The material of the faces of the new boxes.
     pub box_material: Option<String>,
+    /// The LODs to copy, each as `<source>=<target>`.
+    pub copy_lods: Vec<String>,
+    /// The material of the faces of the copied LODs that have no material.
+    pub material: Option<String>,
     /// The mass of the Geometry LOD in kg.
     pub mass: Option<String>,
     /// The memory points, each as `name=x,y,z[;x,y,z]...`.
@@ -541,6 +545,45 @@ fn box_values(edits: &Edits) -> Result<(Vec<BoxEdit>, Option<&str>), Error> {
     Ok((boxes, material))
 }
 
+/// The copies of the call and their material, which needs a copy.
+fn copy_values(edits: &Edits) -> Result<(Vec<CopyEdit>, Option<&str>), Error> {
+    let copies = edits
+        .copy_lods
+        .iter()
+        .map(|value| copy_edit(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let material = edits.material.as_deref();
+    if let Some(material) = material
+        && material.contains('\0')
+    {
+        return Err(error!(
+            "--material: the path \"{}\" contains a NUL",
+            printable(material)
+        ));
+    }
+    Ok((copies, material))
+}
+
+/// Copies the LOD of one `--copy-lod` and returns its line.
+fn copy_lod(model: &mut P3D, edit: &CopyEdit, material: &str) -> Result<String, Error> {
+    let found = model
+        .lods
+        .iter()
+        .enumerate()
+        .find(|(_, lod)| lod.kind() == Some(edit.source))
+        .map(|(index, lod)| (index, lod.name()));
+    let target = model.copy_lod(edit.source, edit.target, material)?;
+    let (Some((source, name)), Some(copied)) = (found, model.lods.get(target)) else {
+        return Err(error!("--copy-lod: the new LOD is missing"));
+    };
+    Ok(format!(
+        "copy-lod: LOD {source} ({}) to LOD {target} ({}) ({})",
+        printable(&name),
+        printable(&copied.name()),
+        plural(copied.faces.len(), "face")
+    ))
+}
+
 /// The LODs of each property edit, which the command reads before the first edit.
 fn property_edit_lods(
     model: &P3D,
@@ -727,7 +770,8 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
         .iter()
         .map(|value| property_name(value))
         .collect::<Result<Vec<_>, _>>()?;
-    let (add_boxes, material) = box_values(edits)?;
+    let (add_boxes, box_material) = box_values(edits)?;
+    let (copies, copy_material) = copy_values(edits)?;
     let (set_lods, remove_lods) =
         property_edit_lods(model, edits, &properties, &remove_properties)?;
     let (moved_proxies, turned_proxies) = proxy_edits(model, edits)?;
@@ -781,7 +825,10 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
         lines.push(set_property(model, &set_lods, name, value)?);
     }
     for edit in &add_boxes {
-        lines.push(add_box(model, edit, material.unwrap_or_default())?);
+        lines.push(add_box(model, edit, box_material.unwrap_or_default())?);
+    }
+    for edit in &copies {
+        lines.push(copy_lod(model, edit, copy_material.unwrap_or_default())?);
     }
     if let Some(kg) = mass {
         lines.push(set_mass(model, kg)?);
@@ -817,6 +864,9 @@ pub fn cmd_edit(
     if edits.box_material.is_some() && edits.add_boxes.is_empty() {
         return Err(error!("--box-material needs --add-box"));
     }
+    if edits.material.is_some() && edits.copy_lods.is_empty() {
+        return Err(error!("--material needs --copy-lod"));
+    }
     let none = !(edits.from_blender
         || edits.double_sided
         || edits.triangulate
@@ -831,6 +881,7 @@ pub fn cmd_edit(
         || !edits.properties.is_empty()
         || !edits.remove_properties.is_empty()
         || !edits.add_boxes.is_empty()
+        || !edits.copy_lods.is_empty()
         || !edits.memory_points.is_empty()
         || !edits.move_proxies.is_empty()
         || !edits.turn_proxies.is_empty()

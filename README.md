@@ -27,6 +27,15 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- `model edit` copies a collision LOD to another collision LOD (option `--copy-lod`, MCP argument `copy_lods`).
+  The value names the source and the target: `geometry`, `view-geometry` or `fire-geometry`. The copy has the
+  points, the faces, the normals and the tags of the source, without its mass and its property `class`, so the
+  moving parts of a model keep their selections. Option `--material` (MCP argument `material`) gives the faces
+  that have none a material, and never a proxy triangle. A face that stays without a material is a finding of
+  `model check` in a Fire Geometry LOD, and the copy is no error (#240).
+
 ### 3.5.0
 
 With dayzmake-core 0.8.0.
@@ -677,7 +686,7 @@ Usage:
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
     dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--copy-lod <source=target>]... [--material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
@@ -779,6 +788,13 @@ Options:
                                 fire-geometry, and the corners are x,y,z;x,y,z or visual for the box
                                 of the first visual LOD.
     --box-material <path>       model edit: the material of the faces of the new boxes.
+    --copy-lod <source=target>  model edit: copy the first LOD of this kind to a LOD of another kind;
+                                <source> and <target> are geometry, view-geometry or fire-geometry,
+                                and they differ. The copy has the points, faces, normals and tags of
+                                the source, without its mass and its "class" property. A target LOD
+                                that has faces is an error. It runs after --add-box.
+    --material <path>           model edit: the material of the faces of the copied LODs that have
+                                none. It never goes on a proxy triangle.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z[;x,y,z]>
@@ -1100,9 +1116,9 @@ cannot be read.
 `dayzmake model edit <source> <target>` changes an MLOD model. Its options convert the axes of Blender
 (`--from-blender`), add and remove proxies (`--add-proxy`, `--remove-proxy`), make faces double-sided
 (`--double-sided`), split quads (`--triangulate`), remove and set named properties (`--remove-property`,
-`--property`), add boxes as collision components (`--add-box`, `--box-material`), and set the mass (`--mass`) and
-memory points (`--memory-point`). `--property-lod` names the LODs of the property edits. The edits run in the order
-of the usage line. A failed edit writes nothing.
+`--property`), add boxes as collision components (`--add-box`, `--box-material`), copy a collision LOD
+(`--copy-lod`, `--material`), and set the mass (`--mass`) and memory points (`--memory-point`). `--property-lod`
+names the LODs of the property edits. The edits run in the order of the usage line. A failed edit writes nothing.
 
 `dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
 scripts in any language. `--lod` writes the named LODs only, and `--no-proxies` leaves out the proxies. Such an export
