@@ -27,7 +27,9 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
-### Unreleased
+### 3.5.0
+
+With dayzmake-core 0.8.0.
 
 - `model sheet` and `model serve` find the pictures of the cache after the game or a mod moves to another Steam
   library. A catalogue is the branch, the selection, the game and the mods in their order. A mod is its workshop id,
@@ -575,7 +577,7 @@ gh release download -R bzed/dayzmake -p '*debian-trixie*' -p 'SHA*' -p 'dayzmake
 ```
 
 On Linux or macOS, run these commands in the folder with the downloaded files. The Linux archive has a name like
-`dayzmake-v3.4.1-debian-trixie-x86_64.tar.gz`:
+`dayzmake-v3.5.0-debian-trixie-x86_64.tar.gz`:
 
 ```
 gpg --import dayzmake-release-key.asc
@@ -612,7 +614,7 @@ $s = @(gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS 2>$null)
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] GOODSIG DF753D99D064EB7E ') -and
   [bool]($s | Select-String -Quiet -Pattern '^\[GNUPG:\] VALIDSIG 662441B36A5785AD18FB8667DF753D99D064EB7E ') -and
   -not ($s | Select-String -Quiet -Pattern '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ')
-$file = 'dayzmake-v3.4.1-windows-x86_64.zip'
+$file = 'dayzmake-v3.5.0-windows-x86_64.zip'
 $expected = ((Select-String -SimpleMatch $file SHA256SUMS).Line -split '\s+')[0]
 (Get-FileHash -Algorithm SHA256 $file).Hash -eq $expected.ToUpper()
 ```

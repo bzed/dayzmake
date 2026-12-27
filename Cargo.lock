@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "dayzmake"
-version = "3.4.1"
+version = "3.5.0"
 dependencies = [
  "base64",
  "colored",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "dayzmake-core"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "byteorder",
  "criterion",
