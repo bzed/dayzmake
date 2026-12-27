@@ -595,12 +595,29 @@ fn tools() -> Value {
         ),
         api_tool(
             "model_info",
-            "Size, ground and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres of the visible mesh (size) and of the whole object with its fixed parts (whole_size, the size that model_find shows), the collision box, where the ground is, the y to write above the ground for each way of placing it, proxies, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
-            &[(
-                "name",
-                's',
-                "Class name, Root/Class, model path, or a .p3d file on disk."
-            )],
+            "Size, ground, doors and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres of the visible mesh (size) and of the whole object with its fixed parts (whole_size, the size that model_find shows), the collision box, where the ground is, the y to write above the ground for each way of placing it, the doors and the openings of a building, the place and the directions of each proxy, the properties, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
+            &[
+                (
+                    "name",
+                    's',
+                    "Class name, Root/Class, model path, or a .p3d file on disk."
+                ),
+                (
+                    "at",
+                    's',
+                    "The position of the object in the world, as x,y,z in metres. The answer then also gives the place of the memory points and of the doors in the world."
+                ),
+                (
+                    "yaw",
+                    'n',
+                    "The turn of the object around the vertical axis, in degrees clockwise seen from above; 0 without it. It needs at, and the game's turn of a class (reversed) counts too."
+                ),
+                (
+                    "only",
+                    's',
+                    "Show only these sections, comma separated: memory-points, animations, doors, proxies, slots, seats, proxy-placements, ground, placement, parts, roadway-heights, classes or properties. The header (class, model, size, origin) is always there."
+                ),
+            ],
             &["name"],
             (true, true)
         ),
@@ -1559,7 +1576,17 @@ fn model_tool_call(
         mcp: true,
     };
     let lines = if name == "model_info" {
-        model::info(&ctx, &str_arg(args, "name")?, output, warnings)?
+        let (at, yaw, only) = (
+            opt_str(args, "at")?,
+            num_or_str_arg(args, "yaw")?,
+            opt_str(args, "only")?,
+        );
+        let info_args = model::InfoArgs {
+            at: at.as_deref(),
+            yaw: yaw.as_deref(),
+            only: only.as_deref(),
+        };
+        model::info(&ctx, &str_arg(args, "name")?, &info_args, output, warnings)?
     } else {
         let words = opt_str(args, "words")?.unwrap_or_default();
         let query = model::FindArgs {

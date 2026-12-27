@@ -15,6 +15,8 @@ pub mod model_check;
 pub mod model_diff;
 /// `model edit`: changes an MLOD model.
 pub mod model_edit;
+/// The doors, the proxies and the world place of the values of `model info`.
+pub mod model_info;
 /// `model export` and `model import`: MLOD models as JSON.
 pub mod model_json;
 /// `model plan`: the floor plan of a model.
@@ -33,3 +35,11 @@ pub mod paa;
 pub mod pbo;
 /// Key generation, signing and verification.
 pub mod sign;
+
+/// The synthetic house of the tests of the building commands, as meshes and as an MLOD file.
+#[cfg(test)]
+#[path = "../../crates/dayzmake-core/tests/support/house.rs"]
+pub(crate) mod house;
+#[cfg(test)]
+#[path = "../../crates/dayzmake-core/tests/support/house_mlod.rs"]
+pub(crate) mod house_mlod;

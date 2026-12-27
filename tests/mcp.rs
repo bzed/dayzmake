@@ -2021,6 +2021,101 @@ fn mcp_model_info_and_find() {
 }
 
 #[test]
+fn mcp_model_info_takes_at_yaw_and_only() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    let dayz = s(&game);
+    let cache = tmp.path().join("cache");
+    let replies = run_with(
+        &[],
+        lines(&[
+            call(1, "model_info", &json!({"name": "Land_Box", "dayz": dayz})),
+            call(
+                2,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "json": true, "at": "10,20,30", "yaw": 90}),
+            ),
+            call(
+                3,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "json": true, "only": "doors,proxies"}),
+            ),
+            call(
+                4,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "only": "doors"}),
+            ),
+            call(
+                5,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "only": "door"}),
+            ),
+            call(6, "model_info", &json!({"name": "Land_Box", "dayz": dayz, "yaw": 45})),
+            call(
+                7,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "at": "10,20"}),
+            ),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    // the text says why the model has no doors
+    assert!(
+        text(&replies[0]).contains("No doors:"),
+        "{}",
+        text(&replies[0])
+    );
+    let json: Value = serde_json::from_str(text(&replies[1])).expect("JSON");
+    let world = &json["entries"][0]["world"];
+    assert_eq!(world["at"]["x"], 10.0);
+    assert_eq!(world["at"]["y"], 20.0);
+    assert_eq!(world["at"]["z"], 30.0);
+    assert_eq!(world["yaw"], 90.0);
+    // `only` keeps the header and the doors, and leaves the rest out
+    let only: Value = serde_json::from_str(text(&replies[2])).expect("JSON");
+    let entry = &only["entries"][0];
+    assert!(entry["doors"].is_object(), "{entry}");
+    assert!(entry["proxies"].is_array(), "{entry}");
+    assert_eq!(entry["world"], Value::Null);
+    assert_eq!(entry["ground"], Value::Null);
+    assert_eq!(entry["memory_points"], Value::Null);
+    assert!(entry["size"].is_object(), "{entry}");
+    // the text of the same answer
+    assert!(
+        text(&replies[3]).contains("No doors:"),
+        "{}",
+        text(&replies[3])
+    );
+    assert!(
+        !text(&replies[3]).contains("Ground:"),
+        "{}",
+        text(&replies[3])
+    );
+    // a wrong section, a yaw without a position and a position that is no position are tool errors
+    assert!(is_error(&replies[4]));
+    assert!(
+        text(&replies[4]).contains("is not a section"),
+        "{}",
+        text(&replies[4])
+    );
+    assert!(is_error(&replies[5]));
+    assert!(
+        text(&replies[5]).contains("--yaw needs --at"),
+        "{}",
+        text(&replies[5])
+    );
+    assert!(is_error(&replies[6]));
+    assert!(
+        text(&replies[6]).contains("--at must be three numbers"),
+        "{}",
+        text(&replies[6])
+    );
+}
+
+#[test]
 fn model_render_returns_an_image() {
     use base64::Engine as _;
     let tmp = tempfile::tempdir().expect("tmp");
