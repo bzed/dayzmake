@@ -214,7 +214,12 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ## Changes
 
-### Unreleased
+### 0.8.0
+
+**Breaking change:** `measure::ModelShape::memory_points` is now `Vec<(String, Vec<[f32; 3]>)>`. It was
+`Vec<(String, [f32; 3])>`, which had only the first point of each selection (#204). A selection now has all its points,
+in file order. If your code needs one point, use the first one of the list. Past 65,536 points together, each
+selection keeps only its first point. `index::catalogue` keeps the new type.
 
 - `sheet`: a list of pictures that cannot name its files records a hash of the PBOs with the name of their source and
   their path below it, and not their folder. So a game or a mod that moves keeps the list (#228).
@@ -334,6 +339,29 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   entries of `data/building-corrections.toml`, and `fingerprint`, which ties an entry to a version of its model.
   `apply_correction` gives a `Building` with the computed values, the corrected values and the state of the
   correction. `sheet` calls it (`SheetOptions::corrections`).
+- New: `sheet::PictureOptions::max_mod_work` (builder `with_max_mod_work`), the limit of work for the models of one
+  mod together (#225). A run reads each proxy model once for all its models.
+- A moved game or mod keeps its stored pictures and lists: the digest of `index::load::Inputs` has the paths below the
+  folder of each source, and not the folders of the machine (#228).
+- The building finder gives the same bits on every platform. It uses `libm`, which is now a dependency in all
+  builds (#217).
+- Bug fix: points that no face uses and the triangle of a proxy no longer make a building taller or deeper. A part of
+  a collision mesh that lists its points and no face counts (#201).
+- New: `p3d::LOD::set_memory_points` sets all points of a selection (#203). **Change of behaviour:**
+  `p3d::LOD::set_memory_point` is now an error for a selection with more than one point.
+- New: `p3d::Movement` and `p3d::P3D::apply_movement` scale, turn and move a model, LODs or a selection (#212).
+  `p3d::LodKind::from_name`, `p3d::LodKind::resolution` and `p3d::P3D::find_lods` find LODs by index, name or kind.
+- New: `p3d::ProxyPlacement::facing` and `p3d::Proxy::placement`, to move and turn a proxy (#211).
+- New: `p3d::LOD::add_box` adds a box as a collision component, and `p3d::LOD::face_box` gives the box of the faces
+  (#214).
+- New module `p3d::glb` (feature `p3d-json`): `to_glb` writes one LOD of an MLOD model as binary glTF 2.0, with
+  `GlbOptions` (#215).
+- New: `p3d::json::to_json_with` and `ExportOptions` write some LODs, or the model without proxies (#216).
+  `p3d::json::from_json` refuses such a partial text. New: `p3d::LOD::without_proxies`.
+- New: `p3d::check::CheckOptions::profile` (`Profile::Vehicle`) and `CheckOptions::required_lods` (#208, #210).
+- `p3d::P3D::check` has new findings: missing LODs, axes without a direction, faces of a collision LOD without a
+  material and the parts of a vehicle. It tests each closed part of a component for faces that are inside out
+  (#206, #207, #208, #209, #210).
 
 ### 0.7.3
 
