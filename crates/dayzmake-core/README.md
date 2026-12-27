@@ -218,6 +218,10 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 - `measure::MAX_MODEL_BYTES` is public: it is the largest size of one model file (256 MiB, stored or decompressed),
   and the readers of dayzmake accept no larger model (#233).
+- `index::mods::installed_mod_folders` lists the folders of the installed mods, and `index::mods::ModFolder` is one
+  of them. It opens no PBO, so `model serve` can ask it at each check of the files. `index::mods::installed_mods`
+  uses it. `index::mods::match_mod_folder` finds a folder by name, as `index::mods::match_installed` finds a mod
+  (#229).
 
 ### 0.8.0
 

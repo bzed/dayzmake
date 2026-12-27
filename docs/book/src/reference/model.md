@@ -1331,8 +1331,9 @@ that a later change adds is shown, and an update without a new problem gives no 
 1. The command reads the game and the mods. It makes a first version with the pictures that are stored.
 2. It draws the other pictures. It makes a new version at most once a minute, and one when all pictures are drawn.
    A model without a picture says `Not drawn yet`.
-3. At each interval, it compares the size and the time of all PBOs. A change counts when two checks in a row see the
-   same files, because Steam writes for some time.
+3. At each interval, it makes a list of the folders of the game and of the mods. It compares the size and the time
+   of all PBOs. A change counts when two checks in a row see the same files, because Steam writes for some time. A
+   folder that is new counts in the same way.
 4. Then it starts again at step 1. It reads the list of the mods again. It draws a model again only when a file of
    its pictures changed.
 
@@ -1343,11 +1344,11 @@ in order. Examples are a game that an update removed, a full disk and a name tha
 again at the next check.
 
 The command does not start when the game or a mod of `-m` is not there. An error before the first version also ends
-the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves
-to another Steam library is found at the next check, also when its empty old folder stays. When the old folder still has
-the files of the game, start the command again. A start after a move uses the folder of the cache of the game and the
-pictures that are stored there, so it draws a picture again only when a file of it changed. A mod that you install
-later is found when another file changes, or at the next start.
+the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves to
+another Steam library is found at the second check, also when its old folder keeps all the files of the game. A mod
+that you install later is found in the same way: at the second check after its folder is there. A start after a move
+uses the folder of the cache of the game and the pictures that are stored there, so it draws a picture again only
+when a file of it changed.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
 once.
