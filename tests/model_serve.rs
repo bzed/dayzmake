@@ -78,6 +78,19 @@ fn write(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).expect("write");
 }
 
+/// The structures of the game at `game`: `Addons/structures.pbo` has `model(scale, texture)` at each path.
+fn structures(game: &Path, models: &[(&str, f32)], texture: &str) {
+    let bytes: Vec<(&str, Vec<u8>)> = models
+        .iter()
+        .map(|(name, scale)| (*name, model(*scale, texture)))
+        .collect();
+    let entries: Vec<(&str, &[u8])> = bytes.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+    write(
+        &game.join("Addons/structures.pbo"),
+        &support::raw_pbo(&entries, &[("prefix", "dz\\structures\\res")]),
+    );
+}
+
 struct World {
     root: PathBuf,
     game: PathBuf,
@@ -112,15 +125,7 @@ impl World {
     }
 
     fn structures_with(&self, models: &[(&str, f32)], texture: &str) {
-        let bytes: Vec<(&str, Vec<u8>)> = models
-            .iter()
-            .map(|(name, scale)| (*name, model(*scale, texture)))
-            .collect();
-        let entries: Vec<(&str, &[u8])> = bytes.iter().map(|(n, b)| (*n, b.as_slice())).collect();
-        write(
-            &self.game.join("Addons/structures.pbo"),
-            &support::raw_pbo(&entries, &[("prefix", "dz\\structures\\res")]),
-        );
+        structures(&self.game, models, texture);
     }
 
     /// The command with the environment of this world.
@@ -270,6 +275,11 @@ impl Run {
             .map(ToString::to_string)
             .collect();
         lines.join("\n")
+    }
+
+    /// Drops the warnings and notes that are kept so far.
+    fn forget_notes(&mut self) {
+        self.warnings = Warnings::new();
     }
 }
 
@@ -1025,7 +1035,7 @@ fn a_skipped_mod_is_said_once() {
 }
 
 /// The game is in a Steam library, is served, and moves to another library. With `leave_folder`, the empty
-/// folder of the game stays where it was, as Steam can leave it.
+/// folder of the game stays where it was, as Steam can leave it. The move counts at the second check.
 fn serve_a_game_that_moves(world: &World, leave_folder: bool) {
     let steam = world.root.join("nosteam");
     let second = world.root.join("library");
@@ -1072,6 +1082,12 @@ fn serve_a_game_that_moves(world: &World, leave_folder: bool) {
         fs::create_dir(steam.join("steamapps/common/DayZ")).expect("old folder");
     }
     serving.check(&mut |line| lines.push(line), &mut warnings);
+    assert!(
+        lines.is_empty(),
+        "the first check waits: {:?}",
+        warnings.warnings()
+    );
+    serving.check(&mut |line| lines.push(line), &mut warnings);
     assert!(!lines.is_empty(), "{:?}", warnings.warnings());
 }
 
@@ -1089,6 +1105,76 @@ fn a_game_that_moves_and_leaves_its_folder_is_found_again() {
         return;
     };
     serve_a_game_that_moves(&world, true);
+}
+
+/// The game moves to the second library and its old folder keeps all its files: the second check makes the
+/// catalogue again, and its new version reads the model of the new folder.
+#[test]
+fn a_game_that_moves_with_old_files_intact_is_found_after_two_checks() {
+    let Some(world) = isolated("a_game_that_moves_with_old_files_intact_is_found_after_two_checks")
+    else {
+        return;
+    };
+    let steam = Steam::new(&world);
+    steam.install(&world);
+    let mut run = Run::open_with(steam_context(&world), &[], Settings::default());
+    run.update();
+    run.take();
+    let folder = one_catalogue(&world);
+    let pages = newest_pages(&folder);
+
+    // the game is copied to the second library; the old folder keeps all its files
+    copy_tree(
+        &steam.first.join("steamapps/common/DayZ"),
+        &steam.second.join("steamapps/common/DayZ"),
+    );
+    fs::rename(
+        steam.first.join("steamapps/appmanifest_221100.acf"),
+        steam.second.join("steamapps/appmanifest_221100.acf"),
+    )
+    .expect("manifest");
+    // the model of the new folder is not the model of the old folder
+    structures(
+        &steam.second.join("steamapps/common/DayZ"),
+        &[("a.p3d", 2.0), ("b.p3d", 2.5)],
+        "",
+    );
+
+    run.check();
+    assert!(
+        run.take().is_empty(),
+        "the first check waits: {}",
+        run.notes()
+    );
+    run.check();
+    let lines = versions(&run.take());
+    assert!(!lines.is_empty(), "{}", run.notes());
+    assert!(
+        lines
+            .last()
+            .expect("a version")
+            .ends_with("12 of 12 pictures"),
+        "{lines:?}\n{}",
+        run.notes()
+    );
+    assert_ne!(newest_pages(&folder), pages, "the model of the new folder");
+    run.check();
+    assert!(run.take().is_empty(), "{}", run.notes());
+}
+
+/// The pages of the newest version of the catalogue `folder`, in the order of their names.
+fn newest_pages(folder: &Path) -> Vec<Vec<u8>> {
+    let newest = folders(&folder.join("versions"))
+        .into_iter()
+        .filter_map(|path| {
+            let number = path.file_name()?.to_str()?.parse::<u64>().ok()?;
+            Some((number, path))
+        })
+        .max_by_key(|(number, _)| *number);
+    let Some((_, dir)) = newest else {
+        return Vec::new();
+    };
+    tree(&dir).into_values().collect()
 }
 
 /// The manifest of the game, as Steam writes it.
@@ -1284,6 +1370,142 @@ fn a_workshop_mod_that_moves_keeps_its_catalogue() {
     );
     assert_eq!(one_catalogue(&world), folder, "the folder of the catalogue");
     assert_eq!(picture_files(&folder), pictures, "the pictures");
+}
+
+/// The config of [`workshop_house`]: one building, at its own model.
+const EXTRA: &str = r#"
+class CfgPatches { class S_Extra { requiredAddons[] = {}; }; };
+class CfgVehicles {
+    class House { scope = 0; };
+    class Land_Extra: House { scope = 2; model = "\dz\structures\res\extra\extra.p3d"; };
+};
+"#;
+
+/// A workshop mod `id` with a config and a house model at `dz\structures\res\extra\extra.p3d`, in the library
+/// `library`. The prefix is not that of the structures of the game: a PBO with the same prefix is not mounted.
+fn workshop_house(library: &Path, id: u64) {
+    let addons = library.join(format!("steamapps/workshop/content/221100/{id}/addons"));
+    write(
+        &addons.join("mod.pbo"),
+        &support::raw_pbo(
+            &[
+                ("config.cpp", EXTRA.as_bytes()),
+                ("extra.p3d", &model(1.5, "")),
+            ],
+            &[("prefix", "dz\\structures\\res\\extra")],
+        ),
+    );
+}
+
+/// A mod that is installed after the game only counts at the second check, and its model is in the new version.
+#[test]
+fn a_new_mod_installed_later_is_found_after_two_checks() {
+    let Some(world) = isolated("a_new_mod_installed_later_is_found_after_two_checks") else {
+        return;
+    };
+    let steam = Steam::new(&world);
+    steam.install(&world);
+    let mut context = steam_context(&world);
+    context.mods = "all".to_string();
+    let mut run = Run::open_with(context, &[], Settings::default());
+    run.update();
+    let lines = versions(&run.take());
+    assert!(
+        lines.last().is_some_and(|line| line.contains("2 models")),
+        "{lines:?}\n{}",
+        run.notes()
+    );
+
+    workshop_house(&steam.first, 999_999);
+    run.check();
+    assert!(
+        run.take().is_empty(),
+        "the first check waits: {}",
+        run.notes()
+    );
+    run.check();
+    let lines = versions(&run.take());
+    assert!(
+        lines.last().is_some_and(|line| line.contains("3 models")),
+        "{lines:?}\n{}",
+        run.notes()
+    );
+    run.check();
+    assert!(run.take().is_empty(), "{}", run.notes());
+}
+
+/// An alias that is installed after the game only counts at the second check, and its model is in the new version.
+#[test]
+fn a_new_alias_installed_later_is_found_after_two_checks() {
+    let Some(world) = isolated("a_new_alias_installed_later_is_found_after_two_checks") else {
+        return;
+    };
+    let steam = Steam::new(&world);
+    steam.install(&world);
+    let mut context = steam_context(&world);
+    context.mods = "aliases".to_string();
+    let mut run = Run::open_with(context, &[], Settings::default());
+    run.update();
+    run.take();
+
+    workshop_house(&steam.first, 1_559_212_036);
+    run.check();
+    assert!(
+        run.take().is_empty(),
+        "the first check waits: {}",
+        run.notes()
+    );
+    run.check();
+    let lines = versions(&run.take());
+    assert!(
+        lines.last().is_some_and(|line| line.contains("3 models")),
+        "{lines:?}\n{}",
+        run.notes()
+    );
+}
+
+/// A workshop mod without a config and without a script takes no part of the catalogue, so the checks find
+/// nothing to do.
+#[test]
+fn serve_all_with_non_config_mod_does_not_rebuild_repeatedly() {
+    let Some(world) = isolated("serve_all_with_non_config_mod_does_not_rebuild_repeatedly") else {
+        return;
+    };
+    let steam = Steam::new(&world);
+    write(
+        &steam
+            .first
+            .join("steamapps/workshop/content/221100/999999/addons/sounds.pbo"),
+        &support::raw_pbo(&[("sound/x.txt", b"x")], &[("prefix", "sound")]),
+    );
+    let mut context = world.context();
+    context.mods = "all".to_string();
+    let mut run = Run::open_with(context, &[], Settings::default());
+    run.update();
+    run.take();
+    for _ in 0..3 {
+        run.check();
+        assert_eq!(run.take(), Vec::<String>::new(), "{}", run.notes());
+    }
+}
+
+/// The search of the folders at each check finds the same broken mod again: the warning is said once.
+#[test]
+fn periodic_folder_search_warnings_do_not_repeat() {
+    let Some(world) = isolated("periodic_folder_search_warnings_do_not_repeat") else {
+        return;
+    };
+    broken_alias(&world);
+    let mut context = world.context();
+    context.mods = "aliases".to_string();
+    let mut run = Run::open_with(context, &[], Settings::default());
+    run.update();
+    assert!(run.notes().contains("skipping mod cf"), "{}", run.notes());
+    run.forget_notes();
+    for _ in 0..3 {
+        run.check();
+        assert!(!run.notes().contains("api-bad-mod"), "{}", run.notes());
+    }
 }
 
 /// `model sheet` uses the folder of the pictures that `model serve` uses, so the two commands share their answers

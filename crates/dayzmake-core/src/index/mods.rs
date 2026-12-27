@@ -501,19 +501,32 @@ fn mod_folders(
     out
 }
 
+/// A mod folder that an install has, without the contents of its PBOs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModFolder {
+    /// Workshop id, when the mod lives in the workshop content directory.
+    pub id: Option<u64>,
+    /// The `name` of its `meta.cpp`, else the directory name.
+    pub name: String,
+    /// The mod directory (symlinks resolved).
+    pub dir: PathBuf,
+    /// The name of the `@` directory in the game install that links to it, when there is one.
+    pub link: Option<String>,
+}
+
 /// Every mod in the branch's workshop content directory plus every `@*` directory of the game install (the
-/// DayZ launcher links mods there), deduplicated by canonical path and sorted by name. Only directory
-/// listings, `meta.cpp` and PBO header blocks are read. A mod whose `addons` folder cannot be read is in the list
-/// without scripts and config, with a warning (`api-bad-mod`). A workshop or game folder that cannot be listed,
-/// and an entry there that cannot be read, give the same warning and are not in the list. A folder that does not
-/// exist is silent.
+/// DayZ launcher links mods there), deduplicated by canonical path and sorted by name. Only directory listings
+/// and `meta.cpp` files are read: this function opens no PBO. A workshop or game folder that cannot be listed,
+/// and an entry there that cannot be read, give a warning (`api-bad-mod`) and are not in the list. A folder that
+/// does not exist is silent.
 #[must_use]
-pub fn installed_mods(
+pub fn installed_mod_folders(
     branch: Branch,
     libraries: &[PathBuf],
     game: Option<&Path>,
     warnings: &mut dyn WarningSink,
-) -> Vec<InstalledMod> {
+) -> Vec<ModFolder> {
     let workshop = match find_workshop_dir(branch, libraries) {
         Ok(workshop) => workshop,
         Err((path, e)) => {
@@ -523,7 +536,7 @@ pub fn installed_mods(
         }
     };
     let workshop_canon = workshop.as_deref().and_then(|w| w.canonicalize().ok());
-    let mut found: Vec<InstalledMod> = Vec::new();
+    let mut found: Vec<ModFolder> = Vec::new();
     let in_workshop = workshop
         .as_deref()
         .map_or_else(Vec::new, |w| mod_folders(w, false, warnings));
@@ -551,18 +564,102 @@ pub fn installed_mods(
         let dir_name = dir
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let (has_scripts, has_config) = dir_contents(&dir, warnings);
-        found.push(InstalledMod {
+        found.push(ModFolder {
             id,
             name: meta_name(&dir).unwrap_or_else(|| if is_link { entry.clone() } else { dir_name }),
-            has_scripts,
-            has_config,
             link: is_link.then_some(entry),
             dir,
         });
     }
     found.sort_by_cached_key(|m| (m.name.to_lowercase(), m.dir.clone()));
     found
+}
+
+/// Every mod in the branch's workshop content directory plus every `@*` directory of the game install (the
+/// DayZ launcher links mods there), deduplicated by canonical path and sorted by name. Only directory
+/// listings, `meta.cpp` and PBO header blocks are read. A mod whose `addons` folder cannot be read is in the list
+/// without scripts and config, with a warning (`api-bad-mod`). A workshop or game folder that cannot be listed,
+/// and an entry there that cannot be read, give the same warning and are not in the list. A folder that does not
+/// exist is silent.
+#[must_use]
+pub fn installed_mods(
+    branch: Branch,
+    libraries: &[PathBuf],
+    game: Option<&Path>,
+    warnings: &mut dyn WarningSink,
+) -> Vec<InstalledMod> {
+    installed_mod_folders(branch, libraries, game, warnings)
+        .into_iter()
+        .map(|m| {
+            let (has_scripts, has_config) = dir_contents(&m.dir, warnings);
+            InstalledMod {
+                id: m.id,
+                name: m.name,
+                dir: m.dir,
+                has_scripts,
+                has_config,
+                link: m.link,
+            }
+        })
+        .collect()
+}
+
+/// The one mod of `all` that `token` names: an exact (case-insensitive) match of its name or its `@dir` name,
+/// else a unique substring match. `names_of` gives the name and the `@dir` name of a mod.
+///
+/// # Errors
+///
+/// Returns an error when nothing matches or the match is not unique; it lists up to 10 candidates.
+fn match_named<'a, T>(
+    token: &str,
+    all: &'a [T],
+    names_of: impl Fn(&'a T) -> (&'a str, Option<&'a str>),
+) -> Result<&'a T, Error> {
+    let want = token.to_lowercase();
+    let pick = |exact: bool| -> Vec<&'a T> {
+        all.iter()
+            .filter(|m| {
+                let (name, link) = names_of(m);
+                [Some(name), link].into_iter().flatten().any(|n| {
+                    let n = n.to_lowercase();
+                    if exact { n == want } else { n.contains(&want) }
+                })
+            })
+            .collect()
+    };
+    let mut hits = pick(true);
+    if hits.is_empty() {
+        hits = pick(false);
+    }
+    let list = |mods: &[&'a T]| {
+        let mut shown: Vec<String> = mods
+            .iter()
+            .take(10)
+            .map(|m| printable(names_of(m).0))
+            .collect();
+        if mods.len() > 10 {
+            shown.push("...".to_string());
+        }
+        shown.join(", ")
+    };
+    match hits.as_slice() {
+        [one] => Ok(*one),
+        [] => {
+            let every: Vec<&T> = all.iter().collect();
+            Err(error!(
+                "no installed mod is named \"{token}\" (installed: {}); see `dayzmake api mods`",
+                if every.is_empty() {
+                    "none".to_string()
+                } else {
+                    list(&every)
+                }
+            ))
+        }
+        many => Err(error!(
+            "\"{token}\" matches more than one installed mod: {}",
+            list(many)
+        )),
+    }
 }
 
 /// The installed mod named `token`: an exact (case-insensitive) match of its name or `@dir` name, else a
@@ -575,50 +672,20 @@ pub fn match_installed<'a>(
     token: &str,
     installed: &'a [InstalledMod],
 ) -> Result<&'a InstalledMod, Error> {
-    let want = token.to_lowercase();
-    let pick = |exact: bool| -> Vec<&'a InstalledMod> {
-        installed
-            .iter()
-            .filter(|m| {
-                [Some(m.name.as_str()), m.link.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|n| {
-                        let n = n.to_lowercase();
-                        if exact { n == want } else { n.contains(&want) }
-                    })
-            })
-            .collect()
-    };
-    let mut hits = pick(true);
-    if hits.is_empty() {
-        hits = pick(false);
-    }
-    let list = |mods: &[&InstalledMod]| {
-        let mut names: Vec<String> = mods.iter().take(10).map(|m| printable(&m.name)).collect();
-        if mods.len() > 10 {
-            names.push("...".to_string());
-        }
-        names.join(", ")
-    };
-    match hits.as_slice() {
-        [one] => Ok(one),
-        [] => {
-            let all: Vec<&InstalledMod> = installed.iter().collect();
-            Err(error!(
-                "no installed mod is named \"{token}\" (installed: {}); see `dayzmake api mods`",
-                if all.is_empty() {
-                    "none".to_string()
-                } else {
-                    list(&all)
-                }
-            ))
-        }
-        many => Err(error!(
-            "\"{token}\" matches more than one installed mod: {}",
-            list(many)
-        )),
-    }
+    match_named(token, installed, |m| (m.name.as_str(), m.link.as_deref()))
+}
+
+/// The mod folder of [`installed_mod_folders`] that `token` names: an exact (case-insensitive) match of its name
+/// or `@dir` name, else a unique substring match. See [`match_installed`].
+///
+/// # Errors
+///
+/// Returns an error when nothing matches or the match is not unique; it lists up to 10 candidates.
+pub fn match_mod_folder<'a>(
+    token: &str,
+    installed: &'a [ModFolder],
+) -> Result<&'a ModFolder, Error> {
+    match_named(token, installed, |m| (m.name.as_str(), m.link.as_deref()))
 }
 
 /// The alias of a workshop id, if it has one.
