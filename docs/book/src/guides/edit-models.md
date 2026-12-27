@@ -240,6 +240,44 @@ error: LOD Geometry: a side of the box is 0 m, which is not above 1 mm
 `--property` runs before `--add-box`. Thus a call cannot set a property of a Geometry LOD that the same call makes.
 Give the model a Geometry LOD in a first call, then set the property in a second call.
 
+## Copy the collision LOD to View and Fire Geometry
+
+A model of an old exporter often has a Geometry LOD only. Then the bullets and the bodies meet no View Geometry
+or Fire Geometry LOD. The copy of the Geometry LOD gives them the same components, and also the selections of the
+moving parts, such as `lid`, so they follow the animation.
+
+The value of `--copy-lod` has two parts, and the first `=` splits them: the source LOD and the target LOD. Both
+are `geometry`, `view-geometry` or `fire-geometry`, and they differ. `--material` gives each copied face that has
+no material this material. The copy runs after `--add-box`, so a box of the same call is in the copy:
+
+```text
+$ dayzmake model check crate.p3d
+checked 1 model: 0 errors, 0 warnings, 2 notes
+$ dayzmake model edit --copy-lod geometry=view-geometry --copy-lod geometry=fire-geometry \
+    --material 'dz\data\data\penetration\wood.rvmat' crate.p3d crate_hits.p3d
+copy-lod: LOD 1 (Geometry) to LOD 2 (View Geometry) (7 faces)
+copy-lod: LOD 1 (Geometry) to LOD 3 (Fire Geometry) (7 faces)
+$ dayzmake model check crate_hits.p3d
+checked 1 model: 0 errors, 0 warnings, 1 note
+```
+
+The copy has the points, the faces, the normals and all tags of the source. It has no mass, and it does not take
+the property `class` of the source. A LOD of the target kind that has faces is an error. A LOD of the target kind
+without a face takes the copy and keeps its index and its resolution number; without such a LOD, the copy goes to
+the end of the model.
+
+`--material` is optional: without it, a copied face keeps what the source has. A Fire Geometry LOD needs a
+material on each face, so `model check` reports a copied face that has none. The edit itself is no error, so you can
+give the faces their material per component in a later call:
+
+```text
+$ dayzmake model edit --copy-lod geometry=fire-geometry crate.p3d crate_fire.p3d
+copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (7 faces)
+$ dayzmake model check crate_fire.p3d
+crate_fire.p3d: warning: LOD 2 (Fire Geometry): 1 of 6 faces has no material; the first is face 3 [model-no-surface-material]
+checked 1 model: 0 errors, 1 warning, 1 note
+```
+
 ## A property that the engine reads
 
 The engine can move a model so that its centre is at the origin. Then the object is not where the model puts it. The

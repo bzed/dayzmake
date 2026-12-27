@@ -19,7 +19,8 @@
 //! proxies (with a [`crate::p3d::ProxyPlacement`]) and collision boxes. [`crate::p3d::P3D::transform`]
 //! turns, mirrors and scales a model, [`crate::p3d::P3D::convert_from_blender`] converts its axes,
 //! and [`crate::p3d::P3D::apply_movement`] moves, turns and scales what a
-//! [`crate::p3d::Movement`] names. An edit that fails changes nothing.
+//! [`crate::p3d::Movement`] names. [`crate::p3d::P3D::copy_lod`] copies a collision LOD to another
+//! collision LOD, without its mass and its property `class`. An edit that fails changes nothing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;

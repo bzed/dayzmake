@@ -277,7 +277,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--copy-lod <source=target>]... [--material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -301,6 +301,8 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `--property-lod <lod>` | the Geometry LOD | The LODs of `--remove-property` and `--property`, by index, name or kind. |
 | `--add-box <lod=x,y,z;x,y,z>` | | Add a box as a component to the first LOD of this kind, or to a new one at the end. |
 | `--box-material <path>` | | The material of the faces of the new boxes. |
+| `--copy-lod <source=target>` | | Copy the first LOD of the source kind to a LOD of the target kind. |
+| `--material <path>` | | The material of the faces of the copied LODs that have none. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
 | `--memory-point <name=x,y,z[;x,y,z]>` | | Set the points of a selection. |
 | `--move-proxy <name=x,y,z>` | | Move the proxy with this selection name to this position in each LOD that has it. |
@@ -309,8 +311,8 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `-v`, `--verbose` | off | No effect on this command. |
 
 The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
-`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--memory-point`, `--move-proxy`,
-`--turn-proxy` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
+`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--copy-lod`, `--memory-point`,
+`--move-proxy`, `--turn-proxy` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
 them. You must give at least one edit.
 
 The output has one line for each edit:
@@ -370,6 +372,9 @@ error: the proxy would have no clear up direction.
 `x,y,z;x,y,z`, or `visual` for the box of the faces of the first visual LOD. Without such a LOD, the command makes
 one at the end of the model. The faces of a box have no material without `--box-material`, which applies to all boxes
 of the call.
+
+`--copy-lod` splits its value at the first `=`. The part before it names the source LOD, and the part after it the
+target LOD: `geometry`, `view-geometry` or `fire-geometry`, in any case. The two kinds must differ.
 
 `--scale` takes a finite factor above 0. `--move` takes three numbers `x,y,z` in metres, like the position of
 `--memory-point` without the name. `--rotate` takes an axis, `=`, and a finite number of degrees. The axes are those
@@ -443,6 +448,18 @@ error.
   file makes flat at its distance from the zero, for example 3 mm at 1000 m.
 - `--box-material` gives each face of each new box of the call this material. Without it, the faces have no material
   and `model check` reports them (`model-no-surface-material`).
+- `--copy-lod` copies the first LOD of the kind before the `=` to a LOD of the kind after it. The copy has the
+  points, the faces, the face normals and all tags of the source, except its `#Mass#` tags and its property
+  `class`: the points of the copy have no mass, and the model does not inherit the class. The selections of the
+  copy stay, also those of the moving parts, such as `lid`, so the copy follows the animation. A LOD of the target
+  kind that has no face takes the copy, and keeps its index and its resolution number. Without such a LOD, the copy
+  goes to the end of the model, with the resolution number of the target kind. A LOD of the target kind that has
+  faces is an error. The copy adds no finding of its own to `model check`. A Fire Geometry LOD needs a material on
+  each face, so give `--material` when the source has a face without one; else `model check` reports that face
+  (`model-no-surface-material`).
+- `--material` gives each face of each copied LOD of the call this material if the face has no material. It never
+  goes on the triangle of a proxy. It needs `--copy-lod`, and a call without it leaves each face as the source has
+  it.
 - `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
   all other LODs. It is an error without a Geometry LOD. A point of a new box has the mass 0, so `--mass` can be in
   the same call.
@@ -468,8 +485,8 @@ error.
   an error without a visual LOD. With two directions after the position, the new proxy points them, as a proxy of
   `--turn-proxy` does.
 
-`--property` and `--remove-property` run before `--add-box`. Thus a call cannot set a property of a LOD that the
-same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model
+`--property` and `--remove-property` run before `--add-box`, and `--copy-lod` runs after it: a copy has the boxes
+of the same call. Thus a call cannot set a property of a LOD that the same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model
 has no Geometry LOD yet. Use two calls: the first one for the box, and the second one for the property.
 
 An edit can fail for a tag that it cannot keep:

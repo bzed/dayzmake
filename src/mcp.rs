@@ -722,7 +722,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_edit",
-            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, copy collision LODs, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, copy_lods, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 (
@@ -801,6 +801,16 @@ fn tools() -> Value {
                     "box_material",
                     's',
                     "The material of the faces of the new boxes, for example dz\\data\\data\\penetration\\wood.rvmat. Without it the faces have no material."
+                ),
+                (
+                    "copy_lods",
+                    'a',
+                    "Collision LODs to copy, each as the source kind, = and the target kind, for example geometry=fire-geometry. The source and the target are geometry, view_geometry or fire_geometry, and they differ. The copy has the points, faces, normals and tags of the source, without its mass and its class property. A target LOD that has faces is an error."
+                ),
+                (
+                    "material",
+                    's',
+                    "The material of the faces of the copied LODs that have none, for example dz\\data\\data\\penetration\\wood.rvmat. It never goes on a proxy triangle."
                 ),
                 (
                     "mass",
@@ -1637,6 +1647,8 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
         property_lod: opt_str(args, "property_lod")?,
         add_boxes: strs_arg(args, "add_boxes")?,
         box_material: opt_str(args, "box_material")?,
+        copy_lods: strs_arg(args, "copy_lods")?,
+        material: opt_str(args, "material")?,
         mass: num_or_str_arg(args, "mass")?,
         memory_points: strs_arg(args, "memory_points")?,
         move_proxies: strs_arg(args, "move_proxies")?,
