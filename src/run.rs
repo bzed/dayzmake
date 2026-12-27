@@ -57,7 +57,7 @@ Usage:
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
-    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>] [--json] <name>
+    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>]... [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
@@ -128,7 +128,8 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
                                 model info: show only these sections, separated by commas: memory-points,
                                 animations, doors, proxies, slots, seats, proxy-placements, ground,
-                                placement, parts, roadway-heights, classes or properties.
+                                placement, parts, roadway-heights, classes or properties. Repeat it to add
+                                sections.
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
     --tolerance <m>             model diff: the largest difference of points, normals, UVs, masses and
@@ -925,7 +926,15 @@ fn run_model(
         mcp: false,
     };
     let lines = if args.cmd_info {
-        model::info(&ctx, args.name(), &info_args(args), output, warnings)?
+        // `--only` can be given more than once: the sections add up
+        let only = (!args.flag_only.is_empty()).then(|| args.flag_only.join(","));
+        model::info(
+            &ctx,
+            args.name(),
+            &info_args(args, only.as_deref()),
+            output,
+            warnings,
+        )?
     } else {
         let query = model::FindArgs {
             words: args.arg_word.clone(),
@@ -943,12 +952,13 @@ fn run_model(
     Ok(())
 }
 
-/// The value of `--at`, `--yaw` and `--only` for `model info`; `--only` can be given once.
-fn info_args(args: &Args) -> model::InfoArgs<'_> {
+/// The value of `--at`, `--yaw` and `--only` for `model info`; `only` is the list of the sections, which
+/// [`Args::flag_only`] holds one value of each.
+fn info_args<'a>(args: &'a Args, only: Option<&'a str>) -> model::InfoArgs<'a> {
     model::InfoArgs {
         at: args.flag_at.as_deref(),
         yaw: args.flag_yaw.as_deref(),
-        only: args.flag_only.first().map(String::as_str),
+        only,
     }
 }
 

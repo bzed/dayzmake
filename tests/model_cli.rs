@@ -119,6 +119,7 @@ class CfgVehicles {
 };
 class CfgNonAIVehicles {
     class ProxySlot { model = "\dz\x\slot.p3d"; inventorySlot[] = {"Slot"}; };
+    class ProxySlotB { model = "t22\b.p3d"; inventorySlot[] = {"Slot"}; };
 };
 "#;
 
@@ -5165,4 +5166,179 @@ fn info_lists_the_properties_of_a_model() {
     let world = World::houses();
     let out = world.model("info", &["--only", "properties", "Land_House"]);
     assert!(!out.contains("Properties"), "{out}");
+}
+
+/// The proxies that `--only` asks for are the ones that `--max` counts and cuts, in the text and in the JSON.
+#[test]
+fn only_slots_counts_the_slots_before_the_cut() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/proxies.pbo"),
+        &support::raw_pbo(&[("bones.p3d", PROXY_MLOD)], &[("prefix", "dz\\z")]),
+    );
+    // the model has three proxies, and only the second of them is an attachment slot
+    let all = world.model("info", &["dz/z/bones"]);
+    assert!(all.contains("Proxies (3):\n"), "{all}");
+    assert!(
+        all.contains("  t22\\a.p3d\n  t22\\b.p3d (attachment slot)\n  t22\\c.p3d\n"),
+        "{all}"
+    );
+    let slots = world.model("info", &["--only", "slots", "dz/z/bones"]);
+    assert!(slots.contains("Proxies (1):\n"), "{slots}");
+    assert!(slots.contains("t22\\b.p3d (attachment slot)"), "{slots}");
+    assert!(!slots.contains("t22\\a"), "{slots}");
+    // the cut comes after the filter, so the slot is still there although a fixed proxy comes first
+    let cut = world.model("info", &["--only", "slots", "--max", "1", "dz/z/bones"]);
+    assert!(cut.contains("Proxies (1):\n"), "{cut}");
+    assert!(cut.contains("t22\\b"), "{cut}");
+    assert!(!cut.contains("more"), "{cut}");
+    // the seats alone are none of them
+    let seats = world.model("info", &["--only", "seats", "dz/z/bones"]);
+    assert!(!seats.contains("Proxies"), "{seats}");
+    // the JSON holds the slots alone as well
+    let json = world.json("info", &["--only", "slots", "dz/z/bones"]);
+    let proxies = json["entries"][0]["proxies"].as_array().expect("proxies");
+    assert_eq!(proxies.len(), 1, "{proxies:?}");
+    assert_eq!(proxies[0]["model"], "t22\\b.p3d");
+    assert_eq!(proxies[0]["slot"], true);
+}
+
+/// `--max` shows the number of the list before the cut, and says how many it left out.
+#[test]
+fn max_says_how_many_proxies_it_left_out() {
+    let world = World::new();
+    write(&world.home.join("t22.p3d"), PROXY_MLOD);
+    let out = world.model("info", &["--max", "1", "t22.p3d"]);
+    assert!(out.contains("Proxies (3):\n"), "{out}");
+    assert!(out.contains("  ... 2 more (raise --max)\n"), "{out}");
+    let json = world.json("info", &["--max", "1", "t22.p3d"]);
+    let entry = &json["entries"][0];
+    assert_eq!(entry["proxies"].as_array().expect("proxies").len(), 1);
+    // the proxies and their places are cut, so the answer names both
+    assert!(entry["truncated"].as_u64().expect("count") >= 2, "{entry}");
+}
+
+/// `--at` cuts the places of the points with the points.
+#[test]
+fn info_at_cuts_the_places_of_the_points_that_max_cuts() {
+    let world = World::new();
+    write(&world.home.join("axis.p3d"), &mlod_axis());
+    let json = world.json("info", &["--at", "1,2,3", "--max", "1", "axis.p3d"]);
+    let point = &json["entries"][0]["memory_points"][0];
+    assert_eq!(point["points"].as_array().expect("points").len(), 1);
+    assert_eq!(
+        point["world"].as_array().expect("places").len(),
+        1,
+        "{point}"
+    );
+    let text = world.model("info", &["--at", "1,2,3", "--max", "1", "axis.p3d"]);
+    assert!(
+        text.contains(
+            "  door_axis  (0.25, 0.50, 3.00) at (1.00, 1.50, 3.00) ... 1 more (raise --max)\n"
+        ),
+        "{text}"
+    );
+}
+
+/// A turned class gives the centre that `binarize.exe` computes the sign of the game, like its values.
+#[test]
+fn info_at_gives_a_turned_class_the_centre_of_the_game() {
+    let world = World::houses();
+    let plain = world.json("info", &["--at", "0,0,0", "Land_House"]);
+    let turned = world.json("info", &["--at", "0,0,0", "Land_House_Turned"]);
+    let centre = &plain["entries"][0]["binarized_center"];
+    let behind = centre["z"].as_f64().expect("z");
+    // the test would not tell a turn of the centre from none without a centre that is not at the zero
+    assert!(behind.abs() > 0.1, "{centre}");
+    assert_eq!(
+        turned["entries"][0]["binarized_center"],
+        serde_json::json!({"x": -centre["x"].as_f64().expect("x"), "y": centre["y"].as_f64().expect("y"), "z": -behind})
+    );
+    let place = |answer: &serde_json::Value| {
+        let at = &answer["entries"][0]["doors"]["items"][0]["world"]["at"];
+        (
+            at["x"].as_f64().expect("x"),
+            at["y"].as_f64().expect("y"),
+            at["z"].as_f64().expect("z"),
+        )
+    };
+    let (px, py, pz) = place(&plain);
+    let (tx, ty, tz) = place(&turned);
+    // the place of a door is the value with the offset, so the turn of the centre makes it the mirror of the place
+    // of the class that is not turned: about the position
+    assert!((px + tx).abs() < 1e-3, "x {px} {tx}");
+    assert!((py - ty).abs() < 1e-3, "y {py} {ty}");
+    assert!((pz + tz).abs() < 1e-3, "z {pz} {tz}");
+}
+
+/// `--only` can name its sections in more than one value, and they add up.
+#[test]
+fn only_can_be_given_more_than_once() {
+    let world = World::houses();
+    let once = world.model("info", &["--only", "doors,ground", "Land_House"]);
+    let twice = world.model(
+        "info",
+        &["--only", "doors", "--only", "ground", "Land_House"],
+    );
+    assert_eq!(once, twice);
+    assert!(twice.contains("Doors ("), "{twice}");
+    assert!(twice.contains("Ground:"), "{twice}");
+    assert!(!twice.contains("Animations"), "{twice}");
+    // a name of any of the values is checked
+    let (code, _, err) = world.run(&[
+        "model",
+        "info",
+        "--dayz",
+        world.game.to_str().expect("utf-8"),
+        "--only",
+        "doors",
+        "--only",
+        "door",
+        "Land_House",
+    ]);
+    assert_ne!(code, 0);
+    assert!(err.contains("\"door\" is not a section"), "{err}");
+}
+
+/// A LOD of a binarized model whose mesh does not read says so, and the places of the other LODs stay.
+#[test]
+fn info_says_which_lods_of_a_model_it_does_not_read() {
+    let world = World::new();
+    let both = Mesh {
+        positions: &[[0.0; 3], [1.0; 3], [9.0; 3]],
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections: &[("proxy:x.001", &[2])],
+        proxy: Some((
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0],
+            0,
+        )),
+        proxy_model: Some("\\dz\\x\\chair.p3d"),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    // the position table of the second LOD announces more vertices than the reader accepts
+    let broken = Mesh {
+        position_count: Some(0x00FF_FFFF),
+        ..both
+    };
+    let knobs = Knobs {
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    write(
+        &world.home.join("half.p3d"),
+        &build_lods_with(knobs, &[(1.0, both), (2.0, broken)]),
+    );
+    let out = world.model("info", &["half.p3d"]);
+    // the place of the proxy of the first LOD is there, and the line says why the second is not
+    assert!(out.contains("Proxy places (1):"), "{out}");
+    assert!(out.contains("  proxy:x.001  (2.00, 0.00, 0.00)  "), "{out}");
+    assert!(out.contains("not every LOD was read"), "{out}");
+    assert!(out.contains("Resolution 2 LOD:"), "{out}");
+    let json = world.json("info", &["half.p3d"]);
+    let places = &json["entries"][0]["proxy_placements"];
+    assert_eq!(places["items"].as_array().expect("items").len(), 1);
+    let note = places["note"].as_str().expect("a note");
+    assert!(note.contains("not every LOD was read"), "{note}");
+    assert!(note.contains("Resolution 2 LOD:"), "{note}");
 }

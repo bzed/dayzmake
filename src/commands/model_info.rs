@@ -408,6 +408,41 @@ pub fn doors_of(
     centre: Option<[f32; 3]>,
     reversed: bool,
 ) -> Doors {
+    let mut doors = match Meshes::read(bytes) {
+        Ok(Some(meshes)) => doors_in(&meshes, model, corrections, centre, reversed),
+        Ok(None) => {
+            let mut doors = Doors::default();
+            doors.notes.push(
+                "No doors:   the model has no collision mesh, so doors are not searched."
+                    .to_string(),
+            );
+            doors
+        }
+        Err(why) => {
+            let mut doors = Doors::default();
+            doors.notes.push(format!(
+                "No doors:   the model does not read: {}",
+                printable(&why.to_string())
+            ));
+            doors
+        }
+    };
+    doors.zero = if centre.is_some() { "centre" } else { "author" };
+    doors.axes = if reversed { "game" } else { "file" };
+    doors
+}
+
+/// The doors of `meshes`, in the axes of the answer: `centre` and `reversed` are those of [`doors_of`].
+///
+/// The meshes count from the zero of the author, so the lift of a model that is centred by itself comes off the
+/// heights too: a sill then counts from the same zero as `x`, `z` and the memory points.
+fn doors_in(
+    meshes: &Meshes,
+    model: &str,
+    corrections: Option<&Corrections>,
+    centre: Option<[f32; 3]>,
+    reversed: bool,
+) -> Doors {
     /// The value of `point` of the file in the axes of the answer. `centre` is [`None`] for a model without one.
     fn in_axes(point: Point, centre: Option<[f32; 3]>, reversed: bool) -> (f64, f64) {
         let (x, z) = match centre {
@@ -421,29 +456,10 @@ pub fn doors_of(
             (x, z)
         }
     }
-    let mut doors = Doors {
-        zero: if centre.is_some() { "centre" } else { "author" },
-        axes: if reversed { "game" } else { "file" },
-        ..Doors::default()
-    };
-    let meshes = match Meshes::read(bytes) {
-        Ok(Some(meshes)) => meshes,
-        Ok(None) => {
-            doors.notes.push(
-                "No doors:   the model has no collision mesh, so doors are not searched."
-                    .to_string(),
-            );
-            return doors;
-        }
-        Err(why) => {
-            doors.notes.push(format!(
-                "No doors:   the model does not read: {}",
-                printable(&why.to_string())
-            ));
-            return doors;
-        }
-    };
-    let found = match building_shape(&meshes) {
+    let mut doors = Doors::default();
+    // the meshes count from the zero of the author: the lift takes them back to that zero
+    let lift = f64::from(meshes.lift);
+    let found = match building_shape(meshes) {
         Ok(found) => found,
         Err(why) => {
             doors
@@ -464,7 +480,7 @@ pub fn doors_of(
     let mut options = CorrectionOptions::default();
     let corrected_by = corrections.and_then(|all| all.get(model));
     if let Some(correction) = corrected_by {
-        options = options.with_correction(correction, fingerprint(&meshes));
+        options = options.with_correction(correction, fingerprint(meshes));
     }
     let building = apply_correction(model, shape, &options);
     if corrected_by.is_some() {
@@ -482,7 +498,7 @@ pub fn doors_of(
             },
             x,
             z,
-            sill: entrance.sill,
+            sill: entrance.sill - lift,
             top: None,
             width: entrance.width,
             dir: Across { x: dx, z: dz },
@@ -497,8 +513,8 @@ pub fn doors_of(
             kind: DoorKind::InnerDoor,
             x,
             z,
-            sill: inner.sill,
-            top: Some(inner.top),
+            sill: inner.sill - lift,
+            top: Some(inner.top - lift),
             width: inner.width,
             dir: Across { x: dx, z: dz },
             steps: None,
@@ -578,11 +594,15 @@ fn add(places: &mut Vec<(Placed, Vec<LodRef>)>, one: Placed, lod: LodRef) {
 /// The values have the axes of the model file, which is what `model edit --move-proxy` and `--turn-proxy` take.
 /// They count from the zero of the file: for a binarized model, from its centre.
 ///
+/// The note says why the places are not the whole answer: the LODs whose mesh a binarized model does not hold, so
+/// that their proxies are not known.
+///
 /// # Errors
 ///
 /// Returns an error for bytes that are neither an MLOD nor an ODOL model, and for a model that does not read.
-pub fn proxy_places(bytes: &[u8]) -> Result<Vec<ProxyPlace>, Error> {
+pub fn proxy_places(bytes: &[u8]) -> Result<(Vec<ProxyPlace>, Option<String>), Error> {
     let mut places: Vec<(Placed, Vec<LodRef>)> = Vec::new();
+    let mut not_read: Vec<String> = Vec::new();
     if bytes.starts_with(b"MLOD") {
         let model = P3D::read(&mut Cursor::new(bytes))?;
         for (index, lod) in model.lods.iter().enumerate() {
@@ -616,6 +636,9 @@ pub fn proxy_places(bytes: &[u8]) -> Result<Vec<ProxyPlace>, Error> {
                 name: lod.name(),
             };
             let Some(mesh) = &lod.mesh else {
+                if let Some(why) = &lod.mesh_error {
+                    not_read.push(format!("the {} LOD: {}", lod.name(), printable(why)));
+                }
                 continue;
             };
             for proxy in &mesh.proxies {
@@ -641,17 +664,26 @@ pub fn proxy_places(bytes: &[u8]) -> Result<Vec<ProxyPlace>, Error> {
     } else {
         return Err(error!("not a model: it is neither ODOL nor MLOD"));
     }
-    Ok(places
-        .into_iter()
-        .map(|(placed, lods)| ProxyPlace {
-            selection: placed.selection,
-            model: placed.model,
-            position: Meters::from(placed.position.map(f64::from)),
-            forward: Meters::from(placed.forward.map(f64::from)),
-            up: Meters::from(placed.up.map(f64::from)),
-            lods,
-        })
-        .collect())
+    let note = (!not_read.is_empty()).then(|| {
+        format!(
+            "not every LOD was read, so some proxies are not listed: {}",
+            not_read.join("; ")
+        )
+    });
+    Ok((
+        places
+            .into_iter()
+            .map(|(placed, lods)| ProxyPlace {
+                selection: placed.selection,
+                model: placed.model,
+                position: Meters::from(placed.position.map(f64::from)),
+                forward: Meters::from(placed.forward.map(f64::from)),
+                up: Meters::from(placed.up.map(f64::from)),
+                lods,
+            })
+            .collect(),
+        note,
+    ))
 }
 
 #[cfg(test)]
@@ -894,9 +926,58 @@ mod tests {
         }
     }
 
+    /// The meshes of the house as it is in a binarized file that is centred by itself: every height of the file is
+    /// `lift` lower than in the coordinates of the author, and the lift of the meshes brings it back.
+    fn centred(lift: f32) -> Meshes {
+        let meshes = Meshes::read(&house_bytes()).unwrap().unwrap();
+        let lower = |mesh: &Mesh| {
+            Mesh::new(
+                mesh.positions
+                    .iter()
+                    .map(|[x, y, z]| [*x, y - lift, *z])
+                    .collect(),
+                mesh.triangles.clone(),
+                mesh.selections.clone(),
+            )
+        };
+        Meshes::new(
+            lower(&meshes.collision),
+            meshes.roadway.as_ref().map(lower),
+            lift,
+        )
+    }
+
+    #[test]
+    fn the_heights_of_the_doors_count_from_the_zero_of_the_answer() {
+        // a model that is centred by itself holds its heights in the file, as it holds x and z: the lift of the
+        // meshes comes off, so that a door and a memory point at one height agree
+        let plain = doors_in(&centred(0.0), MODEL, None, None, false);
+        let low = doors_in(&centred(2.5), MODEL, None, None, false);
+        assert_eq!(plain.items.len(), 3, "{:?}", plain.items);
+        assert_eq!(plain.items.len(), low.items.len());
+        for (plain, low) in plain.items.iter().zip(&low.items) {
+            assert!((low.sill - (plain.sill - 2.5)).abs() < 1e-4, "{low:?}");
+            match (plain.top, low.top) {
+                (Some(plain), Some(low)) => assert!((low - (plain - 2.5)).abs() < 1e-4),
+                (None, None) => {}
+                other => panic!("the doors differ: {other:?}"),
+            }
+            // the places and the directions do not move
+            assert!((low.x - plain.x).abs() < 1e-4, "{low:?}");
+            assert!((low.z - plain.z).abs() < 1e-4, "{low:?}");
+        }
+        // the same model read from its bytes is the one of the author: its sills are those of the author
+        let read = doors_of(&house_bytes(), MODEL, None, None, false);
+        assert_eq!(read.items.len(), plain.items.len());
+        for (read, plain) in read.items.iter().zip(&plain.items) {
+            assert!((read.sill - plain.sill).abs() < 1e-4, "{read:?}");
+        }
+    }
+
     #[test]
     fn a_proxy_has_its_selection_its_place_and_its_lods() {
-        let places = proxy_places(PROXY_MLOD).unwrap();
+        let (places, note) = proxy_places(PROXY_MLOD).unwrap();
+        assert_eq!(note, None);
         let names: Vec<&str> = places
             .iter()
             .map(|place| place.selection.as_deref().unwrap_or_default())
@@ -931,8 +1012,9 @@ mod tests {
 
     #[test]
     fn a_binarized_model_gives_the_same_places_as_the_mlod_model() {
-        let mlod = proxy_places(PROXY_MLOD).unwrap();
-        let odol = proxy_places(PROXY_ODOL).unwrap();
+        let (mlod, _) = proxy_places(PROXY_MLOD).unwrap();
+        let (odol, note) = proxy_places(PROXY_ODOL).unwrap();
+        assert_eq!(note, None);
         assert_eq!(odol.len(), mlod.len(), "{odol:?}");
         for (mlod, odol) in mlod.iter().zip(&odol) {
             // a binarized model keeps the selection of the proxy
@@ -961,7 +1043,7 @@ mod tests {
         model.lods.push(moved);
         let mut bytes = Vec::new();
         model.write(&mut bytes).unwrap();
-        let places = proxy_places(&bytes).unwrap();
+        let (places, _) = proxy_places(&bytes).unwrap();
         let a: Vec<&ProxyPlace> = places
             .iter()
             .filter(|place| place.model == "t22\\a")
@@ -982,7 +1064,7 @@ mod tests {
         model.lods.push(copy);
         let mut bytes = Vec::new();
         model.write(&mut bytes).unwrap();
-        let places = proxy_places(&bytes).unwrap();
+        let (places, _) = proxy_places(&bytes).unwrap();
         assert_eq!(places.len(), 3, "{places:?}");
         assert_eq!(places[0].lods.len(), 2, "{places:?}");
     }
@@ -992,6 +1074,6 @@ mod tests {
         let why = proxy_places(b"//*int").unwrap_err().to_string();
         assert!(why.contains("neither ODOL nor MLOD"), "{why}");
         // a model without a proxy gives no place
-        assert_eq!(proxy_places(&house_bytes()).unwrap(), []);
+        assert_eq!(proxy_places(&house_bytes()).unwrap(), (Vec::new(), None));
     }
 }

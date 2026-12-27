@@ -106,7 +106,7 @@ impl Request {
     }
 
     /// The world place of the values of a model whose centre and binarized centre are `centre` and
-    /// `binarized`, in the axes of the answer; [`None`] without `--at`.
+    /// `binarized`; both are in the axes of the answer, the signs of the game included; [`None`] without `--at`.
     ///
     /// A model that stores its centre counts from it, so the position of the object is the zero of the answer. An
     /// MLOD model stores no centre: its values are those of the author, and the game places the centre that
@@ -231,11 +231,11 @@ struct Property {
     value: String,
 }
 
-/// The places of the proxies, and why the model file gives none.
+/// The places of the proxies, and why they are not the whole answer.
 #[derive(Serialize)]
 struct ProxyPlaces {
     items: Vec<ProxyPlace>,
-    /// Why the file has no places; `null` when it has them.
+    /// Why the file has no places, or which LODs of it do not read; `null` when every place is there.
     note: Option<String>,
 }
 
@@ -408,7 +408,9 @@ fn describe(
     info.center = shape.center.map(|center| at(center).into());
     info.file_center = shape.center;
     info.binarized_center = shape.binarized_center.map(|center| at(center).into());
-    info.world = request.world(shape.center, shape.binarized_center);
+    // the answer gives a turned class the sign of the game, so the centre that the position counts comes turned
+    // as well
+    info.world = request.world(shape.center, shape.binarized_center.map(at));
     info.follows_slope = shape.follows_slope();
     info.ground = offset(whole).map(|(value, can_sink)| GroundInfo {
         offset: value,
@@ -488,16 +490,43 @@ fn proxies(shape: &ModelShape, kind: impl Fn(&str) -> Option<(bool, bool)>) -> V
         .collect()
 }
 
-/// Cuts the points of each memory point name to `max`, and counts the ones that it leaves out.
+/// Cuts the points of each memory point name to `max`, with their places in the world, and counts the ones that
+/// it leaves out.
 fn cap_points(points: &mut [Point], max: usize, truncated: &mut usize) {
     for point in points {
         let total = point.points.len();
         if total > max {
             *truncated += total - max;
             point.points.truncate(max);
+            // the place of a point that is not in the answer is not either
+            if let Some(world) = &mut point.world {
+                world.truncate(max);
+            }
         }
         point.more = total - point.points.len();
     }
+}
+
+/// Whether the answer holds the list of the proxies: `proxies` asks for all of them, `slots` and `seats` for
+/// those alone.
+fn takes_proxies(sections: &Sections) -> bool {
+    sections.shows(Section::Proxies)
+        || sections.shows(Section::Slots)
+        || sections.shows(Section::Seats)
+}
+
+/// Keeps the proxies that `sections` asks for, before `--max` cuts the list: a slot or a seat that comes after a
+/// proxy that the answer leaves out is then still there, and the number of the list and its cut count its items.
+fn keep_proxies(info: &mut Info, sections: &Sections) {
+    if sections.shows(Section::Proxies) {
+        return;
+    }
+    let (slots, seats) = (
+        sections.shows(Section::Slots),
+        sections.shows(Section::Seats),
+    );
+    info.proxies
+        .retain(|proxy| (slots && proxy.slot == Some(true)) || (seats && proxy.seat == Some(true)));
 }
 
 fn cap_lists(info: &mut Info, max: usize) {
@@ -555,7 +584,7 @@ fn details(info: &mut Info, bytes: &[u8], corrections: Option<&Corrections>, req
     }
     if request.sections.shows(Section::ProxyPlacements) {
         info.proxy_placements = Some(match proxy_places(bytes) {
-            Ok(items) => ProxyPlaces { items, note: None },
+            Ok((items, note)) => ProxyPlaces { items, note },
             Err(why) => ProxyPlaces {
                 items: Vec::new(),
                 note: Some(why.to_string()),
@@ -774,6 +803,7 @@ pub fn info(
         lookup(&loaded, name, &request)?
     };
     for entry in &mut entries {
+        keep_proxies(entry, &request.sections);
         cap_lists(entry, output.max);
     }
     if output.json {
@@ -1371,8 +1401,11 @@ fn render_proxy_places(info: &Info, lines: &mut Vec<String>) {
     let Some(places) = &info.proxy_placements else {
         return;
     };
-    if let Some(note) = &places.note {
-        lines.push(format!("No proxy places: {}", printable(note)));
+    // a model that reads still has a note when a LOD of it does not: the places of the others are there
+    if places.items.is_empty() {
+        if let Some(note) = &places.note {
+            lines.push(format!("No proxy places: {}", printable(note)));
+        }
         return;
     }
     render_list(
@@ -1385,6 +1418,9 @@ fn render_proxy_places(info: &Info, lines: &mut Vec<String>) {
         ),
         places.items.iter().map(proxy_line),
     );
+    if let Some(note) = &places.note {
+        lines.push(format!("{INDENT}{}", printable(note)));
+    }
 }
 
 /// One proxy: its selection, its place, its forward and up directions and the LODs that have it.
@@ -1405,19 +1441,6 @@ fn proxy_line(place: &ProxyPlace) -> String {
         place3([place.up.x, place.up.y, place.up.z]),
         lods.join(", ")
     )
-}
-
-/// The proxies that `sections` asks for: all of them, or only the attachment slots or the seats.
-fn shown_proxies<'a>(info: &'a Info, sections: &Sections) -> Vec<&'a ProxyInfo> {
-    let all = sections.shows(Section::Proxies);
-    let slots = sections.shows(Section::Slots);
-    let seats = sections.shows(Section::Seats);
-    info.proxies
-        .iter()
-        .filter(|proxy| {
-            all || (slots && proxy.slot == Some(true)) || (seats && proxy.seat == Some(true))
-        })
-        .collect()
 }
 
 /// The lines of one memory point: each point, and its place in the world with `--at`.
@@ -1472,21 +1495,18 @@ fn proxy_item(proxy: &ProxyInfo) -> String {
     line
 }
 
-/// The Proxies list, with the proxies that `sections` asks for.
+/// The Proxies list. The answer holds the proxies that `sections` asks for, and its number is the one before the
+/// cut, so that `--max` says how many it left out.
 fn render_proxies(info: &Info, sections: &Sections, lines: &mut Vec<String>) {
-    let proxies = shown_proxies(info, sections);
-    // the number of the list counts the items that it shows unless `--max` cut the list of all proxies
-    let total = if proxies.len() < info.totals.proxies {
-        proxies.len()
-    } else {
-        info.totals.proxies
-    };
+    if !takes_proxies(sections) {
+        return;
+    }
     render_list(
         lines,
         "Proxies",
-        total,
+        info.totals.proxies,
         None,
-        proxies.iter().map(|proxy| proxy_item(proxy)),
+        info.proxies.iter().map(proxy_item),
     );
 }
 

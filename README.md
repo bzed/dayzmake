@@ -41,8 +41,8 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   place of each memory point and each door. The answer says how a value becomes a place, so a centred model and a
   model that the game turns by 180 degrees are both correct (#242).
 - `model info` takes `--only <sections>` (MCP argument `only`) and then shows only the sections that it names, for
-  example `--only doors,memory-points`. The class, the model, the size and the origin stay. A name that is no
-  section is an error that lists the sections (#244).
+  example `--only doors,memory-points`, and it can take it more than once. The class, the model, the size and the
+  origin stay. A name that is no section is an error that lists the sections (#244).
 
 ### 3.5.0
 
@@ -697,7 +697,7 @@ Usage:
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
-    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>] [--json] <name>
+    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>]... [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
@@ -768,7 +768,8 @@ Options:
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
                                 model info: show only these sections, separated by commas: memory-points,
                                 animations, doors, proxies, slots, seats, proxy-placements, ground,
-                                placement, parts, roadway-heights, classes or properties.
+                                placement, parts, roadway-heights, classes or properties. Repeat it to add
+                                sections.
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
     --tolerance <m>             model diff: the largest difference of points, normals, UVs, masses and

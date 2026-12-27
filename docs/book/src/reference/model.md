@@ -649,7 +649,7 @@ Give all that is known about one object.
 <div class="synopsis">
 
 ```text
-dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>] [--json] <name>
+dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>]... [--json] <name>
 ```
 
 </div>
@@ -661,10 +661,10 @@ dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 | `--dayz <dir>` | the Steam install | A DayZ client or server folder (`<dir>/dta/scripts.pbo`). |
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods (see [`api`](api.md)). |
 | `--refresh` | off | Read all models and configs again. |
-| `--max <n>` | 120 | Show at most `n` items of each list, and at most `n` points of one memory point name. `0` shows none. |
+| `--max <n>` | 120 | Show at most `n` items of each list, and at most `n` points of one memory point name. `0` shows none. A list that it cuts ends with `... <n> more (raise --max)`, and the number in its title is the one before the cut. |
 | `--at <x,y,z>` | none | The position of the object in the world, in metres. The answer then gives the world place of each memory point and each door. See [The world place of a value](#the-world-place-of-a-value). |
 | `--yaw <degrees>` | 0 | The turn of the object around the vertical axis, in degrees clockwise seen from above. It needs `--at`. |
-| `--only <pattern>` | all sections | Show only these sections, separated by commas. See [The sections of the answer](#the-sections-of-the-answer). |
+| `--only <pattern>` | all sections | Show only these sections, separated by commas. Repeat it to add sections. See [The sections of the answer](#the-sections-of-the-answer). |
 | `--json` | off | Print JSON instead of text. |
 
 `<name>` is one of these:
@@ -736,7 +736,7 @@ To place:   world file or class name (SetPosition, spawner, .dze):
 ### The sections of the answer
 
 The options `--only` (MCP argument `only`) shows some sections of the answer only. It takes one name or several,
-separated by commas:
+separated by commas. It can be given more than once, and the names add up:
 
 | Section | The lines and the lists of the answer |
 |---|---|
@@ -744,8 +744,8 @@ separated by commas:
 | `animations` | The Animations list. |
 | `doors` | The Doors list, or the note that says why there are none. |
 | `proxies` | The Proxies list. |
-| `slots` | The Proxies list, with the attachment slots only. |
-| `seats` | The Proxies list, with the seats of a vehicle only. |
+| `slots` | The Proxies list, with the attachment slots only. `--max` counts these. |
+| `seats` | The Proxies list, with the seats of a vehicle only. `--max` counts these. |
 | `proxy-placements` | The Proxy places list. |
 | `ground` | The `Ground:` lines. |
 | `placement` | The `To place:` lines. |
@@ -904,8 +904,8 @@ other values: see [Turned classes](#turned-classes) and `Origin:`. It also says 
 | `x`, `z` | The middle of the door, in metres. |
 | `dir` | The direction out of the building. The direction of an inner door is across its leaf, and the line names only the axis of it. |
 | `width` | The width of the door. |
-| `sill` | The height of the lower edge of the door, or of the floor in an opening. |
-| `top` | The height of the upper edge of an inner door. |
+| `sill` | The height of the lower edge of the door, or of the floor in an opening. It counts from the same zero as `x` and `z`, so a door and a memory point at the same height in the model give the same height in the world. |
+| `top` | The height of the upper edge of an inner door. It counts from that zero too. |
 | `steps` | The model has steps or a ramp in front of the door. It appears only with steps. |
 | `at` | The place in the world, with [`--at`](#the-world-place-of-a-value). |
 
@@ -1045,9 +1045,9 @@ sections that it does not name are not in the entry.
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
 | `memory_points` | A list of `{name, x, y, z, points, world}`. `points` is a list of `{x, y, z}` with every point of the selection, in the order of the file. `x`, `y` and `z` are the first of them, for callers that read one point. `world` is a list of `{x, y, z}` with the place of each point, in the same order; `null` without `--at`. |
 | `animations` | A list of `{name, source}`. |
-| `doors` | `items`, `enterable`, `zero`, `axes` and `notes`; `null` when `--only` leaves the doors out. Each item has `kind` (`door`, `opening` or `inner-door`), `x`, `z`, `sill`, `width`, `dir` (`{x, z}`), `steps`, `top` and `world`; see [The doors and the openings](#the-doors-and-the-openings). `zero` is `author` or `centre`, and `axes` is `file` or `game`. `notes` holds the text of the lines that say why there are no doors, and what a correction changed. |
+| `doors` | `items`, `enterable`, `zero`, `axes` and `notes`; the field is not in the entry when `--only` leaves the doors out. Each item has `kind` (`door`, `opening` or `inner-door`), `x`, `z`, `sill`, `width`, `dir` (`{x, z}`), `steps`, `top` and `world`; see [The doors and the openings](#the-doors-and-the-openings). `zero` is `author` or `centre`, and `axes` is `file` or `game`. `notes` holds the text of the lines that say why there are no doors, and what a correction changed. |
 | `proxies` | A list of `{model, count, slot, seat}`. `slot` marks an attachment slot and `seat` a seat of a vehicle. Both are `null` for a file. |
-| `proxy_placements` | `items` and `note`; `null` when `--only` leaves the places out. Each item has `selection` (the name as `model edit` takes it, or `null`), `model`, `position`, `forward`, `up` and `lods` (a list of `{index, name}`); see [The place of the proxies](#the-place-of-the-proxies). `note` says why the model file gives no places. |
+| `proxy_placements` | `items` and `note`; the field is not in the entry when `--only` leaves the places out. Each item has `selection` (the name as `model edit` takes it, or `null`), `model`, `position`, `forward`, `up` and `lods` (a list of `{index, name}`); see [The place of the proxies](#the-place-of-the-proxies). `note` says why the model file gives no places, or which LODs it does not hold, so that some proxies are not listed. |
 | `classes` | For a model path: a list of `{class, source, placeable}`. |
 | `properties` | A list of `{name, value}`, in the order of the model. |
 | `truncated` | The number of list items that `--max` left out, the points of a memory point name included. |
