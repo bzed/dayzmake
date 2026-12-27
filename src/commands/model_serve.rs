@@ -17,7 +17,8 @@
 //! that one.
 //!
 //! [`Watch`](crate::commands::model_serve::Watch) says from the sizes and times of the PBOs when the catalogue is
-//! to be made again.
+//! to be made again. A folder of the game or of a mod that is new counts at the second check in a row, so a game
+//! that moves to another library and a mod that is installed later are found too.
 
 mod kept;
 
@@ -35,7 +36,9 @@ use self::kept::{Kept, Published, remove_others};
 use super::model::LANGUAGE;
 use super::model_sheet::{self, Chosen, catalogue_folder, make_own_folder, own_folder};
 use crate::api::ApiContext;
-use crate::api::models::{Catalogue, Loaded, load_catalogue_with_build, locate_sources};
+use crate::api::models::{
+    Catalogue, Loaded, load_catalogue_with_build, locate_source_folders, locate_sources,
+};
 use crate::serve::{Limits, Server, Version, serve};
 use crate::sheet::{Manifest, Store};
 use dayzmake_core::error;
@@ -234,8 +237,10 @@ pub struct Serving {
     watch: Watch,
     /// The files of the last load.
     inputs: Option<Inputs>,
-    /// The game folder of the last load.
-    game: PathBuf,
+    /// The folders of the game and of the mods of the last completed load.
+    folders: Vec<PathBuf>,
+    /// The other folders of the last check.
+    pending_folders: Option<Vec<PathBuf>>,
     /// The files of the last version that was published.
     published_for: Option<Vec<InputStamp>>,
     /// The number of models of the last note about the disk.
@@ -380,7 +385,6 @@ impl Serving {
         let sources = locate_sources(&ctx, &mut once);
         once.finish();
         let sources = sources?;
-        let game = sources.game.clone();
         let folder = catalogue_folder(&ctx, args.all, args.names, &sources.ids)?;
         let lock = Lock::take(&folder)?;
         let (kept, next) = restore(&folder, settings.keep_complete)?;
@@ -404,7 +408,8 @@ impl Serving {
             next,
             watch: Watch::default(),
             inputs: None,
-            game,
+            folders: Vec::new(),
+            pending_folders: None,
             published_for: None,
             disk_noted: 0,
             said,
@@ -436,10 +441,11 @@ impl Serving {
         self.kept.current().is_some()
     }
 
-    /// One check: when the files of the game or of a mod changed and are still, or the last run failed, makes the
-    /// catalogue again. It does so too when the cache of the catalogue was removed. It gives a line to `out` for each
-    /// new version. A run that fails gives one note to `warnings`, and the same note not again until a check finds
-    /// all in order.
+    /// One check: when the files of the game or of a mod changed and are still, or the last run failed, or the
+    /// game or a mod is in another folder, makes the catalogue again. A new folder counts when two checks in a
+    /// row see it, like a changed file. It does so too when the cache of the catalogue was removed. It gives a
+    /// line to `out` for each new version. A run that fails gives one note to `warnings`, and the same note not
+    /// again until a check finds all in order.
     pub fn check(&mut self, out: &mut dyn FnMut(String), warnings: &mut dyn WarningSink) {
         self.expire(Instant::now());
         let removed = match self.hold(warnings) {
@@ -449,21 +455,11 @@ impl Serving {
                 return;
             }
         };
-        let action = match &self.inputs {
-            // nothing was loaded yet
-            _ if removed => Action::Generate,
-            None => Action::Generate,
-            Some(inputs) => match inputs.current() {
-                Ok(stamps) => self.watch.observe(Some(stamps)),
-                Err(why) => {
-                    self.fail(&why, warnings);
-                    if self.has_moved() {
-                        Action::Generate
-                    } else {
-                        self.watch.observe(None)
-                    }
-                }
-            },
+        // nothing was loaded yet
+        let action = if removed || self.inputs.is_none() {
+            Action::Generate
+        } else {
+            self.observe_folders(warnings)
         };
         match action {
             Action::Nothing => self.failure = None,
@@ -476,11 +472,44 @@ impl Serving {
         }
     }
 
-    /// Whether the game is now in another folder than that of the last load. The old folder can still be there:
-    /// Steam can leave it empty. With `--dayz`, the folder is always the same.
-    fn has_moved(&self) -> bool {
-        // the warnings of the search come again with the run
-        locate_sources(&self.ctx, &mut Silent).is_ok_and(|sources| sources.game != self.game)
+    /// What the folders of the game and of the mods, and then the sizes and times of their files, say now. A
+    /// folder that is new makes the catalogue again when the check before saw it too.
+    fn observe_folders(&mut self, warnings: &mut dyn WarningSink) -> Action {
+        // taken out, so that the sink can be used beside `self`; the warnings of the search come again at each
+        // check
+        let mut said = std::mem::take(&mut self.said);
+        let mut once = Once::new(&mut *warnings, &mut said, self.verbose);
+        let found = locate_source_folders(&self.ctx, &mut once);
+        once.finish();
+        self.said = said;
+        let now = match found {
+            Ok(folders) => folders,
+            Err(why) => {
+                self.fail(&why, warnings);
+                self.pending_folders = None;
+                return self.watch.observe(None);
+            }
+        };
+        if now != self.folders {
+            self.watch.observe(None);
+            if self.pending_folders.as_ref() == Some(&now) {
+                return Action::Generate;
+            }
+            self.pending_folders = Some(now);
+            return Action::Wait;
+        }
+        self.pending_folders = None;
+        let current = match &self.inputs {
+            Some(inputs) => inputs.current(),
+            None => return Action::Generate,
+        };
+        match current {
+            Ok(stamps) => self.watch.observe(Some(stamps)),
+            Err(why) => {
+                self.fail(&why, warnings);
+                self.watch.observe(None)
+            }
+        }
     }
 
     /// Drops the complete version whose time is over at `now`, see [`Settings::keep_complete`].
@@ -509,6 +538,7 @@ impl Serving {
         self.next = self.next.max(next);
         self.published_for = None;
         self.watch = Watch::default();
+        self.pending_folders = None;
         self.serve_kept();
         warnings.warn(Warning::note(
             "The cache of the catalogue was removed or changed; the catalogue is made again.",
@@ -583,18 +613,22 @@ impl Serving {
         warnings: &mut dyn WarningSink,
     ) -> Result<bool, Error> {
         let mut lines = Vec::new();
+        let folders = locate_source_folders(&self.ctx, warnings)?;
         let Catalogue { loaded, build, .. } =
             load_catalogue_with_build(&self.ctx, LANGUAGE, self.verbose, &mut lines, warnings)?;
+        if !same_game(&loaded, &folders) {
+            return Ok(false);
+        }
         if self.verbose {
             // standard output has the address and the versions only
             for line in lines {
                 warnings.warn(Warning::note(line));
             }
         }
+        // inputs and folders advance together so a failed run never compares new folders against old inputs
         self.inputs = Some(loaded.inputs.clone());
-        if let Some(game) = loaded.roots.get("vanilla") {
-            self.game.clone_from(game);
-        }
+        self.folders = folders;
+        self.pending_folders = None;
         let stamps = loaded.inputs.stamps();
         // a file that changes from here on is seen at a later check
         self.watch.failed(Some(stamps.clone()));
@@ -861,11 +895,13 @@ impl Serving {
     }
 }
 
-/// A sink for a check whose note is said already.
-struct Silent;
-
-impl WarningSink for Silent {
-    fn warn(&mut self, _: Warning) {}
+/// Whether the game folder that `loaded` read matches the first folder of `folders`.
+fn same_game(loaded: &Loaded, folders: &[PathBuf]) -> bool {
+    let Some(dir) = loaded.roots.get("vanilla") else {
+        return true;
+    };
+    let resolved = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+    folders.first() == Some(&resolved)
 }
 
 /// Takes the write bit of all users from each file and folder that this process makes from now on: they are what

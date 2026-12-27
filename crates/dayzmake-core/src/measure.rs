@@ -20,6 +20,8 @@
 //! - The triangles of the `proxy:` selections do not count. They only mark where a proxy stands.
 //! - A hide animation owns the triangles of the selections of its bones and of their child bones.
 //! - A position that is not finite does not count: it is in no box, no Roadway height and no memory point.
+//! - [`MAX_MODEL_BYTES`] is the largest model file that a reader of dayzmake accepts: 256 MiB, stored or
+//!   decompressed.
 //!
 //! # Example
 //!
@@ -51,8 +53,8 @@ use crate::odol::{
 };
 use crate::p3d::{LOD, P3D, Tagg, lod_name};
 
-/// Most bytes of one model file, stored or decompressed.
-pub(crate) const MAX_MODEL_BYTES: u64 = 1 << 28;
+/// Most bytes of one model file (256 MiB), stored or decompressed.
+pub const MAX_MODEL_BYTES: u64 = 1 << 28;
 /// Most entries that the hides of a model may need together: the walk over the bones and their child bones,
 /// the sets of hides of the parts and the hides of the proxies. Many hides over many bones would otherwise
 /// need billions of entries from a file of some megabytes. A real model needs some thousands.

@@ -223,6 +223,12 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
   property `class`. A LOD of the target kind without a face takes the copy in place; else the copy goes to the end.
   An optional material goes on the faces that have none, except the triangle of a proxy. The copy adds no finding of
   `p3d::P3D::check` of its own: a face that it leaves without a material is a finding of that model (#240).
+- `measure::MAX_MODEL_BYTES` is public: it is the largest size of one model file (256 MiB, stored or decompressed),
+  and the readers of dayzmake accept no larger model (#233).
+- `index::mods::installed_mod_folders` lists the folders of the installed mods, and `index::mods::ModFolder` is one
+  of them. It opens no PBO, so `model serve` can ask it at each check of the files. `index::mods::installed_mods`
+  uses it. `index::mods::match_mod_folder` finds a folder by name, as `index::mods::match_installed` finds a mod
+  (#229).
 
 ### 0.8.0
 

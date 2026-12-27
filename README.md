@@ -35,6 +35,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   moving parts of a model keep their selections. Option `--material` (MCP argument `material`) gives the faces
   that have none a material, and never a proxy triangle. A face that stays without a material is a finding of
   `model check` in a Fire Geometry LOD, and the copy is no error (#240).
+- `model edit` fails and writes nothing when the edited model is larger than 256 MiB, the size that the readers of
+  dayzmake accept. The error gives the size of the model and the limit (#233).
+- `model serve` finds a game that moves to another Steam library, and a mod that is installed later, when it checks
+  the folders of the game and of the mods. This is true also when the old folder of the game keeps all its files. A
+  folder that is new counts at the second check in a row, like a changed file (#229).
 
 ### 3.5.0
 
