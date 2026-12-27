@@ -8,11 +8,12 @@ use std::path::Path;
 
 use dayzmake_core::error;
 use dayzmake_core::error::{ErrorExt, printable};
+use dayzmake_core::measure::MAX_MODEL_BYTES;
 use dayzmake_core::p3d::{LOD, LodKind, Movement, P3D, ProxyPlacement};
 
 use self::values::{
-    BoxEdit, Corners, Directions, added, box_edit, movement, number, placed, placed_points,
-    property, property_name, turned,
+    BoxEdit, CopyEdit, Corners, Directions, added, box_edit, copy_edit, movement, number, placed,
+    placed_points, property, property_name, turned,
 };
 use super::model_check::{ModelFile, binarized, read_model};
 use crate::cli_io::AtomicTarget;
@@ -58,6 +59,10 @@ pub struct Edits {
     pub add_boxes: Vec<String>,
     /// The material of the faces of the new boxes.
     pub box_material: Option<String>,
+    /// The LODs to copy, each as `<source>=<target>`.
+    pub copy_lods: Vec<String>,
+    /// The material of the faces of the copied LODs that have no material.
+    pub material: Option<String>,
     /// The mass of the Geometry LOD in kg.
     pub mass: Option<String>,
     /// The memory points, each as `name=x,y,z[;x,y,z]...`.
@@ -541,6 +546,45 @@ fn box_values(edits: &Edits) -> Result<(Vec<BoxEdit>, Option<&str>), Error> {
     Ok((boxes, material))
 }
 
+/// The copies of the call and their material, which needs a copy.
+fn copy_values(edits: &Edits) -> Result<(Vec<CopyEdit>, Option<&str>), Error> {
+    let copies = edits
+        .copy_lods
+        .iter()
+        .map(|value| copy_edit(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let material = edits.material.as_deref();
+    if let Some(material) = material
+        && material.contains('\0')
+    {
+        return Err(error!(
+            "--material: the path \"{}\" contains a NUL",
+            printable(material)
+        ));
+    }
+    Ok((copies, material))
+}
+
+/// Copies the LOD of one `--copy-lod` and returns its line.
+fn copy_lod(model: &mut P3D, edit: &CopyEdit, material: &str) -> Result<String, Error> {
+    let found = model
+        .lods
+        .iter()
+        .enumerate()
+        .find(|(_, lod)| lod.kind() == Some(edit.source))
+        .map(|(index, lod)| (index, lod.name()));
+    let target = model.copy_lod(edit.source, edit.target, material)?;
+    let (Some((source, name)), Some(copied)) = (found, model.lods.get(target)) else {
+        return Err(error!("--copy-lod: the new LOD is missing"));
+    };
+    Ok(format!(
+        "copy-lod: LOD {source} ({}) to LOD {target} ({}) ({})",
+        printable(&name),
+        printable(&copied.name()),
+        plural(copied.faces.len(), "face")
+    ))
+}
+
 /// The LODs of each property edit, which the command reads before the first edit.
 fn property_edit_lods(
     model: &P3D,
@@ -727,7 +771,8 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
         .iter()
         .map(|value| property_name(value))
         .collect::<Result<Vec<_>, _>>()?;
-    let (add_boxes, material) = box_values(edits)?;
+    let (add_boxes, box_material) = box_values(edits)?;
+    let (copies, copy_material) = copy_values(edits)?;
     let (set_lods, remove_lods) =
         property_edit_lods(model, edits, &properties, &remove_properties)?;
     let (moved_proxies, turned_proxies) = proxy_edits(model, edits)?;
@@ -781,7 +826,10 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
         lines.push(set_property(model, &set_lods, name, value)?);
     }
     for edit in &add_boxes {
-        lines.push(add_box(model, edit, material.unwrap_or_default())?);
+        lines.push(add_box(model, edit, box_material.unwrap_or_default())?);
+    }
+    for edit in &copies {
+        lines.push(copy_lod(model, edit, copy_material.unwrap_or_default())?);
     }
     if let Some(kg) = mass {
         lines.push(set_mass(model, kg)?);
@@ -801,13 +849,127 @@ fn apply(model: &mut P3D, edits: &Edits) -> Result<Vec<String>, Error> {
     Ok(lines)
 }
 
+/// A writer that keeps no more than `limit` bytes and counts each byte that it is given.
+///
+/// The byte count is exact, also after the limit: the model is written to its end, and [`finish`]
+/// reports the size of the whole model. So the call fails with the two sizes, and not with a
+/// truncated file.
+///
+/// [`finish`]: LimitedWriter::finish
+struct LimitedWriter {
+    /// The bytes that it keeps: all of them while they are not more than `limit`.
+    data: Vec<u8>,
+    /// The number of bytes that it was given.
+    written: u64,
+    /// The most bytes that it keeps.
+    limit: u64,
+}
+
+impl LimitedWriter {
+    /// A writer that keeps no more than `limit` bytes.
+    fn new(limit: u64) -> LimitedWriter {
+        LimitedWriter {
+            data: Vec::new(),
+            written: 0,
+            limit,
+        }
+    }
+
+    /// The bytes of a model within the limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that names the size of the model and the limit when the model is above the
+    /// limit. The bytes that the writer kept are then dropped.
+    fn finish(self) -> Result<Vec<u8>, Error> {
+        if self.written > self.limit {
+            return Err(error!(
+                "the edited model has {} bytes, above the limit of {} bytes",
+                self.written, self.limit
+            ));
+        }
+        Ok(self.data)
+    }
+}
+
+impl Write for LimitedWriter {
+    fn write(&mut self, buf: &[u8]) -> Result<usize, Error> {
+        self.written = self
+            .written
+            .saturating_add(u64::try_from(buf.len()).unwrap_or(u64::MAX));
+        if self.written <= self.limit {
+            // cap capacity growth so a write near the limit does not double the allocation past it
+            let limit = usize::try_from(self.limit).unwrap_or(usize::MAX);
+            if self.data.capacity().saturating_sub(self.data.len()) < buf.len() {
+                let target = self
+                    .data
+                    .len()
+                    .saturating_add(buf.len())
+                    .max(self.data.capacity().saturating_mul(2))
+                    .min(limit);
+                self.data
+                    .reserve_exact(target.saturating_sub(self.data.len()));
+            }
+            self.data.extend_from_slice(buf);
+        } else if !self.data.is_empty() {
+            // the model is too large: the bytes that came before go, and the next ones do not stay
+            self.data = Vec::new();
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Edits the model `source` and writes it to `target`, which can be the same file with `force`, if
+/// the edited model has no more than `max_bytes` bytes. Returns one line for each edit. A failure
+/// leaves the target as it was.
+///
+/// # Errors
+///
+/// Fails when the source is not an MLOD model, when an edit fails, when the edited model has more
+/// than `max_bytes` bytes, or when the target cannot be written or exists without `force`.
+fn edit_within(
+    source: &Path,
+    target: &Path,
+    force: bool,
+    edits: &Edits,
+    max_bytes: u64,
+) -> Result<Vec<String>, Error> {
+    let mut output = AtomicTarget::create(target, force)?;
+    let fail = |why: String| {
+        let path = source.display().to_string();
+        error!("{}: {}", printable(&path), printable(&why))
+    };
+    let mut model = match read_model(source) {
+        Ok(ModelFile::Mlod(model)) => model,
+        Ok(ModelFile::Binarized(magic)) => return Err(fail(binarized(magic))),
+        Err(error) => return Err(fail(error.to_string())),
+    };
+    let lines = apply(&mut model, edits)?;
+    let mut writer = LimitedWriter::new(max_bytes);
+    model.write(&mut writer)?;
+    let data = writer.finish()?;
+    output
+        .write_all(&data)
+        .prepend_error("Failed to write output:")?;
+    output.commit()?;
+    Ok(lines)
+}
+
 /// Edits the model `source` and writes it to `target`, which can be the same file with `force`.
 /// Returns one line for each edit. A failure leaves the target as it was.
+///
+/// The edited model must have no more than 256 MiB, the size that the readers of dayzmake accept
+/// for one model.
 ///
 /// # Errors
 ///
 /// Fails when there is no edit, when a value is not valid, when the source is not an MLOD model,
-/// when an edit fails, or when the target cannot be written or exists without `force`.
+/// when an edit fails, when the edited model has more than 256 MiB, or when the target cannot be
+/// written or exists without `force`.
 pub fn cmd_edit(
     source: &Path,
     target: &Path,
@@ -816,6 +978,9 @@ pub fn cmd_edit(
 ) -> Result<Vec<String>, Error> {
     if edits.box_material.is_some() && edits.add_boxes.is_empty() {
         return Err(error!("--box-material needs --add-box"));
+    }
+    if edits.material.is_some() && edits.copy_lods.is_empty() {
+        return Err(error!("--material needs --copy-lod"));
     }
     let none = !(edits.from_blender
         || edits.double_sided
@@ -831,6 +996,7 @@ pub fn cmd_edit(
         || !edits.properties.is_empty()
         || !edits.remove_properties.is_empty()
         || !edits.add_boxes.is_empty()
+        || !edits.copy_lods.is_empty()
         || !edits.memory_points.is_empty()
         || !edits.move_proxies.is_empty()
         || !edits.turn_proxies.is_empty()
@@ -838,22 +1004,129 @@ pub fn cmd_edit(
     if none {
         return Err(error!("no edit is given"));
     }
-    let mut output = AtomicTarget::create(target, force)?;
-    let fail = |why: String| {
-        let path = source.display().to_string();
-        error!("{}: {}", printable(&path), printable(&why))
-    };
-    let mut model = match read_model(source) {
-        Ok(ModelFile::Mlod(model)) => model,
-        Ok(ModelFile::Binarized(magic)) => return Err(fail(binarized(magic))),
-        Err(error) => return Err(fail(error.to_string())),
-    };
-    let lines = apply(&mut model, edits)?;
-    let mut data = Vec::new();
-    model.write(&mut data)?;
-    output
-        .write_all(&data)
-        .prepend_error("Failed to write output:")?;
-    output.commit()?;
-    Ok(lines)
+    edit_within(source, target, force, edits, MAX_MODEL_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use dayzmake_core::p3d::{Face, Point, Vertex};
+
+    use super::*;
+
+    /// The edits of the tests: the twin face of each face of the visual LOD.
+    fn double_sided() -> Edits {
+        Edits {
+            double_sided: true,
+            ..Edits::default()
+        }
+    }
+
+    /// A model with one visual LOD: three points and one triangle.
+    fn model() -> P3D {
+        let mut lod = LOD::new(1.0);
+        lod.points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+            .into_iter()
+            .map(|coords| {
+                let mut point = Point::new();
+                point.coords = (coords[0], coords[1], coords[2]);
+                point
+            })
+            .collect();
+        lod.face_normals = vec![(0.0, 0.0, 1.0)];
+        let mut face = Face::new();
+        face.vertices = (0..3u32)
+            .map(|point_index| {
+                let mut vertex = Vertex::new();
+                vertex.point_index = point_index;
+                vertex
+            })
+            .collect();
+        lod.faces = vec![face];
+        let mut model = P3D::new(0x101);
+        model.lods = vec![lod];
+        model
+    }
+
+    /// Writes `model` as the MLOD file `path`.
+    fn wrote(path: &Path, model: &P3D) {
+        let mut data = Vec::new();
+        model.write(&mut data).unwrap();
+        fs::write(path, &data).unwrap();
+    }
+
+    /// The bytes that an edit writes for the model at `source`.
+    fn edited(source: &Path, edits: &Edits) -> Vec<u8> {
+        let mut model = match read_model(source).unwrap() {
+            ModelFile::Mlod(model) => model,
+            ModelFile::Binarized(_) => panic!("the source is an MLOD model"),
+        };
+        apply(&mut model, edits).unwrap();
+        let mut data = Vec::new();
+        model.write(&mut data).unwrap();
+        data
+    }
+
+    /// The file `a.p3d` of a temporary folder with the model of the tests, and the bytes of its edit.
+    fn source_and_edit() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.p3d");
+        wrote(&source, &model());
+        let data = edited(&source, &double_sided());
+        (dir, source, data)
+    }
+
+    #[test]
+    fn limited_writer_bounds_memory_and_counts_exact_size() {
+        let mut writer = LimitedWriter::new(16);
+        assert_eq!(writer.write(&[0u8; 10]).unwrap(), 10);
+        assert!(
+            writer.data.capacity() <= 16,
+            "capacity {} exceeded limit 16",
+            writer.data.capacity()
+        );
+        assert_eq!(writer.write(&[0u8; 20]).unwrap(), 20);
+        assert_eq!(writer.written, 30);
+        assert!(writer.data.is_empty(), "the kept bytes go after the limit");
+        let text = writer.finish().unwrap_err().to_string();
+        assert!(text.contains("30"), "{text}");
+        assert!(text.contains("16"), "{text}");
+    }
+
+    #[test]
+    fn cmd_edit_within_checks_exact_boundary_and_names_both_sizes() {
+        let (dir, source, data) = source_and_edit();
+        let edits = double_sided();
+        let n = u64::try_from(data.len()).unwrap();
+
+        let ok_target = dir.path().join("b.p3d");
+        assert!(edit_within(&source, &ok_target, false, &edits, n).is_ok());
+        assert!(ok_target.exists());
+
+        let too_big_target = dir.path().join("c.p3d");
+        let err = edit_within(&source, &too_big_target, false, &edits, n - 1).unwrap_err();
+        assert!(!too_big_target.exists());
+        let text = err.to_string();
+        assert!(text.contains(&n.to_string()), "{text}");
+        assert!(text.contains(&(n - 1).to_string()), "{text}");
+    }
+
+    #[test]
+    fn cmd_edit_within_leaves_source_unchanged_in_place_when_over_limit() {
+        let (dir, source, data) = source_and_edit();
+        let edits = double_sided();
+        let n = u64::try_from(data.len()).unwrap();
+        let before = fs::read(&source).unwrap();
+
+        assert!(edit_within(&source, &source, true, &edits, n - 1).is_err());
+        assert_eq!(fs::read(&source).unwrap(), before);
+        let mut names = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, ["a.p3d"]);
+    }
 }

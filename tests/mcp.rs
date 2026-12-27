@@ -1,6 +1,8 @@
 //! The stdio MCP server: spawns `dayzmake mcp` and talks JSON-RPC over its pipes.
 #![expect(clippy::expect_used, reason = "a failing expect is a failing test")]
 #![expect(clippy::indexing_slicing, reason = "a failing index is a failing test")]
+#[path = "../crates/dayzmake-core/tests/support/collision_lods.rs"]
+mod collision_lods;
 #[cfg(test)]
 #[path = "../crates/dayzmake-core/tests/support/house.rs"]
 mod house;
@@ -16,7 +18,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, LodKind, P3D, Point, Tagg, Vertex};
 use dayzmake_core::pbo::{PBO, PackOptions};
 use dayzmake_core::warning::Warnings;
 use serde_json::{Value, json};
@@ -3134,6 +3136,87 @@ fn mcp_model_edit_adds_boxes() {
     for name in ["c.p3d", "d.p3d", "e.p3d"] {
         assert!(!tmp.path().join(name).exists(), "{name}");
     }
+}
+
+#[test]
+fn mcp_model_edit_copies_a_collision_lod() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut bytes = Vec::new();
+    collision_lods::house_model()
+        .write(&mut bytes)
+        .expect("write MLOD");
+    fs::write(tmp.path().join("a.p3d"), bytes).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"b.p3d",
+                    "copy_lods":["geometry=view-geometry"],
+                    "material":"dz\\data\\data\\penetration\\metal.rvmat"}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"c.p3d",
+                    "copy_lods":["geometry=fire-geometry"]}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","material":"x.rvmat"}),
+            ),
+            call(
+                4,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"e.p3d",
+                    "copy_lods":["geometry=view-geometry"],"material":"x\u{0}.rvmat"}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (View Geometry) (7 faces)"
+    );
+    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    // a copy without a material is no error: the face without one stays without one
+    assert_eq!(
+        text(&r.replies[1]),
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (7 faces)"
+    );
+    assert!(!is_error(&r.replies[1]), "{}", r.stdout);
+    for (reply, wanted) in [
+        (&r.replies[2], "--material needs --copy-lod"),
+        (&r.replies[3], "contains a NUL"),
+    ] {
+        assert!(is_error(reply), "{}", r.stdout);
+        assert!(text(reply).contains(wanted), "{wanted}: {}", text(reply));
+    }
+    for name in ["d.p3d", "e.p3d"] {
+        assert!(!tmp.path().join(name).exists(), "{name}");
+    }
+    // the copy has the tags of the source, and the material only on the face that had none
+    let bytes = fs::read(tmp.path().join("b.p3d")).expect("read b.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    assert_eq!(model.lods.len(), 3);
+    let copied = &model.lods[2];
+    assert_eq!(copied.kind(), Some(LodKind::ViewGeometry));
+    assert_eq!(copied.points.len(), collision_lods::POINTS);
+    assert_eq!(
+        copied.faces[3].material,
+        "dz\\data\\data\\penetration\\metal.rvmat"
+    );
+    assert_eq!(copied.faces[0].material, collision_lods::MATERIAL);
+    assert_eq!(copied.faces[6].material, "");
+    assert!(copied.selections().contains(&"Component01"));
+    // the copy without a material has the empty material of the source
+    let bytes = fs::read(tmp.path().join("c.p3d")).expect("read c.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    let copied = &model.lods[2];
+    assert_eq!(copied.kind(), Some(LodKind::FireGeometry));
+    assert_eq!(copied.faces[3].material, "");
+    assert_eq!(copied.faces[0].material, collision_lods::MATERIAL);
 }
 
 /// A model with two visual LODs, each a triangle.

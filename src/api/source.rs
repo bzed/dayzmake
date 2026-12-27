@@ -15,8 +15,8 @@ use dayzmake_core::config::Config;
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 pub use dayzmake_core::index::mods::{
-    InstalledMod, ModSource, ModSpec, installed_mods, installed_source, match_installed, meta_name,
-    parse_mods, resolve_mod,
+    InstalledMod, ModFolder, ModSource, ModSpec, installed_mod_folders, installed_mods,
+    installed_source, match_installed, match_mod_folder, meta_name, parse_mods, resolve_mod,
 };
 use dayzmake_core::pbo::{PBO, safe_relative_path};
 use dayzmake_core::warning::{Warning, WarningSink};

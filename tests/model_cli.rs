@@ -26,6 +26,8 @@ use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
 use serde_json::Value;
 
+#[path = "../crates/dayzmake-core/tests/support/collision_lods.rs"]
+mod collision_lods;
 #[path = "../crates/dayzmake-core/tests/support/house.rs"]
 #[expect(clippy::unwrap_used, reason = "helpers of the tests")]
 mod house;
@@ -3702,6 +3704,10 @@ fn edits_run_in_the_documented_order() {
         "m=1,2,3",
         "--mass",
         "8",
+        "--material",
+        "m.rvmat",
+        "--copy-lod",
+        "geometry=view-geometry",
         "--add-box",
         "geometry=0,0,0;1,1,1",
         "--property",
@@ -3745,6 +3751,7 @@ fn edits_run_in_the_documented_order() {
             "remove-property",
             "property",
             "add-box",
+            "copy-lod",
             "mass",
             "memory point",
             "move-proxy",
@@ -3820,6 +3827,15 @@ fn collidable() -> Vec<u8> {
 fn collidable_world() -> World {
     let world = World::new();
     write(&world.home.join("a.p3d"), &collidable());
+    world
+}
+
+/// A world with the bytes of this model in `a.p3d`.
+fn world_of(model: &P3D) -> World {
+    let world = World::new();
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("a.p3d"), &bytes);
     world
 }
 
@@ -3957,6 +3973,142 @@ fn edit_add_box_refuses() {
         ),
         "{err}"
     );
+}
+
+#[test]
+fn edit_copies_a_collision_lod() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(
+        &world,
+        &[
+            "--copy-lod",
+            "geometry=view-geometry",
+            "--copy-lod",
+            "geometry=fire-geometry",
+            "--material",
+            collision_lods::COPY_MATERIAL,
+        ],
+    );
+    assert_eq!(
+        out,
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (View Geometry) (7 faces)\n\
+         copy-lod: LOD 1 (Geometry) to LOD 3 (Fire Geometry) (7 faces)\n"
+    );
+    for index in [2, 3] {
+        let lod = &model.lods[index];
+        assert_eq!(lod.points.len(), collision_lods::POINTS, "LOD {index}");
+        assert_eq!(lod.faces.len(), collision_lods::FACES, "LOD {index}");
+        for selection in ["lid", "Component01", collision_lods::PROXY] {
+            assert!(
+                lod.selections().contains(&selection),
+                "LOD {index}: {selection}"
+            );
+        }
+        assert!(
+            !lod.taggs.iter().any(|tagg| tagg.name == "#Mass#"),
+            "LOD {index}"
+        );
+        assert_eq!(
+            lod.properties(),
+            [("autocenter".to_string(), "0".to_string())],
+            "LOD {index}"
+        );
+        // the face 3 had no material, the proxy triangle has none
+        assert_eq!(
+            lod.faces[3].material,
+            collision_lods::COPY_MATERIAL,
+            "LOD {index}"
+        );
+        assert_eq!(
+            lod.faces[0].material,
+            collision_lods::MATERIAL,
+            "LOD {index}"
+        );
+        assert_eq!(lod.faces[6].material, "", "LOD {index}");
+    }
+    // the check of the result has no error and no warning
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+}
+
+#[test]
+fn edit_copies_a_box_of_the_same_call() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(
+        &world,
+        &[
+            "--add-box",
+            "geometry=visual",
+            "--copy-lod",
+            "geometry=fire-geometry",
+            "--material",
+            collision_lods::COPY_MATERIAL,
+            "--mass",
+            "10",
+        ],
+    );
+    assert_eq!(
+        out,
+        "add-box: \"Component02\" in LOD 1 (Geometry), from (0, 0, 0) to (2, 2, 2)\n\
+         copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (13 faces)\n\
+         mass: 10 kg on 19 points of LOD 1 (Geometry)\n"
+    );
+    // the copy has the box of this call, and the mass of the call does not go to it
+    let fire = &model.lods[2];
+    assert_eq!(fire.points.len(), 19);
+    assert_eq!(fire.faces.len(), 13);
+    assert!(fire.selections().contains(&"Component02"));
+    // 10 kg over 19 points, as exact as f32 can be
+    let mass = model.lods[1]
+        .total_mass()
+        .expect("mass")
+        .unwrap_or_default();
+    assert!((mass - 10.0).abs() < 1.0e-5, "{mass}");
+    assert_eq!(fire.total_mass().expect("mass"), None);
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+}
+
+#[test]
+fn edit_copies_the_geometry_lod_without_a_material() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(&world, &["--copy-lod", "geometry=fire-geometry"]);
+    assert_eq!(
+        out,
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (7 faces)\n"
+    );
+    // the face without a material stays without one, and the other faces keep theirs
+    let fire = &model.lods[2];
+    assert_eq!(fire.faces.len(), collision_lods::FACES);
+    assert_eq!(fire.faces[3].material, "");
+    assert_eq!(fire.faces[0].material, collision_lods::MATERIAL);
+    // `model check` reports the face, and the edit is no error
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("model-no-surface-material"), "{out}");
+}
+
+#[test]
+fn edit_copy_lod_refuses() {
+    let world = world_of(&collision_lods::house_model());
+    for (args, wanted) in [
+        (vec!["--material", "x.rvmat"], "--material needs --copy-lod"),
+        (vec!["--copy-lod", "geometry=geometry"], "they must differ"),
+        (
+            vec!["--copy-lod", "memory=view-geometry"],
+            "is not a collision LOD",
+        ),
+        (vec!["--copy-lod", "geometry"], "must be a source LOD"),
+        (
+            vec!["--copy-lod", "fire-geometry=view-geometry"],
+            "the model has no Fire Geometry LOD",
+        ),
+    ] {
+        let err = failed_edit(&world, &args);
+        assert!(err.contains(wanted), "{args:?}: {err}");
+    }
 }
 
 #[test]
