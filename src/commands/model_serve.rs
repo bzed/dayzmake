@@ -616,17 +616,22 @@ impl Serving {
         let folders = locate_source_folders(&self.ctx, warnings)?;
         let Catalogue { loaded, build, .. } =
             load_catalogue_with_build(&self.ctx, LANGUAGE, self.verbose, &mut lines, warnings)?;
+        if !same_game(&loaded, &folders) {
+            return Ok(false);
+        }
         if self.verbose {
             // standard output has the address and the versions only
             for line in lines {
                 warnings.warn(Warning::note(line));
             }
         }
+        // inputs and folders advance together so a failed run never compares new folders against old inputs
         self.inputs = Some(loaded.inputs.clone());
+        self.folders = folders;
+        self.pending_folders = None;
         let stamps = loaded.inputs.stamps();
         // a file that changes from here on is seen at a later check
         self.watch.failed(Some(stamps.clone()));
-        self.pending_folders = Some(folders.clone());
 
         let chosen = Chosen::new(self.all, &self.names, self.threads);
         let models = select(&loaded, &chosen.selection, &chosen.select)?;
@@ -711,8 +716,6 @@ impl Serving {
         self.redraw = false;
         self.ctx.refresh = false;
         self.watch.built(stamps);
-        self.folders = folders;
-        self.pending_folders = None;
         self.remove_pictures(models, warnings);
         Ok(true)
     }
@@ -890,6 +893,15 @@ impl Serving {
             ));
         }
     }
+}
+
+/// Whether the game folder that `loaded` read matches the first folder of `folders`.
+fn same_game(loaded: &Loaded, folders: &[PathBuf]) -> bool {
+    let Some(dir) = loaded.roots.get("vanilla") else {
+        return true;
+    };
+    let resolved = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+    folders.first() == Some(&resolved)
 }
 
 /// Takes the write bit of all users from each file and folder that this process makes from now on: they are what

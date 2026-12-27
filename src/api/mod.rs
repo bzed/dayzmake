@@ -376,11 +376,6 @@ pub(super) fn locate_mod_folders(
     } else {
         Vec::new()
     };
-    // a mod without a PBO takes nothing to the catalogue
-    let with_pbos = |dir: &Path| {
-        resolve_mod(&ModSpec::Dir(dir.to_path_buf()), ctx.branch, &libs)
-            .is_ok_and(|m| !m.pbos.is_empty())
-    };
     // the aliases that are left out, with their folder and the reason
     let mut unread: Vec<(&str, Option<PathBuf>, Error)> = Vec::new();
     let mut add = |dir: &Path| {
@@ -393,19 +388,23 @@ pub(super) fn locate_mod_folders(
         match &spec {
             ModSpec::All => {
                 for m in &installed {
-                    if with_pbos(&m.dir) {
+                    // a mod without a PBO takes nothing to the catalogue; keep its PBO paths too
+                    // so a mod that gains a config PBO after a partial install is noticed
+                    if let Ok(resolved) =
+                        resolve_mod(&ModSpec::Dir(m.dir.clone()), ctx.branch, &libs)
+                        && !resolved.pbos.is_empty()
+                    {
                         add(&m.dir);
+                        for pbo in &resolved.pbos {
+                            add(pbo);
+                        }
                     }
                 }
             }
             ModSpec::Name(token) => {
                 let m = match_mod_folder(token, &installed)?;
-                if !resolve_mod(&ModSpec::Dir(m.dir.clone()), ctx.branch, &libs)?
-                    .pbos
-                    .is_empty()
-                {
-                    add(&m.dir);
-                }
+                let _ = resolve_mod(&ModSpec::Dir(m.dir.clone()), ctx.branch, &libs)?;
+                add(&m.dir);
             }
             _ => match resolve_mod(&spec, ctx.branch, &libs) {
                 Ok(m) => add(&m.dir),

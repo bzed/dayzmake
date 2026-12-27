@@ -851,6 +851,18 @@ impl Write for LimitedWriter {
             .written
             .saturating_add(u64::try_from(buf.len()).unwrap_or(u64::MAX));
         if self.written <= self.limit {
+            // cap capacity growth so a write near the limit does not double the allocation past it
+            let limit = usize::try_from(self.limit).unwrap_or(usize::MAX);
+            if self.data.capacity().saturating_sub(self.data.len()) < buf.len() {
+                let target = self
+                    .data
+                    .len()
+                    .saturating_add(buf.len())
+                    .max(self.data.capacity().saturating_mul(2))
+                    .min(limit);
+                self.data
+                    .reserve_exact(target.saturating_sub(self.data.len()));
+            }
             self.data.extend_from_slice(buf);
         } else if !self.data.is_empty() {
             // the model is too large: the bytes that came before go, and the next ones do not stay
@@ -1019,6 +1031,11 @@ mod tests {
     fn limited_writer_bounds_memory_and_counts_exact_size() {
         let mut writer = LimitedWriter::new(16);
         assert_eq!(writer.write(&[0u8; 10]).unwrap(), 10);
+        assert!(
+            writer.data.capacity() <= 16,
+            "capacity {} exceeded limit 16",
+            writer.data.capacity()
+        );
         assert_eq!(writer.write(&[0u8; 20]).unwrap(), 20);
         assert_eq!(writer.written, 30);
         assert!(writer.data.is_empty(), "the kept bytes go after the limit");
