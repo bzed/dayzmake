@@ -214,6 +214,11 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ## Changes
 
+### Unreleased
+
+- `measure::MAX_MODEL_BYTES` is public: it is the largest size of one model file (256 MiB, stored or decompressed),
+  and the readers of dayzmake accept no larger model (#233).
+
 ### 0.8.0
 
 **Breaking change:** `measure::ModelShape::memory_points` is now `Vec<(String, Vec<[f32; 3]>)>`. It was

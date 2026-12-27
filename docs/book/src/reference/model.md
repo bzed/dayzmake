@@ -345,7 +345,9 @@ moved 17 points of 3 LODs
 The lines are singular for one point and one LOD: `moved 1 point of 1 LOD`.
 
 The exit status is 1 when an edit fails, when the source is not a readable MLOD model, and when the target exists
-without `-f`. The command then writes nothing, also when an earlier edit of the call worked.
+without `-f`. It is also 1 when the edited model has more than 256 MiB. The command then writes nothing, also when an
+earlier edit of the call worked. No reader of dayzmake accepts a model above 256 MiB, so the error gives the size of
+the model and the limit.
 
 ```text
 $ dayzmake model edit --mass 20 crate.p3d crate_blender.p3d

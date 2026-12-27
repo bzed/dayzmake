@@ -27,6 +27,11 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 ## Changes
 <!-- ANCHOR: changes -->
 
+### Unreleased
+
+- `model edit` fails and writes nothing when the edited model is larger than 256 MiB, the size that the readers of
+  dayzmake accept. The error gives the size of the model and the limit (#233).
+
 ### 3.5.0
 
 With dayzmake-core 0.8.0.
