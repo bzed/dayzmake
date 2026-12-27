@@ -20,6 +20,9 @@ They draw a model again when a file of its pictures changed, and when its part o
 another verdict now: pictures, or no pictures. A model of the game keeps its pictures when a mod adds a proxy model
 to it, unless it needs more than a quarter of the limit of one model.
 
+The pictures stay in the cache when the game or a mod moves to another Steam library. A move that gives a PBO a new
+time draws the models of that PBO again.
+
 To select other models, do one of these:
 
 - Give names: `dayzmake model sheet houses Land_House_2W03 'houses\\house_1w'`. A name is a class name, a model

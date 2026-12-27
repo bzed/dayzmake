@@ -672,11 +672,14 @@ impl List {
     }
 }
 
-/// The SHA-1 of the stamps of all PBOs, as they were when the index was loaded.
+/// The SHA-1 of the stamps of all PBOs, as they were when the index was loaded: the source and the path of each
+/// file below the folder of its source, its length and its time. It has no folder of this machine, so a game or a
+/// mod that moves keeps the lists that name it.
 fn inputs_hash(loaded: &Loaded) -> String {
     let mut hash = Sha1::new();
-    for stamp in loaded.inputs.stamps() {
-        hash.update(stamp.path.as_os_str().as_encoded_bytes());
+    for (name, stamp) in loaded.inputs.names().iter().zip(loaded.inputs.stamps()) {
+        hash.update(name);
+        // a name has no zero byte, and the length and the time follow at fixed places
         hash.update([0]);
         hash.update(stamp.size.to_le_bytes());
         hash.update(stamp.mtime_ns.to_le_bytes());

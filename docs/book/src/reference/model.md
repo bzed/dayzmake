@@ -1267,8 +1267,18 @@ Sheet:      660 models, 5207 files in catalogue
 ```
 
 The pictures are also kept in the [cache](environment.md), in the folder `sheet`. There is one folder for each
-selection, list of mods and branch. A later run draws a model again only when a file of its pictures changed.
-This cache has no limit of its size. You can delete it at any time.
+catalogue. A catalogue is these parts:
+
+- the branch;
+- the selection: `--all`, the names, or the buildings;
+- the game: with `--dayz`, its folder; without it, the Steam install of the branch, without its path;
+- the mods, in their order. A mod with a workshop id is that id. A mod without one that is below the game folder is
+  its path below that folder. Any other mod is its folder.
+
+So a game or a mod that moves to another Steam library keeps its folder in the cache. A later run draws a model
+again only when a file of its pictures changed. A file of the pictures is a PBO, and its size and its time say
+whether it changed. So a move that gives a PBO a new time draws the models of that PBO again. This cache has no limit
+of its size. You can delete it at any time.
 
 ## dayzmake model serve
 
@@ -1333,8 +1343,9 @@ again at the next check.
 The command does not start when the game or a mod of `-m` is not there. An error before the first version also ends
 the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves
 to another Steam library is found at the next check, also when its empty old folder stays. When the old folder still has
-the files of the game, start the command again. A mod that you install later is found when another file changes, or at
-the next start.
+the files of the game, start the command again. A start after a move uses the folder of the cache of the game and the
+pictures that are stored there, so it draws a picture again only when a file of it changed. A mod that you install
+later is found when another file changes, or at the next start.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
 once.

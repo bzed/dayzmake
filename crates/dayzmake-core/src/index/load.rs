@@ -156,8 +156,8 @@ pub struct Loaded {
 pub struct Inputs {
     /// The game folder.
     game: PathBuf,
-    /// The folders of the mods, in load order.
-    mods: Vec<PathBuf>,
+    /// The names and the folders of the mods, in load order.
+    mods: Vec<(String, PathBuf)>,
     /// The stamps of the PBOs, taken by [`Inputs::take`].
     listed: Vec<InputStamp>,
     /// The stamps of the files that [`Inputs::add`] added.
@@ -170,10 +170,13 @@ impl Inputs {
     /// # Errors
     ///
     /// Returns an error when the game has no PBOs or a file cannot be read.
-    fn take(game: &Path, mods: Vec<PathBuf>) -> Result<Self, Error> {
+    fn take(game: &Path, mods: &[ModSource]) -> Result<Self, Error> {
         let mut inputs = Inputs {
             game: game.to_path_buf(),
-            mods,
+            mods: mods
+                .iter()
+                .map(|m| (m.name.clone(), m.dir.clone()))
+                .collect(),
             listed: Vec::new(),
             added: Vec::new(),
         };
@@ -189,13 +192,13 @@ impl Inputs {
             .into_iter()
             .map(|(file, _)| file)
             .collect();
-        for dir in &self.mods {
+        for (_, dir) in &self.mods {
             list.extend(addon_pbo_files(dir).unwrap_or_default()); // the load warns about the mod
         }
         let game = FileIndexOptions::default().without_mod_folders();
         let mods = FileIndexOptions::default();
-        let walks =
-            std::iter::once((&self.game, &game)).chain(self.mods.iter().map(|dir| (dir, &mods)));
+        let walks = std::iter::once((&self.game, &game))
+            .chain(self.mods.iter().map(|(_, dir)| (dir, &mods)));
         for (root, options) in walks {
             // the walk of the load gives the warnings of the folder
             list.extend(pbo_files_with(root, options, &mut Warnings::new()).unwrap_or_default());
@@ -233,6 +236,48 @@ impl Inputs {
         let mut now = self.list()?;
         now.extend(stamps(&added)?);
         Ok(now)
+    }
+
+    /// The name of each file of [`Inputs::stamps`], in the same order: the name of its source and its path below the
+    /// folder of that source, with `/`. The name has no folder of this machine, so a game or a mod that moves gives
+    /// the same names. A file below no folder of the sources gives the name of its file only.
+    #[cfg(feature = "render")]
+    #[must_use]
+    pub(crate) fn names(&self) -> Vec<Vec<u8>> {
+        self.listed
+            .iter()
+            .chain(&self.added)
+            .map(|stamp| self.name_of(&stamp.path))
+            .collect()
+    }
+
+    /// The name of the file at `path`: its source, `/`, and its path below the folder of that source. The deepest
+    /// folder wins, so a mod inside the game folder is the source of its files. A name of a source has no `/`.
+    #[cfg(feature = "render")]
+    fn name_of(&self, path: &Path) -> Vec<u8> {
+        let roots = std::iter::once(("vanilla", &self.game))
+            .chain(self.mods.iter().map(|(name, dir)| (name.as_str(), dir)));
+        let mut found: Option<(usize, &str, &Path)> = None;
+        for (name, dir) in roots {
+            let Ok(rest) = path.strip_prefix(dir) else {
+                continue;
+            };
+            let deep = dir.components().count();
+            if found.is_none_or(|(known, _, _)| deep > known) {
+                found = Some((deep, name, rest));
+            }
+        }
+        let Some((_, source, rest)) = found else {
+            return path
+                .file_name()
+                .map_or_else(Vec::new, |name| name.as_encoded_bytes().to_vec());
+        };
+        let mut name = source.as_bytes().to_vec();
+        for part in rest.components() {
+            name.push(b'/');
+            name.extend_from_slice(part.as_os_str().as_encoded_bytes());
+        }
+        name
     }
 
     /// True if the folders still have the same PBOs and no file changed since its stamp was taken.
@@ -467,7 +512,7 @@ pub fn load(
 ) -> Result<Loaded, Error> {
     let mods = named(mods);
     // the stamps come before anything is read, so that a change during the load is seen
-    let inputs = Inputs::take(game, mods.iter().map(|m| m.dir.clone()).collect())?;
+    let inputs = Inputs::take(game, &mods)?;
     let Configs {
         layer: config,
         mut sources,
@@ -535,7 +580,7 @@ mod tests {
         fs::write(&pbo, b"one").expect("write");
         fs::write(&loose, b"one").expect("write");
         let take = || {
-            let mut inputs = Inputs::take(&tmp.path().join("game"), Vec::new()).expect("stamps");
+            let mut inputs = Inputs::take(&tmp.path().join("game"), &[]).expect("stamps");
             inputs.add(loose.clone()).expect("stamp");
             inputs
         };
@@ -554,5 +599,48 @@ mod tests {
         let taken = take();
         fs::remove_file(addons.join("b.pbo")).expect("remove");
         assert!(!taken.unchanged());
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn the_names_of_the_inputs_have_no_folder_of_the_machine() {
+        use super::ModSource;
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let game = tmp.path().join("game");
+        let folder = tmp.path().join("m");
+        fs::create_dir_all(game.join("Addons")).expect("mkdir");
+        fs::create_dir_all(folder.join("addons")).expect("mkdir");
+        fs::write(game.join("Addons/a.pbo"), b"one").expect("write");
+        fs::write(folder.join("addons/b.pbo"), b"two").expect("write");
+        let mods = [ModSource {
+            name: "m".to_string(),
+            dir: folder,
+            pbos: Vec::new(),
+            workshop: None,
+        }];
+        let taken = Inputs::take(&game, &mods).expect("stamps");
+        let names = taken.names();
+        assert_eq!(names.len(), taken.stamps().len());
+        for name in &names {
+            let text = String::from_utf8_lossy(name);
+            assert!(!text.contains(&*tmp.path().to_string_lossy()), "{text}");
+        }
+        assert!(
+            names.iter().any(|name| name.ends_with(b"/a.pbo")),
+            "{names:?}"
+        );
+        assert!(
+            names.iter().any(|name| name.starts_with(b"m/")),
+            "{names:?}"
+        );
+
+        // the game moves with its times: the names stay, and the stamps with their folders do not
+        let moved = tmp.path().join("elsewhere");
+        fs::create_dir_all(&moved).expect("mkdir");
+        fs::rename(&game, moved.join("game")).expect("move");
+        let again = Inputs::take(&moved.join("game"), &mods).expect("stamps");
+        assert_eq!(again.names(), names);
+        assert_ne!(again.stamps(), taken.stamps());
     }
 }

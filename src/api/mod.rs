@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
+use sha1::{Digest as _, Sha1};
 
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
@@ -43,6 +44,120 @@ struct Located {
     game: PathBuf,
     build: String,
     mods: Vec<ModSource>,
+    /// What identifies the game and the mods, in their order: the game first.
+    ids: Vec<SourceId>,
+}
+
+/// What identifies a source of a catalogue, in place of its folder, so that a game or a mod that moves keeps its
+/// catalogue: see [`catalogue_key`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceId {
+    /// The Steam install of the branch. One Steam has one install of a branch, so the folder is not a part of it.
+    Steam,
+    /// The game that `--dayz` gives, by its folder as the file system resolves it.
+    Dayz(PathBuf),
+    /// A workshop mod, by its workshop id.
+    Workshop(u64),
+    /// A mod below the game folder, by its path below the game, with `/` and, on Windows, in lower case.
+    InGame(String),
+    /// Another mod, by its folder as the file system resolves it.
+    Folder(PathBuf),
+}
+
+impl SourceId {
+    /// Adds the kind and the part of this source to `out`, each one after its length in bytes, so that two
+    /// different lists of sources never give the same bytes. The kinds are `steam`, `dayz`, `workshop`, `in-game`
+    /// and `folder`.
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self {
+            Self::Steam => frame(out, b"steam"),
+            Self::Dayz(dir) => {
+                frame(out, b"dayz");
+                frame(out, dir.as_os_str().as_encoded_bytes());
+            }
+            Self::Workshop(id) => {
+                frame(out, b"workshop");
+                frame(out, &id.to_le_bytes());
+            }
+            Self::InGame(path) => {
+                frame(out, b"in-game");
+                frame(out, path.as_bytes());
+            }
+            Self::Folder(dir) => {
+                frame(out, b"folder");
+                frame(out, dir.as_os_str().as_encoded_bytes());
+            }
+        }
+    }
+}
+
+/// Adds `part` to `out` after its length in bytes, so that the parts of a list of parts do not run together.
+fn frame(out: &mut Vec<u8>, part: &[u8]) {
+    out.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
+    out.extend_from_slice(part);
+}
+
+/// The key of the folder of a catalogue: a SHA-1 of the branch, the selection and what identifies the game and the
+/// mods (see [`SourceId`]). It has no path of a Steam install and no path of a workshop mod, so a game or a mod that
+/// moves keeps its catalogue.
+#[must_use]
+pub fn catalogue_key(branch: Branch, all: bool, names: &[String], ids: &[SourceId]) -> String {
+    let mut key = Vec::new();
+    frame(&mut key, branch.name().as_bytes());
+    frame(&mut key, if all { b"all" } else { b"" });
+    let mut names: Vec<&String> = names.iter().collect();
+    names.sort();
+    names.dedup();
+    // the number of the names, so that a name is never read as a source
+    key.extend_from_slice(&u64::try_from(names.len()).unwrap_or(u64::MAX).to_le_bytes());
+    for name in names {
+        frame(&mut key, name.as_bytes());
+    }
+    for id in ids {
+        id.encode(&mut key);
+    }
+    crate::sheet::hex(&Sha1::digest(key))
+}
+
+/// What identifies the game and the mods, in their order: the game first. `dayz` says that `--dayz` gives the game.
+/// The folders are those that the file system resolves, so that a symbolic link and its target are one folder.
+fn source_ids(dayz: bool, game: &Path, mods: &[ModSource]) -> Vec<SourceId> {
+    let resolved = |dir: &Path| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let game = resolved(game);
+    let mut ids = vec![if dayz {
+        SourceId::Dayz(game.clone())
+    } else {
+        SourceId::Steam
+    }];
+    for m in mods {
+        let dir = resolved(&m.dir);
+        ids.push(match m.workshop {
+            Some(id) => SourceId::Workshop(id),
+            None => below(&dir, &game).map_or(SourceId::Folder(dir), SourceId::InGame),
+        });
+    }
+    ids
+}
+
+/// The path of `dir` below `game`, with `/` and, on Windows, in lower case: one form of one folder. [`None`] when
+/// `dir` is not below `game`, and when a name in it is no Unicode text: two such names can give one text.
+fn below(dir: &Path, game: &Path) -> Option<String> {
+    let rest = dir.strip_prefix(game).ok()?;
+    let mut text = String::new();
+    for part in rest.components() {
+        if !text.is_empty() {
+            text.push('/');
+        }
+        text.push_str(part.as_os_str().to_str()?);
+    }
+    if text.is_empty() {
+        return None;
+    }
+    Some(if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
+    })
 }
 
 /// Where the game is installed: `--dayz` or the Steam install.
@@ -205,11 +320,13 @@ fn locate_mods(
         reported.skipped_aliases(unread);
     }
     unique_names(&mut mods);
+    let ids = source_ids(ctx.dayz.is_some(), &game, &mods);
     Ok(Located {
         scripts_pbo,
         game,
         build,
         mods,
+        ids,
     })
 }
 
@@ -1043,4 +1160,149 @@ pub fn config_answer(
     }
     lines.extend(config_query::render_text(&answer, max));
     Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::{ModSource, ModSpec, SourceId, catalogue_key, resolve_mod, source_ids};
+    use crate::api::steam::Branch;
+
+    /// The key of a catalogue of the stable branch, without names, for the sources `ids`.
+    fn key(ids: &[SourceId]) -> String {
+        catalogue_key(Branch::Stable, false, &[], ids)
+    }
+
+    #[test]
+    fn two_different_lists_of_sources_never_give_the_same_key() {
+        let lists: Vec<Vec<SourceId>> = vec![
+            vec![],
+            vec![SourceId::Steam],
+            vec![SourceId::Steam, SourceId::Steam],
+            vec![SourceId::Dayz("game".into())],
+            vec![SourceId::Dayz("g".into()), SourceId::Dayz("ame".into())],
+            vec![SourceId::Workshop(1)],
+            vec![SourceId::Workshop(2)],
+            vec![SourceId::Workshop(1), SourceId::Workshop(2)],
+            vec![SourceId::Workshop(2), SourceId::Workshop(1)],
+            vec![SourceId::InGame("a".to_string())],
+            vec![
+                SourceId::InGame("a".to_string()),
+                SourceId::InGame("b".to_string()),
+            ],
+            vec![SourceId::InGame("ab".to_string())],
+            // the parts of two sources would run together without a length in front of each one
+            vec![SourceId::InGame("ain-gameb".to_string())],
+            vec![SourceId::Folder("a".into())],
+            vec![SourceId::Folder("a".into()), SourceId::Folder("b".into())],
+            vec![SourceId::Folder("ab".into())],
+            vec![SourceId::Folder("afolderb".into())],
+            vec![
+                SourceId::Folder("a".into()),
+                SourceId::InGame("b".to_string()),
+            ],
+        ];
+        let keys: Vec<String> = lists.iter().map(|ids| key(ids)).collect();
+        for (at, one) in keys.iter().enumerate() {
+            for (other, two) in keys.iter().enumerate() {
+                if at == other {
+                    continue;
+                }
+                assert_ne!(
+                    one,
+                    two,
+                    "{:?} and {:?} give the same key",
+                    lists.get(at),
+                    lists.get(other)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_of_the_selection_is_no_source() {
+        let named = catalogue_key(Branch::Stable, false, &["steam".to_string()], &[]);
+        assert_ne!(named, key(&[SourceId::Steam]));
+    }
+
+    /// A mod in the folder `dir`, with a workshop id or without one.
+    fn source(dir: &Path, workshop: Option<u64>) -> ModSource {
+        fs::create_dir_all(dir.join("addons")).unwrap();
+        let mut source =
+            resolve_mod(&ModSpec::Dir(dir.to_path_buf()), Branch::Stable, &[]).unwrap();
+        // as an alias has it: the folder that the user or Steam names
+        source.dir = dir.to_path_buf();
+        source.workshop = workshop;
+        source
+    }
+
+    #[test]
+    fn a_mod_is_its_workshop_id_or_its_path_below_the_game_or_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let ids = |game: &str, dayz: bool| {
+            let game = root.join(game);
+            let (inside, other) = (game.join("mods/@inside"), root.join("@other"));
+            let mods = [
+                source(&inside, None),
+                source(&other, None),
+                source(&inside, Some(7)),
+            ];
+            source_ids(dayz, &game, &mods)
+        };
+        let mods = [
+            SourceId::InGame("mods/@inside".to_string()),
+            SourceId::Folder(root.join("@other")),
+            SourceId::Workshop(7),
+        ];
+        let first = ids("first", false);
+        assert_eq!(first[0], SourceId::Steam);
+        assert_eq!(first[1..], mods);
+        // a Steam game in another folder has the same sources
+        assert_eq!(ids("second", false), first);
+        // a game of `--dayz` is its folder
+        let dayz = ids("second", true);
+        assert_eq!(dayz[0], SourceId::Dayz(root.join("second")));
+        assert_eq!(dayz[1..], mods);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_is_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let game = root.join("game");
+        fs::create_dir_all(game.join("@inside")).unwrap();
+        std::os::unix::fs::symlink(&game, root.join("link")).unwrap();
+        let link = root.join("link");
+        assert_eq!(
+            source_ids(true, &link, &[source(&game.join("@inside"), None)]),
+            source_ids(true, &game, &[source(&link.join("@inside"), None)])
+        );
+    }
+
+    #[test]
+    fn the_names_of_a_selection_do_not_run_together() {
+        let two = catalogue_key(
+            Branch::Stable,
+            false,
+            &["a".to_string(), "b".to_string()],
+            &[],
+        );
+        let one = catalogue_key(Branch::Stable, false, &["ab".to_string()], &[]);
+        assert_ne!(two, one);
+    }
+
+    #[test]
+    fn the_branch_and_the_selection_are_a_part_of_the_key() {
+        let stable = catalogue_key(Branch::Stable, false, &[], &[]);
+        assert_ne!(stable, catalogue_key(Branch::Experimental, false, &[], &[]));
+        assert_ne!(stable, catalogue_key(Branch::Stable, true, &[], &[]));
+        assert_ne!(
+            stable,
+            catalogue_key(Branch::Stable, false, &["a".to_string()], &[])
+        );
+    }
 }

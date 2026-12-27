@@ -216,6 +216,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- `sheet`: a list of pictures that cannot name its files records a hash of the PBOs with the name of their source and
+  their path below it, and not their folder. So a game or a mod that moves keeps the list (#228).
 - The module `building` has the same result on every machine. It calls `libm` for the lengths and angles of the
   shape, and not the functions of `f64` whose last bit Rust does not specify (#217).
 - `building`: the height and the depth of a shape come from the corners of the triangles that count. A point that no
