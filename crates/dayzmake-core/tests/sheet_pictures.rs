@@ -1007,3 +1007,500 @@ fn a_model_that_needs_too_much_work_has_no_pictures() {
         .with_max_work(200_000);
     assert_eq!(run(&loaded, &[WALL], large).0[WALL].pictures.len(), 1);
 }
+
+/// One run of `models` with `threads` threads: the records and the warnings.
+fn run_threads(loaded: &Loaded, models: &[&str], options: PictureOptions, threads: usize) -> Run {
+    let models: Vec<String> = models.iter().map(ToString::to_string).collect();
+    let mut records = BTreeMap::new();
+    let mut warnings = Warnings::new();
+    sheet(
+        loaded,
+        &models,
+        &SheetOptions::default()
+            .with_threads(threads)
+            .with_pictures(options),
+        &mut |record| {
+            records.insert(record.model.clone(), record);
+            Ok(())
+        },
+        &mut warnings,
+    )
+    .unwrap();
+    (records, warnings.into_warnings())
+}
+
+/// An MLOD model without a triangle that has one proxy at x = 3 m for each of `proxies`: only the reading of the
+/// proxy models costs work.
+fn proxy_only(proxies: &[&str]) -> Vec<u8> {
+    let mut lod = LOD::new(1.0);
+    for proxy in proxies {
+        let placement = ProxyPlacement::at([3.0, 0.0, 0.0]).with_size(1.0);
+        lod.add_proxy(&format!("\\{proxy}"), 1, &placement).unwrap();
+    }
+    let mut p3d = P3D::new(257);
+    p3d.lods.push(lod);
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    bytes
+}
+
+/// An MLOD model of `count` points at one place without a face, with one proxy at x = 3 m for each of `proxies`:
+/// its bytes are what the reading of it costs, and no triangle draws work.
+fn wide(count: usize, proxies: &[&str]) -> Vec<u8> {
+    let mut lod = LOD::new(1.0);
+    for _ in 0..count {
+        lod.points.push(Point::new());
+    }
+    for proxy in proxies {
+        let placement = ProxyPlacement::at([3.0, 0.0, 0.0]).with_size(1.0);
+        lod.add_proxy(&format!("\\{proxy}"), 1, &placement).unwrap();
+    }
+    let mut p3d = P3D::new(257);
+    p3d.lods.push(lod);
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    bytes
+}
+
+/// [`model`] with one proxy more at x = 3 m for each of `proxies`.
+fn with_proxies(bytes: &[u8], proxies: &[&str]) -> Vec<u8> {
+    let mut p3d = P3D::read(&mut Cursor::new(bytes)).unwrap();
+    let lod = &mut p3d.lods[0];
+    for proxy in proxies {
+        let placement = ProxyPlacement::at([3.0, 0.0, 0.0]).with_size(1.0);
+        lod.add_proxy(&format!("\\{proxy}"), 1, &placement).unwrap();
+    }
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    bytes
+}
+
+/// The JSON of the list of `model` in the folder `dir`: what a later run reads.
+fn list_text(dir: &Path, model: &str) -> String {
+    let needle = format!("\"model\":\"{}\"", model.replace('\\', "\\\\"));
+    let mut found: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .map(|path| fs::read_to_string(path).unwrap())
+        .filter(|text| text.contains(&needle))
+        .collect();
+    assert_eq!(found.len(), 1, "the list of {model}");
+    found.remove(0)
+}
+
+const ONE: &str = "dz\\game\\one.p3d";
+const HEAVY_A: &str = "dz\\heavy\\a.p3d";
+const HEAVY_B: &str = "dz\\heavy\\b.p3d";
+const HEAVY_C: &str = "dz\\extra\\c.p3d";
+
+/// The work limit of the mod of the tests: more than one `.p3d` file of the proxy, and less than the four models
+/// of the mod have together.
+const TIGHT: u64 = 4_000;
+
+/// The problem of a model that is over its part of the work limit of its mod.
+const OVER: &str = "no pictures: the pictures of the model need too much work: more than its part of the work \
+                    limit of its mod";
+
+/// The problem of a model of the game that is over the work limit of a game model with proxy models of a mod.
+const OVER_GAME: &str = "no pictures: the pictures of the model need too much work: more than the limit of a game \
+                         model with proxy models of a mod";
+
+impl Install {
+    /// A game with only its config, and the folders of a test.
+    fn empty() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        write_pbo(
+            &game,
+            "config.pbo",
+            "dz\\cfg",
+            &[("config.cpp", &b"class CfgVehicles {};"[..])],
+        );
+        fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        let pictures = tmp.path().join("pictures");
+        Install {
+            tmp,
+            game,
+            pictures,
+        }
+    }
+
+    /// The folder of the mod `@heavy`.
+    fn mod_dir(&self) -> PathBuf {
+        self.tmp.path().join("@heavy")
+    }
+
+    /// A game with one model `dz\game\one.p3d`, and a mod `@heavy` with the models `dz\heavy\a.p3d` and
+    /// `dz\heavy\b.p3d`. The model of the game has the two proxies that the mod has, and the models of the mod
+    /// share one of them. Each proxy has `points` points, so it costs about 12 bytes for a point to read, and no
+    /// triangle draws work.
+    fn of_shared_proxies(points: usize) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        write_pbo(
+            &game,
+            "config.pbo",
+            "dz\\cfg",
+            &[("config.cpp", &b"class CfgVehicles {};"[..])],
+        );
+        write_pbo(
+            &game,
+            "game.pbo",
+            "dz\\game",
+            &[(
+                "one.p3d",
+                &proxy_only(&["dz\\data\\part", "dz\\data\\part2"]),
+            )],
+        );
+        let mod_dir = tmp.path().join("@heavy");
+        write_pbo(
+            &mod_dir,
+            "heavy.pbo",
+            "dz\\heavy",
+            &[
+                ("a.p3d", &proxy_only(&["dz\\data\\part"])),
+                ("b.p3d", &proxy_only(&["dz\\data\\part"])),
+            ],
+        );
+        let part = wide(points, &[]);
+        write_pbo(
+            &mod_dir,
+            "parts.pbo",
+            "dz\\data",
+            &[("part.p3d", &part), ("part2.p3d", &part)],
+        );
+        fs::create_dir_all(tmp.path().join("cache")).unwrap();
+        let pictures = tmp.path().join("pictures");
+        Install {
+            tmp,
+            game,
+            pictures,
+        }
+    }
+
+    /// A game with only its config, and a mod `@heavy` with the model `dz\heavy\a.p3d` of `points` points, which
+    /// has the two proxies `dz\data\part.p3d` and `dz\data\part2.p3d`, and the model `dz\heavy\b.p3d`, which has
+    /// `dz\data\part.p3d` as its proxy. Each proxy model has 500 points.
+    fn of_a_heavy_model(points: usize) -> Self {
+        let install = Self::empty();
+        let mod_dir = install.mod_dir();
+        write_pbo(
+            &mod_dir,
+            "heavy.pbo",
+            "dz\\heavy",
+            &[
+                (
+                    "a.p3d",
+                    &wide(points, &["dz\\data\\part", "dz\\data\\part2"]),
+                ),
+                ("b.p3d", &proxy_only(&["dz\\data\\part"])),
+            ],
+        );
+        let part = wide(500, &[]);
+        write_pbo(
+            &mod_dir,
+            "parts.pbo",
+            "dz\\data",
+            &[("part.p3d", &part), ("part2.p3d", &part)],
+        );
+        install
+    }
+
+    /// A game with the texture `dz\data\red_co.paa`, and a mod `@heavy` with the model `dz\heavy\a.p3d`, a face of
+    /// 2 m with the red texture and the proxy `dz\data\part.p3d` of `points` points.
+    fn of_a_model_over_both_limits(points: usize) -> Self {
+        let install = Self::empty();
+        write_pbo(
+            &install.game,
+            "textures.pbo",
+            "dz\\textures",
+            &[("red_co.paa", &paa(RED))],
+        );
+        let mod_dir = install.mod_dir();
+        write_pbo(
+            &mod_dir,
+            "heavy.pbo",
+            "dz\\heavy",
+            &[(
+                "a.p3d",
+                &with_proxies(
+                    &model("dz\\textures\\red_co.paa", None),
+                    &["dz\\data\\part"],
+                ),
+            )],
+        );
+        write_pbo(
+            &mod_dir,
+            "parts.pbo",
+            "dz\\data",
+            &[("part.p3d", &wide(points, &[]))],
+        );
+        install
+    }
+
+    /// A game with the texture `dz\data\red_co.paa`, and a mod `@heavy` with the model `dz\heavy\a.p3d` of
+    /// `points` points, which has the proxy `dz\data\red.p3d`: a face of 2 m with the red texture.
+    fn of_a_wide_model_with_a_red_proxy(points: usize) -> Self {
+        let install = Self::empty();
+        write_pbo(
+            &install.game,
+            "textures.pbo",
+            "dz\\textures",
+            &[("red_co.paa", &paa(RED))],
+        );
+        let mod_dir = install.mod_dir();
+        write_pbo(
+            &mod_dir,
+            "heavy.pbo",
+            "dz\\heavy",
+            &[(
+                "a.p3d",
+                &with_points(
+                    &with_points(&wide(points, &["dz\\data\\red"]), points),
+                    points,
+                ),
+            )],
+        );
+        write_pbo(
+            &mod_dir,
+            "red.pbo",
+            "dz\\data",
+            &[("red.p3d", &model("dz\\textures\\red_co.paa", None))],
+        );
+        install
+    }
+
+    /// A game with the model `dz\game\one.p3d`, which has the proxies `dz\data\part.p3d`, a model of `points`
+    /// points of the game, and `dz\broken\bad.p3d`, and a mod `@heavy` with the damaged `dz\broken\bad.p3d`.
+    fn of_a_damaged_p3d_of_a_mod(points: usize) -> Self {
+        let install = Self::empty();
+        write_pbo(
+            &install.game,
+            "data.pbo",
+            "dz\\data",
+            &[("part.p3d", &wide(points, &[]))],
+        );
+        write_pbo(
+            &install.game,
+            "game.pbo",
+            "dz\\game",
+            &[(
+                "one.p3d",
+                &proxy_only(&["dz\\data\\part", "dz\\broken\\bad"]),
+            )],
+        );
+        write_pbo(
+            &install.mod_dir(),
+            "broken.pbo",
+            "dz\\broken",
+            &[("bad.p3d", b"no model")],
+        );
+        install
+    }
+}
+
+#[test]
+fn the_p3d_files_of_a_mod_are_over_the_work_limit_of_its_models() {
+    let install = Install::of_shared_proxies(500);
+    // the proxy alone is over the part of each model of the mod
+    assert!(wide(500, &[]).len() > usize::try_from(TIGHT).unwrap());
+    let loaded = install.load_mods(&["@heavy"]);
+    let (records, _) = run_threads(
+        &loaded,
+        &[HEAVY_A, HEAVY_B],
+        install.options().with_max_mod_work(TIGHT),
+        1,
+    );
+    for model in [HEAVY_A, HEAVY_B] {
+        let record = &records[model];
+        assert_eq!(record.pictures, [], "{model}");
+        assert_eq!(record.picture_state, PictureState::Failed, "{model}");
+        assert_eq!(record.problems.last().unwrap(), OVER, "{model}");
+    }
+}
+
+#[test]
+fn the_work_limit_of_a_mod_is_the_same_for_each_thread_count_and_selection() {
+    let install = Install::of_shared_proxies(500);
+    let loaded = install.load_mods(&["@heavy"]);
+    let models = [HEAVY_A, HEAVY_B];
+    let tight = || install.options().with_max_mod_work(TIGHT);
+    let first = run_threads(&loaded, &models, tight(), 1);
+    // another folder, so that the first run does not store its lists for this one
+    let mut four = tight();
+    four.dir = install.pictures.join("four threads");
+    assert_eq!(run_threads(&loaded, &models, four, 4), first);
+    // the part of a model is that of its mod, not that of the selection
+    let mut alone = tight();
+    alone.dir = install.pictures.join("one model");
+    assert_eq!(
+        run_threads(&loaded, &[HEAVY_A], alone, 1).0[HEAVY_A],
+        first.0[HEAVY_A]
+    );
+    // half of the lists stored: the same records, and only the model without a list is drawn again
+    install.age_lists();
+    let lists = install.files("json");
+    assert_eq!(lists.len(), 2);
+    fs::remove_file(&lists[0]).unwrap();
+    assert_eq!(run_threads(&loaded, &models, tight(), 4), first);
+    assert_eq!(install.written(), 1);
+}
+
+#[test]
+fn a_model_that_a_mod_gets_does_not_draw_its_siblings_again() {
+    let install = Install::of_shared_proxies(500);
+    let models = [HEAVY_A, HEAVY_B];
+    let loaded = install.load_mods(&["@heavy"]);
+    let first = run_threads(&loaded, &models, install.options(), 1);
+    assert_eq!(first.0[HEAVY_A].pictures.len(), 6, "{:?}", first.0[HEAVY_A]);
+    install.age_lists();
+    // one model more in the mod: the part of each model is smaller, and no verdict changes
+    write_pbo(
+        &install.tmp.path().join("@heavy"),
+        "more.pbo",
+        "dz\\extra",
+        &[("c.p3d", &proxy_only(&["dz\\data\\part"]))],
+    );
+    let loaded = install.load_mods(&["@heavy"]);
+    let second = run_threads(&loaded, &[HEAVY_A, HEAVY_B, HEAVY_C], install.options(), 1);
+    assert_eq!(
+        second.0[HEAVY_C].pictures.len(),
+        6,
+        "{:?}",
+        second.0[HEAVY_C]
+    );
+    assert_eq!(install.written(), 1);
+    assert_eq!(second.0[HEAVY_A], first.0[HEAVY_A]);
+    assert_eq!(second.0[HEAVY_B], first.0[HEAVY_B]);
+}
+
+#[test]
+fn a_model_of_the_game_has_no_work_limit_of_a_mod() {
+    let install = Install::of_shared_proxies(500);
+    // the game has no proxy for the model, so only its own file counts
+    let (records, _) = run_threads(
+        &install.load(),
+        &[ONE],
+        install.options().with_max_mod_work(1),
+        1,
+    );
+    assert_eq!(records[ONE].picture_state, PictureState::Drawn);
+    assert_eq!(records[ONE].pictures.len(), 6);
+    assert!(records[ONE].problems.is_empty(), "{:?}", records[ONE]);
+    // a model of a mod with the same options has no pictures
+    let mut heavy = install.options().with_max_mod_work(1);
+    heavy.dir = install.pictures.join("one mod");
+    let (records, _) = run_threads(&install.load_mods(&["@heavy"]), &[HEAVY_A], heavy, 1);
+    assert_eq!(records[HEAVY_A].pictures, []);
+}
+
+#[test]
+fn a_proxy_model_of_the_cache_does_not_change_the_list_of_a_model_over_its_part() {
+    let install = Install::of_a_heavy_model(2_500);
+    let loaded = install.load_mods(&["@heavy"]);
+    // four models of the mod: the part of each is a quarter of 40 000
+    let loose = || install.options().with_max_mod_work(40_000);
+    // the cache of the run starts empty, and the model reads no `.p3d` file of it: its own bytes are over its part
+    let (records, _) = run_threads(&loaded, &[HEAVY_A], loose(), 1);
+    assert_eq!(records[HEAVY_A].problems.last().unwrap(), OVER);
+    let empty = list_text(&install.pictures, HEAVY_A);
+    // the other model of the mod reads the first proxy model before it, so that the cache has it. The drawing of
+    // the model over its part must stop at the same place and count the same bytes.
+    let mut shared = loose();
+    shared.dir = install.pictures.join("shared proxies");
+    let (records, _) = run_threads(&loaded, &[HEAVY_B, HEAVY_A], shared.clone(), 1);
+    assert_eq!(records[HEAVY_B].picture_state, PictureState::Drawn);
+    assert_eq!(records[HEAVY_A].problems.last().unwrap(), OVER);
+    assert_eq!(list_text(&shared.dir, HEAVY_A), empty);
+}
+
+#[test]
+fn a_model_over_both_limits_is_no_drawing_of_a_second_run() {
+    let install = Install::of_a_model_over_both_limits(500);
+    let loaded = install.load_mods(&["@heavy"]);
+    let both = || install.options().with_max_work(1).with_max_mod_work(TIGHT);
+    let (records, _) = run_threads(&loaded, &[HEAVY_A], both(), 1);
+    // the part of its mod comes first: the limit of one model is over it too, and a list keeps the verdict of the
+    // part, so that the next run finds it again
+    assert_eq!(records[HEAVY_A].problems.last().unwrap(), OVER);
+    install.age_lists();
+    let (again, _) = run_threads(&loaded, &[HEAVY_A], both(), 1);
+    assert_eq!(install.written(), 0);
+    assert_eq!(again[HEAVY_A], records[HEAVY_A]);
+}
+
+#[test]
+fn the_work_limit_of_a_mod_grows_with_the_pixels_of_the_pictures() {
+    let install = Install::of_a_wide_model_with_a_red_proxy(65_535);
+    let loaded = install.load_mods(&["@heavy"]);
+    // two models of the mod: the part of each is 1 400 000 for pictures of 400 pixels and 5 600 000 for pictures of
+    // 800, and the bytes of the model alone are between them
+    let loose = || {
+        install
+            .options()
+            .with_shots(vec![Shot::SIX[0]])
+            .with_max_mod_work(2_800_000)
+    };
+    let (records, _) = run_threads(&loaded, &[HEAVY_A], loose(), 1);
+    assert_eq!(records[HEAVY_A].problems.last().unwrap(), OVER);
+    // larger pictures: the limit grows with their pixels, so the same bytes are below it
+    let mut large = loose().with_render(RenderOptions::new(800, 800, None));
+    large.dir = install.pictures.join("800 pixels");
+    let (records, _) = run_threads(&loaded, &[HEAVY_A], large.clone(), 1);
+    let record = &records[HEAVY_A];
+    assert_eq!(record.problems, Vec::<String>::new());
+    assert_eq!(record.pictures.len(), 1);
+    // the proxy model is read and drawn: without it the picture shows no red
+    assert!(shows(record, 0), "{:?}", record.problems);
+    let text = list_text(&large.dir, HEAVY_A);
+    assert!(!text.contains("\"failed\":true"), "{text}");
+}
+
+/// [`wide`] with a Geometry LOD of `count` points more: the file is larger, and no triangle draws work.
+fn with_points(bytes: &[u8], count: usize) -> Vec<u8> {
+    let mut p3d = P3D::read(&mut Cursor::new(bytes)).unwrap();
+    let mut lod = LOD::new(1.0e13);
+    for _ in 0..count {
+        lod.points.push(Point::new());
+    }
+    p3d.lods.push(lod);
+    let mut bytes = Vec::new();
+    p3d.write(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn a_p3d_file_of_a_mod_that_is_located_only_counts_for_a_model_of_the_game() {
+    let install = Install::of_a_damaged_p3d_of_a_mod(25_000);
+    let loaded = install.load_mods(&["@heavy"]);
+    let options = || install.options().with_max_work(1_000_000);
+    // the work of the model is over a quarter of the limit of one model, and it reads no `.p3d` file of a mod: the
+    // damaged one is only located
+    let (records, _) = run_threads(&loaded, &[ONE], options(), 1);
+    assert_eq!(records[ONE].pictures, []);
+    assert_eq!(records[ONE].problems.last().unwrap(), OVER_GAME);
+    install.age_lists();
+    let (again, _) = run_threads(&loaded, &[ONE], options(), 1);
+    assert_eq!(install.written(), 0);
+    assert_eq!(again[ONE], records[ONE]);
+}
+
+#[test]
+fn a_model_of_the_game_keeps_the_limit_of_a_game_model_with_proxies_of_a_mod() {
+    let install = Install::of_shared_proxies(500);
+    let loaded = install.load_mods(&["@heavy"]);
+    // the part of a model of this mod would leave this model of the game without pictures
+    let (records, _) = run_threads(&loaded, &[ONE], install.options().with_max_mod_work(1), 1);
+    assert_eq!(records[ONE].picture_state, PictureState::Drawn);
+    assert_eq!(
+        records[ONE].pictures.len(),
+        6,
+        "{:?}",
+        records[ONE].problems
+    );
+    assert_eq!(records[ONE].problems, Vec::<String>::new());
+}

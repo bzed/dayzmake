@@ -1214,8 +1214,22 @@ about five times what the largest model of the game needs. A model above the lim
 why. The limit counts work and not time, so it is the same on each computer. [`model render`](#dayzmake-model-render)
 limits the work of one picture only, so it can still draw many of these models.
 
-There is no such limit for a whole mod or a whole run. A hostile mod with many models just below the limit can keep
-the processor busy for hours. Give only mods that you trust to `-m`.
+The models of one mod have a second limit: the work of all of them together. Each model of the mod gets an equal part:
+the limit divided by the number of model files of the mod. A model above its part has no pictures, and its page says
+why. The part does not depend on the number of threads, on the names of the selection or on the pictures that are
+stored. So the same input gives the same pictures. When a mod gets one model more, the command
+draws a model that the mod had only when the smaller part changes whether that model has pictures.
+
+A model of the game that draws a proxy model of a mod has a quarter of the limit of one model instead, which is 2^27
+by default and more than each model of the game needs. Such a model loses its pictures only when the proxy models of
+the mod take it above that quarter. A model
+of the game that draws no `.p3d` file of a mod has the limit of one model only.
+
+A proxy model that many models use is read once for the whole run. The run keeps at most 64 MiB of proxy models,
+with at most 16 MiB for one file, and it removes the file that was used longest ago first.
+
+There is no such limit for the whole run. A mod with many models that are each below their part can still keep the
+processor busy for a long time. Give only mods that you trust to `-m`.
 
 ### The folder of a sheet
 

@@ -3,11 +3,20 @@
 //!
 //! The list of a model is a JSON file in [`PictureOptions::dir`]. It has a hash of the options and of the versions,
 //! the game path of each file that the drawing asked for with the PBO, its size and time and the place of the file
-//! in it (or "not found"), the proxies that were left out, the warnings and the names of the pictures. A picture is
-//! a lossless WebP file, named by the SHA-1 of its content.
+//! in it (or "not found"), the proxies that were left out, the warnings, the work of the drawing and the names of
+//! the pictures. A picture is a lossless WebP file, named by the SHA-1 of its content.
 //!
-//! The drawing work of one model has a limit, [`PictureOptions::max_work`], which grows with the size of the pictures.
-//! A model above it has no pictures, and its record has a problem that says so.
+//! The drawing work of one model has a limit, [`PictureOptions::max_work`], which grows with the size of the
+//! pictures. A model above it has no pictures, and its record has a problem that says so.
+//!
+//! The models of one mod share a second limit, [`PictureOptions::max_mod_work`]: each of them gets an equal part of
+//! it, the limit divided by the number of model files of its mod. The part comes from the catalogue and not from the
+//! selection, the threads or the stored pictures, so the same inputs give the same pictures. A model of the game
+//! that draws a `.p3d` file of a mod has [`GAME_LIMIT_PART`] of [`PictureOptions::max_work`] instead, and not a part
+//! of the limit of the mod. A model above its limit has no pictures too.
+//!
+//! The bytes of each proxy model are read once for the models of a run ([`ProxyCache`]), also with several
+//! threads. A hit gives the same bytes as a reading, so it changes no picture and no list.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -19,6 +28,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
+use super::proxies::ProxyCache;
 use super::record::{Indexed, ModelRecord, PictureState, file_changed, is_indexed, problem};
 use crate::error::printable;
 use crate::image::ImageFormat;
@@ -34,7 +44,7 @@ use crate::render::{
 use crate::warning::WarningSink;
 
 /// The version of the lists. Bump it when what a list means changes.
-const LIST_FORMAT: u32 = 1;
+const LIST_FORMAT: u32 = 2;
 /// The most bytes of a list that is read; no drawing gives more.
 const MAX_LIST: u64 = 4 * 1024 * 1024;
 /// A picture that no list names stays this long: another program can be about to name it.
@@ -45,10 +55,28 @@ const RENEW_AGE: Duration = Duration::from_mins(5);
 const OLD_TEMP: Duration = Duration::from_hours(1);
 /// The default of [`PictureOptions::max_work`]: about five times the most that a model of the game needs.
 const MAX_MODEL_WORK: u64 = 1 << 29;
+/// The default of [`PictureOptions::max_mod_work`]: 512 times the limit of one model, which is far more than
+/// the models of one mod of the game need together.
+const MAX_MOD_WORK: u64 = 1 << 38;
 /// The pixels of the picture that [`PictureOptions::max_work`] counts for.
 const WORK_PIXELS: f64 = 400.0 * 400.0;
 /// The length of a name without its extension: a SHA-1 as hex digits.
 const NAME: usize = 40;
+/// The name of the source of the game.
+const VANILLA: &str = "vanilla";
+/// Why a model of a mod has no pictures: the shots and the `.p3d` files of the drawing need more work than its part
+/// of [`PictureOptions::max_mod_work`] allows. The text has no number: the part changes with the models of the mod.
+const MOD_WORK: &str = "the pictures of the model need too much work: more than its part of the work limit of its \
+                        mod";
+/// Why a model of the game has no pictures: it draws a `.p3d` file of a mod, and the shots and the `.p3d` files of
+/// its drawing need more work than [`GAME_LIMIT_PART`] of [`PictureOptions::max_work`] allows.
+const GAME_WORK: &str = "the pictures of the model need too much work: more than the limit of a game model with \
+                         proxy models of a mod";
+/// Why a proxy model is not read: the work of the model is over a limit of work already.
+const STOP_WORK: &str = "the work limit of the model is reached";
+/// The part of [`PictureOptions::max_work`] that a model of the game may take while it draws a `.p3d` file of a
+/// mod: a quarter, which is 2^27 by default and more than each model of the game needs.
+const GAME_LIMIT_PART: u64 = 4;
 
 /// One picture of each model: a view and a turn of the camera.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +159,23 @@ pub struct PictureOptions {
     /// limit grows with their pixels. The default, 2^29, is about five times what the largest model of the game
     /// needs.
     pub max_work: u64,
+    /// The most work that the models of one mod may take together, in the unit of [`PictureOptions::max_work`].
+    ///
+    /// Each model of the mod gets an equal part: the limit divided by the number of model files of the mod, which is
+    /// the number of model files that the source of the model wins in the catalogue, and not the number of models of
+    /// the selection. A model of a mod with 10 model files gets a tenth of the limit, whatever the threads of the run
+    /// and whatever pictures are stored. So the same inputs give the same pictures.
+    ///
+    /// A model of a mod has this limit. The work of a model for it is the work of all its shots and the bytes of the
+    /// `.p3d` files of its drawing, and the bytes alone stop the reading of more proxy models. A model over its part
+    /// has no pictures, and its record names this limit.
+    ///
+    /// A model of the game does not have it. A model whose source is `vanilla` that draws a `.p3d` file of a mod has
+    /// a quarter of [`PictureOptions::max_work`] instead, which is 2^27 by default and more than each model of the
+    /// game needs. A model of the game that draws no
+    /// `.p3d` file of a mod has only [`PictureOptions::max_work`]. The default, 2^38, is 512 times the limit of one
+    /// model.
+    pub max_mod_work: u64,
 }
 
 impl PictureOptions {
@@ -145,6 +190,7 @@ impl PictureOptions {
             refresh: false,
             draw: true,
             max_work: MAX_MODEL_WORK,
+            max_mod_work: MAX_MOD_WORK,
         }
     }
 
@@ -176,6 +222,13 @@ impl PictureOptions {
         self
     }
 
+    /// Sets [`PictureOptions::max_mod_work`].
+    #[must_use]
+    pub fn with_max_mod_work(mut self, max_mod_work: u64) -> Self {
+        self.max_mod_work = max_mod_work;
+        self
+    }
+
     /// Sets [`PictureOptions::draw`].
     #[must_use]
     pub fn with_draw(mut self, draw: bool) -> Self {
@@ -195,25 +248,58 @@ impl PictureOptions {
         Ok(())
     }
 
-    /// An error when the pictures of the scene need more work than [`PictureOptions::max_work`] together.
-    fn check_work(&self, scene: &Scene) -> Result<(), Error> {
+    /// `work` grown by the pixels of a picture: a limit that is for pictures of 400 x 400 pixels counts more for
+    /// larger ones.
+    fn grown(&self, work: u64) -> f64 {
         let pixels = f64::from(self.render.width) * f64::from(self.render.height);
         #[expect(
             clippy::cast_precision_loss,
             reason = "a limit; the last digits do not matter"
         )]
-        let limit = self.max_work as f64 * (pixels / WORK_PIXELS).max(1.0);
+        let grown = work as f64 * (pixels / WORK_PIXELS).max(1.0);
+        grown
+    }
+
+    /// The work of all shots of `scene`, and the work that a list stores for them and for the `bytes` of the
+    /// `.p3d` files of the drawing.
+    fn work_of(&self, scene: &Scene, bytes: u64) -> Result<(f64, u64), Error> {
         let mut work = 0.0;
         for shot in &self.shots {
             work += render_work(scene, &self.render_of(*shot))?;
-            if work > limit {
-                return Err(error!(
-                    "the pictures of the model need too much work: more than {limit:.0} samples and rows (the \
-                     work limit of a model)"
-                ));
-            }
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a count of bytes; the last digits do not matter for a limit"
+        )]
+        let total = whole(work + bytes as f64);
+        Ok((work, total))
+    }
+
+    /// An error when the shots of a model need more work than [`PictureOptions::max_work`] allows.
+    fn check_work(&self, shots: f64) -> Result<(), Error> {
+        let limit = self.grown(self.max_work);
+        if shots > limit {
+            return Err(error!(
+                "the pictures of the model need too much work: more than {limit:.0} samples and rows (the \
+                 work limit of a model)"
+            ));
         }
         Ok(())
+    }
+
+    /// The pictures of the shots of `scene`, as lossless WebP files.
+    fn pictures_of(&self, scene: &Scene) -> Result<Vec<Vec<u8>>, Error> {
+        self.shots
+            .iter()
+            .map(|shot| {
+                let image = render(scene, &self.render_of(*shot))?;
+                let mut bytes = Cursor::new(Vec::new());
+                image
+                    .write_to(&mut bytes, ImageFormat::WebP)
+                    .map_err(|why| error!("cannot encode the picture: {why}"))?;
+                Ok(bytes.into_inner())
+            })
+            .collect()
     }
 
     fn render_of(&self, shot: Shot) -> RenderOptions {
@@ -221,6 +307,54 @@ impl PictureOptions {
         options.view = Some(shot.view);
         options
     }
+}
+
+/// `work` as the whole number that a list stores and that the limit of a mod reads: the same for each run of the
+/// same drawing.
+fn whole(work: f64) -> u64 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a sum of counts; a value above u64::MAX is over each limit"
+    )]
+    let whole = work.ceil() as u64;
+    whole
+}
+
+/// The work that a list stores, as a number that a limit is compared with.
+fn counted(work: u64) -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a limit; the last digits do not matter"
+    )]
+    let counted = work as f64;
+    counted
+}
+
+/// The limit of work that comes from a mod, which a drawing can be over. It names the limit in the problem of the
+/// model, and a list keeps it, so that a run does not find the verdict in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Above {
+    /// The model is one of a mod, and it is over its part of [`PictureOptions::max_mod_work`].
+    Part,
+    /// The model is one of the game, and it is over [`GAME_LIMIT_PART`] of [`PictureOptions::max_work`] because it
+    /// draws a `.p3d` file of a mod.
+    Game,
+}
+
+impl Above {
+    /// Why a model that is over this limit has no pictures.
+    fn why(self) -> &'static str {
+        match self {
+            Self::Part => MOD_WORK,
+            Self::Game => GAME_WORK,
+        }
+    }
+}
+
+/// Whether `source` is a mod: not the game, and not a model that no file wins.
+fn in_a_mod(source: &str) -> bool {
+    !source.is_empty() && source != VANILLA
 }
 
 /// A stored picture of a model.
@@ -411,12 +545,31 @@ struct List {
     warnings: Vec<Noted>,
     /// Why there is no picture.
     failed: Option<String>,
+    /// The limit of work that the drawing was over: [`None`] when it drew, and when it failed for another reason.
+    above: Option<Above>,
     /// For a failure whose list cannot name its files: the hash of [`inputs_hash`], which stands for them.
     inputs: Option<String>,
+    /// The work of the drawing: that of all its shots and the bytes of its `.p3d` files, as [`whole`] gives it.
+    work: u64,
     pictures: Vec<Stored>,
 }
 
 impl List {
+    /// The source of the model file of the drawing; [`None`] when it is not found.
+    fn model_source(&self) -> Option<&str> {
+        match self.files.get(&model_key(&self.model)) {
+            Some(Asked::File { source, .. }) => Some(source),
+            _ => None,
+        }
+    }
+
+    /// Whether a `.p3d` file of the drawing is from a mod, read or not.
+    fn p3d_of_a_mod(&self) -> bool {
+        self.files.iter().any(|(path, asked)| {
+            is_model(path) && matches!(asked, Asked::File { source, .. } if in_a_mod(source))
+        })
+    }
+
     /// The list at `path`; [`None`] without one and for one that is damaged.
     fn read(path: &Path) -> Result<Option<Self>, Error> {
         let meta = match fs::metadata(path) {
@@ -538,23 +691,136 @@ fn time_of(meta: &fs::Metadata) -> u128 {
         .map_or(0, |since| since.as_nanos())
 }
 
+/// Whether `path` is the game path of a model: a `.p3d` file.
+fn is_model(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|extension| extension == "p3d")
+}
+
 /// The files of the drawing, with what each was.
 struct Recorder<'r, 'a> {
     assets: &'r mut LookupAssets<'a>,
+    /// The bytes of the proxy models that the run read already.
+    proxies: &'r ProxyCache,
     files: BTreeMap<String, Asked>,
     /// Why the last read failed; it can name a folder of this machine.
     failure: Option<String>,
+    /// The bytes of the `.p3d` files that the drawing read.
+    bytes: u64,
+    /// A `.p3d` file of the drawing is from a mod, read or not.
+    of_a_mod: bool,
+    /// The limit of work that comes from a mod for this model, which says in its text where the limit is.
+    kind: Above,
+    /// [`Recorder::kind`] for the pictures of this drawing, grown by their pixels: the part of a model of a mod, or
+    /// the limit of a model of the game that draws a `.p3d` file of a mod.
+    limit: f64,
+    /// The model itself is from a mod, so the limit of its mod applies from its first proxy.
+    in_mod: bool,
+    /// The game path of the model of the drawing. A model is no proxy of the models of the run, so the run neither
+    /// reads it from the cache nor keeps it there.
+    main: String,
+}
+
+impl Recorder<'_, '_> {
+    /// The limit of work that `work` is over, when a limit of a mod applies to the drawing and `work` is over it.
+    fn over_limit(&self, work: u64) -> Option<Above> {
+        let applies = self.in_mod || self.of_a_mod;
+        (applies && counted(work) > self.limit).then_some(self.kind)
+    }
+
+    /// Notes that a `.p3d` file of the drawing is from a mod. A file counts also when the drawing does not read it:
+    /// the list then says that the model draws a `.p3d` file of a mod, and the next run must apply the same limit.
+    fn note(&mut self, source: &str) {
+        self.of_a_mod = self.of_a_mod || in_a_mod(source);
+    }
+
+    /// Counts the bytes of a `.p3d` file of the drawing, and whether a mod gives them.
+    fn count(&mut self, source: &str, length: usize) {
+        let length = u64::try_from(length).unwrap_or(u64::MAX);
+        self.bytes = self.bytes.saturating_add(length);
+        self.note(source);
+    }
+
+    /// The bytes of the proxy model at `path` that the run read already, when the file is still at the same place.
+    fn shared(&mut self, path: &str) -> Option<Vec<u8>> {
+        let (source, pbo, place, bytes) = {
+            let (entry, place) = self.assets.locate(path)?;
+            let place = place?;
+            let bytes = self.proxies.get(path, place)?;
+            (
+                entry.pbo.source.clone(),
+                entry.pbo.pbo.clone(),
+                place,
+                bytes,
+            )
+        };
+        self.files.insert(
+            path.to_string(),
+            Asked::File {
+                source: source.clone(),
+                pbo,
+                at: Some(place),
+                failed: false,
+            },
+        );
+        self.count(&source, bytes.len());
+        Some(bytes.as_ref().clone())
+    }
+
+    /// The failure of a proxy model that a limit of a mod stops: it is not read. The place of the file goes into
+    /// the list, so that the list stays current while the file does not change.
+    fn refused(&mut self, path: &str) -> Result<Vec<u8>, Error> {
+        let located = self
+            .assets
+            .locate(path)
+            .map(|(entry, place)| (entry.pbo.source.clone(), entry.pbo.pbo.clone(), place));
+        let asked = match located {
+            Some((source, pbo, Some(place))) => {
+                self.note(&source);
+                Asked::File {
+                    source,
+                    pbo,
+                    at: Some(place),
+                    failed: true,
+                }
+            }
+            // the next run reads it again
+            Some((_, _, None)) | None => Asked::NotFound,
+        };
+        self.files.insert(path.to_string(), asked);
+        Err(error!("{STOP_WORK}"))
+    }
 }
 
 impl Assets for Recorder<'_, '_> {
     fn read(&mut self, path: &str) -> Option<Result<Vec<u8>, Error>> {
+        let proxy = is_model(path) && path != self.main;
+        if proxy {
+            // the limit of the mod comes before the cache: a hit counts as many bytes as a reading, so it must not
+            // change where the drawing stops
+            if self.over_limit(self.bytes).is_some() {
+                return Some(self.refused(path));
+            }
+            if let Some(bytes) = self.shared(path) {
+                return Some(Ok(bytes));
+            }
+        }
         let Some((entry, read)) = self.assets.read_located(path) else {
             self.files.insert(path.to_string(), Asked::NotFound);
             return None;
         };
         let (source, pbo) = (entry.pbo.source.clone(), entry.pbo.pbo.clone());
         let (at, read) = match read {
-            Ok((bytes, at)) => (Some(at), Ok(bytes)),
+            Ok((bytes, at)) => {
+                if is_model(path) {
+                    self.count(&source, bytes.len());
+                    if proxy {
+                        self.proxies.keep(path, at, &bytes);
+                    }
+                }
+                (Some(at), Ok(bytes))
+            }
             Err(failed) => {
                 self.failure = Some(failed.why.to_string());
                 // the warnings of the drawing are stored in the list, which names no path of this machine
@@ -567,6 +833,10 @@ impl Assets for Recorder<'_, '_> {
                 (failed.at, Err(why))
             }
         };
+        if is_model(path) {
+            // a damaged `.p3d` file of a mod counts too: a list names it, and the next run applies the same limit
+            self.note(&source);
+        }
         let asked = Asked::File {
             source,
             pbo,
@@ -587,69 +857,83 @@ struct Drawn {
     detail: Option<String>,
 }
 
-/// Draws the shots of the model of `scene_options`.
-fn draw(
-    assets: &mut LookupAssets<'_>,
-    scene_options: &SceneOptions,
-    options: &PictureOptions,
-    key: String,
-    warnings: &mut dyn WarningSink,
-) -> Drawn {
-    let mut recorder = Recorder {
-        assets,
-        files: BTreeMap::new(),
-        failure: None,
-    };
-    let mut sink = Recorded {
-        inner: warnings,
-        kept: Budget::default(),
-    };
-    let path = scene_options.model_path.as_str();
-    let mut skipped = BTreeSet::new();
-    let mut detail = None;
-    let images = match recorder.read(&model_key(path)) {
-        None => Err("model not found".to_string()),
-        Some(Err(_)) => {
-            detail = recorder.failure.take();
-            Err("the model file cannot be read".to_string())
+impl Run<'_> {
+    /// Draws the shots of the model of `scene_options`, whose file is that of the source `source`.
+    fn draw(
+        &self,
+        assets: &mut LookupAssets<'_>,
+        scene_options: &SceneOptions,
+        source: &str,
+        key: String,
+        warnings: &mut dyn WarningSink,
+    ) -> Drawn {
+        let options = self.options;
+        let path = scene_options.model_path.as_str();
+        let main = model_key(path);
+        let (kind, limit) = self.limit_of(source);
+        let mut recorder = Recorder {
+            assets,
+            proxies: &self.proxies,
+            files: BTreeMap::new(),
+            failure: None,
+            bytes: 0,
+            of_a_mod: false,
+            kind,
+            limit,
+            in_mod: in_a_mod(source),
+            main: main.clone(),
+        };
+        let mut sink = Recorded {
+            inner: warnings,
+            kept: Budget::default(),
+        };
+        let mut skipped = BTreeSet::new();
+        let mut detail = None;
+        let mut work = 0;
+        let mut above = None;
+        let images = match recorder.read(&main) {
+            None => Err("model not found".to_string()),
+            Some(Err(_)) => {
+                detail = recorder.failure.take();
+                Err("the model file cannot be read".to_string())
+            }
+            Some(Ok(model)) => model_scene(&model, &mut recorder, scene_options, &mut sink)
+                .and_then(|scene| {
+                    skipped.clone_from(&scene.skipped);
+                    let (shots, total) = options.work_of(&scene, recorder.bytes)?;
+                    work = total;
+                    // the limit of the mod comes first: the list keeps its verdict, and it stays current only while
+                    // that verdict does not change. The limits read the scene before the first picture is drawn.
+                    if let Some(kind) = recorder.over_limit(total) {
+                        above = Some(kind);
+                        return Err(error!("{}", kind.why()));
+                    }
+                    options.check_work(shots)?;
+                    options.pictures_of(&scene)
+                })
+                .map_err(|why| why.to_string()),
+        };
+        let (images, failed) = match images {
+            Ok(images) => (images, None),
+            Err(why) => (Vec::new(), Some(why)),
+        };
+        let list = List {
+            key,
+            model: path.to_string(),
+            files: recorder.files,
+            skipped,
+            warnings: sink.kept.warnings,
+            failed,
+            above,
+            inputs: None,
+            work,
+            pictures: Vec::new(),
+        };
+        Drawn {
+            list,
+            images,
+            detail,
         }
-        Some(Ok(model)) => model_scene(&model, &mut recorder, scene_options, &mut sink)
-            .and_then(|scene| {
-                skipped.clone_from(&scene.skipped);
-                options.check_work(&scene)?;
-                options
-                    .shots
-                    .iter()
-                    .map(|shot| {
-                        let image = render(&scene, &options.render_of(*shot))?;
-                        let mut bytes = Cursor::new(Vec::new());
-                        image
-                            .write_to(&mut bytes, ImageFormat::WebP)
-                            .map_err(|why| error!("cannot encode the picture: {why}"))?;
-                        Ok(bytes.into_inner())
-                    })
-                    .collect::<Result<Vec<_>, Error>>()
-            })
-            .map_err(|why| why.to_string()),
-    };
-    let (images, failed) = match images {
-        Ok(images) => (images, None),
-        Err(why) => (Vec::new(), Some(why)),
-    };
-    let list = List {
-        key,
-        model: path.to_string(),
-        files: recorder.files,
-        skipped,
-        warnings: sink.kept.warnings,
-        failed,
-        inputs: None,
-        pictures: Vec::new(),
-    };
-    Drawn {
-        list,
-        images,
-        detail,
     }
 }
 
@@ -820,80 +1104,168 @@ fn key_of(options: &PictureOptions, scene: &SceneOptions) -> Result<String, Erro
     Ok(hex(&Sha1::digest(bytes)))
 }
 
-/// Gives `record` the pictures of its model, drawn with the textures of `class`, the first placeable class.
-///
-/// An error is one of the folder of the pictures.
-pub(super) fn make(
-    loaded: &Loaded,
-    record: &mut ModelRecord,
-    class: Option<&CatalogueEntry>,
-    options: &PictureOptions,
-    indexed: &Indexed,
-    assets: &mut LookupAssets<'_>,
-    warnings: &mut dyn WarningSink,
-) -> Result<(), Error> {
-    let of_model;
-    let entry = if let Some(entry) = class {
-        entry
-    } else {
-        let Some(entry) = loaded.catalogue.model(&record.model) else {
-            record.picture_state = PictureState::Failed;
-            return Ok(()); // the record says that the model is not there
+/// What the drawings of one run share: the catalogue, the options, the model files of each source and the bytes of
+/// the proxy models.
+pub(super) struct Run<'a> {
+    loaded: &'a Loaded,
+    options: &'a PictureOptions,
+    /// The size and the time of each PBO as the index saw it.
+    indexed: &'a Indexed,
+    /// The number of model files that each source wins, by the name of the source.
+    models: BTreeMap<String, u64>,
+    /// The bytes of the proxy models that the models of the run read.
+    proxies: ProxyCache,
+}
+
+impl<'a> Run<'a> {
+    /// The drawings of `loaded` with `options`.
+    pub(super) fn new(
+        loaded: &'a Loaded,
+        options: &'a PictureOptions,
+        indexed: &'a Indexed,
+    ) -> Self {
+        Self {
+            loaded,
+            options,
+            indexed,
+            models: models_of(loaded),
+            proxies: ProxyCache::default(),
+        }
+    }
+
+    /// The limit of work that comes from a mod for a model of `source`, and which limit it is: the part of
+    /// [`PictureOptions::max_mod_work`] of a model of a mod, or [`GAME_LIMIT_PART`] of
+    /// [`PictureOptions::max_work`] for a model of the game, which has it only while it draws a `.p3d` file of a
+    /// mod. Both are grown by the pixels of the pictures, and they are the same for each thread count and selection.
+    fn limit_of(&self, source: &str) -> (Above, f64) {
+        if in_a_mod(source) {
+            let models = self.models.get(source).copied().unwrap_or(0).max(1);
+            (
+                Above::Part,
+                self.options.grown(self.options.max_mod_work / models),
+            )
+        } else {
+            (
+                Above::Game,
+                self.options.grown(self.options.max_work / GAME_LIMIT_PART),
+            )
+        }
+    }
+
+    /// The verdict that the drawing of `list` would have now: the limit of work that comes from a mod and that it
+    /// is over, if any. The same function gives the limit that the drawing uses, so a list stays current exactly
+    /// while its verdict does not change.
+    fn verdict(&self, list: &List) -> Option<Above> {
+        let source = list.model_source()?;
+        let (kind, limit) = self.limit_of(source);
+        let applies = in_a_mod(source) || list.p3d_of_a_mod();
+        (applies && counted(list.work) > limit).then_some(kind)
+    }
+
+    /// Gives `record` the pictures of its model, drawn with the textures of `class`, the first placeable class.
+    ///
+    /// An error is one of the folder of the pictures.
+    pub(super) fn make(
+        &self,
+        record: &mut ModelRecord,
+        class: Option<&CatalogueEntry>,
+        assets: &mut LookupAssets<'_>,
+        warnings: &mut dyn WarningSink,
+    ) -> Result<(), Error> {
+        let (loaded, options) = (self.loaded, self.options);
+        let of_model;
+        let entry = if let Some(entry) = class {
+            entry
+        } else {
+            let Some(entry) = loaded.catalogue.model(&record.model) else {
+                record.picture_state = PictureState::Failed;
+                return Ok(()); // the record says that the model is not there
+            };
+            of_model = entry;
+            &of_model
         };
-        of_model = entry;
-        &of_model
-    };
-    let mut scene = entry_scene_options(&loaded.catalogue, &loaded.config, entry);
-    scene.start_values = None;
-    scene.reversed = false;
-    scene.model_path.clone_from(&record.model);
-    let key = key_of(options, &scene)?;
-    if !options.refresh {
-        let name = list_name(&record.model);
-        // a list that cannot be read is like none
-        let list = List::read(&options.dir.join(&name))
-            .ok()
-            .flatten()
-            .filter(|list| {
-                list.key == key
-                    && model_key(&list.model) == model_key(&record.model)
-                    && list.inputs_current(loaded, assets)
-            });
-        // another run can have stored the pictures of a newer file than the record has
-        if let Some(list) = &list
-            && !list.model_is_indexed(loaded, indexed)
-        {
-            record.picture_state = PictureState::Failed;
-            file_changed(record, warnings);
+        let mut scene = entry_scene_options(&loaded.catalogue, &loaded.config, entry);
+        scene.start_values = None;
+        scene.reversed = false;
+        scene.model_path.clone_from(&record.model);
+        let key = key_of(options, &scene)?;
+        if !options.refresh {
+            let name = list_name(&record.model);
+            // a list that cannot be read is like none
+            let list = List::read(&options.dir.join(&name))
+                .ok()
+                .flatten()
+                .filter(|list| {
+                    list.key == key
+                        && model_key(&list.model) == model_key(&record.model)
+                        && list.inputs_current(loaded, assets)
+                        // the verdict of the list must be the verdict of the limits now
+                        && self.verdict(list) == list.above
+                });
+            // another run can have stored the pictures of a newer file than the record has
+            if let Some(list) = &list
+                && !list.model_is_indexed(loaded, self.indexed)
+            {
+                record.picture_state = PictureState::Failed;
+                file_changed(record, warnings);
+                return Ok(());
+            }
+            if let Some(mut list) = list
+                && let Some((pictures, retimed)) = list.stored_pictures(options)
+                && let Some(noted) = list
+                    .warnings
+                    .iter()
+                    .map(|noted| noted.clone().warning(&WARNINGS))
+                    .collect::<Option<Vec<_>>>()
+            {
+                if retimed {
+                    // a list that cannot be written only makes the next run read the picture again
+                    let _ = write_unsynced(&options.dir, &name, &json(&list)?);
+                }
+                for warning in noted {
+                    warnings.warn(warning);
+                }
+                record.pictures = pictures;
+                if let Some(why) = &list.failed {
+                    no_pictures(record, why, None, warnings);
+                }
+                return Ok(());
+            }
+        }
+        if !options.draw {
             return Ok(());
         }
-        if let Some(mut list) = list
-            && let Some((pictures, retimed)) = list.stored_pictures(options)
-            && let Some(noted) = list
-                .warnings
-                .iter()
-                .map(|noted| noted.clone().warning(&WARNINGS))
-                .collect::<Option<Vec<_>>>()
-        {
-            if retimed {
-                // a list that cannot be written only makes the next run read the picture again
-                let _ = write_unsynced(&options.dir, &name, &json(&list)?);
-            }
-            for warning in noted {
-                warnings.warn(warning);
-            }
-            record.pictures = pictures;
-            if let Some(why) = &list.failed {
-                no_pictures(record, why, None, warnings);
-            }
-            return Ok(());
+        let drawn = self.draw(assets, &scene, &record.source, key, warnings);
+        finish(
+            loaded,
+            record,
+            drawn,
+            options,
+            self.indexed,
+            assets,
+            warnings,
+        )
+    }
+}
+
+/// The number of model files that each source wins, by the name of the source: what the part of
+/// [`PictureOptions::max_mod_work`] of one model is divided by. A model that no file wins counts for no source.
+fn models_of(loaded: &Loaded) -> BTreeMap<String, u64> {
+    let mut sources: BTreeMap<String, &str> = BTreeMap::new();
+    for entry in loaded.catalogue.entries() {
+        if entry.model_source.is_empty() {
+            continue;
         }
+        sources
+            .entry(model_key(&entry.model))
+            .or_insert(entry.model_source.as_str());
     }
-    if !options.draw {
-        return Ok(());
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    for source in sources.into_values() {
+        let count = counts.entry(source.to_string()).or_default();
+        *count = count.saturating_add(1);
     }
-    let drawn = draw(assets, &scene, options, key, warnings);
-    finish(loaded, record, drawn, options, indexed, assets, warnings)
+    counts
 }
 
 #[cfg(test)]
@@ -905,9 +1277,77 @@ mod tests {
     use crate::index::cache::CacheOptions;
     use crate::index::load::{LoadOptions, load};
     use crate::index::steam::Branch;
-    use crate::p3d::{Face, LOD, P3D, Point, Vertex};
+    use crate::p3d::{Face, LOD, P3D, Point, ProxyPlacement, Vertex};
     use crate::pbo::PBO;
     use crate::warning::Warnings;
+
+    /// A game with the model `dz\a\a.p3d`, which has the proxy `dz\b\b.p3d`, and `dz\b\b.p3d` without a proxy.
+    fn a_game_with_a_proxy(tmp: &Path) -> Loaded {
+        let game = tmp.join("game");
+        fs::create_dir_all(game.join("addons")).unwrap();
+        fs::create_dir_all(tmp.join("cache")).unwrap();
+        let mut lod = LOD::new(1.0);
+        let placement = ProxyPlacement::at([3.0, 0.0, 0.0]).with_size(1.0);
+        lod.add_proxy("\\dz\\b\\b", 1, &placement).unwrap();
+        let mut proxying = P3D::new(257);
+        proxying.lods.push(lod);
+        let mut proxying_bytes = Vec::new();
+        proxying.write(&mut proxying_bytes).unwrap();
+        let mut plain = P3D::new(257);
+        plain.lods.push(LOD::new(1.0));
+        let mut plain_bytes = Vec::new();
+        plain.write(&mut plain_bytes).unwrap();
+        for (name, prefix, entry, data) in [
+            ("a.pbo", "dz\\a", "a.p3d", proxying_bytes),
+            ("b.pbo", "dz\\b", "b.p3d", plain_bytes),
+            (
+                "config.pbo",
+                "dz\\cfg",
+                "config.cpp",
+                b"class CfgVehicles {};".to_vec(),
+            ),
+        ] {
+            let mut file = PBO::new();
+            file.set_header_extension("prefix", prefix);
+            file.insert_entry(entry, data).unwrap();
+            file.write(&mut File::create(game.join("addons").join(name)).unwrap())
+                .unwrap();
+        }
+        let cache = CacheOptions::new(tmp.join("cache"), "test");
+        let load_options = LoadOptions::new(cache, Branch::Stable, "1");
+        load(&game, &[], &load_options, &mut Warnings::new()).unwrap()
+    }
+
+    #[test]
+    fn a_run_keeps_the_proxy_models_and_not_the_model_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let loaded = a_game_with_a_proxy(tmp.path());
+        let options = PictureOptions::new(tmp.path().join("pictures"), "test");
+        options.prepare().unwrap();
+        let mut assets = LookupAssets::new(&loaded.files, loaded.roots.clone());
+        let scene = SceneOptions {
+            model_path: "dz\\a\\a.p3d".to_string(),
+            ..SceneOptions::default()
+        };
+        let indexed = indexed(&loaded);
+        let run = Run::new(&loaded, &options, &indexed);
+        let drawn = run.draw(
+            &mut assets,
+            &scene,
+            "vanilla",
+            "key".into(),
+            &mut Warnings::new(),
+        );
+        assert_eq!(drawn.images.len(), 6, "{:?}", drawn.list.failed);
+        let kept = |path: &str, assets: &mut LookupAssets<'_>| {
+            let (_, place) = assets.locate(path).unwrap();
+            run.proxies.get(path, place.unwrap()).is_some()
+        };
+        // the proxy model stays for the models that follow
+        assert!(kept("dz\\b\\b.p3d", &mut assets));
+        // the model itself does not: thousands of models would push out the proxy models
+        assert!(!kept("dz\\a\\a.p3d", &mut assets));
+    }
 
     #[test]
     fn a_panic_of_the_drawing_takes_only_the_pictures() {
@@ -979,7 +1419,10 @@ mod tests {
             ..SceneOptions::default()
         };
         let mut warnings = Warnings::new();
-        let drawn = draw(&mut assets, &scene, &options, "key".into(), &mut warnings);
+        // the model is one of the game, and the drawing reads no proxy of a mod: no limit of a mod
+        let indexed = indexed(&loaded);
+        let run = Run::new(&loaded, &options, &indexed);
+        let drawn = run.draw(&mut assets, &scene, "vanilla", "key".into(), &mut warnings);
         assert_eq!(drawn.images.len(), 6, "{:?}", drawn.list.failed);
         // the PBO changes after the model was read
         File::options()
@@ -994,7 +1437,7 @@ mod tests {
             &mut record,
             drawn,
             &options,
-            &indexed(&loaded),
+            &indexed,
             &mut assets,
             &mut warnings,
         )
@@ -1040,7 +1483,10 @@ mod tests {
             ..SceneOptions::default()
         };
         let mut warnings = Warnings::new();
-        let mut drawn = draw(&mut assets, &scene, &options, "key".into(), &mut warnings);
+        // the model is one of the game, and the drawing reads no proxy of a mod: no limit of a mod
+        let indexed = indexed(&loaded);
+        let run = Run::new(&loaded, &options, &indexed);
+        let mut drawn = run.draw(&mut assets, &scene, "vanilla", "key".into(), &mut warnings);
         // a drawing that asks for more files than a list can hold
         let long = "x".repeat(1000);
         for number in 0..5000 {
@@ -1053,7 +1499,7 @@ mod tests {
             &mut record,
             drawn,
             &options,
-            &indexed(&loaded),
+            &indexed,
             &mut assets,
             &mut warnings,
         )
@@ -1116,16 +1562,10 @@ mod tests {
             let mut record = ModelRecord::new("dz\\a\\a.p3d");
             record.is_building = true;
             let mut warnings = Warnings::new();
-            make(
-                loaded,
-                &mut record,
-                None,
-                &options,
-                &indexed(loaded),
-                &mut assets,
-                &mut warnings,
-            )
-            .unwrap();
+            let indexed = indexed(loaded);
+            let run = Run::new(loaded, &options, &indexed);
+            run.make(&mut record, None, &mut assets, &mut warnings)
+                .unwrap();
             (
                 record.pictures.len(),
                 record.picture_state,

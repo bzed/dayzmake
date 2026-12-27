@@ -27,9 +27,20 @@
 //! shots), as lossless WebP files in [`PictureOptions::dir`]. A later run draws only the models whose inputs
 //! changed: see [`PictureOptions`]. With [`PictureOptions::draw`] off, a run draws nothing and gives only the
 //! stored pictures, for a first version of a catalogue. [`ModelRecord::picture_state`] says why a record has no
-//! pictures. One folder is for one selection, one set of mods and one
-//! set of options. The drawing work of one model has a limit ([`PictureOptions::max_work`], set with
-//! [`PictureOptions::with_max_work`]), which grows with the size of the pictures. A model above it has no pictures.
+//! pictures. One folder is for one selection, one set of mods and one set of options.
+//!
+//! The drawing work has two limits. They count work and not time, so they are the same on each computer, for each
+//! number of threads and for each selection. [`PictureOptions::max_work`] is the limit of one model
+//! ([`PictureOptions::with_max_work`]), and it grows with the size of the pictures.
+//! [`PictureOptions::max_mod_work`] is the limit of all models of one mod together
+//! ([`PictureOptions::with_max_mod_work`]): each model of the mod gets an equal part, the limit divided by the number
+//! of model files of the mod, which comes from the catalogue and not from the selection. A model of the game that
+//! draws a `.p3d` file of a mod has a quarter of [`PictureOptions::max_work`] instead. A model above a limit has no
+//! pictures, and a problem says which limit.
+//!
+//! The bytes of a proxy model are read once for all models of a run, also with several threads: the run keeps at
+//! most 64 MiB of proxy models, with at most 16 MiB for one file. A hit gives the same bytes as a reading, so it
+//! changes no picture and no list.
 //!
 //! [`remove_unused_pictures`] removes what a complete run does not need: the lists of other models and the pictures
 //! that no list names. Call it only after a complete run. Give it the pictures that you still use
@@ -113,6 +124,7 @@
 
 mod pictures;
 mod pool;
+mod proxies;
 mod record;
 mod select;
 
