@@ -97,9 +97,27 @@ struct Drawing {
     path: String,
     /// West, north, width and depth in metres.
     bounds: [f64; 4],
+    /// The number of the storey of the plan and the height at which its walls are cut; [`None`] for a record that
+    /// does not name its storeys: the cut of [`PageOptions::cut`] is that of the plan.
+    storey: Option<(usize, f64)>,
 }
 
 impl Drawing {
+    /// The height at which the walls of the plan are cut.
+    fn cut(&self, options: &PageOptions) -> f64 {
+        self.storey.map_or(options.cut, |(_, cut)| cut)
+    }
+
+    /// The heading of the plan, with the storey and its cut, or [`None`] for a record that does not name its
+    /// storeys.
+    fn heading(&self) -> Option<String> {
+        let (storey, cut) = self.storey?;
+        Some(format!(
+            "<h3>Storey {storey}: the walls cut at {}&#160;m</h3>\n",
+            number(cut)
+        ))
+    }
+
     fn size(&self) -> (f64, f64) {
         let [_, _, width, depth] = self.bounds;
         (
@@ -134,7 +152,8 @@ struct Card {
     /// `i` can be entered, `o` cannot, `c` corrected, `u` outdated correction, `d` sizes differ
     /// much.
     flags: String,
-    plan: Option<Drawing>,
+    /// The plan of each storey, the lowest storey first; empty without a plan.
+    plans: Vec<Drawing>,
     /// What stands in place of a missing plan or picture.
     no_plan: &'static str,
     no_picture: &'static str,
@@ -169,14 +188,18 @@ impl Pages {
     /// None at this time.
     pub fn add(&mut self, record: &ModelRecord) -> Result<Vec<GeneratedFile>, Error> {
         let mut files = Vec::new();
-        let drawing = record.plan.as_ref().map(|plan| {
-            let svg = plan.to_svg();
-            let path = format!("plan/{}.svg", sha1_hex(svg.as_bytes()));
-            if self.plans.insert(path.clone()) {
-                files.push(GeneratedFile::new(path.clone(), svg.into_bytes(), SVG));
+        let mut plans: Vec<Drawing> = Vec::new();
+        if record.storeys.is_empty() {
+            // a record built by hand does not name its storeys: the cut of the options is that of its plan
+            if let Some(plan) = &record.plan {
+                plans.push(self.drawing(&mut files, plan, None));
             }
-            drawing_of(path, plan)
-        });
+        } else {
+            for storey in &record.storeys {
+                let label = Some((storey.number, storey.cut));
+                plans.push(self.drawing(&mut files, &storey.plan, label));
+            }
+        }
         // two paths with one name, such as paths that differ only in case, both get a page
         let mut name = slug(&record.model, 0);
         let mut again = 0_usize;
@@ -184,10 +207,25 @@ impl Pages {
             again = again.saturating_add(1);
             name = slug(&record.model, again);
         }
-        let card = card(record, drawing, name);
+        let card = card(record, plans, name);
         files.push(self.model_page(record, &card));
         self.cards.push(card);
         Ok(files)
+    }
+
+    /// The drawing of `plan`, and its file when no earlier model has the same plan.
+    fn drawing(
+        &mut self,
+        files: &mut Vec<GeneratedFile>,
+        plan: &Plan,
+        storey: Option<(usize, f64)>,
+    ) -> Drawing {
+        let svg = plan.to_svg();
+        let path = format!("plan/{}.svg", sha1_hex(svg.as_bytes()));
+        if self.plans.insert(path.clone()) {
+            files.push(GeneratedFile::new(path.clone(), svg.into_bytes(), SVG));
+        }
+        drawing_of(path, plan, storey)
     }
 
     /// Gives the list pages, the style, the script and the search index to `write`, one file at a time.
@@ -420,7 +458,7 @@ impl Pages {
         );
         push(&mut body, format_args!("{}", card.facts));
         problems(&mut body, record);
-        plan_part(&mut body, record, card, name, self.options.cut);
+        plan_part(&mut body, record, card, name, &self.options);
         body.push_str("<h2>Pictures</h2>\n<div class=\"pictures\">\n");
         for (shot, caption) in SIDES {
             let path = card
@@ -438,7 +476,7 @@ impl Pages {
         }
         body.push_str("</div>\n");
         if let Some(building) = &record.building {
-            doors(&mut body, building, self.options.cut);
+            doors(&mut body, building, &cuts(card, &self.options));
         }
         measurements(&mut body, record);
         if let Some(building) = &record.building {
@@ -480,11 +518,12 @@ fn explain(out: &mut String, cut: f64) {
     push(
         out,
         format_args!(
-            "<p class=\"about\">Each plan shows the model from above, x to the right and z up, all in one scale. \
-             Dark lines are the walls cut {cut}&#160;m over the zero, light lines all edges of the collision mesh, \
-             the dashed frame is the smallest rectangle around the body, the cross is the zero. The number at an \
-             arrow is the height of the sill in metres. The values are computed from the model. A value of a shipped \
-             correction is marked <em>corrected</em>.</p>\n"
+            "<p class=\"about\">Each plan shows one storey of the model from above, x to the right and z up, all in \
+             one scale. Dark lines are the walls, cut 1.2&#160;m over the floor of the storey, or {cut}&#160;m over \
+             the zero of a model without a floor. Light lines are all edges of the collision mesh, the dashed frame \
+             is the smallest rectangle around the body, the cross is the zero. The number at an arrow is the height of \
+             the sill in metres. The values are computed from the model. A value of a shipped correction is marked \
+             <em>corrected</em>.</p>\n"
         ),
     );
 }
@@ -795,7 +834,7 @@ fn pager(out: &mut String, file: &dyn Fn(usize) -> String, number: usize, of: us
 fn list_card(out: &mut String, card: &Card, root: &str) {
     let name = file_stem(&card.model);
     out.push_str("<li class=\"model\">\n<div class=\"media\">\n");
-    match &card.plan {
+    match card.plans.first() {
         Some(drawing) => {
             let alt = format!("Plan of {name} from above, {}", card.ways);
             push(
@@ -879,7 +918,7 @@ fn no_plan(record: &ModelRecord) -> &'static str {
     }
 }
 
-fn card(record: &ModelRecord, plan: Option<Drawing>, slug: String) -> Card {
+fn card(record: &ModelRecord, plans: Vec<Drawing>, slug: String) -> Card {
     let building = record.building.as_ref();
     let excluded = building.is_some_and(|b| b.excluded);
     let group = match building {
@@ -923,7 +962,7 @@ fn card(record: &ModelRecord, plan: Option<Drawing>, slug: String) -> Card {
         slug,
         classes: classes.join(" "),
         flags,
-        plan,
+        plans,
         no_plan: no_plan(record),
         no_picture: no_picture(record),
         pictures,
@@ -1119,27 +1158,48 @@ fn facing(dir: (f64, f64)) -> String {
     }
 }
 
-fn plan_part(out: &mut String, record: &ModelRecord, card: &Card, name: &str, cut: f64) {
+fn plan_part(
+    out: &mut String,
+    record: &ModelRecord,
+    card: &Card,
+    name: &str,
+    options: &PageOptions,
+) {
     out.push_str("<h2>Plan</h2>\n");
-    let Some(drawing) = &card.plan else {
+    if card.plans.is_empty() {
         push(out, format_args!("<p>{}.</p>\n", card.no_plan));
         return;
-    };
-    let alt = format!("Plan of {name} from above, {}", card.ways);
-    let numbers = record
-        .building
-        .as_ref()
-        .map_or_else(String::new, |b| overlay(&b.shape, drawing, cut));
-    push(
-        out,
-        format_args!(
-            "<div class=\"scroll\" role=\"region\" aria-label=\"Plan\" tabindex=\"0\">{}</div>\n\
-             <p class=\"about\">x to the right and z up, in metres from the zero of the author.</p>\n\
-             <p><a href=\"../{}\">Open the plan (SVG)</a></p>\n",
-            drawing.stack("../", &alt, &numbers),
-            drawing.path
-        ),
-    );
+    }
+    if card.plans.len() > 1 {
+        push(
+            out,
+            format_args!(
+                "<p class=\"about\">The model has {} storeys, and each has a plan: the lowest first.</p>\n",
+                card.plans.len()
+            ),
+        );
+    }
+    for drawing in &card.plans {
+        if let Some(heading) = drawing.heading() {
+            out.push_str(&heading);
+        }
+        let alt = format!("Plan of {name} from above, {}", card.ways);
+        let cut = drawing.cut(options);
+        let numbers = record
+            .building
+            .as_ref()
+            .map_or_else(String::new, |b| overlay(&b.shape, drawing, cut));
+        push(
+            out,
+            format_args!(
+                "<div class=\"scroll\" role=\"region\" aria-label=\"Plan\" tabindex=\"0\">{}</div>\n\
+                 <p class=\"about\">x to the right and z up, in metres from the zero of the author.</p>\n\
+                 <p><a href=\"../{}\">Open the plan (SVG)</a></p>\n",
+                drawing.stack("../", &alt, &numbers),
+                drawing.path
+            ),
+        );
+    }
     if record.building.as_ref().is_some_and(|b| {
         b.shape
             .entrances
@@ -1155,7 +1215,15 @@ fn plan_part(out: &mut String, record: &ModelRecord, card: &Card, name: &str, cu
     legend(out);
 }
 
-/// Whether the plan shows an inner door: the cut goes through it.
+/// The heights at which the walls of the plans of `card` are cut, the lowest storey first.
+fn cuts(card: &Card, options: &PageOptions) -> Vec<f64> {
+    card.plans
+        .iter()
+        .map(|drawing| drawing.cut(options))
+        .collect()
+}
+
+/// Whether a plan shows an inner door: the cut goes through it.
 fn shown_inner(door: &InnerDoor, cut: f64) -> bool {
     door.sill < cut && cut < door.top
 }
@@ -1381,8 +1449,12 @@ fn left_out(out: &mut String, total: usize) {
     }
 }
 
-/// The rows of a table of doors. With `plan`, an inner door that the plan at this cut does not show says so.
-fn door_rows(entrances: &[Entrance], inner: &[InnerDoor], plan: Option<f64>) -> Vec<Vec<String>> {
+/// The rows of a table of doors. With the cuts of the plans, an inner door that no cut goes through says so.
+fn door_rows(
+    entrances: &[Entrance],
+    inner: &[InnerDoor],
+    cuts: Option<&[f64]>,
+) -> Vec<Vec<String>> {
     let outer = entrances.iter().map(|e| {
         let kind = match e.kind {
             EntranceKind::Opening => "Opening",
@@ -1404,7 +1476,7 @@ fn door_rows(entrances: &[Entrance], inner: &[InnerDoor], plan: Option<f64>) -> 
         } else {
             "z"
         };
-        let kind = if plan.is_some_and(|cut| !shown_inner(d, cut)) {
+        let kind = if cuts.is_some_and(|cuts| !cuts.iter().any(|cut| shown_inner(d, *cut))) {
             "Inner door (not on the plan)"
         } else {
             "Inner door"
@@ -1436,7 +1508,7 @@ const DOOR_HEADS: [&str; 8] = [
     "Steps",
 ];
 
-fn doors(out: &mut String, building: &Building, cut: f64) {
+fn doors(out: &mut String, building: &Building, cuts: &[f64]) {
     let shape = &building.shape;
     out.push_str("<h2>Doors and openings</h2>\n");
     let corrected = building.corrected.contains(&Field::Entrances);
@@ -1452,7 +1524,7 @@ fn doors(out: &mut String, building: &Building, cut: f64) {
             }
         ),
     );
-    let rows = door_rows(&shape.entrances, &shape.inner_doors, Some(cut));
+    let rows = door_rows(&shape.entrances, &shape.inner_doors, Some(cuts));
     if rows.is_empty() {
         out.push_str("<p>No doors and no openings.</p>\n");
     } else {
@@ -1939,11 +2011,12 @@ fn lists(out: &mut String, record: &ModelRecord) {
     );
 }
 
-fn drawing_of(path: String, plan: &Plan) -> Drawing {
+fn drawing_of(path: String, plan: &Plan, storey: Option<(usize, f64)>) -> Drawing {
     let ((west, south), (east, north)) = plan.bounds();
     Drawing {
         path,
         bounds: [west, north, east - west, north - south],
+        storey,
     }
 }
 

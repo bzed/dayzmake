@@ -38,7 +38,7 @@ Usage:
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
-    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m|all>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
     dayzmake model serve [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] [--listen <address>] [--interval <s>] [<name>]...
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -188,8 +188,10 @@ Options:
     --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
                                       from above. 180 shows the back. Only the angled view takes an
                                       angle that is not a multiple of 90.
-    --cut <m>                   model plan: the height over the zero of the model at which the walls
-                                      are cut, -1000 to 1000 m; 1.2 without it.
+    --cut <m|all>               model plan: the height over the zero of the model at which the walls
+                                      are cut, -1000 to 1000 m, or all for one plan for each storey.
+                                      Without it, 1.2 m over the lowest floor of the model. One plan
+                                      for each storey writes <stem>-storey-<n>.<extension>.
     --background <colour>       model render, model plan (.png only): light or dark; light without it.
                                       model render: dark gives a black page with white labels, for an
                                       object with white parts.

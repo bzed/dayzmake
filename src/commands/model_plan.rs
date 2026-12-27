@@ -1,9 +1,9 @@
-//! `dayzmake model plan`: the floor plan of one model as SVG or PNG. The plan and its picture come from
-//! `dayzmake-core`; this module finds the model and checks the options. A model of the game or of a mod has its
-//! shipped correction, a loose file has none.
+//! `dayzmake model plan`: the floor plan of one model as SVG or PNG, or one plan for each of its storeys. The plans
+//! and their pictures come from `dayzmake-core`; this module finds the model and checks the options. A model of the
+//! game or of a mod has its shipped correction, a loose file has none.
 
 use std::io::{Cursor, Error};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::model::{
     LANGUAGE, background_theme, is_loose, names_class, picture_side, resolve, several_classes,
@@ -35,7 +35,7 @@ const NO_BUILDING: &str = "No doors:   no building, so doors are not searched. A
 /// The options of a plan as the user gives them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlanArgs<'a> {
-    /// The height of the cut in metres; 1.2 without it.
+    /// The height of the cut in metres, or `all` for one plan for each storey; the lowest storey without it.
     pub cut: Option<&'a str>,
     /// The width and height of a PNG in pixels.
     pub size: Option<&'a str>,
@@ -43,10 +43,23 @@ pub struct PlanArgs<'a> {
     pub background: Option<&'a str>,
 }
 
+/// Which storeys get a plan.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cut {
+    /// One plan, at the first storey of the model: 1.2 m over its lowest floor.
+    Lowest,
+    /// One plan, at this height over the zero.
+    At(f64),
+    /// One plan for each storey of the model.
+    All,
+}
+
 /// The checked options of a plan.
 #[derive(Debug, Clone)]
 pub struct Request {
+    /// The layers drawn, and the cut of a model without a floor.
     plan: PlanOptions,
+    cut: Cut,
     picture: RenderOptions,
     /// The target is an SVG file.
     svg: bool,
@@ -79,32 +92,61 @@ impl Request {
                 "the size and the background are for a .png target only"
             ));
         }
-        let mut plan = PlanOptions::default();
-        if let Some(cut) = args.cut {
-            // NaN is not in the range
-            let metres = cut
-                .parse::<f64>()
-                .ok()
-                .filter(|metres| metres.abs() <= MAX_CUT_M)
-                .ok_or_else(|| {
-                    error!(
-                        "the cut must be a number of metres from -{MAX_CUT_M} to {MAX_CUT_M}, not \"{}\"",
-                        printable(cut)
-                    )
-                })?;
-            plan = plan.with_cut(metres);
-        }
+        let plan = PlanOptions::default();
+        let cut = match args.cut {
+            None => Cut::Lowest,
+            Some(cut) if cut.eq_ignore_ascii_case("all") => Cut::All,
+            Some(cut) => {
+                // NaN is not in the range
+                let metres = cut
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|metres| metres.abs() <= MAX_CUT_M)
+                    .ok_or_else(|| {
+                        error!(
+                            "the cut must be \"all\" or a number of metres from -{MAX_CUT_M} to {MAX_CUT_M}, \
+                             not \"{}\"",
+                            printable(cut)
+                        )
+                    })?;
+                Cut::At(metres)
+            }
+        };
         let side = picture_side(args.size)?;
         let picture =
             RenderOptions::new(side, side, None).with_theme(background_theme(args.background)?);
         picture.check()?;
-        Ok(Self { plan, picture, svg })
+        Ok(Self {
+            plan,
+            cut,
+            picture,
+            svg,
+        })
     }
 }
 
-/// The plan of a model.
-pub struct Drawn {
+/// The plan of one storey: the height of its cut and the plan.
+struct Storey {
+    cut: f64,
     plan: Plan,
+}
+
+/// The plans of a model and what the answer says about them.
+struct Plans {
+    /// The plans, the lowest storey first.
+    storeys: Vec<Storey>,
+    /// The cuts of all storeys of the model, also of those without a plan.
+    cuts: Vec<f64>,
+    /// The lines about the correction of the model, and about a plan without doors and rectangle.
+    notes: Vec<String>,
+}
+
+/// The plan of a model, or the plans of its storeys.
+pub struct Drawn {
+    /// The plans, the lowest storey first.
+    storeys: Vec<Storey>,
+    /// The cuts of all storeys of the model, also of those without a plan.
+    cuts: Vec<f64>,
     request: Request,
     /// The model: its path in the game or the mod, or the name of a loose file.
     pub model: String,
@@ -129,26 +171,46 @@ impl Drawn {
         self.request.svg
     }
 
-    /// The bytes of the target: SVG or PNG, as its extension says.
+    /// The number of plans: one for each storey with `--cut all`, and one otherwise.
+    #[must_use]
+    pub fn storeys(&self) -> usize {
+        self.storeys.len()
+    }
+
+    /// The height at which the walls of the plan at `at` are cut, the lowest storey first.
+    #[must_use]
+    pub fn cut(&self, at: usize) -> Option<f64> {
+        self.storeys.get(at).map(|storey| storey.cut)
+    }
+
+    /// The bytes of the plan at `at`: SVG or PNG, as the target says.
     ///
     /// # Errors
     ///
-    /// The errors of [`Drawn::png`].
-    pub fn file(&self) -> Result<Vec<u8>, Error> {
+    /// The errors of [`Drawn::png`], and one when the answer has no plan at `at`.
+    pub fn file(&self, at: usize) -> Result<Vec<u8>, Error> {
         if self.request.svg {
-            Ok(self.plan.to_svg().into_bytes())
+            let storey = self
+                .storeys
+                .get(at)
+                .ok_or_else(|| error!("the answer has no plan {at}"))?;
+            Ok(storey.plan.to_svg().into_bytes())
         } else {
-            self.png()
+            self.png(at)
         }
     }
 
-    /// The plan as a PNG picture.
+    /// The plan at `at` as a PNG picture.
     ///
     /// # Errors
     ///
-    /// Returns an error when the plan has too much to draw.
-    pub fn png(&self) -> Result<Vec<u8>, Error> {
-        let picture = render_plan(&self.plan, &self.request.picture)
+    /// Returns an error when the plan has too much to draw, and one when the answer has no plan at `at`.
+    pub fn png(&self, at: usize) -> Result<Vec<u8>, Error> {
+        let storey = self
+            .storeys
+            .get(at)
+            .ok_or_else(|| error!("the answer has no plan {at}"))?;
+        let picture = render_plan(&storey.plan, &self.request.picture)
             .map_err(|why| error!("cannot draw the plan of {}: {why}", printable(&self.model)))?;
         let mut png = Cursor::new(Vec::new());
         picture
@@ -157,7 +219,29 @@ impl Drawn {
         Ok(png.into_inner())
     }
 
-    /// The lines of the text answer.
+    /// The path of the plan at `at`, when the target is `target`: the target itself for one plan, else
+    /// `<stem>-storey-<number>.<extension>` next to it.
+    #[must_use]
+    pub fn path(&self, target: &Path, at: usize) -> PathBuf {
+        if self.storeys.len() < 2 {
+            return target.to_path_buf();
+        }
+        let stem = target
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("plan");
+        let extension = target
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or("svg");
+        target.with_file_name(format!(
+            "{stem}-storey-{}.{extension}",
+            at.saturating_add(1)
+        ))
+    }
+
+    /// The lines of the text answer: the turned class, the correction and the plans without doors, then the
+    /// storeys of the model.
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
@@ -170,6 +254,17 @@ impl Drawn {
             ]);
         }
         notes.extend(self.lines.iter().cloned());
+        if self.cuts.len() > 1 {
+            let cuts: Vec<String> = self.cuts.iter().map(|cut| format!("{cut:.2} m")).collect();
+            let list = match cuts.split_last() {
+                Some((end, rest)) if !rest.is_empty() => format!("{} and {end}", rest.join(", ")),
+                _ => cuts.join(", "),
+            };
+            notes.push(format!(
+                "Storeys:    {}, the walls cut at {list}",
+                self.cuts.len()
+            ));
+        }
         notes
     }
 }
@@ -187,15 +282,15 @@ fn model_of(loaded: &Loaded, name: &str) -> Result<(String, bool), Error> {
     Ok((first.model.clone(), turned))
 }
 
-/// The plan of the model in `bytes`, with the entrances and the rectangle when it is a building, else with why it
-/// has none. With `corrections`, the building has the correction of `model`, by the rule of a sheet. The second
-/// value is the lines that say this.
+/// The plans of the model in `bytes`, with the entrances and the rectangle when it is a building, else with why it
+/// has none. With `corrections`, the building has the correction of `model`, by the rule of a sheet. The notes say
+/// this, and how many storeys the model has.
 fn plan_of(
     bytes: &[u8],
     model: &str,
-    options: &PlanOptions,
+    request: &Request,
     corrections: Option<&Corrections>,
-) -> Result<(Plan, Vec<String>), Error> {
+) -> Result<Plans, Error> {
     let shown = printable(model);
     let failed = |why: Error| error!("cannot draw the plan of {shown}: {why}");
     let meshes = Meshes::read(bytes)
@@ -213,11 +308,23 @@ fn plan_of(
         notes.push(corrected(&building));
         building.shape
     });
-    let marks = shape
-        .as_ref()
-        .map_or_else(Vec::new, |shape| marks_of(shape, options.cut));
+    // one plan for each storey that the cut asks for: 1.2 m over the floor of a storey
+    let cuts = request.plan.storey_cuts(&meshes, shape.as_ref());
+    let drawn = match request.cut {
+        Cut::All => cuts.clone(),
+        Cut::At(at) => vec![at],
+        Cut::Lowest => cuts.first().copied().map_or_else(Vec::new, |cut| vec![cut]),
+    };
     let rect = shape.as_ref().map(|shape| &shape.rect);
-    let plan = Plan::new(&meshes, rect, &marks, options).map_err(failed)?;
+    let mut storeys: Vec<Storey> = Vec::with_capacity(drawn.len());
+    for cut in drawn {
+        let marks = shape
+            .as_ref()
+            .map_or_else(Vec::new, |shape| marks_of(shape, cut));
+        let options = request.plan.clone().with_cut(cut);
+        let plan = Plan::new(&meshes, rect, &marks, &options).map_err(failed)?;
+        storeys.push(Storey { cut, plan });
+    }
     if shape.is_none() {
         let why = if meshes.collision.has_components() {
             NO_BUILDING
@@ -226,7 +333,11 @@ fn plan_of(
         };
         notes.push(why.to_string());
     }
-    Ok((plan, notes))
+    Ok(Plans {
+        storeys,
+        cuts,
+        notes,
+    })
 }
 
 /// The line about the correction of a building.
@@ -289,14 +400,19 @@ pub fn plan(
         corrections = Some(Corrections::shipped()?);
         (model, bytes, reversed)
     };
-    let (plan, lines) = plan_of(&bytes, &model, &request.plan, corrections.as_ref())?;
+    let Plans {
+        storeys,
+        cuts,
+        notes,
+    } = plan_of(&bytes, &model, request, corrections.as_ref())?;
     Ok(Drawn {
-        plan,
-        lines,
+        storeys,
+        cuts,
         request: request.clone(),
         model,
         header,
         reversed,
+        lines: notes,
     })
 }
 
@@ -323,8 +439,13 @@ mod tests {
     /// The SVG and the notes of the synthetic house with `corrections`.
     fn planned(corrections: Option<&Corrections>) -> (String, Vec<String>) {
         let bytes = super::house_mlod::mlod(&super::house::house());
-        let (plan, notes) = plan_of(&bytes, MODEL, &PlanOptions::default(), corrections).unwrap();
-        (plan.to_svg(), notes)
+        let request = Request::new(None, PlanArgs::default()).unwrap();
+        let plans = plan_of(&bytes, MODEL, &request, corrections).unwrap();
+        let first = plans
+            .storeys
+            .first()
+            .expect("the plan of the ground storey");
+        (first.plan.to_svg(), plans.notes)
     }
 
     #[test]

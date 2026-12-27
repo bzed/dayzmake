@@ -4431,6 +4431,18 @@ fn house_file() -> Vec<u8> {
     house_mlod::mlod(&house::house())
 }
 
+/// The house of the tests, lifted by `by` metres: its lowest floor is at 0.1 m + `by`.
+fn raised_house(by: f32) -> Vec<u8> {
+    let mut meshes = house::house();
+    for mesh in [Some(&mut meshes.collision), meshes.roadway.as_mut()] {
+        let Some(mesh) = mesh else { continue };
+        for point in &mut mesh.positions {
+            point[1] += by;
+        }
+    }
+    house_mlod::mlod(&meshes)
+}
+
 const HOUSES: &str = r#"
 class CfgVehicles {
     class Land_House { scope = 2; model = "\dz\h\house.p3d"; };
@@ -4508,7 +4520,7 @@ fn plan_of_a_model_without_components_says_what_is_missing() {
     write(&world.home.join("raw.p3d"), &house_mlod::mlod(&meshes));
     let (code, out, err) = world.run(&["model", "plan", "raw.p3d", "raw.svg"]);
     assert_eq!(code, 0, "{out}{err}");
-    assert_eq!(out, NO_COMPONENTS);
+    assert_eq!(out, format!("{NO_COMPONENTS}{HOUSE_STOREYS}"));
 }
 
 fn svg(bytes: Vec<u8>) -> String {
@@ -4522,11 +4534,14 @@ fn side_and_corner(png: &[u8]) -> ((u32, u32), [u8; 4]) {
     (picture.dimensions(), picture.get_pixel(0, 0).0)
 }
 
+/// The line about the storeys of the house of the tests: floors at 0.1 m and 2.5 m.
+const HOUSE_STOREYS: &str = "Storeys:    2, the walls cut at 1.30 m and 3.70 m\n";
+
 #[test]
 fn plan_writes_svg_and_png_by_extension() {
     let world = World::houses();
     let (plan, out) = world.plan("Land_House", "house.svg", &[]);
-    assert_eq!(out, "");
+    assert_eq!(out, HOUSE_STOREYS);
     let plan = svg(plan);
     for class in ["walls", "rect", "floor l0", "door", "opening"] {
         assert!(plan.contains(&format!("class=\"{class}\"")), "{class}");
@@ -4581,12 +4596,14 @@ fn the_plan_of_a_catalogue_model_names_its_shipped_correction() {
     let (_, out) = world.plan("dz/structures/specific/hotel/hotel.p3d", "hotel.svg", &[]);
     assert_eq!(
         out,
-        "Corrected:  category, style. The shipped correction is for another version of the model: its \
-         entrances and storeys do not count.\n"
+        format!(
+            "Corrected:  category, style. The shipped correction is for another version of the model: its \
+             entrances and storeys do not count.\n{HOUSE_STOREYS}"
+        )
     );
     // a loose file has no correction
     write(&world.home.join("hotel.p3d"), &house_file());
-    assert_eq!(world.plan("hotel.p3d", "loose.svg", &[]).1, "");
+    assert_eq!(world.plan("hotel.p3d", "loose.svg", &[]).1, HOUSE_STOREYS);
 }
 
 #[test]
@@ -4620,8 +4637,70 @@ fn the_plan_of_a_turned_class_has_the_axes_of_the_file() {
     assert_eq!(turned, world.plan("Land_House", "house.svg", &[]).0);
     assert_eq!(
         out,
-        "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1).\n            \
-         The plan has the axes of the model file, not those of the game.\n"
+        format!(
+            "Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1).\n            \
+             The plan has the axes of the model file, not those of the game.\n{HOUSE_STOREYS}"
+        )
+    );
+}
+
+#[test]
+fn without_a_cut_the_plan_is_over_the_lowest_floor() {
+    let world = World::houses();
+    // the lowest floor of the house is at 0.1 m
+    assert_eq!(
+        world.plan("Land_House", "default.svg", &[]).0,
+        world.plan("Land_House", "at.svg", &["--cut", "1.3"]).0
+    );
+    // a house on a base of 1.4 m: its walls are cut at 2.7 m, not at 1.2 m
+    write(&world.home.join("raised.p3d"), &raised_house(1.4));
+    let target = world.home.join("raised.svg");
+    let out = world.model(
+        "plan",
+        &["-f", "raised.p3d", target.to_str().expect("utf-8")],
+    );
+    assert_eq!(out, "Storeys:    2, the walls cut at 2.70 m and 5.10 m\n");
+    let plan = svg(fs::read(&target).expect("the plan"));
+    let at = world.plan("raised.p3d", "at.svg", &["--cut", "2.7"]).0;
+    assert_eq!(plan.as_bytes(), at.as_slice());
+}
+
+#[test]
+fn cut_all_writes_one_plan_for_each_storey() {
+    let world = World::houses();
+    let target = world.home.join("house.svg");
+    let out = world.model(
+        "plan",
+        &[
+            "-f",
+            "--cut",
+            "all",
+            "Land_House",
+            target.to_str().expect("utf-8"),
+        ],
+    );
+    let first = world.home.join("house-storey-1.svg");
+    let second = world.home.join("house-storey-2.svg");
+    assert_eq!(
+        out,
+        format!(
+            "{HOUSE_STOREYS}Wrote:      {} (storey 1, cut 1.30 m)\n\
+             Wrote:      {} (storey 2, cut 3.70 m)\n",
+            first.display(),
+            second.display()
+        )
+    );
+    assert!(!target.exists(), "the target itself is not written");
+    let first = svg(fs::read(&first).expect("storey 1"));
+    let second = svg(fs::read(&second).expect("storey 2"));
+    assert_ne!(first, second);
+    // the inner door is at 0.1 to 2.1 m: only the ground storey shows it
+    assert!(first.contains("class=\"inner\""));
+    assert!(!second.contains("class=\"inner\""));
+    // the same plan as without --cut all
+    assert_eq!(
+        first.as_bytes(),
+        world.plan("Land_House", "plain.svg", &[]).0
     );
 }
 
@@ -4706,8 +4785,9 @@ fn a_bad_cut_is_an_error() {
     let world = World::new();
     for cut in ["abc", "NaN", "inf", "1000.5", "-1001"] {
         let err = world.plan_error(&["--cut", cut, "Land_Gate", "plan.svg"]);
-        let message =
-            format!("the cut must be a number of metres from -1000 to 1000, not \"{cut}\"");
+        let message = format!(
+            "the cut must be \"all\" or a number of metres from -1000 to 1000, not \"{cut}\""
+        );
         assert!(err.contains(&message), "{err}");
     }
     assert!(!world.cache.exists());

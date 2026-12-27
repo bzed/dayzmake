@@ -2,7 +2,8 @@
 //!
 //! A [`Plan`] has layers in metres, in the axes of the model file, counted from the zero of the author:
 //!
-//! - the floors: the Roadway LOD up to 2 m over the zero, darker when higher,
+//! - the floors: the Roadway LOD up to 2 m over the floor of the storey of the cut, darker when higher, and no
+//!   lower than 0.5 m under that floor,
 //! - the edges: all sides of the triangles of the collision mesh,
 //! - the walls: the collision mesh cut at [`PlanOptions::cut`]. The heights and the cut are rounded to 0.1 mm. A wall
 //!   whose top is at the cut is in the plan. A wall whose bottom is at the cut is not,
@@ -52,6 +53,28 @@
 //!
 //! [`Plan::new`] takes a rectangle and marks of your own. For the marks of a building, use [`marks_of`] on its
 //! [shape](crate::building::building_shape), with the cut of the options.
+//!
+//! # The storeys of a model
+//!
+//! One cut shows one storey. [`PlanOptions::storey_cuts`] gives the heights of the cuts of a model, one for each
+//! storey: 1.2 m over the floor of that storey. Make one plan for each of them with
+//! [`PlanOptions::with_cut`](PlanOptions::with_cut):
+//!
+//! ```no_run
+//! use dayzmake_core::building::Meshes;
+//! use dayzmake_core::plan::PlanOptions;
+//!
+//! let bytes = std::fs::read("house.p3d")?;
+//! let meshes = Meshes::read(&bytes)?.ok_or_else(|| std::io::Error::other("no Geometry LOD"))?;
+//! let options = PlanOptions::default();
+//! let cuts = options.storey_cuts(&meshes, None);
+//! for (at, cut) in cuts.into_iter().enumerate() {
+//!     let storey = options.clone().with_cut(cut);
+//!     let (plan, _) = dayzmake_core::plan::Plan::of_building(&meshes, &storey)?;
+//!     std::fs::write(format!("house-{}.svg", at + 1), plan.to_svg())?;
+//! }
+//! # Ok::<(), std::io::Error>(())
+//! ```
 
 pub(crate) mod style;
 
@@ -60,12 +83,25 @@ use std::fmt::Write as _;
 use std::io::Error;
 
 use crate::building::{
-    BuildingShape, EntranceKind, MAX_COORDINATE_M, Mesh, Meshes, Point, Rect, building_shape,
-    proxy_triangles, sane,
+    BuildingShape, EntranceKind, LEVEL_NORMAL, MAX_COORDINATE_M, Mesh, Meshes, Point, Rect,
+    building_shape, proxy_triangles, sane,
 };
 
-/// Floors up to this height over the zero are drawn.
+/// Floors up to this height over the floor of the storey are drawn.
 const MAX_FLOOR_M: f64 = 2.0;
+/// Floors under this height below the floor of the storey are not drawn: the ground of a model often lies a little
+/// under the floor of its lowest storey.
+const MIN_FLOOR_M: f64 = -0.5;
+/// The walls of a storey are cut this far over the floor of that storey.
+const CUT_OVER_FLOOR_M: f64 = 1.2;
+/// Two floors are of one storey when the higher one is less than this over the lower one: one stands between them.
+const STOREY_GAP_M: f64 = 1.8;
+/// A part of the floors with a smaller area from above is no floor of a storey: a step, a rail, a sill.
+const MIN_FLOOR_M2: f64 = 1.0;
+/// Two heights of floors that differ less than this are one floor.
+const SAME_FLOOR_M: f64 = 0.05;
+/// Most storeys of one model. Each storey is one plan in a sheet, so this bounds the work and the files.
+pub const MAX_STOREYS: usize = 20;
 /// Rounding of the heights of a model that is centred by itself.
 const FLOOR_SLACK_M: f64 = 0.001;
 /// A floor at or over such a height is one shade darker.
@@ -157,7 +193,9 @@ pub fn marks_of(shape: &BuildingShape, cut: f64) -> Vec<Mark> {
     reason = "each layer has its own switch"
 )]
 pub struct PlanOptions {
-    /// The height over the zero at which the walls are cut.
+    /// The height over the zero at which the walls are cut. The default 1.2 m shows the lowest storey of a model
+    /// whose floor is at the zero. [`PlanOptions::storey_cuts`] gives the cut of each storey of a model. The floors
+    /// are those of the storey that the cut shows: up to 2 m over the floor 1.2 m under the cut.
     pub cut: f64,
     /// Whether the floors are drawn.
     pub floors: bool,
@@ -176,7 +214,7 @@ pub struct PlanOptions {
 impl Default for PlanOptions {
     fn default() -> Self {
         Self {
-            cut: 1.2,
+            cut: CUT_OVER_FLOOR_M,
             floors: true,
             edges: true,
             walls: true,
@@ -235,6 +273,46 @@ impl PlanOptions {
     pub fn without_marks(mut self) -> Self {
         self.marks = false;
         self
+    }
+
+    /// The heights at which to cut the walls to show each storey of a model, the lowest storey first.
+    ///
+    /// The cut of a storey is [1.2 m](PlanOptions::cut) over the floor of that storey. So the walls of a house
+    /// whose floors are at 0.1 m, 1.6 m and 2.5 m are cut at 1.3 m and at 3.7 m: the platform at 1.6 m is part of
+    /// the ground storey.
+    ///
+    /// The floors of a model are the level triangles of its Roadway LOD with at least 1 m² seen from above. Two
+    /// floors are of one storey when the higher one is less than 1.8 m over the lower one, because one stands
+    /// between them. A staircase and a sill give no storey of their own. Use [`Plan::new`] with a cut over a floor
+    /// to draw that storey: the floors of a storey are drawn up to 2 m over its floor.
+    ///
+    /// `shape` gives the lowest floor inside the model, for a model whose Roadway LOD has no floor that counts. A
+    /// model without a floor at all has one cut: [`PlanOptions::cut`], which is 1.2 m.
+    ///
+    /// The answer has at most [`MAX_STOREYS`] cuts, from the lowest floor up, so that a hostile model cannot ask
+    /// for a plan of each of its heights. The same model gives the same cuts on every machine.
+    #[must_use]
+    pub fn storey_cuts(&self, meshes: &Meshes, shape: Option<&BuildingShape>) -> Vec<f64> {
+        let mut floors = floor_heights(meshes);
+        if floors.is_empty() {
+            floors.extend(shape.and_then(|shape| shape.floor));
+        }
+        let mut cuts: Vec<f64> = Vec::new();
+        let mut base: Option<f64> = None;
+        for floor in floors {
+            if base.is_some_and(|base| floor - base < STOREY_GAP_M) {
+                continue;
+            }
+            if cuts.len() >= MAX_STOREYS {
+                break;
+            }
+            base = Some(floor);
+            cuts.push(centimetres(floor + CUT_OVER_FLOOR_M));
+        }
+        if cuts.is_empty() {
+            return vec![self.cut];
+        }
+        cuts
     }
 }
 
@@ -356,7 +434,9 @@ impl Plan {
         // also when they are off: they belong to the bounds
         let mut floors: Vec<Floor> = Vec::new();
         if let (Some(mesh), Some(excluded)) = (roadway, floor_excluded.as_deref()) {
-            floors.extend(faces(mesh, lift, excluded).filter_map(floor));
+            // the storey of this cut stands on the floor 1.2 m under it
+            let base = options.cut - CUT_OVER_FLOOR_M;
+            floors.extend(faces(mesh, lift, excluded).filter_map(|face| floor(face, base)));
         }
 
         floors
@@ -622,19 +702,21 @@ fn cut([a, b, c]: [[f64; 3]; 3], height: f64) -> Option<Line> {
     Some([ends.next()?, ends.next()?])
 }
 
-/// The triangle as a floor; None when it is too high or has no area from above.
-fn floor(triangle: [[f64; 3]; 3]) -> Option<Floor> {
+/// The triangle as a floor of the storey over `base`; None when it is too high or too low over that floor, or has
+/// no area from above. A floor over a higher base is one shade darker.
+fn floor(triangle: [[f64; 3]; 3], base: f64) -> Option<Floor> {
     let height = triangle
         .iter()
         .fold(f64::NEG_INFINITY, |high, [_, y, _]| high.max(*y));
-    if height > MAX_FLOOR_M + FLOOR_SLACK_M {
+    let over = height - base;
+    if over > MAX_FLOOR_M + FLOOR_SLACK_M || over < MIN_FLOOR_M - FLOOR_SLACK_M {
         return None;
     }
     let level = FLOOR_STEPS_M
         .iter()
         .zip(1..)
         .fold(0, |level, (step, next)| {
-            if height >= step - FLOOR_SLACK_M {
+            if over >= step - FLOOR_SLACK_M {
                 next
             } else {
                 level
@@ -658,6 +740,60 @@ fn floor(triangle: [[f64; 3]; 3]) -> Option<Floor> {
         .map_or(0, |(i, _)| i);
     corners.rotate_left(first);
     Some(Floor { level, corners })
+}
+
+/// The heights of the floors of a model over the zero, ascending and each height once: the level triangles of its
+/// Roadway LOD with at least [`MIN_FLOOR_M2`] seen from above. A triangle with an index past the mesh is passed
+/// over, and so is one of a `proxy:` selection.
+fn floor_heights(meshes: &Meshes) -> Vec<f64> {
+    let Some(mesh) = meshes.roadway.as_ref() else {
+        return Vec::new();
+    };
+    let lift = f64::from(meshes.lift);
+    // A hostile model can need more work for its `proxy:` selections than a shape may. The heights are then taken
+    // from all its triangles, which can only make the cuts of the storeys coarser.
+    let excluded = proxy_triangles(mesh).unwrap_or_else(|_| vec![false; mesh.triangles.len()]);
+    let corner = |index: u32| {
+        let [x, y, z] = *mesh.positions.get(usize::try_from(index).ok()?)?;
+        Some([f64::from(x), f64::from(y) + lift, f64::from(z)])
+    };
+    let mut heights: Vec<f64> = Vec::new();
+    for (triangle, excluded) in mesh.triangles.iter().zip(&excluded) {
+        if *excluded {
+            continue;
+        }
+        let [a, b, c] = *triangle;
+        let (Some(a), Some(b), Some(c)) = (corner(a), corner(b), corner(c)) else {
+            continue;
+        };
+        if !level([a, b, c]) || !roomy([a, b, c]) {
+            continue;
+        }
+        heights.push((a[1] + b[1] + c[1]) / 3.0);
+    }
+    heights.sort_by(f64::total_cmp);
+    heights.dedup_by(|a, b| (*a - *b).abs() < SAME_FLOOR_M);
+    heights
+}
+
+/// Whether the triangle is level enough for a floor: its normal points more up or down than to the side.
+fn level([a, b, c]: [[f64; 3]; 3]) -> bool {
+    let (ux, uy, uz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    let (vx, vy, vz) = (c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+    let normal = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    length > 0.0 && normal[1].abs() > LEVEL_NORMAL * length
+}
+
+/// Whether the triangle has at least [`MIN_FLOOR_M2`] seen from above.
+fn roomy([[ax, _, az], [bx, _, bz], [cx, _, cz]]: [[f64; 3]; 3]) -> bool {
+    let twice = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    twice.abs() / 2.0 >= MIN_FLOOR_M2
+}
+
+/// Metres on whole centimetres, so that the cuts of one model are the same numbers everywhere.
+fn centimetres(metres: f64) -> f64 {
+    (metres * 100.0).round() / 100.0 + 0.0
 }
 
 /// Whether a value is a number within [`MAX_COORDINATE_M`] of zero.

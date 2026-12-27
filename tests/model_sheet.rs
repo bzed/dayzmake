@@ -252,7 +252,8 @@ fn a_sheet_of_the_buildings() {
         manifest.files["index.html"].content_type,
         "text/html; charset=utf-8"
     );
-    assert_eq!(count(&manifest, "plan/"), 2);
+    // one plan for each storey of each model: the house of the tests has two
+    assert_eq!(count(&manifest, "plan/"), 4);
     assert!(count(&manifest, "img/") >= 6);
     assert!(
         manifest
@@ -264,6 +265,34 @@ fn a_sheet_of_the_buildings() {
     let index = fs::read_to_string(out.join("index.html")).expect("index");
     assert!(index.contains("Game stable build unknown"), "{index}");
     assert!(index.contains("Building models"), "{index}");
+}
+
+#[test]
+fn each_storey_of_a_building_has_a_plan() {
+    let world = World::new();
+    let out = world.out("storeys");
+    let manifest = world.made(&[], &out, &["Land_A"]);
+    assert_eq!(pages_of(&manifest), ["a"]);
+    // the floors of the house are at 0.1 m, 1.6 m and 2.5 m: two storeys
+    assert_eq!(count(&manifest, "plan/"), 2);
+    let page = manifest
+        .files
+        .keys()
+        .find_map(|path| path.strip_prefix("m/"))
+        .expect("the page of the model");
+    let page = fs::read_to_string(out.join("m").join(page)).expect("the page");
+    assert!(
+        page.contains("<h3>Storey 1: the walls cut at 1.30&#160;m</h3>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<h3>Storey 2: the walls cut at 3.70&#160;m</h3>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("The model has 2 storeys, and each has a plan"),
+        "{page}"
+    );
 }
 
 #[test]

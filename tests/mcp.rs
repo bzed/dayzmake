@@ -2189,6 +2189,9 @@ fn model_render_without_a_cache_warns_and_names_the_empty_slots() {
     assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
 }
 
+/// The line about the storeys of the synthetic house: floors at 0.1 m and 2.5 m.
+const PLAN_STOREYS: &str = "Storeys:    2, the walls cut at 1.30 m and 3.70 m";
+
 #[test]
 fn model_plan_gives_a_png() {
     use base64::Engine as _;
@@ -2225,7 +2228,7 @@ fn model_plan_gives_a_png() {
         assert!(!is_error(reply), "{}", text(reply));
         assert_eq!(
             text(reply),
-            format!("plan of house.p3d ({side} x {side} px)")
+            format!("plan of house.p3d ({side} x {side} px)\n{PLAN_STOREYS}")
         );
         let content = &reply["result"]["content"][1];
         assert_eq!(content["type"], "image", "{reply}");
@@ -2238,7 +2241,7 @@ fn model_plan_gives_a_png() {
     }
     for (reply, message) in replies[2..].iter().zip([
         "dz\\x\\box.p3d has no Geometry LOD, so it has no plan",
-        "the cut must be a number of metres",
+        "the cut must be \"all\" or a number of metres",
     ]) {
         assert!(is_error(reply), "{}", text(reply));
         assert!(text(reply).contains(message), "{}", text(reply));
@@ -2281,7 +2284,10 @@ fn model_plan_writes_a_target() {
     )
     .replies;
     assert!(!is_error(&replies[0]), "{}", text(&replies[0]));
-    assert_eq!(text(&replies[0]), format!("wrote {}", s(&svg)));
+    assert_eq!(
+        text(&replies[0]),
+        format!("wrote {}\n{PLAN_STOREYS}", s(&svg))
+    );
     assert!(
         fs::read_to_string(&svg)
             .expect("the plan")
@@ -2291,7 +2297,7 @@ fn model_plan_writes_a_target() {
     assert_eq!(replies[0]["result"]["content"][1]["type"], "image");
     assert_eq!(
         text(&replies[1]),
-        format!("wrote {} (1024 x 1024 px)", s(&png))
+        format!("wrote {} (1024 x 1024 px)\n{PLAN_STOREYS}", s(&png))
     );
     assert!(fs::read(&png).expect("the plan").starts_with(b"\x89PNG"));
     for (reply, message) in replies[2..].iter().zip([
@@ -2302,6 +2308,51 @@ fn model_plan_writes_a_target() {
         assert!(is_error(reply), "{}", text(reply));
         assert!(text(reply).contains(message), "{}", text(reply));
     }
+}
+
+#[test]
+fn model_plan_with_cut_all_writes_each_storey() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(
+        tmp.path().join("house.p3d"),
+        house_mlod::mlod(&house::house()),
+    )
+    .expect("write");
+    let cache = tmp.path().join("cache");
+    let target = tmp.path().join("plan.svg");
+    let replies = run_with(
+        &[],
+        lines(&[call(
+            1,
+            "model_plan",
+            &json!({"name": "house.p3d", "target": s(&target), "cut": "all"}),
+        )]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    let reply = &replies[0];
+    assert!(!is_error(reply), "{}", text(reply));
+    let (first, second) = (
+        tmp.path().join("plan-storey-1.svg"),
+        tmp.path().join("plan-storey-2.svg"),
+    );
+    assert_eq!(
+        text(reply),
+        format!(
+            "wrote {} (storey 1, cut 1.30 m)\n\
+             wrote {} (storey 2, cut 3.70 m)\n{PLAN_STOREYS}",
+            s(&first),
+            s(&second)
+        )
+    );
+    assert!(!target.exists(), "the target itself is not written");
+    let first = fs::read_to_string(&first).expect("storey 1");
+    let second = fs::read_to_string(&second).expect("storey 2");
+    assert!(first.starts_with("<svg ") && second.starts_with("<svg "));
+    assert_ne!(first, second);
+    // the picture is the plan of the lowest storey
+    assert_eq!(reply["result"]["content"][1]["type"], "image");
 }
 
 /// An MLOD model with floors that cover each other so often that its plan cannot be drawn in pixels.

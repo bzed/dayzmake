@@ -77,5 +77,5 @@ pub(crate) use meshes::{MAX_COORDINATE_M, sane};
 pub use meshes::{Mesh, Meshes, Selection};
 pub use plane::{Point, Rect};
 pub use rules::{Category, Kind, KindOptions, Style, kind};
-pub(crate) use shape::proxy_triangles;
 pub use shape::{BuildingShape, Entrance, EntranceKind, InnerDoor, building_shape};
+pub(crate) use shape::{LEVEL_NORMAL, proxy_triangles};

@@ -7,6 +7,9 @@
 //!
 //! A record describes the whole model in the axes of its file, as `dayzmake model info` does for a model path: no
 //! part is hidden and nothing is turned. So [`ModelRecord::plan`] agrees with the measurements.
+//!
+//! A building with several storeys has one plan for each storey: [`ModelRecord::storeys`] holds them, the lowest
+//! storey first, each with its own cut. [`ModelRecord::plan`] is the plan of the lowest storey.
 //! [`ModelRecord::is_building`] says whether the model is one of the buildings, also in a sheet of all models.
 //!
 //! [`select`] and [`sheet`] read the models with several threads. [`sheet`] calls the callback on the thread of
@@ -129,5 +132,7 @@ mod record;
 mod select;
 
 pub use pictures::{Picture, PictureOptions, Shot, UnusedOptions, remove_unused_pictures};
-pub use record::{ClassUse, ModelRecord, PictureState, Place, ProxyUse, SheetOptions, sheet};
+pub use record::{
+    ClassUse, ModelRecord, PictureState, Place, ProxyUse, SheetOptions, StoreyPlan, sheet,
+};
 pub use select::{SelectOptions, Selection, select};

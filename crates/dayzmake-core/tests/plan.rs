@@ -9,7 +9,7 @@
 use dayzmake_core::building::{
     BuildingShape, Entrance, EntranceKind, InnerDoor, Mesh, Meshes, Rect, Selection, building_shape,
 };
-use dayzmake_core::plan::{Mark, MarkKind, Plan, PlanOptions, marks_of};
+use dayzmake_core::plan::{MAX_STOREYS, Mark, MarkKind, Plan, PlanOptions, marks_of};
 
 #[path = "support/house.rs"]
 mod support;
@@ -577,4 +577,129 @@ fn the_style_of_the_svg() {
 }
 "
     );
+}
+
+/// The heights at which to cut the walls of `meshes` to show each of its storeys.
+fn storey_cuts(meshes: &Meshes) -> Vec<f64> {
+    let shape = building_shape(meshes).unwrap();
+    PlanOptions::default().storey_cuts(meshes, shape.as_ref())
+}
+
+#[test]
+fn the_storeys_of_a_house_come_from_its_floors() {
+    // floors at 0.1 m (with the porch), 1.6 m and 2.5 m: the platform is of the ground storey
+    assert_eq!(storey_cuts(&house()), [1.3, 3.7]);
+}
+
+#[test]
+fn a_model_without_floors_has_one_cut() {
+    let low = model(&[Block([0.0, 0.0, 0.0], [4.0, 3.0, 4.0])], &[], &[]);
+    assert_eq!(storey_cuts(&low), [1.2]);
+    // the cut of the options is the cut of a model without a floor
+    let at = PlanOptions::default().with_cut(2.5);
+    assert_eq!(at.storey_cuts(&low, None), [2.5]);
+}
+
+#[test]
+fn the_lowest_floor_of_the_shape_counts_without_a_floor_of_its_own() {
+    let mut shape = BuildingShape::new(
+        Rect::new((0.0, 0.0), (1.0, 0.0), (2.0, 2.0)),
+        Vec::new(),
+        4.0,
+    );
+    shape.floor = Some(1.5);
+    let low = model(&[Block([0.0, 0.0, 0.0], [4.0, 4.0, 4.0])], &[], &[]);
+    assert_eq!(
+        PlanOptions::default().storey_cuts(&low, Some(&shape)),
+        [2.7]
+    );
+}
+
+#[test]
+fn a_raised_ground_floor_raises_the_first_cut() {
+    // a house on a base: floors at 1.5 m and 4.2 m
+    let meshes = model(
+        &[Block([-2.0, 0.0, -2.0], [2.0, 6.0, 2.0])],
+        &[],
+        &[[-1.9, -1.9, 1.9, 1.9, 1.5], [-1.9, -1.9, 1.9, 1.9, 4.2]],
+    );
+    assert_eq!(storey_cuts(&meshes), [2.7, 5.4]);
+}
+
+#[test]
+fn a_floor_of_the_storey_below_is_no_storey_above() {
+    // a mezzanine at 1.6 m over the floor at 0.1 m, as in a barn: one storey, one cut
+    let meshes = model(
+        &[Block([-2.0, 0.0, -2.0], [2.0, 4.0, 2.0])],
+        &[],
+        &[[-1.9, -1.9, 1.9, 1.9, 0.1], [-1.9, -1.9, 1.9, 1.9, 1.6]],
+    );
+    assert_eq!(storey_cuts(&meshes), [1.3]);
+}
+
+#[test]
+fn a_step_or_a_sill_is_no_floor_of_a_storey() {
+    // a step of 0.25 m² at 2.6 m over the floor: no storey of its own
+    let meshes = model(
+        &[Block([-2.0, 0.0, -2.0], [2.0, 4.0, 2.0])],
+        &[],
+        &[[-1.9, -1.9, 1.9, 1.9, 0.1], [0.0, 0.0, 0.5, 0.5, 2.6]],
+    );
+    assert_eq!(storey_cuts(&meshes), [1.3]);
+}
+
+#[test]
+fn the_same_floor_twice_is_one_storey() {
+    let meshes = model(
+        &[Block([-2.0, 0.0, -2.0], [2.0, 6.0, 2.0])],
+        &[],
+        &[
+            [-1.9, -1.9, 0.0, 1.9, 0.1],
+            [0.0, -1.9, 1.9, 1.9, 0.12],
+            [-1.9, -1.9, 1.9, 1.9, 3.0],
+        ],
+    );
+    assert_eq!(storey_cuts(&meshes), [1.3, 4.2]);
+}
+
+#[test]
+fn most_storeys_of_one_model_are_bounded() {
+    let floors: Vec<[f32; 5]> = (0..30_u16)
+        .map(|at| {
+            let y = f32::from(at) * 3.0;
+            [-1.9, -1.9, 1.9, 1.9, y]
+        })
+        .collect();
+    let meshes = model(
+        &[Block([-2.0, -1.0, -2.0], [2.0, 100.0, 2.0])],
+        &[],
+        &floors,
+    );
+    let cuts = storey_cuts(&meshes);
+    assert_eq!(cuts.len(), MAX_STOREYS);
+    assert_eq!(cuts.first().copied(), Some(1.2));
+}
+
+/// The subpaths of the path with this class.
+fn subpaths(svg: &str, class: &str) -> usize {
+    path(svg, class).matches('M').count()
+}
+
+#[test]
+fn the_floors_of_an_upper_storey_are_drawn() {
+    let meshes = house();
+    let at = |cut: f64| plan_of(&meshes, &PlanOptions::default().with_cut(cut)).to_svg();
+
+    // the ground storey: the floor at 0.1 m and the porch, then the platform at 1.6 m in a darker shade
+    let ground = at(1.3);
+    assert_eq!(subpaths(&ground, "floor l0"), 4);
+    assert_eq!(subpaths(&ground, "floor l3"), 2);
+
+    // the storey over it: only the floor at 2.5 m, in the lightest shade, and no floor of the ground storey
+    let upper = at(3.7);
+    assert_eq!(subpaths(&upper, "floor l0"), 2);
+    assert!(!upper.contains("class=\"floor l3\""), "{upper}");
+    // the inner door is under the cut of this storey
+    assert!(!upper.contains("class=\"inner\""));
+    assert!(ground.contains("class=\"inner\""));
 }

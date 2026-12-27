@@ -33,7 +33,9 @@ pub struct PageOptions {
     /// Most models on one list page; 0 counts as 1.
     pub per_page: usize,
     /// The height at which the plans cut the walls, as
-    /// [`PlanOptions::cut`](dayzmake_core::plan::PlanOptions::cut) of the run that makes the records.
+    /// [`PlanOptions::cut`](dayzmake_core::plan::PlanOptions::cut) of the run that makes the records. The pages use
+    /// it for a plan whose record does not name its storey; a record of [`sheet`](dayzmake_core::sheet::sheet) names
+    /// the cut of each storey.
     pub cut: f64,
 }
 

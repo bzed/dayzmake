@@ -59,7 +59,7 @@ Usage:
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
-    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m|all>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
     dayzmake model serve [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] [--listen <address>] [--interval <s>] [<name>]...
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -209,8 +209,10 @@ Options:
     --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
                                       from above. 180 shows the back. Only the angled view takes an
                                       angle that is not a multiple of 90.
-    --cut <m>                   model plan: the height over the zero of the model at which the walls
-                                      are cut, -1000 to 1000 m; 1.2 without it.
+    --cut <m|all>               model plan: the height over the zero of the model at which the walls
+                                      are cut, -1000 to 1000 m, or all for one plan for each storey.
+                                      Without it, 1.2 m over the lowest floor of the model. One plan
+                                      for each storey writes <stem>-storey-<n>.<extension>.
     --background <colour>       model render, model plan (.png only): light or dark; light without it.
                                       model render: dark gives a black page with white labels, for an
                                       object with white parts.
@@ -934,7 +936,8 @@ fn run_model(
     Ok(())
 }
 
-/// `dayzmake model plan`: the plan goes to the target; with `-v` the sources are printed.
+/// `dayzmake model plan`: the plan goes to the target, or one plan for each storey next to it; with `-v` the
+/// sources are printed.
 fn run_plan(
     args: &Args,
     ctx: &api::ApiContext,
@@ -950,13 +953,24 @@ fn run_plan(
             background: args.flag_background.as_deref(),
         },
     )?;
-    // the target is checked first, and a failure leaves the old file whole
-    let mut target = AtomicTarget::create(&path, args.flag_force)?;
     let drawn = model_plan::plan(ctx, args.name(), &request, args.flag_verbose, warnings)?;
-    target
-        .write_all(&drawn.file()?)
-        .prepend_error("Failed to write output:")?;
-    target.commit()?;
+    let paths: Vec<PathBuf> = (0..drawn.storeys())
+        .map(|at| drawn.path(&path, at))
+        .collect();
+    // the targets are checked before any of them is written, so that a failure leaves the old files whole
+    let mut targets: Vec<AtomicTarget> = paths
+        .iter()
+        .map(|path| AtomicTarget::create(path, args.flag_force))
+        .collect::<Result<_, _>>()?;
+    for (at, target) in targets.iter_mut().enumerate() {
+        target
+            .write_all(&drawn.file(at)?)
+            .prepend_error("Failed to write output:")?;
+    }
+    let targets = std::mem::take(&mut targets);
+    for target in targets {
+        target.commit()?;
+    }
     let header = if args.flag_verbose {
         drawn.header.as_slice()
     } else {
@@ -964,6 +978,20 @@ fn run_plan(
     };
     for line in header.iter().chain(&drawn.notes()) {
         writeln!(out, "{line}")?;
+    }
+    if paths.len() > 1 {
+        for (at, path) in paths.iter().enumerate() {
+            let number = at.saturating_add(1);
+            let storey = match drawn.cut(at) {
+                Some(cut) => format!("storey {number}, cut {cut:.2} m"),
+                None => format!("storey {number}"),
+            };
+            writeln!(
+                out,
+                "Wrote:      {} ({storey})",
+                dayzmake_core::error::printable(&path.display().to_string()),
+            )?;
+        }
     }
     Ok(())
 }
