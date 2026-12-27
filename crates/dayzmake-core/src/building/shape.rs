@@ -7,7 +7,7 @@ use crate::error;
 
 use super::entrances::{self, Building, Turn};
 use super::grid::Budget;
-use super::meshes::{Mesh, Meshes, corners, sane};
+use super::meshes::{Mesh, Meshes, Triangles, corners, counts, proxies, sane};
 use super::plane::{Point, Rect, hull, smallest_rect};
 
 /// The body of a building is what stands between these heights over the zero.
@@ -21,9 +21,9 @@ pub(super) const MAX_EXTENT_M: f64 = 300.0;
 /// The sides of the walls show a direction when at least this part of their length agrees on it.
 const CLEAR_DIRECTION: f64 = 0.1;
 /// The work for one model, see [`Budget`]. The largest model of the game needs 25 million, a tenth of it.
-const MAX_WORK: u64 = 250_000_000;
+pub(super) const MAX_WORK: u64 = 250_000_000;
 /// The work for one triangle or vertex of a selection.
-const TRIANGLE_WORK: usize = 10;
+pub(super) const TRIANGLE_WORK: usize = 10;
 /// A triangle whose normal has at least this part upwards is level enough for a floor.
 const LEVEL_NORMAL: f64 = 0.7;
 
@@ -113,9 +113,10 @@ pub struct BuildingShape {
     pub rect: Rect,
     /// The convex outline of the body near the ground, counter-clockwise.
     pub outline: Vec<Point>,
-    /// Height of the highest point.
+    /// Height of the highest corner of a triangle that counts: no point without a face and no `proxy:` triangle.
     pub height: f64,
-    /// How far the foundation reaches below the zero; never below 0.
+    /// How far the foundation reaches below the zero, from the lowest corner of a triangle that counts; never
+    /// below 0.
     pub depth: f64,
     /// Height of the lowest floor inside. When none is known there, that of the floor just behind a door, which
     /// can be only its threshold. None when no floor is known at all.
@@ -157,6 +158,11 @@ pub(super) struct TooMuchWork;
 /// longer, wider or higher than 300 m. It is [`None`] also when a coordinate or the lift is not a number, or a
 /// coordinate is more than 1000 m out. Indices that point past a mesh are passed over.
 ///
+/// A triangle of a `proxy:` selection only marks where the attached model stands: it is no part of a component, it
+/// counts in no height, depth or grid, and it is no floor. A point that no triangle uses counts nowhere either.
+/// A selection `Component…` without a triangle list has the triangles whose corners are all in its points, as a
+/// selection of [`measure`](crate::measure) has.
+///
 /// # Errors
 /// The model has so many large parts, floors or doors that the work limit is reached. The limit bounds the time
 /// for a hostile model; no model of the game needs more than a tenth of it.
@@ -169,12 +175,15 @@ fn checked_shape(m: &Meshes, budget: &Budget) -> Result<Option<BuildingShape>, T
     let Some(points) = lifted(&m.collision, m.lift) else {
         return Ok(None);
     };
+    // A triangle of a `proxy:` selection only marks where a proxy stands: it counts nowhere.
+    let excluded = proxies(&m.collision, budget)?;
+    let cornered = cornered(&m.collision, &excluded, budget)?;
     let doors = doors(&m.collision, budget)?;
     for door in doors.values() {
         // so does the smallest rectangle around it
         budget.spend(door.len().saturating_mul(door.len()))?;
     }
-    let parts = parts(&m.collision, &points, &doors, budget)?;
+    let parts = parts(&m.collision, &points, &doors, &excluded, budget)?;
     let body: Vec<Vec<Point>> = parts
         .iter()
         .filter(|part| !part.door && part.high > BODY_M.0 && part.low < BODY_M.1)
@@ -183,7 +192,15 @@ fn checked_shape(m: &Meshes, budget: &Budget) -> Result<Option<BuildingShape>, T
     let outline = hull(&body.concat());
     // the smallest rectangle compares every side with every corner
     budget.spend(outline.len().saturating_mul(outline.len()))?;
-    let (Some(rect), Some((low, high))) = (smallest_rect(&outline), extent(points.iter())) else {
+    // The height, the depth and the grid come from the corners of the triangles that count, not from a point that
+    // no face uses.
+    let counted = points
+        .iter()
+        .zip(&cornered)
+        .filter(|(_, counted)| **counted);
+    let (Some(rect), Some((low, high))) =
+        (smallest_rect(&outline), extent(counted.map(|(p, _)| p)))
+    else {
         return Ok(None);
     };
     let (low, high) = (at(&low, 1), at(&high, 1));
@@ -195,8 +212,9 @@ fn checked_shape(m: &Meshes, budget: &Budget) -> Result<Option<BuildingShape>, T
         Some(mesh) => {
             let listed = mesh.positions.len().saturating_add(mesh.triangles.len());
             budget.spend(listed.saturating_mul(TRIANGLE_WORK))?;
+            let excluded = proxies(mesh, budget)?;
             match lifted(mesh, m.lift) {
-                Some(points) => road(mesh, &points),
+                Some(points) => road(mesh, &points, &excluded),
                 None => return Ok(None),
             }
         }
@@ -209,6 +227,7 @@ fn checked_shape(m: &Meshes, budget: &Budget) -> Result<Option<BuildingShape>, T
         road,
         doors: &doors,
         points,
+        cornered,
     };
     let Some(found) = entrances::find(building, budget)? else {
         return Ok(None);
@@ -225,6 +244,37 @@ fn checked_shape(m: &Meshes, budget: &Budget) -> Result<Option<BuildingShape>, T
     }))
 }
 
+/// One value for each point of `mesh`: whether a triangle that counts has it. A point that no such triangle uses
+/// is no corner of the model, so it counts in no height, depth or grid.
+fn cornered(mesh: &Mesh, excluded: &[bool], budget: &Budget) -> Result<Vec<bool>, TooMuchWork> {
+    budget.spend(mesh.positions.len().saturating_add(mesh.triangles.len()))?;
+    let mut cornered = vec![false; mesh.positions.len()];
+    for (triangle, excluded) in mesh.triangles.iter().zip(excluded) {
+        if *excluded {
+            continue;
+        }
+        for corner in triangle {
+            let point = usize::try_from(*corner)
+                .ok()
+                .and_then(|corner| cornered.get_mut(corner));
+            if let Some(point) = point {
+                *point = true;
+            }
+        }
+    }
+    Ok(cornered)
+}
+
+/// Whether each triangle of `mesh` is in a `proxy:` selection: such a triangle only marks where a proxy stands, so
+/// it counts in no height, depth or floor, and a floor plan draws none of it.
+///
+/// # Errors
+/// The selections of the mesh need more work than the limit of the shape of a model.
+pub(crate) fn proxy_triangles(mesh: &Mesh) -> Result<Vec<bool>, Error> {
+    proxies(mesh, &Budget::new(MAX_WORK))
+        .map_err(|TooMuchWork| error!("the `proxy:` selections of the model need too much work"))
+}
+
 /// The direction that most sides of `polygons` run along or square to, by their length; `else_to` when there is
 /// none, as for a round building.
 fn main_direction(polygons: &[Vec<Point>], else_to: Point) -> Point {
@@ -234,16 +284,16 @@ fn main_direction(polygons: &[Vec<Point>], else_to: Point) -> Point {
     for polygon in polygons {
         for (a, b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
             let (x, z) = (b.0 - a.0, b.1 - a.1);
-            let length = x.hypot(z);
-            let (sin, cos) = (4.0 * z.atan2(x)).sin_cos();
+            let length = libm::hypot(x, z);
+            let (sin, cos) = libm::sincos(4.0 * libm::atan2(z, x));
             sum = (sum.0 + length * cos, sum.1 + length * sin);
             whole += length;
         }
     }
-    if sum.0.hypot(sum.1) < CLEAR_DIRECTION * whole {
+    if libm::hypot(sum.0, sum.1) < CLEAR_DIRECTION * whole {
         return else_to;
     }
-    let (sin, cos) = (sum.1.atan2(sum.0) / 4.0).sin_cos();
+    let (sin, cos) = libm::sincos(libm::atan2(sum.1, sum.0) / 4.0);
     (cos, sin)
 }
 
@@ -391,28 +441,38 @@ fn crossing(from: &[f64; 3], to: &[f64; 3], y: f64) -> Option<Point> {
 }
 
 /// The parts of the collision mesh: the selections `Component…`. A part with over half of its points in one
-/// door selection is a door.
+/// door selection is a door. A part without a triangle list has the triangles whose corners are all in its points,
+/// and a triangle of a `proxy:` selection is no part of any.
 fn parts(
     mesh: &Mesh,
     points: &[[f64; 3]],
     doors: &BTreeMap<String, BTreeSet<u32>>,
+    excluded: &[bool],
     budget: &Budget,
 ) -> Result<Vec<Part>, TooMuchWork> {
     let mut parts = Vec::new();
-    for s in &mesh.selections {
-        if !s.is_component() {
-            continue;
+    let mut faces = Triangles::new(mesh, budget);
+    for s in mesh.selections.iter().filter(|s| s.is_component()) {
+        let found = faces.of(s)?;
+        let mut used: BTreeSet<u32> = BTreeSet::new();
+        let mut triangles: Vec<[[f64; 3]; 3]> = Vec::new();
+        for index in found.iter().copied().filter(|t| counts(excluded, *t)) {
+            let triangle = usize::try_from(index)
+                .ok()
+                .and_then(|index| mesh.triangles.get(index))
+                .copied();
+            let Some([a, b, c]) = triangle else {
+                continue;
+            };
+            let Some(corners) = corners_of([a, b, c], points) else {
+                continue;
+            };
+            used.extend([a, b, c]);
+            triangles.push(corners);
         }
-        // Before the copy: many parts can name the same triangles.
-        budget.spend(s.triangles.len().saturating_mul(TRIANGLE_WORK))?;
-        let used: BTreeSet<u32> = corners(mesh, &s.triangles).flatten().collect();
-        let triangles: Vec<[[f64; 3]; 3]> = corners(mesh, &s.triangles)
-            .filter_map(|[a, b, c]| {
-                let point = |i: u32| points.get(usize::try_from(i).ok()?).copied();
-                Some([point(a)?, point(b)?, point(c)?])
-            })
-            .collect();
-        budget.spend(used.len().saturating_mul(doors.len()))?;
+        if !used.is_empty() {
+            budget.spend(used.len().saturating_mul(doors.len()))?;
+        }
         if let Some((low, high)) = extent(triangles.iter().flatten()) {
             parts.push(Part {
                 low: at(&low, 1),
@@ -425,6 +485,12 @@ fn parts(
         }
     }
     Ok(parts)
+}
+
+/// The corners of a triangle of the mesh over the zero; [`None`] when a point of it is not there.
+fn corners_of([a, b, c]: [u32; 3], points: &[[f64; 3]]) -> Option<[[f64; 3]; 3]> {
+    let point = |i: &u32| points.get(usize::try_from(*i).ok()?).copied();
+    Some([point(&a)?, point(&b)?, point(&c)?])
 }
 
 /// A triangle of the floors.
@@ -455,16 +521,16 @@ impl Tread {
 
     pub(super) fn is_level(&self) -> bool {
         let [x, y, z] = self.normal;
-        y.abs() > LEVEL_NORMAL * x.hypot(y).hypot(z)
+        y.abs() > LEVEL_NORMAL * libm::hypot(libm::hypot(x, y), z)
     }
 }
 
-/// The triangles of the floors that are seen from above.
-fn road(mesh: &Mesh, points: &[[f64; 3]]) -> Vec<Tread> {
+/// The triangles of the floors that are seen from above. A triangle of a `proxy:` selection is no floor.
+fn road(mesh: &Mesh, points: &[[f64; 3]], excluded: &[bool]) -> Vec<Tread> {
     let mut treads = Vec::new();
-    for [a, b, c] in &mesh.triangles {
-        let point = |i: &u32| points.get(usize::try_from(*i).ok()?).copied();
-        let (Some(a), Some(b), Some(c)) = (point(a), point(b), point(c)) else {
+    for (index, triangle) in mesh.triangles.iter().enumerate() {
+        let counted = excluded.get(index).is_some_and(|excluded| !excluded);
+        let Some([a, b, c]) = counted.then(|| corners_of(*triangle, points)).flatten() else {
             continue;
         };
         let plan = hull(&[(a[0], a[2]), (b[0], b[2]), (c[0], c[2])]);
@@ -520,6 +586,54 @@ mod tests {
 
     fn fits(meshes: &Meshes, work: u64) -> bool {
         checked_shape(meshes, &Budget::new(work)).is_ok()
+    }
+
+    /// The least work with which the model gives a shape.
+    fn least_work(meshes: &Meshes) -> u64 {
+        let (mut low, mut high) = (0, MAX_WORK);
+        while low < high {
+            let work = u64::midpoint(low, high);
+            if checked_shape(meshes, &Budget::new(work)).is_ok_and(|shape| shape.is_some()) {
+                high = work;
+            } else {
+                low = work + 1;
+            }
+        }
+        low
+    }
+
+    /// The block with one `proxy:` triangle over it, and `parts` parts that list the three points of that triangle
+    /// and no face: each of them looks at the triangles of its points.
+    fn proxy_and_parts(parts: u32) -> Meshes {
+        let mut model = block(None);
+        let mesh = &mut model.collision;
+        let first = u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX);
+        mesh.positions
+            .extend([[0.0, 8.0, 0.0], [1.0, 8.0, 0.0], [0.0, 8.0, 1.0]]);
+        let triangle = u32::try_from(mesh.triangles.len()).unwrap_or(u32::MAX);
+        mesh.triangles.push([first, first + 1, first + 2]);
+        mesh.selections.push(Selection::new(
+            r"proxy:\dz\structures\misc\barrel.p3d",
+            Vec::new(),
+            vec![triangle],
+        ));
+        for i in 0..parts {
+            mesh.selections.push(Selection::new(
+                format!("Component{}", 100 + i),
+                (first..first + 3).collect(),
+                Vec::new(),
+            ));
+        }
+        model
+    }
+
+    #[test]
+    fn ten_thousand_parts_of_points_hit_the_budget() {
+        let base = least_work(&block(None));
+        // Ten parts cost a little: three points of one triangle each, charged before the triangles are looked at.
+        assert!(fits(&proxy_and_parts(10), base + 2_000));
+        // Ten thousand of them name the same points again and again: the budget stops them, not the clock.
+        assert!(!fits(&proxy_and_parts(10_000), base + 100_000));
     }
 
     #[test]

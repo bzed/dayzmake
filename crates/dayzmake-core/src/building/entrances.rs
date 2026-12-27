@@ -104,6 +104,9 @@ pub(super) struct Building<'a> {
     /// The vertices of each door selection.
     pub(super) doors: &'a BTreeMap<String, BTreeSet<u32>>,
     pub(super) points: Vec<[f64; 3]>,
+    /// One value for each of `points`: whether a triangle that counts has it. The grid comes from these points
+    /// only, so a point that no face uses does not reach out of the model.
+    pub(super) cornered: Vec<bool>,
 }
 
 /// What is read from the walls, doors and floors.
@@ -135,6 +138,7 @@ pub(super) fn find(building: Building, budget: &Budget) -> Result<Option<Found>,
         mut road,
         doors,
         mut points,
+        cornered,
     } = building;
     for part in &mut parts {
         part.turned(turn);
@@ -145,7 +149,13 @@ pub(super) fn find(building: Building, budget: &Budget) -> Result<Option<Found>,
     for point in &mut points {
         *point = turn.space(*point);
     }
-    let Some(grid) = extent(points.iter()).and_then(|(low, high)| grid(low, high, budget)) else {
+    let counted = points
+        .iter()
+        .zip(&cornered)
+        .filter(|(_, counted)| **counted);
+    let Some(grid) =
+        extent(counted.map(|(p, _)| p)).and_then(|(low, high)| grid(low, high, budget))
+    else {
         return Ok(None);
     };
     let model = Model {
@@ -572,7 +582,7 @@ impl Model<'_> {
         Ok(offsets().any(|dx| {
             offsets().any(|dz| {
                 let p = (entrance.at.0 + dx, entrance.at.1 + dz);
-                dx.hypot(dz) <= STAIRS_WITHIN_M
+                libm::hypot(dx, dz) <= STAIRS_WITHIN_M
                     && dot((dx, dz), entrance.dir) > 0.0
                     && self.is_in(outside, p)
                     && near

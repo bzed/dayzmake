@@ -613,6 +613,176 @@ fn a_damaged_mlod_selection_is_an_error() {
     assert!(Meshes::read(&bytes[..bytes.len() / 2]).is_err());
 }
 
+/// The model of these two synthetic LODs, read from a binarized file and from an MLOD file: the same triangles, so
+/// that each test runs for both kinds of file.
+fn both(geometry: &SyntheticMesh, roadway: Option<&SyntheticMesh>) -> [(&'static str, Meshes); 2] {
+    let bytes = model_bytes_with_meshes(Some(geometry), roadway, [0.0; 3], false);
+    let odol = Meshes::read(&bytes).unwrap().unwrap();
+    let model = mlod(Some(geometry), roadway);
+    let mlod = Meshes::read(&bytes_of(&model)).unwrap().unwrap();
+    [("odol", odol), ("mlod", mlod)]
+}
+
+/// The points of the faces that the selection at `index` lists, without repeats.
+fn points_of(mesh: &SyntheticMesh, index: usize) -> Vec<u16> {
+    let mut all: Vec<u16> = mesh.selections[index]
+        .faces
+        .iter()
+        .flat_map(|face| mesh.faces[usize::from(*face)].clone())
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// Makes the selection at `index` a part that lists its points and no face.
+fn points_only(mesh: &mut SyntheticMesh, index: usize) {
+    let name = mesh.selections[index].name.clone();
+    let vertices = points_of(mesh, index);
+    mesh.selections[index] = SyntheticSelection {
+        name,
+        faces: Vec::new(),
+        vertices,
+    };
+}
+
+/// Adds a triangle of these three points in a `proxy:` selection; gives its index among the faces.
+fn add_proxy(mesh: &mut SyntheticMesh, corners: [[f32; 3]; 3], name: &str) -> u16 {
+    let first = u16::try_from(mesh.vertices.len()).unwrap();
+    mesh.vertices.extend(corners);
+    mesh.faces.push(vec![first, first + 1, first + 2]);
+    let face = u16::try_from(mesh.faces.len() - 1).unwrap();
+    mesh.selections.push(SyntheticSelection {
+        name: name.to_string(),
+        faces: vec![face],
+        vertices: Vec::new(),
+    });
+    face
+}
+
+#[test]
+fn a_proxy_triangle_over_the_roof_is_no_height() {
+    let mut geometry = collision(&walls(false), &[]);
+    // a triangle 5 m over the roof of 3.2 m, where the attached model stands
+    add_proxy(
+        &mut geometry,
+        [[0.0, 8.2, 0.0], [1.0, 8.2, 0.0], [0.0, 8.2, 1.0]],
+        r"proxy:\dz\structures\misc\antenna.p3d",
+    );
+    let floors = roadway(&[FLOOR]);
+    for (kind, meshes) in both(&geometry, floors.as_ref()) {
+        let shape = shape_of(&meshes).expect(kind);
+        assert!(close(shape.height, 3.2, 1e-6), "{kind}: {}", shape.height);
+        assert!(close(shape.depth, 1.0, 1e-6), "{kind}: {}", shape.depth);
+    }
+}
+
+#[test]
+fn a_point_without_a_face_is_no_height() {
+    let mut geometry = collision(&walls(false), &[]);
+    // a point 9 m over the zero that no face uses
+    geometry.vertices.push([0.0, 9.0, 0.0]);
+    let floors = roadway(&[FLOOR]);
+    for (kind, meshes) in both(&geometry, floors.as_ref()) {
+        let shape = shape_of(&meshes).expect(kind);
+        assert!(close(shape.height, 3.2, 1e-6), "{kind}: {}", shape.height);
+    }
+}
+
+#[test]
+fn a_proxy_triangle_of_the_floors_is_no_floor() {
+    // a house with a door, without a floor, and one `proxy:` triangle inside at the height of the sill
+    let mut floors = SyntheticMesh {
+        vertices: vec![
+            [-1.0, 0.1, -2.0],
+            [1.0, 0.1, -2.0],
+            [1.0, 0.1, 2.0],
+            [-1.0, 0.1, 2.0],
+        ],
+        faces: vec![vec![0, 1, 2, 3]],
+        ..SyntheticMesh::default()
+    };
+    floors.selections.push(SyntheticSelection {
+        name: r"proxy:\dz\structures\misc\barrel.p3d".to_string(),
+        faces: vec![0],
+        vertices: Vec::new(),
+    });
+    let geometry = collision(&walls(false), &[("doors1", door(0.0, -3.0, 0.1))]);
+    for (kind, meshes) in both(&geometry, Some(&floors)) {
+        let shape = shape_of(&meshes).expect(kind);
+        assert_eq!(shape.floor, None, "{kind}: {:?}", shape.floor);
+        assert!(!shape.enterable, "{kind}");
+    }
+}
+
+#[test]
+fn a_proxy_triangle_is_no_part() {
+    // a cowshed that is open to the south, with a wall across the opening that is a part and a `proxy:` of the same
+    // triangles: as a proxy triangle it is no part, so the shed stays open
+    let mut geometry = collision(&shed_walls(), &[]);
+    let (_, faces) = add_block(&mut geometry, Block([-5.0, 0.4, -3.1], [5.0, 2.4, -2.9]));
+    let name = r"proxy:\dz\structures\misc\barrel.p3d".to_string();
+    geometry.selections.push(SyntheticSelection {
+        name: "Component99".to_string(),
+        faces: faces.clone(),
+        vertices: Vec::new(),
+    });
+    geometry.selections.push(SyntheticSelection {
+        name,
+        faces,
+        vertices: Vec::new(),
+    });
+
+    let floors = roadway(&[FLOOR]);
+    for (kind, meshes) in both(&geometry, floors.as_ref()) {
+        let shape = shape_of(&meshes).expect(kind);
+        let openings = shape
+            .entrances
+            .iter()
+            .filter(|e| e.kind == EntranceKind::Opening)
+            .count();
+        assert_eq!(openings, 1, "{kind}: {:?}", shape.entrances);
+    }
+}
+
+#[test]
+fn a_part_of_points_closes_a_wall() {
+    // a house with a door in the south wall, whose north wall is a part that lists its eight points and no face
+    let mut geometry = collision(&walls(false), &[("doors1", door(0.0, -3.0, 0.1))]);
+    let north = geometry
+        .selections
+        .iter()
+        .position(|s| s.name == "Component06")
+        .unwrap();
+    points_only(&mut geometry, north);
+    assert_eq!(geometry.selections[north].vertices.len(), 8);
+
+    let floors = roadway(&[FLOOR]);
+    for (kind, meshes) in both(&geometry, floors.as_ref()) {
+        let shape = shape_of(&meshes).expect(kind);
+        let kinds: Vec<EntranceKind> = shape.entrances.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [EntranceKind::Door], "{kind}");
+    }
+}
+
+#[test]
+fn a_mesh_has_components_when_a_part_has_only_points_of_faces() {
+    let mut mesh = house(&walls(false), &[], &[]).collision;
+    for selection in &mut mesh.selections {
+        let mut all: Vec<u32> = selection
+            .triangles
+            .iter()
+            .filter_map(|t| mesh.triangles.get(usize::try_from(*t).ok()?).copied())
+            .flatten()
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        selection.vertices = all;
+        selection.triangles = Vec::new();
+    }
+    assert!(mesh.has_components());
+}
+
 #[test]
 fn an_open_side_is_an_opening() {
     // a shed without its south wall
@@ -872,6 +1042,17 @@ fn a_mesh_has_components_when_one_has_a_face() {
         selection.triangles = vec![u32::MAX];
     }
     assert!(!mesh.has_components());
+}
+
+#[test]
+fn a_face_without_its_positions_is_no_component() {
+    let mut mesh = house(&walls(false), &[], &[]).collision;
+    mesh.positions.truncate(1);
+    mesh.triangles = vec![[0, 1, 2]];
+    for (vertices, triangles) in [(vec![0], vec![0]), (vec![0, 1, 2], vec![])] {
+        mesh.selections = vec![Selection::new("Component01", vertices, triangles)];
+        assert!(!mesh.has_components(), "{:?}", mesh.selections);
+    }
 }
 
 #[test]
@@ -1827,6 +2008,23 @@ fn a_door_of_many_vertices_is_given_up() {
 }
 
 #[test]
+fn a_mesh_over_the_limit_has_no_components() {
+    // 500 parts list the same 60,000 triangles: 30 million triangles, before or after the parts of the house
+    let house = house(&walls(false), &[], &[]).collision;
+    let large = vec![Selection::new("Component99", Vec::new(), [0, 1, 2].repeat(20_000)); 500];
+    let parts = house.selections.clone();
+    for selections in [[parts.clone(), large.clone()], [large, parts]] {
+        let mut mesh = house.clone();
+        mesh.selections = selections.concat();
+        assert!(
+            !mesh.has_components(),
+            "{} is first",
+            mesh.selections[0].name
+        );
+    }
+}
+
+#[test]
 fn a_model_with_many_large_parts_is_given_up() {
     // 2000 plates over 280 m x 280 m, one over the other: each covers the whole raster
     let mut model = house(&walls(false), &[], &[FLOOR]);
@@ -1919,6 +2117,42 @@ fn an_index_past_the_mesh_is_an_error() {
     assert!(error.contains("Component01"), "{error}");
     let error = changed(|m| m.selections[0].triangles = vec![60_000]);
     assert!(error.contains("Component01"), "{error}");
+}
+
+/// The methods of `f64` whose result is not specified to the last bit: `building` calls `libm` instead, so that
+/// its result is the same on every platform.
+const UNSPECIFIED: [&str; 5] = [".hypot(", ".atan2(", ".sin_cos(", ".sin()", ".cos()"];
+
+#[test]
+fn the_building_finder_uses_no_function_of_unspecified_precision() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("building");
+    let mut sources: Vec<std::path::PathBuf> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(std::ffi::OsStr::to_str) == Some("rs"))
+        .collect();
+    sources.sort();
+    // every file, so that a new one is read too
+    assert!(sources.len() > 5, "{sources:?}");
+
+    let mut found = Vec::new();
+    for path in &sources {
+        let text = std::fs::read_to_string(path).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            for method in UNSPECIFIED {
+                if line.contains(method) {
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    found.push(format!("{}:{}: {method}", name, number + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "the shape of a building must have the same bits on every platform: {found:#?}"
+    );
 }
 
 /// Category, style, storeys and the path filter of buildings.

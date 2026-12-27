@@ -221,7 +221,7 @@ pub(super) fn is_near(polygon: &[Point], p: Point, within: f64) -> bool {
     for (a, b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
         let way = (b.0 - a.0, b.1 - a.1);
         let to = (p.0 - a.0, p.1 - a.1);
-        let length = way.0.hypot(way.1);
+        let length = libm::hypot(way.0, way.1);
         if length <= 0.0 {
             continue;
         }

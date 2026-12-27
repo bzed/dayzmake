@@ -41,7 +41,7 @@ impl Rect {
 
     /// The unit vectors of the two sides: `along`, and a quarter turn counter-clockwise from it.
     fn axes(&self) -> [Point; 2] {
-        let length = self.along.0.hypot(self.along.1);
+        let length = libm::hypot(self.along.0, self.along.1);
         let (e, n) = if length > 0.0 && length.is_finite() {
             (self.along.0 / length, self.along.1 / length)
         } else {
@@ -147,7 +147,7 @@ fn chain<'a>(sorted: impl Iterator<Item = &'a Point>) -> Vec<Point> {
 fn without_flat_corners(ring: &[Point]) -> Vec<Point> {
     // Two corners far apart to start with: the furthest from any corner, and the furthest from that one.
     let furthest = |from: Point| {
-        let far = |p: &Point| (p.0 - from.0).hypot(p.1 - from.1);
+        let far = |p: &Point| libm::hypot(p.0 - from.0, p.1 - from.1);
         ring.iter()
             .enumerate()
             .max_by(|a, b| far(a.1).total_cmp(&far(b.1)))
@@ -213,7 +213,7 @@ pub(super) fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
     } else {
         0.0
     };
-    (to.0 - at * way.0).hypot(to.1 - at * way.1)
+    libm::hypot(to.0 - at * way.0, to.1 - at * way.1)
 }
 
 /// The rectangle of the smallest area around all points; None when they have no area (see [`hull`]).
@@ -228,7 +228,7 @@ pub(super) fn smallest_rect(points: &[Point]) -> Option<Rect> {
     // One side of the smallest rectangle lies on a side of the hull: try them all.
     let mut best: Option<(f64, Rect)> = None;
     for (from, to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
-        let length = (to.0 - from.0).hypot(to.1 - from.1);
+        let length = libm::hypot(to.0 - from.0, to.1 - from.1);
         if length <= 0.0 {
             continue;
         }

@@ -9,8 +9,9 @@
 //! - the rectangle around the body, the zero, and the marks of doors and openings.
 //!
 //! [`Plan::to_svg`] writes it as an SVG picture with 12 px for 1 m, so that all plans have one scale. The picture has
-//! its own style, with light and dark colours. The same input gives the same bytes. The order of the triangles does
-//! not change them. With the feature `render`, `render::render_plan` draws the same plan as a picture of pixels.
+//! its own style, with light and dark colours. The same input gives the same bytes on every machine. The order of the
+//! triangles does not change them. With the feature `render`, `render::render_plan` draws the same plan as a picture
+//! of pixels.
 //!
 //! The rules of the drawing come from the contact sheet of the buildings in Náves.
 //!
@@ -59,7 +60,8 @@ use std::fmt::Write as _;
 use std::io::Error;
 
 use crate::building::{
-    BuildingShape, EntranceKind, MAX_COORDINATE_M, Mesh, Meshes, Point, Rect, building_shape, sane,
+    BuildingShape, EntranceKind, MAX_COORDINATE_M, Mesh, Meshes, Point, Rect, building_shape,
+    proxy_triangles, sane,
 };
 
 /// Floors up to this height over the zero are drawn.
@@ -285,12 +287,14 @@ pub struct Plan {
 impl Plan {
     /// The plan of these meshes, with this rectangle and these marks.
     ///
-    /// Indices that point past a mesh are passed over. A vertex that no triangle has does not count.
+    /// Indices that point past a mesh are passed over. A vertex that no triangle has does not count. A triangle of a
+    /// `proxy:` selection only marks where the attached model stands: it is no wall and no floor.
     ///
     /// # Errors
     /// The cut is not a number. A coordinate, the lift, or a value of the rectangle or of a mark is not a number or
     /// is more than 1000 m out; a width is not above zero; a direction of a mark is zero. The meshes and the marks have
-    /// more than 2,000,000 lines (three for each triangle).
+    /// more than 2,000,000 lines (three for each triangle). The `proxy:` selections of a mesh need more work than
+    /// the limit of the shape of a model.
     pub fn new(
         meshes: &Meshes,
         rect: Option<&Rect>,
@@ -322,6 +326,9 @@ impl Plan {
         }
         let corners = rect.map(rect_corners).transpose()?;
         let signs = marks.iter().map(sign).collect::<Result<Vec<_>, _>>()?;
+        // The triangles of a `proxy:` selection only mark where the model that stands there is.
+        let excluded = proxy_triangles(&meshes.collision)?;
+        let floor_excluded = roadway.map(proxy_triangles).transpose()?;
 
         let (mut edges, mut walls) = (Vec::new(), Vec::new());
         // of the zero and of all that is drawn
@@ -330,7 +337,7 @@ impl Plan {
             low = (low.0.min(x), low.1.min(z));
             high = (high.0.max(x), high.1.max(z));
         };
-        for triangle in faces(&meshes.collision, lift) {
+        for triangle in faces(&meshes.collision, lift, &excluded) {
             for [x, _, z] in triangle {
                 cover((x, z));
             }
@@ -347,11 +354,10 @@ impl Plan {
             }
         }
         // also when they are off: they belong to the bounds
-        let mut floors: Vec<Floor> = roadway
-            .into_iter()
-            .flat_map(|mesh| faces(mesh, lift))
-            .filter_map(floor)
-            .collect();
+        let mut floors: Vec<Floor> = Vec::new();
+        if let (Some(mesh), Some(excluded)) = (roadway, floor_excluded.as_deref()) {
+            floors.extend(faces(mesh, lift, excluded).filter_map(floor));
+        }
 
         floors
             .iter()
@@ -577,14 +583,23 @@ fn each_once(mut lines: Vec<Line>) -> Vec<Line> {
     lines
 }
 
-/// The triangles of a mesh over the zero of the author. Those with an index past the mesh are passed over.
-fn faces(mesh: &Mesh, lift: f64) -> impl Iterator<Item = [[f64; 3]; 3]> {
+/// The triangles of a mesh over the zero of the author, without those of a `proxy:` selection: a proxy triangle
+/// only marks where the attached model stands. Those with an index past the mesh are passed over.
+fn faces<'a>(
+    mesh: &'a Mesh,
+    lift: f64,
+    excluded: &'a [bool],
+) -> impl Iterator<Item = [[f64; 3]; 3]> + 'a {
     let corner = move |index: u32| {
         let [x, y, z] = *mesh.positions.get(usize::try_from(index).ok()?)?;
         Some([f64::from(x), f64::from(y) + lift, f64::from(z)])
     };
+    let counted = |(_, excluded): &(&[u32; 3], &bool)| !**excluded;
     mesh.triangles
         .iter()
+        .zip(excluded)
+        .filter(counted)
+        .map(|(triangle, _)| triangle)
         .filter_map(move |[a, b, c]| Some([corner(*a)?, corner(*b)?, corner(*c)?]))
 }
 
