@@ -41,7 +41,7 @@ check when you build a PBO, use [`build --check-models`](pbo.md#model-checks-of-
 <div class="synopsis">
 
 ```text
-dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
+dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] [--config <file>] <model>...
 ```
 
 </div>
@@ -53,6 +53,7 @@ dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>
 | `--json` | off | Print JSON. |
 | `--require-lod <lod>` | | A LOD that each model must have. A missing one is an error. Repeat the option for more LODs. |
 | `--profile <profile>` | | The kind of model, for the rules of that kind: `vehicle`. See [The profile vehicle](#the-profile-vehicle). |
+| `--config <file>` | | The `config.cpp` of the vehicle, for the slots of its wheels. Needs `--profile vehicle`. |
 
 The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
 any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
@@ -138,7 +139,7 @@ $ dayzmake model check --json mod/lamp.p3d
 ### The profile vehicle
 
 `--profile vehicle` (MCP argument `profile`) adds the rules for a model that a player can drive or sit in. They
-test the names that the vehicles of the game have. All three findings are notes, because the names depend on the
+test the names that the vehicles of the game have. Three findings are notes, because the names depend on the
 config of the vehicle: a vehicle can use other names.
 
 | Finding | The rule |
@@ -148,8 +149,34 @@ config of the vehicle: a vehicle can use other names.
 | `model-vehicle-seat` | A View Geometry LOD or the Geometry LOD has the selections `seat_driver` and `seat_codriver`. |
 
 The case of the letters does not count. A selection counts only when it has a point, and one finding names all names
-that are missing. The finding about the seats is about the model, so it has no LOD. A name in one LOD of a kind counts
-for all LODs of that kind. A model without a View Geometry LOD and without a Geometry LOD has no finding about a seat.
+that are missing. A name in one LOD of a kind counts for all LODs of that kind. A model without a View Geometry LOD and
+without a Geometry LOD has no finding about a seat.
+
+`--config <file>` (MCP argument `config`) reads the `config.cpp` of the vehicle. Then the check also tests the slots
+of its wheels, and that finding is an error. Each slot in the `inventorySlot` of a class `Axles` names a slot of
+`CfgSlots`, and the `selection` of that slot must have a face in a Fire Geometry LOD. A selection with points only
+holds no face.
+
+| Finding | The rule |
+|---|---|
+| `model-vehicle-wheel-slot` | A Fire Geometry LOD has the `selection` of each slot of a wheel with a face. |
+
+The findings about the seats and the wheels are about the model, so they have no LOD. They come after `model-no-lod`.
+
+```text
+$ dayzmake model check --profile vehicle --config config.cpp mod/offroad.p3d
+mod/offroad.p3d: error: no Fire Geometry selection with a face for wheel slot "wheel_1_1" [model-vehicle-wheel-slot]
+checked 1 model: 1 error, 0 warnings, 3 notes
+error: the check found 1 error
+```
+
+`--config` without `--profile vehicle` is a usage error, because the config gives the slots of the wheels of a
+vehicle:
+
+```text
+$ dayzmake model check --config config.cpp mod/offroad.p3d
+error: --config needs --profile vehicle
+```
 
 The profile also makes an axle `wheel_<n>_<n>_axis` with fewer than two points a warning, because the wheel turns
 around it. Without the profile, this is a note, as for each other axis.

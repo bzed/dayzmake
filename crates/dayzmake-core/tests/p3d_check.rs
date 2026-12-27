@@ -6,8 +6,12 @@
     reason = "the helpers of the tests work on their own data"
 )]
 
-use dayzmake_core::p3d::check::{CheckOptions, Finding, Profile, Severity, codes};
+use dayzmake_core::config::Config;
+use dayzmake_core::p3d::check::{
+    CheckOptions, Finding, Profile, Severity, codes, wheel_slots_from_config,
+};
 use dayzmake_core::p3d::{Face, LOD, LodKind, P3D, Point, Tagg, Vertex};
+use dayzmake_core::warning::Warnings;
 
 const GEOMETRY: f32 = 1.0e13;
 const NONE: [&str; 0] = [];
@@ -53,6 +57,15 @@ fn check(lod: LOD) -> Vec<Finding> {
 
 fn found(lod: LOD) -> Vec<&'static str> {
     check(lod).iter().map(|f| f.code).collect()
+}
+
+/// The findings of a check, without the rule `model-thin-face`: the pole caps of
+/// [`add_sphere`] are needles, and the tests that use a sphere test another rule.
+fn without_thin_face(findings: Vec<Finding>) -> Vec<Finding> {
+    findings
+        .into_iter()
+        .filter(|finding| finding.code != "model-thin-face")
+        .collect()
 }
 
 /// The only finding of the LOD.
@@ -485,9 +498,11 @@ fn codes_are_the_ones_of_the_spec() {
             "model-vehicle-class",
             "model-vehicle-get-in",
             "model-vehicle-seat",
+            "model-vehicle-wheel-slot",
+            "model-vertex-budget",
         ]
     );
-    assert_eq!(codes().len(), 34);
+    assert_eq!(codes().len(), 36);
 }
 
 const VIEW_GEOMETRY: f32 = 6.0e15;
@@ -2020,7 +2035,7 @@ fn a_part_far_from_the_origin_is_convex() {
 fn a_part_that_is_too_large_gives_a_note_in_a_short_time() {
     // 22500 points and 45000 triangles.
     let lod = component(|lod| add_sphere(lod, [0.0; 3], 150, 150));
-    let finding = one(lod);
+    let finding = one_of(without_thin_face(check(lod)));
     assert_eq!(finding.code, "model-part-not-convex");
     assert_eq!(finding.severity, Severity::Note);
     assert_eq!(
@@ -2050,7 +2065,7 @@ fn the_work_limit_is_the_sum_of_the_parts_of_a_lod() {
         &second,
         &(faces..2 * faces).collect::<Vec<_>>(),
     );
-    let finding = one(lod);
+    let finding = one_of(without_thin_face(check(lod)));
     assert_eq!(finding.severity, Severity::Note);
     assert_eq!(
         finding.message,
@@ -2093,16 +2108,24 @@ fn sliver(height: f32) -> LOD {
 }
 
 #[test]
-fn a_thin_triangle_warns_and_a_face_without_area_does_not() {
+fn a_thin_triangle_is_an_error_and_a_face_without_area_does_not() {
     // The area is 9e-5 and 1.1e-4 times the square of the longest edge.
-    let findings = check(sliver(1.8e-4));
-    let codes: Vec<_> = findings.iter().map(|f| f.code).collect();
-    assert_eq!(codes, ["model-open-edges", "model-thin-face"]);
-    assert_eq!(findings[1].severity, Severity::Warning);
-    assert_eq!(
-        findings[1].message,
-        "1 face has a very thin triangle; the first is face 0"
-    );
+    for resolution in [GEOMETRY, VIEW_GEOMETRY, FIRE_GEOMETRY] {
+        let mut lod = sliver(1.8e-4);
+        lod.resolution = resolution;
+        let findings = check(lod);
+        let codes: Vec<_> = findings.iter().map(|f| f.code).collect();
+        assert_eq!(
+            codes,
+            ["model-open-edges", "model-thin-face"],
+            "{resolution}"
+        );
+        assert_eq!(findings[1].severity, Severity::Error);
+        assert_eq!(
+            findings[1].message,
+            "1 face has a very thin triangle; the first is face 0"
+        );
+    }
     assert_eq!(found(sliver(2.2e-4)), ["model-open-edges"]);
     assert_eq!(
         found(sliver(0.0)),
@@ -2115,7 +2138,7 @@ fn a_thin_triangle_warns_and_a_face_without_area_does_not() {
 }
 
 #[test]
-fn a_thin_half_of_a_quad_warns() {
+fn a_thin_half_of_a_quad_is_an_error() {
     let mut lod = sliver(1.8e-4);
     lod.taggs.pop();
     lod.points.push(point([0.0, 1.0, 0.0]));
@@ -2123,6 +2146,41 @@ fn a_thin_half_of_a_quad_warns() {
     add_face(&mut lod, &[0, 1, 2, 3]);
     select_all(&mut lod, "Component01");
     assert_eq!(found(lod), ["model-open-edges", "model-thin-face"]);
+}
+
+/// A collision LOD of this kind with one triangle of these three points, in a component.
+fn flat_triangle(resolution: f32, coords: [[f32; 3]; 3]) -> LOD {
+    let mut lod = solid(resolution);
+    lod.points = coords.map(point).into();
+    add_face(&mut lod, &[0, 1, 2]);
+    select_all(&mut lod, "Component01");
+    lod
+}
+
+/// The corners of an equilateral triangle of 0.001 m edges: the area is 4.3e-7 square metres.
+const NEEDLE: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [0.001, 0.0, 0.0], [0.0005, 0.000_866, 0.0]];
+
+#[test]
+fn a_needle_triangle_is_an_error_in_each_collision_lod() {
+    for resolution in [GEOMETRY, VIEW_GEOMETRY, FIRE_GEOMETRY] {
+        let findings = check(flat_triangle(resolution, NEEDLE));
+        let codes: Vec<_> = findings.iter().map(|f| f.code).collect();
+        assert_eq!(
+            codes,
+            ["model-open-edges", "model-thin-face"],
+            "{resolution}"
+        );
+        assert_eq!(findings[1].severity, Severity::Error, "{resolution}");
+        assert_eq!(
+            findings[1].message,
+            "1 face has a very thin triangle; the first is face 0"
+        );
+    }
+    // A triangle ten times as large is no needle and no thin triangle.
+    let larger = NEEDLE.map(|coords| coords.map(|value| value * 10.0));
+    assert_eq!(found(flat_triangle(GEOMETRY, larger)), ["model-open-edges"]);
+    // A visual LOD has no such rule.
+    assert_eq!(found(flat_triangle(1.0, NEEDLE)), NONE);
 }
 
 /// A box whose lower edge in x has a point in its middle, point 8. The quad `bottom` of one side
@@ -2230,9 +2288,9 @@ fn the_work_limit_is_the_sum_of_all_lods() {
     };
     let mut small = component_box();
     small.resolution = FIRE_GEOMETRY;
-    let findings = without_no_lod(
+    let findings = without_thin_face(without_no_lod(
         model(vec![hull(GEOMETRY), hull(VIEW_GEOMETRY), small]).check(&CheckOptions::new()),
-    );
+    ));
     let found: Vec<_> = findings
         .iter()
         .map(|f| (f.lod, f.severity, f.message.as_str()))
@@ -2561,5 +2619,349 @@ fn a_memory_lod_has_one_note_and_two_warnings_at_most() {
                 "1 axis has all points at one place; the first is \"hatch_axis\""
             ),
         ]
+    );
+}
+
+/// The findings of a check of a model with this one LOD and this vertex budget, without the
+/// finding about the LODs that the model has not.
+fn budget(lod: LOD, vertex_budget: usize) -> Vec<Finding> {
+    let mut options = CheckOptions::new();
+    options.vertex_budget = vertex_budget;
+    without_no_lod(model(vec![lod]).check(&options))
+}
+
+/// The findings of the code `model-vertex-budget` of a check of this LOD with this budget.
+fn budget_findings(lod: LOD, vertex_budget: usize) -> Vec<Finding> {
+    budget(lod, vertex_budget)
+        .into_iter()
+        .filter(|finding| finding.code == "model-vertex-budget")
+        .collect()
+}
+
+#[test]
+fn a_visual_lod_above_the_vertex_budget_is_an_error() {
+    // The box has 8 points and 6 quads: 8 vertices, because a vertex is a point with a normal and
+    // a UV, and the quads use 24 of them.
+    assert_eq!(budget_findings(boxed(1.0), 8), []);
+    let finding = one_of(budget_findings(boxed(1.0), 7));
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(
+        finding.message,
+        "the LOD has 8 distinct vertices (point, normal and UV), more than 7"
+    );
+    // The default budget is 65535, so no model of the tests is above it.
+    assert_eq!(budget_findings(boxed(1.0), 65_535), []);
+}
+
+/// The only finding of a list.
+fn one_of(mut findings: Vec<Finding>) -> Finding {
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    findings.remove(0)
+}
+
+#[test]
+fn a_collision_lod_and_a_shadow_volume_have_no_vertex_budget() {
+    for resolution in [GEOMETRY, VIEW_GEOMETRY, FIRE_GEOMETRY, 1.0e4] {
+        let mut lod = boxed(resolution);
+        select_all(&mut lod, "Component01");
+        assert_eq!(budget_findings(lod, 0), [], "{resolution}");
+    }
+}
+
+#[test]
+fn a_proxy_triangle_does_not_count_for_the_vertex_budget() {
+    let mut lod = boxed(1.0);
+    // The three points of the proxy make 11 vertices without the rule for a proxy triangle.
+    add_proxy(&mut lod, "proxy:dz\\a.001");
+    assert_eq!(budget_findings(lod, 8), []);
+}
+
+/// A visual LOD with two triangles that share the point 0 and its UV `-0.0` and `0.0`.
+fn negative_zero_uv() -> LOD {
+    let mut lod = LOD::new(1.0);
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    lod.points = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ]
+    .map(point)
+    .into();
+    for (corners, u) in [([0, 1, 2], -0.0f32), ([0, 3, 2], 0.0f32)] {
+        let mut face = Face::new();
+        face.material = "m.rvmat".into();
+        face.vertices = corners
+            .iter()
+            .enumerate()
+            .map(|(index, &corner)| {
+                let mut vertex = Vertex::new();
+                vertex.point_index = u32::try_from(corner).unwrap();
+                if index == 0 {
+                    vertex.uv = (u, 0.0);
+                }
+                vertex
+            })
+            .collect();
+        lod.faces.push(face);
+    }
+    lod
+}
+
+#[test]
+fn a_negative_zero_and_a_zero_uv_are_the_same_vertex() {
+    // 4 points: the point 0 counts one time, also with its two UVs `-0.0` and `0.0`.
+    assert_eq!(budget_findings(negative_zero_uv(), 4), []);
+    let finding = one_of(budget_findings(negative_zero_uv(), 3));
+    assert_eq!(
+        finding.message,
+        "the LOD has 4 distinct vertices (point, normal and UV), more than 3"
+    );
+}
+
+#[test]
+fn a_vertex_budget_is_the_point_and_the_normal_and_the_uv() {
+    let mut lod = boxed(1.0);
+    // A second normal for the point 0 of the first face makes a new vertex.
+    lod.face_normals.push((0.0, 1.0, 0.0));
+    lod.faces[0].vertices[0].normal_index = 1;
+    assert_eq!(budget_findings(lod.clone(), 9), []);
+    let finding = one_of(budget_findings(lod, 8));
+    assert_eq!(
+        finding.message,
+        "the LOD has 9 distinct vertices (point, normal and UV), more than 8"
+    );
+}
+
+/// The wheel slots of this config text.
+fn wheel_slots(text: &str) -> Vec<String> {
+    let config = Config::from_string(text.to_string(), None, &[], &mut Warnings::new()).unwrap();
+    wheel_slots_from_config(&config)
+}
+
+/// A config with the slots `wheel_1_1` and `wheel_1_2` and a vehicle that uses them.
+const VEHICLE_CONFIG: &str = r#"
+class CfgSlots {
+    class Slot_Wheel_1_1 {
+        name = "wheel_1_1";
+        selection = "wheel_1_1";
+    };
+    class Slot_Wheel_1_2 {
+        name = "wheel_1_2";
+        selection = "wheel_1_2";
+    };
+    class Slot_Unknown {
+        name = "unknown";
+        selection = "unknown";
+    };
+};
+class CfgVehicles {
+    class Car {
+        class SimulationModule {
+            class Axles {
+                class Front {
+                    class Left {
+                        inventorySlot = "wheel_1_1";
+                    };
+                    class Right {
+                        inventorySlot[] = {"wheel_1_2"};
+                    };
+                };
+            };
+        };
+    };
+};
+"#;
+
+#[test]
+fn the_wheel_slots_of_a_config_are_the_selections_of_cfgslots() {
+    assert_eq!(wheel_slots(VEHICLE_CONFIG), ["wheel_1_1", "wheel_1_2"]);
+}
+
+#[test]
+fn a_wheel_slot_is_found_without_regard_to_case_and_one_time() {
+    let text = r#"
+class CfgSlots {
+    class SlotFrontLeft {
+        Name = "WHEEL_1_1";
+        Selection = "wheel_1_1";
+    };
+};
+class CfgVehicles {
+    class Car {
+        class SimulationModule {
+            class Axles {
+                class Front {
+                    class Left {
+                        InventorySlot = "wheel_1_1";
+                    };
+                    class Far {
+                        inventorySlot = "Wheel_1_1";
+                    };
+                };
+            };
+        };
+    };
+};
+"#;
+    assert_eq!(wheel_slots(text), ["wheel_1_1"]);
+}
+
+#[test]
+fn an_inventory_slot_outside_axles_and_a_slot_without_a_selection_do_not_count() {
+    let text = r#"
+class CfgSlots {
+    class SlotA {
+        name = "wheel_1_1";
+        selection = "wheel_1_1";
+    };
+    class SlotB {
+        name = "wheel_1_2";
+    };
+    class SlotC {
+        name = "wheel_1_3";
+        selection = "";
+    };
+};
+class CfgVehicles {
+    class Car {
+        class SimulationModule {
+            class Axles {
+                class Front {
+                    class Left {
+                        inventorySlot = "wheel_1_1";
+                        inventorySlot = "wheel_1_2";
+                        inventorySlot = "wheel_1_3";
+                    };
+                };
+            };
+            class Seats {
+                class Driver {
+                    inventorySlot = "wheel_1_1";
+                };
+            };
+        };
+    };
+};
+"#;
+    assert_eq!(wheel_slots(text), ["wheel_1_1"]);
+}
+
+#[test]
+fn a_config_without_cfgslots_has_no_wheel_slot() {
+    let text = r#"
+class CfgVehicles {
+    class Car {
+        class SimulationModule {
+            class Axles {
+                class Front {
+                    class Left {
+                        inventorySlot = "wheel_1_1";
+                    };
+                };
+            };
+        };
+    };
+};
+"#;
+    assert_eq!(wheel_slots(text), Vec::<String>::new());
+    assert_eq!(wheel_slots(""), Vec::<String>::new());
+}
+
+/// A Fire Geometry LOD with a box in the component `Component01` and in `selection`, when that
+/// name is not empty.
+fn fire_geometry(selection: &str) -> LOD {
+    let mut lod = boxed(FIRE_GEOMETRY);
+    select_all(&mut lod, "Component01");
+    if !selection.is_empty() {
+        select_all(&mut lod, selection);
+    }
+    lod
+}
+
+/// The findings of the code `model-vehicle-wheel-slot` of a model with these Fire Geometry
+/// selections and these wheel slots.
+fn wheel_slot_findings(selections: &[&str], slots: &[&str]) -> Vec<Finding> {
+    let mut options = vehicle();
+    options.wheel_slots = slots.iter().map(ToString::to_string).collect();
+    let lods = selections.iter().map(|name| fire_geometry(name)).collect();
+    model(lods)
+        .check(&options)
+        .into_iter()
+        .filter(|finding| finding.code == "model-vehicle-wheel-slot")
+        .collect()
+}
+
+#[test]
+fn a_wheel_slot_without_a_fire_geometry_face_is_an_error() {
+    assert_eq!(wheel_slot_findings(&["wheel_1_1"], &["wheel_1_1"]), []);
+    let finding = one_of(wheel_slot_findings(
+        &["wheel_1_1"],
+        &["wheel_1_1", "wheel_1_2"],
+    ));
+    assert_eq!(finding.severity, Severity::Error);
+    assert_eq!(finding.lod, None);
+    assert_eq!(
+        finding.message,
+        "no Fire Geometry selection with a face for wheel slot \"wheel_1_2\""
+    );
+    let finding = one_of(wheel_slot_findings(&[], &["wheel_1_1", "wheel_1_2"]));
+    assert_eq!(
+        finding.message,
+        "no Fire Geometry selection with a face for wheel slot \"wheel_1_1\", \"wheel_1_2\""
+    );
+}
+
+#[test]
+fn a_wheel_slot_without_a_face_in_fire_geometry_is_an_error() {
+    // The selection has the points of the box and no face.
+    let mut lod = boxed(FIRE_GEOMETRY);
+    select_all(&mut lod, "Component01");
+    let points: Vec<usize> = (0..8).collect();
+    select(&mut lod, "wheel_1_1", &points, &[]);
+    let mut options = vehicle();
+    options.wheel_slots = vec!["wheel_1_1".to_string()];
+    let findings: Vec<Finding> = model(vec![lod])
+        .check(&options)
+        .into_iter()
+        .filter(|finding| finding.code == "model-vehicle-wheel-slot")
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].severity, Severity::Error);
+}
+
+#[test]
+fn a_wheel_slot_needs_a_face_in_a_fire_geometry_lod_and_has_no_finding_else() {
+    // The face of the selection is in a Geometry LOD, and that does not count.
+    let mut lod = boxed(GEOMETRY);
+    select_all(&mut lod, "Component01");
+    select_all(&mut lod, "wheel_1_1");
+    let mut options = vehicle();
+    options.wheel_slots = vec!["wheel_1_1".to_string()];
+    let found = model(vec![lod]).check(&options);
+    assert!(
+        found
+            .iter()
+            .any(|finding| finding.code == "model-vehicle-wheel-slot"),
+        "{found:?}"
+    );
+    // Without the profile the rule has no finding.
+    options.profile = None;
+    let found = model(vec![fire_geometry("")]).check(&options);
+    assert!(
+        found
+            .iter()
+            .all(|finding| finding.code != "model-vehicle-wheel-slot"),
+        "{found:?}"
+    );
+    // Without a wheel slot the rule has no finding.
+    options.profile = Some(Profile::Vehicle);
+    options.wheel_slots.clear();
+    let found = model(vec![fire_geometry("")]).check(&options);
+    assert!(
+        found
+            .iter()
+            .all(|finding| finding.code != "model-vehicle-wheel-slot"),
+        "{found:?}"
     );
 }

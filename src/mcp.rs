@@ -698,6 +698,11 @@ fn tools() -> Value {
                     's',
                     "The kind of model, to also use the rules for that kind. A missing name of a vehicle is a note; an axle of a wheel with fewer than two points is a warning. Use \"vehicle\" for a model that a player can drive or sit in."
                 ),
+                (
+                    "config",
+                    's',
+                    "The config.cpp of the vehicle, to test the selections of its wheel slots against the Fire Geometry LODs. Needs profile \"vehicle\"."
+                ),
                 OFFSET_ARG,
                 LENGTH_ARG,
             ],
@@ -1321,7 +1326,7 @@ fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<
         return model_plan_call(args, warnings);
     }
     if name == "model_check" {
-        return model_check_call(args);
+        return model_check_call(args, warnings);
     }
     text_tool_call(name, args, warnings).map(ToolOutput::from)
 }
@@ -1578,7 +1583,7 @@ fn model_tool_call(
 /// `model_check`: the faults are the answer of the tool, so they are not a tool error. The call fails
 /// only when its answer is incomplete: no model was checked, or a path that the caller named was not
 /// checked.
-fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
+fn model_check_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {
     if matches!(args.get("paths"), None | Some(Value::Null)) {
         return Err(error!("missing required argument \"paths\""));
     }
@@ -1592,11 +1597,16 @@ fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
         notes: bool_arg(args, "notes")?,
         require_lods: strs_arg(args, "require_lods")?,
         profile: opt_str(args, "profile")?,
+        config: opt_str(args, "config")?.map(PathBuf::from),
     };
     // the check names the argument of the command, so a wrong name is a usage error of the tool here
     model_check::parse_lods(&options.require_lods, "require_lods")?;
-    model_check::parse_profile(options.profile.as_deref(), "profile")?;
-    let report = model_check::cmd_check(&paths, &options)?;
+    let profile = model_check::parse_profile(options.profile.as_deref(), "profile")?;
+    // the config gives the slots of the wheels of a vehicle, so it needs the profile of a vehicle
+    if options.config.is_some() && profile.is_none() {
+        return Err(error!("config needs profile vehicle"));
+    }
+    let report = model_check::cmd_check(&paths, &options, warnings)?;
     let mut text = report.text;
     if let Some(why) = report.failed.filter(|_| !json) {
         text.push('\n');

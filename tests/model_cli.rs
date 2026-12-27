@@ -2488,6 +2488,160 @@ fn check_profile_names_the_kind_of_model() {
     );
 }
 
+/// [`mlod_box`] with a Fire Geometry LOD of the same box that has the selection `slot` with a
+/// face, when `faces` is true, else with its points only.
+fn mlod_vehicle(slot: &str, faces: bool) -> Vec<u8> {
+    let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read MLOD");
+    let mut fire = model.lods[0].clone();
+    fire.resolution = 7.0e15;
+    let mut data = vec![0; fire.points.len() + fire.faces.len()];
+    for byte in data.iter_mut().take(fire.points.len()) {
+        *byte = 1;
+    }
+    if faces {
+        for byte in data.iter_mut().skip(fire.points.len()) {
+            *byte = 1;
+        }
+    }
+    fire.taggs.push(Tagg::new(1, slot, data));
+    model.lods.push(fire);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A `config.cpp` with the slot `wheel_1_1`, which selects `selection`, and one vehicle that uses
+/// it in its axles.
+fn wheel_config(selection: &str) -> String {
+    format!(
+        r#"class CfgSlots {{
+    class Slot_Wheel_1_1 {{
+        name = "wheel_1_1";
+        selection = "{selection}";
+    }};
+}};
+class CfgVehicles {{
+    class Car {{
+        class SimulationModule {{
+            class Axles {{
+                class Front {{
+                    class Left {{
+                        inventorySlot = "wheel_1_1";
+                    }};
+                }};
+            }};
+        }};
+    }};
+}};
+"#
+    )
+}
+
+#[test]
+fn check_reads_the_wheel_slots_of_a_config() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(
+        &world.home.join("config.cpp"),
+        wheel_config("wheel_1_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "-v",
+        "--profile",
+        "vehicle",
+        "--config",
+        "config.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("model-vehicle-wheel-slot"), "{out}");
+
+    // The selection of the slot is in the model, but it has no face.
+    write(
+        &world.home.join("half.p3d"),
+        &mlod_vehicle("wheel_1_1", false),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "config.cpp",
+        "half.p3d",
+    ]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "half.p3d: error: no Fire Geometry selection with a face for wheel slot \"wheel_1_1\" \
+         [model-vehicle-wheel-slot]\nchecked 1 model: 1 error, 0 warnings, 3 notes\n"
+    );
+    assert!(err.contains("the check found 1 error"), "{err}");
+
+    // The config selects another name.
+    write(
+        &world.home.join("other.cpp"),
+        wheel_config("wheel_2_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "other.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("no Fire Geometry selection with a face for wheel slot \"wheel_2_1\""),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_needs_the_profile_of_a_vehicle_for_a_config() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(
+        &world.home.join("config.cpp"),
+        wheel_config("wheel_1_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&["model", "check", "--config", "config.cpp", "car.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert_eq!(err, "error: --config needs --profile vehicle\n");
+}
+
+#[test]
+fn check_with_a_config_that_does_not_parse_is_an_error() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(&world.home.join("bad.cpp"), b"class { ;");
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "bad.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert!(err.starts_with("error: "), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
+
 #[test]
 fn check_with_warnings_only_ends_with_0() {
     let world = World::new();

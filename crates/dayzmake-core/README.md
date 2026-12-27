@@ -32,9 +32,10 @@ stringtables, mod discovery and the Steam lookup, with their JSON cache. The `re
 by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
-proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
-the Memory LOD of such a model, and tells which LODs it does not have. With the profile of a kind of model, it also
-tests the names of that kind. The command `dayzmake model check` uses it.
+proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals, the vertices
+of a visual LOD and the Memory LOD of such a model, and tells which LODs it does not have. With the profile of a kind
+of model, it also tests the names of that kind and the slots of its wheels. `p3d::check::wheel_slots_from_config` reads
+those slots from a vehicle config. The command `dayzmake model check` uses it.
 `p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
 both models give the same bytes.
 Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces, proxies and boxes. `p3d::P3D::transform`
@@ -213,6 +214,16 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 `src/p3d/LICENSE-py3d` holds the licence text.
 
 ## Changes
+
+### Unreleased
+
+- `p3d::check` (#246): the new code `model-vertex-budget` finds a visual LOD with more than
+  `p3d::check::CheckOptions::vertex_budget` distinct vertices (65535 by default). A vertex is a point with its normal
+  and its UV.
+- `p3d::check` (#246): the new function `p3d::check::wheel_slots_from_config` reads the selections of the slots of the
+  wheels from a vehicle config. `p3d::check::CheckOptions::wheel_slots` adds the code `model-vehicle-wheel-slot`, which
+  finds a slot whose selection has no face in a Fire Geometry LOD.
+- `p3d::check` (#246): `model-thin-face` is an error, and a needle triangle below 1e-6 square metres is one too.
 
 ### 0.8.0
 
