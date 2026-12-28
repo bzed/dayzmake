@@ -240,6 +240,9 @@ model. `whole_size` is the whole object with its fixed parts, the size that `mod
 | Argument | Type | Required | Meaning |
 |---|---|---|---|
 | `name` | string | yes | A class name, `CfgWeapons/M4A1`, a model path, or a `.p3d` file on disk. |
+| `at` | string | no | The position of the object in the world, as `x,y,z` in metres. The answer then also gives the place of the memory points and of the doors in the world. |
+| `yaw` | number or string | no | The turn of the object around the vertical axis, in degrees clockwise seen from above; 0 without it. It needs `at`. |
+| `only` | string | no | Show only these sections, comma separated, as [`--only`](model.md#the-sections-of-the-answer). |
 | `dayz` | string | no | DayZ client/server directory (uses `<dir>`/dta/scripts.pbo) instead of the Steam install. |
 | `experimental` | boolean | no | Use the experimental branch instead of stable. |
 | `json` | boolean | no | Return JSON instead of text. |
@@ -247,7 +250,9 @@ model. `whole_size` is the whole object with its fixed parts, the size that `mod
 | `mods` | string | no | Also read these mods, comma separated, as for [api_config](#api_config). Without it only vanilla is read. |
 | `refresh` | boolean | no | Read all models and configs again. |
 
-Result: The object, as [`dayzmake model info`](model.md#dayzmake-model-info).
+Result: The object, as [`dayzmake model info`](model.md#dayzmake-model-info): its size, the ground, the placement
+heights, the doors and the openings, the places of the proxies, the properties, the memory points and the
+animations.
 
 ### model_render
 
