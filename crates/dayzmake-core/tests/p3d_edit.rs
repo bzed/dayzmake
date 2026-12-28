@@ -9,7 +9,10 @@ use std::io::{Cursor, ErrorKind};
 
 use dayzmake_core::p3d::check::CheckOptions;
 use dayzmake_core::p3d::diff::{DiffOptions, diff};
-use dayzmake_core::p3d::{Face, LOD, Movement, P3D, Point, ProxyPlacement, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, LodKind, Movement, P3D, Point, ProxyPlacement, Tagg, Vertex};
+
+#[path = "support/collision_lods.rs"]
+mod collision_lods;
 
 const GEOMETRY: f32 = 1.0e13;
 
@@ -2409,4 +2412,215 @@ fn the_face_box_leaves_out_the_proxies_and_the_points_without_a_face() {
     assert_eq!(min, [0.0, 0.0, 0.0]);
     assert_eq!(max, [1.0, 1.0, 1.0]);
     assert_eq!(LOD::new(1.0).face_box(), None);
+}
+
+/// The findings of the model, as the texts that they print.
+fn finding_texts(p3d: &P3D) -> Vec<String> {
+    p3d.check(&CheckOptions::new())
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// The corners of each face of the LOD, in the order of the faces.
+fn face_corners(lod: &LOD) -> Vec<Vec<u32>> {
+    lod.faces.iter().map(points_of).collect()
+}
+
+/// The material of the face with this index, or an empty text without that face.
+fn face_material(lod: &LOD, index: usize) -> String {
+    lod.faces
+        .get(index)
+        .map(|face| face.material.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_copy_keeps_the_points_the_faces_the_normals_and_the_tags() {
+    let mut model = collision_lods::house_model();
+    let source = model.lods[1].clone();
+    let index = model
+        .copy_lod(
+            LodKind::Geometry,
+            LodKind::ViewGeometry,
+            collision_lods::COPY_MATERIAL,
+        )
+        .unwrap();
+    assert_eq!((index, model.lods.len()), (2, 3));
+    // the source keeps its bytes
+    assert_eq!(model.lods[1], source);
+    let copied = &model.lods[2];
+    assert_eq!(copied.resolution, collision_lods::VIEW_GEOMETRY);
+    assert_eq!(copied.kind(), Some(LodKind::ViewGeometry));
+    assert_eq!(copied.points, source.points);
+    assert_eq!(copied.face_normals, source.face_normals);
+    assert_eq!(face_corners(copied), face_corners(&source));
+    // the tags that follow the points and the faces keep their bytes
+    for name in [
+        "#SharpEdges#",
+        "#UVSet#",
+        "#Animation#",
+        "#Selected#",
+        "lid",
+        "Component01",
+        collision_lods::PROXY,
+    ] {
+        assert_eq!(tag(copied, name).data, tag(&source, name).data, "{name}");
+    }
+    // the mass and the property `class` do not go, and `autocenter` does
+    assert!(!copied.taggs.iter().any(|tagg| tagg.name == "#Mass#"));
+    assert_eq!(
+        copied.properties(),
+        [("autocenter".to_string(), "0".to_string())]
+    );
+    // the material goes to the face that had none, and only there
+    assert_eq!(face_material(copied, 0), collision_lods::MATERIAL);
+    assert_eq!(face_material(copied, 3), collision_lods::COPY_MATERIAL);
+    // the triangle of the proxy keeps its empty material
+    assert_eq!(face_material(copied, 6), "");
+    assert_eq!(face_material(&source, 6), "", "the copy changed the source");
+}
+
+#[test]
+fn a_copy_goes_to_the_end_without_the_target_lod() {
+    for (target, resolution) in [
+        (LodKind::ViewGeometry, collision_lods::VIEW_GEOMETRY),
+        (LodKind::FireGeometry, collision_lods::FIRE_GEOMETRY),
+    ] {
+        let mut model = collision_lods::house_model();
+        let index = model
+            .copy_lod(LodKind::Geometry, target, collision_lods::COPY_MATERIAL)
+            .unwrap();
+        assert_eq!((index, model.lods.len()), (2, 3), "{target:?}");
+        assert_eq!(model.lods[2].resolution, resolution, "{target:?}");
+        assert_eq!(model.lods[2].points.len(), collision_lods::POINTS);
+        assert_eq!(model.lods[2].faces.len(), collision_lods::FACES);
+    }
+}
+
+#[test]
+fn a_copy_replaces_an_empty_target_lod_in_place() {
+    let mut model = collision_lods::house_model();
+    let mut empty = LOD::new(collision_lods::FIRE_GEOMETRY);
+    // a number within 1/10000 of 7e15 is a Fire Geometry LOD, and the copy keeps its number
+    empty.resolution = 7.000_1e15;
+    model.lods.push(empty);
+    let index = model
+        .copy_lod(
+            LodKind::Geometry,
+            LodKind::FireGeometry,
+            collision_lods::COPY_MATERIAL,
+        )
+        .unwrap();
+    assert_eq!((index, model.lods.len()), (2, 3));
+    assert_eq!(model.lods[2].resolution, 7.000_1e15);
+    assert_eq!(model.lods[2].points.len(), collision_lods::POINTS);
+    assert_eq!(model.lods[2].faces.len(), collision_lods::FACES);
+}
+
+#[test]
+fn a_copy_keeps_the_material_of_the_faces_that_have_one() {
+    let mut model = collision_lods::house_model();
+    let mut source = collision_lods::house_lod(collision_lods::GEOMETRY);
+    // each face of the box has a material; the triangle of the proxy has none
+    for face in source.faces.iter_mut().take(6) {
+        face.material = collision_lods::MATERIAL.to_string();
+    }
+    model.lods[1] = source;
+    // the model has no face without a material, so a copy without one is no new finding
+    let index = model
+        .copy_lod(LodKind::Geometry, LodKind::FireGeometry, "")
+        .unwrap();
+    let copied = &model.lods[index];
+    assert_eq!(face_material(copied, 3), collision_lods::MATERIAL);
+    // the triangle of the proxy has no material, and the copy gives it none
+    assert_eq!(face_material(copied, 6), "");
+    assert_eq!(copied.faces.len(), collision_lods::FACES);
+}
+
+#[test]
+fn a_copy_refuses_bad_arguments() {
+    let mut model = collision_lods::house_model();
+    let start = model.clone();
+    for (source, target, material, wanted) in [
+        (
+            LodKind::Visual,
+            LodKind::ViewGeometry,
+            "",
+            "only a collision LOD",
+        ),
+        (
+            LodKind::Geometry,
+            LodKind::Memory,
+            "",
+            "only a collision LOD",
+        ),
+        (LodKind::Geometry, LodKind::Geometry, "", "must differ"),
+        (
+            LodKind::FireGeometry,
+            LodKind::ViewGeometry,
+            "",
+            "has no Fire Geometry LOD",
+        ),
+        (LodKind::Geometry, LodKind::ViewGeometry, "m\0.rvmat", "NUL"),
+    ] {
+        let error = model.copy_lod(source, target, material).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{wanted}: {error}");
+        assert!(error.to_string().contains(wanted), "{wanted}: {error}");
+        assert_eq!(model, start, "{wanted}");
+    }
+    // a target LOD that already has faces
+    model
+        .lods
+        .push(collision_lods::house_lod(collision_lods::FIRE_GEOMETRY));
+    let start = model.clone();
+    let error = model
+        .copy_lod(
+            LodKind::Geometry,
+            LodKind::FireGeometry,
+            collision_lods::COPY_MATERIAL,
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert!(error.to_string().contains("cannot take a copy"), "{error}");
+    assert_eq!(model, start);
+}
+
+#[test]
+fn a_copy_without_a_material_leaves_the_empty_materials_empty() {
+    let mut model = collision_lods::house_model();
+    let index = model
+        .copy_lod(LodKind::Geometry, LodKind::FireGeometry, "")
+        .unwrap();
+    let copied = &model.lods[index];
+    // the face 3 had no material, and the copy gives it none
+    assert_eq!(face_material(copied, 3), "");
+    assert_eq!(face_material(copied, 0), collision_lods::MATERIAL);
+    // the copy is no refused edit: the check reports the face, and the caller decides
+    let findings = finding_texts(&model);
+    assert!(
+        findings
+            .iter()
+            .any(|finding| finding.contains("model-no-surface-material")),
+        "{findings:?}"
+    );
+}
+
+#[test]
+fn a_copy_has_no_finding_that_the_copy_caused() {
+    let mut model = collision_lods::house_model();
+    let mut before = finding_texts(&model);
+    // the two copies of the example of the issue
+    for target in [LodKind::ViewGeometry, LodKind::FireGeometry] {
+        model
+            .copy_lod(LodKind::Geometry, target, collision_lods::COPY_MATERIAL)
+            .unwrap();
+    }
+    for text in finding_texts(&model) {
+        let at = before
+            .iter()
+            .position(|finding| *finding == text)
+            .unwrap_or_else(|| panic!("the copy caused a new finding: {text}"));
+        before.remove(at);
+    }
 }

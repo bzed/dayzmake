@@ -336,6 +336,7 @@ Find the faults of editable (MLOD) models. It needs no DayZ install.
 | `notes` | boolean | no | Also show the findings of the severity `note`. The summary and the JSON always have them. |
 | `require_lods` | array of strings | no | The LODs that each model must have. A missing one is an error. The names are those of `--require-lod` of the command. |
 | `profile` | string | no | The kind of model, for the rules of that kind: `vehicle`. The name is that of `--profile` of the command. See [The profile vehicle](model.md#the-profile-vehicle). |
+| `config` | string | no | The `config.cpp` of the vehicle, for the slots of its wheels. Needs `profile` `vehicle`. The path is that of `--config` of the command. |
 | `offset` | integer (&ge; 0) | no | Start at this byte of the output (default 0). A cut-off reply names the offset that fetches the rest. |
 | `length` | integer (&ge; 0) | no | Return at most this many bytes (default and maximum 200000). |
 
@@ -344,7 +345,7 @@ fail. A missing LOD is a finding, so it does not fail the call either. When the 
 the last line of the text gives the reason, for example `the check found 1 error` or `no models to check`. With
 `json`, the result is the JSON only.
 
-The call sets `isError: true` in four cases:
+The call sets `isError: true` in these cases:
 
 - It checked no model. A folder without `.p3d` files, or a folder that holds only binarized models, is such a case.
 - It did not check a path that you named: a missing file, a file that it cannot read, a binarized model file, or a
@@ -352,6 +353,8 @@ The call sets `isError: true` in four cases:
   of the folder, and the call does not fail when it checked another model.
 - A name in `require_lods` is no LOD kind. This is a usage error, and the text starts with `require_lods must be`.
 - A name in `profile` is no profile. This is a usage error, and the text starts with `profile must be`.
+- `config` is given without `profile` `vehicle`. This is a usage error, and the text is `config needs profile vehicle`.
+- The config cannot be read. This is a usage error, and the text starts with the reason.
 
 The summary and the reason are at the end of the output. For a cut result, call again with `offset` to read them. Each
 call checks the models again.
@@ -398,6 +401,8 @@ Change an editable (MLOD) model and write the result. It needs no DayZ install.
 | `property_lod` | string | no | The LODs of `properties` and `remove_properties`, by index, name or kind. Without it they use the Geometry LOD. |
 | `add_boxes` | array of strings | no | Boxes as new collision components, each as `lod=x,y,z;x,y,z` or `lod=visual`. `<lod>` is `geometry`, `view_geometry` or `fire_geometry`; `visual` uses the box of the first visual LOD. |
 | `box_material` | string | no | The material of the faces of the new boxes, for example `dz\data\data\penetration\wood.rvmat`. Without it the faces have no material. |
+| `copy_lods` | array of strings | no | Collision LODs to copy, each as the source kind, `=`, and the target kind, for example `geometry=fire-geometry`. `<kind>` is `geometry`, `view_geometry` or `fire_geometry`, and the two kinds differ. The copy has the points, the faces, the normals and the tags of the source, without its mass and its property `class`. |
+| `material` | string | no | The material of the faces of the copied LODs that have none, for example `dz\data\data\penetration\wood.rvmat`. It never goes on a proxy triangle. |
 | `mass` | number or string | no | The mass of the Geometry LOD in kg. |
 | `memory_points` | array of strings | no | Memory points, each as `name=x,y,z`. A selection with two points, such as an axis, takes one position for each point, separated by `;`: `name=x,y,z;x,y,z`. |
 | `move_proxies` | array of strings | no | Proxies to move, each as the name of the selection, `=`, and the new position `x,y,z`, for example `proxy:\dz\x\lamp.001=0,1,0`. Each LOD that has the proxy keeps its axes and its size. |
@@ -416,6 +421,11 @@ each of its three values and then one line with the number of the points and of 
 
 `add_boxes` needs no LOD of that kind in the model: the call makes a Geometry, View Geometry or Fire Geometry LOD
 at the end when the model has none. `box_material` needs `add_boxes`.
+
+`copy_lods` copies the first LOD of the source kind to a LOD of the target kind, and it runs after `add_boxes`, so
+a copy has the boxes of the same call. A LOD of the target kind that has faces is an error. A Fire Geometry LOD
+needs a material on each face: give `material` when the source has a face without one, else
+[`model_check`](#model_check) reports that face. `material` needs `copy_lods`.
 
 If the target is the source, a second call applies the edits again. For example, `double_sided` adds more twins.
 [`model_diff`](#model_diff) cannot show if the first call was successful, because the source is changed. Write to a new

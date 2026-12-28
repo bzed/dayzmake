@@ -41,7 +41,7 @@ check when you build a PBO, use [`build --check-models`](pbo.md#model-checks-of-
 <div class="synopsis">
 
 ```text
-dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
+dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] [--config <file>] <model>...
 ```
 
 </div>
@@ -53,6 +53,7 @@ dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>
 | `--json` | off | Print JSON. |
 | `--require-lod <lod>` | | A LOD that each model must have. A missing one is an error. Repeat the option for more LODs. |
 | `--profile <profile>` | | The kind of model, for the rules of that kind: `vehicle`. See [The profile vehicle](#the-profile-vehicle). |
+| `--config <file>` | | The `config.cpp` of the vehicle, for the slots of its wheels. Needs `--profile vehicle`. |
 
 The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
 any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
@@ -138,7 +139,7 @@ $ dayzmake model check --json mod/lamp.p3d
 ### The profile vehicle
 
 `--profile vehicle` (MCP argument `profile`) adds the rules for a model that a player can drive or sit in. They
-test the names that the vehicles of the game have. All three findings are notes, because the names depend on the
+test the names that the vehicles of the game have. Three findings are notes, because the names depend on the
 config of the vehicle: a vehicle can use other names.
 
 | Finding | The rule |
@@ -148,8 +149,34 @@ config of the vehicle: a vehicle can use other names.
 | `model-vehicle-seat` | A View Geometry LOD or the Geometry LOD has the selections `seat_driver` and `seat_codriver`. |
 
 The case of the letters does not count. A selection counts only when it has a point, and one finding names all names
-that are missing. The finding about the seats is about the model, so it has no LOD. A name in one LOD of a kind counts
-for all LODs of that kind. A model without a View Geometry LOD and without a Geometry LOD has no finding about a seat.
+that are missing. A name in one LOD of a kind counts for all LODs of that kind. A model without a View Geometry LOD and
+without a Geometry LOD has no finding about a seat.
+
+`--config <file>` (MCP argument `config`) reads the `config.cpp` of the vehicle. Then the check also tests the slots
+of its wheels, and that finding is an error. Each slot in the `inventorySlot` of a class `Axles` names a slot of
+`CfgSlots`, and the `selection` of that slot must have a face in a Fire Geometry LOD. A selection with points only
+holds no face.
+
+| Finding | The rule |
+|---|---|
+| `model-vehicle-wheel-slot` | A Fire Geometry LOD has the `selection` of each slot of a wheel with a face. |
+
+The findings about the seats and the wheels are about the model, so they have no LOD. They come after `model-no-lod`.
+
+```text
+$ dayzmake model check --profile vehicle --config config.cpp mod/offroad.p3d
+mod/offroad.p3d: error: no Fire Geometry selection with a face for wheel slot "wheel_1_1" [model-vehicle-wheel-slot]
+checked 1 model: 1 error, 0 warnings, 3 notes
+error: the check found 1 error
+```
+
+`--config` without `--profile vehicle` is a usage error, because the config gives the slots of the wheels of a
+vehicle:
+
+```text
+$ dayzmake model check --config config.cpp mod/offroad.p3d
+error: --config needs --profile vehicle
+```
 
 The profile also makes an axle `wheel_<n>_<n>_axis` with fewer than two points a warning, because the wheel turns
 around it. Without the profile, this is a note, as for each other axis.
@@ -277,7 +304,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--copy-lod <source=target>]... [--material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -301,6 +328,8 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `--property-lod <lod>` | the Geometry LOD | The LODs of `--remove-property` and `--property`, by index, name or kind. |
 | `--add-box <lod=x,y,z;x,y,z>` | | Add a box as a component to the first LOD of this kind, or to a new one at the end. |
 | `--box-material <path>` | | The material of the faces of the new boxes. |
+| `--copy-lod <source=target>` | | Copy the first LOD of the source kind to a LOD of the target kind. |
+| `--material <path>` | | The material of the faces of the copied LODs that have none. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
 | `--memory-point <name=x,y,z[;x,y,z]>` | | Set the points of a selection. |
 | `--move-proxy <name=x,y,z>` | | Move the proxy with this selection name to this position in each LOD that has it. |
@@ -309,8 +338,8 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `-v`, `--verbose` | off | No effect on this command. |
 
 The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
-`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--memory-point`, `--move-proxy`,
-`--turn-proxy` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
+`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--copy-lod`, `--memory-point`,
+`--move-proxy`, `--turn-proxy` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
 them. You must give at least one edit.
 
 The output has one line for each edit:
@@ -345,7 +374,9 @@ moved 17 points of 3 LODs
 The lines are singular for one point and one LOD: `moved 1 point of 1 LOD`.
 
 The exit status is 1 when an edit fails, when the source is not a readable MLOD model, and when the target exists
-without `-f`. The command then writes nothing, also when an earlier edit of the call worked.
+without `-f`. It is also 1 when the edited model has more than 256 MiB. The command then writes nothing, also when an
+earlier edit of the call worked. No reader of dayzmake accepts a model above 256 MiB, so the error gives the size of
+the model and the limit.
 
 ```text
 $ dayzmake model edit --mass 20 crate.p3d crate_blender.p3d
@@ -368,6 +399,9 @@ error: the proxy would have no clear up direction.
 `x,y,z;x,y,z`, or `visual` for the box of the faces of the first visual LOD. Without such a LOD, the command makes
 one at the end of the model. The faces of a box have no material without `--box-material`, which applies to all boxes
 of the call.
+
+`--copy-lod` splits its value at the first `=`. The part before it names the source LOD, and the part after it the
+target LOD: `geometry`, `view-geometry` or `fire-geometry`, in any case. The two kinds must differ.
 
 `--scale` takes a finite factor above 0. `--move` takes three numbers `x,y,z` in metres, like the position of
 `--memory-point` without the name. `--rotate` takes an axis, `=`, and a finite number of degrees. The axes are those
@@ -441,6 +475,18 @@ error.
   file makes flat at its distance from the zero, for example 3 mm at 1000 m.
 - `--box-material` gives each face of each new box of the call this material. Without it, the faces have no material
   and `model check` reports them (`model-no-surface-material`).
+- `--copy-lod` copies the first LOD of the kind before the `=` to a LOD of the kind after it. The copy has the
+  points, the faces, the face normals and all tags of the source, except its `#Mass#` tags and its property
+  `class`: the points of the copy have no mass, and the model does not inherit the class. The selections of the
+  copy stay, also those of the moving parts, such as `lid`, so the copy follows the animation. A LOD of the target
+  kind that has no face takes the copy, and keeps its index and its resolution number. Without such a LOD, the copy
+  goes to the end of the model, with the resolution number of the target kind. A LOD of the target kind that has
+  faces is an error. The copy adds no finding of its own to `model check`. A Fire Geometry LOD needs a material on
+  each face, so give `--material` when the source has a face without one; else `model check` reports that face
+  (`model-no-surface-material`).
+- `--material` gives each face of each copied LOD of the call this material if the face has no material. It never
+  goes on the triangle of a proxy. It needs `--copy-lod`, and a call without it leaves each face as the source has
+  it.
 - `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
   all other LODs. It is an error without a Geometry LOD. A point of a new box has the mass 0, so `--mass` can be in
   the same call.
@@ -466,8 +512,8 @@ error.
   an error without a visual LOD. With two directions after the position, the new proxy points them, as a proxy of
   `--turn-proxy` does.
 
-`--property` and `--remove-property` run before `--add-box`. Thus a call cannot set a property of a LOD that the
-same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model
+`--property` and `--remove-property` run before `--add-box`, and `--copy-lod` runs after it: a copy has the boxes
+of the same call. Thus a call cannot set a property of a LOD that the same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model
 has no Geometry LOD yet. Use two calls: the first one for the box, and the second one for the property.
 
 An edit can fail for a tag that it cannot keep:
@@ -1488,8 +1534,9 @@ that a later change adds is shown, and an update without a new problem gives no 
 1. The command reads the game and the mods. It makes a first version with the pictures that are stored.
 2. It draws the other pictures. It makes a new version at most once a minute, and one when all pictures are drawn.
    A model without a picture says `Not drawn yet`.
-3. At each interval, it compares the size and the time of all PBOs. A change counts when two checks in a row see the
-   same files, because Steam writes for some time.
+3. At each interval, it makes a list of the folders of the game and of the mods. It compares the size and the time
+   of all PBOs. A change counts when two checks in a row see the same files, because Steam writes for some time. A
+   folder that is new counts in the same way.
 4. Then it starts again at step 1. It reads the list of the mods again. It draws a model again only when a file of
    its pictures changed.
 
@@ -1500,11 +1547,11 @@ in order. Examples are a game that an update removed, a full disk and a name tha
 again at the next check.
 
 The command does not start when the game or a mod of `-m` is not there. An error before the first version also ends
-the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves
-to another Steam library is found at the next check, also when its empty old folder stays. When the old folder still has
-the files of the game, start the command again. A start after a move uses the folder of the cache of the game and the
-pictures that are stored there, so it draws a picture again only when a file of it changed. A mod that you install
-later is found when another file changes, or at the next start.
+the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves to
+another Steam library is found at the second check, also when its old folder keeps all the files of the game. A mod
+that you install later is found in the same way: at the second check after its folder is there. A start after a move
+uses the folder of the cache of the game and the pictures that are stored there, so it draws a picture again only
+when a file of it changed.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
 once.

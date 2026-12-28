@@ -52,9 +52,9 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
-    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
+    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] [--config <file>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--copy-lod <source=target>]... [--material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>]... [--json] <name>
@@ -160,6 +160,13 @@ Options:
                                 fire-geometry, and the corners are x,y,z;x,y,z or visual for the box
                                 of the first visual LOD.
     --box-material <path>       model edit: the material of the faces of the new boxes.
+    --copy-lod <source=target>  model edit: copy the first LOD of this kind to a LOD of another kind;
+                                <source> and <target> are geometry, view-geometry or fire-geometry,
+                                and they differ. The copy has the points, faces, normals and tags of
+                                the source, without its mass and its \"class\" property. A target LOD
+                                that has faces is an error. It runs after --add-box.
+    --material <path>           model edit: the material of the faces of the copied LODs that have
+                                none. It never goes on a proxy triangle.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z[;x,y,z]>
@@ -186,6 +193,8 @@ Options:
                                 memory, land-contact, roadway, paths, hit-points, view-geometry or
                                 fire-geometry.
     --profile <profile>         model check: also use the rules for a kind of model: vehicle.
+    --config <file>             model check: the config.cpp of the vehicle, for the slots of its
+                                wheels. Needs --profile vehicle.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -296,6 +305,7 @@ pub struct Args {
     cmd_check: bool,
     flag_require_lod: Vec<String>,
     flag_profile: Option<String>,
+    flag_config: Option<String>,
     cmd_diff: bool,
     cmd_edit: bool,
     cmd_export: bool,
@@ -317,6 +327,8 @@ pub struct Args {
     flag_property_lod: Option<String>,
     flag_add_box: Vec<String>,
     flag_box_material: Option<String>,
+    flag_copy_lod: Vec<String>,
+    flag_material: Option<String>,
     flag_mass: Option<String>,
     flag_memory_point: Vec<String>,
     flag_move_proxy: Vec<String>,
@@ -796,15 +808,20 @@ fn run_api(args: &Args, out: &mut dyn Write, warnings: &mut dyn WarningSink) -> 
 }
 
 /// `dayzmake model check`: the report goes to the output, then the reason of status 1 is the error.
-fn run_check(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
+fn run_check(
+    args: &Args,
+    out: &mut dyn Write,
+    warnings: &mut dyn WarningSink,
+) -> Result<(), Error> {
     let models: Vec<PathBuf> = args.arg_model.iter().map(PathBuf::from).collect();
     let options = model_check::CheckArgs {
         json: args.flag_json,
         notes: args.flag_verbose,
         require_lods: args.flag_require_lod.clone(),
         profile: args.flag_profile.clone(),
+        config: args.flag_config.clone().map(PathBuf::from),
     };
-    let report = model_check::cmd_check(&models, &options)?;
+    let report = model_check::cmd_check(&models, &options, warnings)?;
     writeln!(out, "{}", report.text)?;
     out.flush()?;
     report.failed.map_or(Ok(()), |why| Err(error!("{why}")))
@@ -842,6 +859,8 @@ fn run_edit(args: &Args, out: &mut dyn Write) -> Result<(), Error> {
         property_lod: args.flag_property_lod.clone(),
         add_boxes: args.flag_add_box.clone(),
         box_material: args.flag_box_material.clone(),
+        copy_lods: args.flag_copy_lod.clone(),
+        material: args.flag_material.clone(),
         mass: args.flag_mass.clone(),
         memory_points: args.flag_memory_point.clone(),
         move_proxies: args.flag_move_proxy.clone(),
@@ -888,7 +907,7 @@ fn run_model(
 ) -> Result<(), Error> {
     // a check, a diff, an edit and the JSON need no DayZ install
     if args.cmd_check {
-        return run_check(args, out);
+        return run_check(args, out, warnings);
     }
     if args.cmd_diff {
         return run_diff(args, out);

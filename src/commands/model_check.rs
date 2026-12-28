@@ -7,12 +7,16 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use dayzmake_core::config::Config;
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 use dayzmake_core::measure::read_model_file;
 use dayzmake_core::p3d::LodKind;
 use dayzmake_core::p3d::P3D;
-use dayzmake_core::p3d::check::{CheckOptions, Finding, Profile, Severity};
+use dayzmake_core::p3d::check::{
+    CheckOptions, Finding, Profile, Severity, wheel_slots_from_config,
+};
+use dayzmake_core::warning::WarningSink;
 
 /// The version of the JSON output.
 const SCHEMA: u32 = 1;
@@ -49,6 +53,8 @@ pub struct CheckArgs {
     pub require_lods: Vec<String>,
     /// The kind of model, as the caller gave it.
     pub profile: Option<String>,
+    /// The `config.cpp` of the vehicle, for the slots of its wheels. Needs the profile `vehicle`.
+    pub config: Option<PathBuf>,
 }
 
 /// `a`, `a or b` or `a, b or c`.
@@ -249,6 +255,23 @@ fn check_file(path: &Path, options: &CheckOptions) -> Result<Outcome, Error> {
     })
 }
 
+/// Reads and preprocesses the config at this path, text or rapified.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read, or when the preprocessing or the parse fails.
+fn read_config(path: &Path, warnings: &mut dyn WarningSink) -> Result<Config, Error> {
+    // a device or a pipe can have no end
+    if !fs::metadata(path)?.is_file() {
+        return Err(error!(
+            "{}: not a regular file",
+            printable(&path.display().to_string())
+        ));
+    }
+    let mut file = fs::File::open(path)?;
+    Config::read(&mut file, Some(path.to_path_buf()), &[], warnings)
+}
+
 /// "1 error" or "2 errors".
 fn count(count: usize, one: &str) -> String {
     format!("{count} {one}{}", if count == 1 { "" } else { "s" })
@@ -283,12 +306,23 @@ fn write_summary(text: &mut String, checked: usize, answer: &Answer) {
 /// # Errors
 ///
 /// Fails when a name of `options.require_lods` is no LOD kind or the name of `options.profile` is no
-/// profile, before it reads a model, and when the answer cannot be made into JSON. A file that
-/// cannot be read is part of the answer.
-pub fn cmd_check(models: &[PathBuf], options: &CheckArgs) -> Result<CheckReport, Error> {
+/// profile, before it reads a model, and when the answer cannot be made into JSON. Fails too when
+/// `options.config` is given without the profile `vehicle`, and when the config cannot be read. A
+/// model that cannot be read is part of the answer.
+pub fn cmd_check(
+    models: &[PathBuf],
+    options: &CheckArgs,
+    warnings: &mut dyn WarningSink,
+) -> Result<CheckReport, Error> {
     let mut check_options = CheckOptions::new();
     check_options.required_lods = parse_lods(&options.require_lods, "--require-lod")?;
     check_options.profile = parse_profile(options.profile.as_deref(), "--profile")?;
+    if let Some(path) = &options.config {
+        if check_options.profile != Some(Profile::Vehicle) {
+            return Err(error!("--config needs --profile vehicle"));
+        }
+        check_options.wheel_slots = wheel_slots_from_config(&read_config(path, warnings)?);
+    }
     let targets = models.iter().flat_map(|path| {
         if path.is_dir() {
             search(path)

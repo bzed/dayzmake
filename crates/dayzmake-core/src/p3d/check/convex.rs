@@ -1,4 +1,8 @@
-//! The rules for the form of components: convex, one part, and no very thin triangles.
+//! The rules for the form of components: convex, one part, and no needle triangles.
+//!
+//! A needle triangle has an area below 1e-6 square metres, also when its three edges have the same
+//! length. A very narrow triangle is a needle too: its area is below 1e-4 of the square of its
+//! longest edge. The game can compute a wrong collision for a component with such a triangle.
 
 use std::collections::BTreeSet;
 
@@ -28,6 +32,9 @@ const WORK_LIMIT: u64 = 200_000_000;
 
 /// A triangle is very thin below this share of the square of its longest edge.
 const THIN: f64 = 1e-4;
+
+/// A triangle is a needle below this area, in square metres, also when its edges are alike.
+const NEEDLE_AREA: f64 = 1e-6;
 
 /// The rules `model-part-not-convex`, `model-component-parts` and `model-thin-face`. Only a
 /// collision LOD has them. `components` and `skipped` are from [`components`](super::components).
@@ -250,14 +257,14 @@ fn bent(lod: &LOD, part: &Part, points: &[[f64; 3]]) -> Option<(f64, usize)> {
     worst
 }
 
-/// Whether the triangle has an area, but is very thin.
+/// Whether the triangle has an area, but is very thin. A needle is very small, or very narrow.
 fn is_thin([a, b, c]: [[f64; 3]; 3]) -> bool {
     let area = length(cross(sub(b, a), sub(c, a))) / 2.0;
     let longest = [sub(b, a), sub(c, b), sub(a, c)]
         .into_iter()
         .map(|edge| dot(edge, edge))
         .fold(0.0, f64::max);
-    area >= NO_AREA && area < THIN * longest
+    area >= NO_AREA && (area < NEEDLE_AREA || area < THIN * longest)
 }
 
 fn thin_faces(mesh: &Mesh<'_>, report: &mut Report<'_>) {
@@ -272,7 +279,7 @@ fn thin_faces(mesh: &Mesh<'_>, report: &mut Report<'_>) {
     if let Some(face) = thin.next() {
         let faces = thin.count().saturating_add(1);
         report.add(
-            Severity::Warning,
+            Severity::Error,
             "model-thin-face",
             format!(
                 "{} a very thin triangle; the first is face {face}",

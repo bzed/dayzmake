@@ -20,6 +20,14 @@
 //! it comes after `model-no-lod`. The profile also makes an axle `wheel_<n>_<n>_axis` with fewer
 //! than two points a warning, because the wheel turns around it.
 //!
+//! [`CheckOptions::wheel_slots`] adds the slots of the wheels of a vehicle, and each of them must
+//! have a face in a Fire Geometry LOD. [`wheel_slots_from_config`] reads the slots from the config
+//! of the vehicle. That finding is an error, because the wheel has no collision without it.
+//!
+//! A visual LOD can have a limited number of vertices, because the game gives it 16-bit indices.
+//! [`CheckOptions::vertex_budget`] is that number, and more is an error. A vertex is a point with
+//! its normal and its UV, and the triangle of a proxy does not count.
+//!
 //! Two faces that run a shared edge the same way are a warning in a collision LOD. In a visual LOD
 //! they are only a note, because sheets that share points do this without a fault.
 //!
@@ -30,7 +38,8 @@
 //! In a collision LOD, each closed part of a component must be convex: no point of the part is
 //! more than 1 mm + 0.1 % of its diagonal in front of one of its triangles. The rounding of the
 //! coordinates adds to this distance for a narrow triangle, more for a part far from the origin.
-//! A component must have one part, and no face can have a very thin triangle. The test for convex
+//! A component must have one part, and no face can have a needle triangle: one with an area below
+//! 1e-6 square metres, or below 1e-4 of the square of its longest edge. The test for convex
 //! parts has a limit of work for the whole model; a note tells about the parts and components of a
 //! LOD that it did not test.
 //!
@@ -44,9 +53,11 @@
 //! Copyright (c) 2017 Felix Wiegand). The file `LICENSE-py3d` in the folder of the `p3d` module holds
 //! the licence text.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{LOD, LodKind, P3D};
+use crate::config::{Config, ConfigArray, ConfigArrayElement, ConfigClass, ConfigEntry};
 use crate::error::printable;
 use parts::Mesh;
 
@@ -97,6 +108,8 @@ const CODES: &[&str] = &[
     "model-vehicle-class",
     "model-vehicle-get-in",
     "model-vehicle-seat",
+    "model-vehicle-wheel-slot",
+    "model-vertex-budget",
 ];
 
 /// How bad a finding is. The most severe value sorts first.
@@ -195,12 +208,19 @@ impl Profile {
 pub struct CheckOptions {
     /// The largest number of normals of a LOD without a finding. The default is 32768.
     pub normals_budget: usize,
+    /// The largest number of vertices of a visual LOD without a finding. A vertex is a point with
+    /// its normal and its UV. The game gives a visual LOD 16-bit indices, so the default is 65535.
+    pub vertex_budget: usize,
     /// The LOD kinds that a model must have. A missing one is an error. The default is empty: then
     /// only a missing visual LOD, Geometry LOD or Memory LOD gives a note.
     pub required_lods: Vec<LodKind>,
     /// The kind of model, for the rules of that kind. The default is none: then the check has no
     /// finding about the names of a vehicle.
     pub profile: Option<Profile>,
+    /// The selections that hold a wheel of the vehicle: the `selection` of each slot of
+    /// `CfgSlots` that the axles of the config of the vehicle use, see [`wheel_slots_from_config`].
+    /// The default is empty: then the check has no finding about a wheel slot.
+    pub wheel_slots: Vec<String>,
 }
 
 impl CheckOptions {
@@ -209,8 +229,10 @@ impl CheckOptions {
     pub fn new() -> CheckOptions {
         CheckOptions {
             normals_budget: 32768,
+            vertex_budget: 65_535,
             required_lods: Vec::new(),
             profile: None,
+            wheel_slots: Vec::new(),
         }
     }
 }
@@ -225,6 +247,153 @@ impl Default for CheckOptions {
 #[must_use]
 pub fn codes() -> &'static [&'static str] {
     CODES
+}
+
+/// The selections that hold a wheel of a vehicle, from the config of the vehicle.
+///
+/// A vehicle gives the slot of each wheel in the `inventorySlot` of a class `Axles`. A class
+/// `CfgSlots` gives the name and the selection of each slot. This function matches each
+/// `inventorySlot` of an `Axles` class against the `name` of a `CfgSlots` class, and gives the
+/// `selection` of each match. Each selection is one time in the answer, and the answer is sorted.
+///
+/// The case of the letters does not count, in the names of the classes and of the properties and in
+/// the values. A slot without a `selection`, or with an empty one, is not in the answer. Give the
+/// answer to [`CheckOptions::wheel_slots`].
+///
+/// ```
+/// use dayzmake_core::config::Config;
+/// use dayzmake_core::p3d::check::wheel_slots_from_config;
+/// use dayzmake_core::warning::Warnings;
+///
+/// let text = r#"
+/// class CfgSlots {
+///     class Slot_Wheel_1_1 { name = "wheel_1_1"; selection = "wheel_1_1"; };
+/// };
+/// class CfgVehicles {
+///     class Car {
+///         class SimulationModule {
+///             class Axles {
+///                 class Front { class Left { inventorySlot = "wheel_1_1"; }; };
+///             };
+///         };
+///     };
+/// };
+/// "#;
+///
+/// let config =
+///     Config::from_string(text.to_string(), None, &[], &mut Warnings::new()).expect("a config");
+/// assert_eq!(wheel_slots_from_config(&config), ["wheel_1_1"]);
+/// ```
+#[must_use]
+pub fn wheel_slots_from_config(config: &Config) -> Vec<String> {
+    let mut slots = Slots::default();
+    slots.walk(config.root(), false);
+    slots.selections()
+}
+
+/// The slots of `CfgSlots` and the `inventorySlot` values of the classes `Axles` of a config.
+#[derive(Default)]
+struct Slots {
+    /// The name of a slot in lower case, and its selection.
+    named: BTreeMap<String, String>,
+    /// The `inventorySlot` values in lower case.
+    used: BTreeSet<String>,
+}
+
+impl Slots {
+    /// Reads one class and its subclasses. `axles` says that a class `Axles` holds this class.
+    fn walk(&mut self, class: &ConfigClass, axles: bool) {
+        for (name, entry) in class.entries() {
+            let ConfigEntry::ClassEntry(subclass) = entry else {
+                continue;
+            };
+            let name = name.to_ascii_lowercase();
+            let axles = axles || name == "axles";
+            if name == "cfgslots" {
+                self.cfg_slots(subclass);
+            }
+            if axles {
+                self.inventory_slots(subclass);
+            }
+            self.walk(subclass, axles);
+        }
+    }
+
+    /// Reads the class `CfgSlots`: the name and the selection of each of its subclasses.
+    fn cfg_slots(&mut self, class: &ConfigClass) {
+        for (_, entry) in class.entries() {
+            let ConfigEntry::ClassEntry(slot) = entry else {
+                continue;
+            };
+            let (Some(name), Some(selection)) = (
+                string_property(slot, "name"),
+                string_property(slot, "selection"),
+            ) else {
+                continue;
+            };
+            self.named
+                .entry(name.to_ascii_lowercase())
+                .or_insert_with(|| selection.to_string());
+        }
+    }
+
+    /// Reads the `inventorySlot` properties of one class.
+    fn inventory_slots(&mut self, class: &ConfigClass) {
+        for (name, entry) in class.entries() {
+            if !name.eq_ignore_ascii_case("inventorySlot") {
+                continue;
+            }
+            match entry {
+                ConfigEntry::StringEntry(value) => {
+                    self.used.insert(value.to_ascii_lowercase());
+                }
+                ConfigEntry::ArrayEntry(array) => {
+                    self.strings(array);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Reads the strings of an array, also in a nested array.
+    fn strings(&mut self, array: &ConfigArray) {
+        for element in array.elements() {
+            match element {
+                ConfigArrayElement::StringElement(value) => {
+                    self.used.insert(value.to_ascii_lowercase());
+                }
+                ConfigArrayElement::ArrayElement(inner) => self.strings(inner),
+                _ => {}
+            }
+        }
+    }
+
+    /// The `selection` of each slot that the axles use, each one time, sorted.
+    fn selections(&self) -> Vec<String> {
+        let mut answer: BTreeMap<String, String> = BTreeMap::new();
+        for used in &self.used {
+            let Some(selection) = self.named.get(used) else {
+                continue;
+            };
+            if selection.is_empty() {
+                continue;
+            }
+            answer
+                .entry(selection.to_ascii_lowercase())
+                .or_insert_with(|| selection.clone());
+        }
+        answer.into_values().collect()
+    }
+}
+
+/// The value of the string property `name` of a class, without regard to the case of the name.
+fn string_property<'a>(class: &'a ConfigClass, wanted: &str) -> Option<&'a str> {
+    class.entries().find_map(|(name, entry)| match entry {
+        ConfigEntry::StringEntry(value) if name.eq_ignore_ascii_case(wanted) => {
+            Some(value.as_str())
+        }
+        _ => None,
+    })
 }
 
 /// "1 face" or "2 faces".
@@ -254,7 +423,8 @@ impl P3D {
     /// A finding that has no LOD is about the model: `model-no-lod` comes first. It tells which LODs
     /// the model does not have. A LOD of [`CheckOptions::required_lods`] that is missing is an
     /// error, and a missing visual LOD, Geometry LOD or Memory LOD is a note. The finding about the
-    /// seats of a vehicle comes next, and only with the profile [`Profile::Vehicle`].
+    /// seats of a vehicle comes next, and the finding about its wheel slots after it. Both need the
+    /// profile [`Profile::Vehicle`], and the second one also [`CheckOptions::wheel_slots`].
     ///
     /// In one LOD, the findings have the order of the rules. A rule gives at most one finding for
     /// a LOD, with two exceptions. `model-part-not-convex` gives one for each component that is not

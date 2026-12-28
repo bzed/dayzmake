@@ -26,6 +26,8 @@ use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
 use serde_json::Value;
 
+#[path = "../crates/dayzmake-core/tests/support/collision_lods.rs"]
+mod collision_lods;
 #[path = "../crates/dayzmake-core/tests/support/house.rs"]
 #[expect(clippy::unwrap_used, reason = "helpers of the tests")]
 mod house;
@@ -2492,6 +2494,160 @@ fn check_profile_names_the_kind_of_model() {
     );
 }
 
+/// [`mlod_box`] with a Fire Geometry LOD of the same box that has the selection `slot` with a
+/// face, when `faces` is true, else with its points only.
+fn mlod_vehicle(slot: &str, faces: bool) -> Vec<u8> {
+    let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read MLOD");
+    let mut fire = model.lods[0].clone();
+    fire.resolution = 7.0e15;
+    let mut data = vec![0; fire.points.len() + fire.faces.len()];
+    for byte in data.iter_mut().take(fire.points.len()) {
+        *byte = 1;
+    }
+    if faces {
+        for byte in data.iter_mut().skip(fire.points.len()) {
+            *byte = 1;
+        }
+    }
+    fire.taggs.push(Tagg::new(1, slot, data));
+    model.lods.push(fire);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A `config.cpp` with the slot `wheel_1_1`, which selects `selection`, and one vehicle that uses
+/// it in its axles.
+fn wheel_config(selection: &str) -> String {
+    format!(
+        r#"class CfgSlots {{
+    class Slot_Wheel_1_1 {{
+        name = "wheel_1_1";
+        selection = "{selection}";
+    }};
+}};
+class CfgVehicles {{
+    class Car {{
+        class SimulationModule {{
+            class Axles {{
+                class Front {{
+                    class Left {{
+                        inventorySlot = "wheel_1_1";
+                    }};
+                }};
+            }};
+        }};
+    }};
+}};
+"#
+    )
+}
+
+#[test]
+fn check_reads_the_wheel_slots_of_a_config() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(
+        &world.home.join("config.cpp"),
+        wheel_config("wheel_1_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "-v",
+        "--profile",
+        "vehicle",
+        "--config",
+        "config.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("model-vehicle-wheel-slot"), "{out}");
+
+    // The selection of the slot is in the model, but it has no face.
+    write(
+        &world.home.join("half.p3d"),
+        &mlod_vehicle("wheel_1_1", false),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "config.cpp",
+        "half.p3d",
+    ]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "half.p3d: error: no Fire Geometry selection with a face for wheel slot \"wheel_1_1\" \
+         [model-vehicle-wheel-slot]\nchecked 1 model: 1 error, 0 warnings, 3 notes\n"
+    );
+    assert!(err.contains("the check found 1 error"), "{err}");
+
+    // The config selects another name.
+    write(
+        &world.home.join("other.cpp"),
+        wheel_config("wheel_2_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "other.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("no Fire Geometry selection with a face for wheel slot \"wheel_2_1\""),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_needs_the_profile_of_a_vehicle_for_a_config() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(
+        &world.home.join("config.cpp"),
+        wheel_config("wheel_1_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&["model", "check", "--config", "config.cpp", "car.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert_eq!(err, "error: --config needs --profile vehicle\n");
+}
+
+#[test]
+fn check_with_a_config_that_does_not_parse_is_an_error() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(&world.home.join("bad.cpp"), b"class { ;");
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "bad.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert!(err.starts_with("error: "), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
+
 #[test]
 fn check_with_warnings_only_ends_with_0() {
     let world = World::new();
@@ -3552,6 +3708,10 @@ fn edits_run_in_the_documented_order() {
         "m=1,2,3",
         "--mass",
         "8",
+        "--material",
+        "m.rvmat",
+        "--copy-lod",
+        "geometry=view-geometry",
         "--add-box",
         "geometry=0,0,0;1,1,1",
         "--property",
@@ -3595,6 +3755,7 @@ fn edits_run_in_the_documented_order() {
             "remove-property",
             "property",
             "add-box",
+            "copy-lod",
             "mass",
             "memory point",
             "move-proxy",
@@ -3670,6 +3831,15 @@ fn collidable() -> Vec<u8> {
 fn collidable_world() -> World {
     let world = World::new();
     write(&world.home.join("a.p3d"), &collidable());
+    world
+}
+
+/// A world with the bytes of this model in `a.p3d`.
+fn world_of(model: &P3D) -> World {
+    let world = World::new();
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("a.p3d"), &bytes);
     world
 }
 
@@ -3807,6 +3977,142 @@ fn edit_add_box_refuses() {
         ),
         "{err}"
     );
+}
+
+#[test]
+fn edit_copies_a_collision_lod() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(
+        &world,
+        &[
+            "--copy-lod",
+            "geometry=view-geometry",
+            "--copy-lod",
+            "geometry=fire-geometry",
+            "--material",
+            collision_lods::COPY_MATERIAL,
+        ],
+    );
+    assert_eq!(
+        out,
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (View Geometry) (7 faces)\n\
+         copy-lod: LOD 1 (Geometry) to LOD 3 (Fire Geometry) (7 faces)\n"
+    );
+    for index in [2, 3] {
+        let lod = &model.lods[index];
+        assert_eq!(lod.points.len(), collision_lods::POINTS, "LOD {index}");
+        assert_eq!(lod.faces.len(), collision_lods::FACES, "LOD {index}");
+        for selection in ["lid", "Component01", collision_lods::PROXY] {
+            assert!(
+                lod.selections().contains(&selection),
+                "LOD {index}: {selection}"
+            );
+        }
+        assert!(
+            !lod.taggs.iter().any(|tagg| tagg.name == "#Mass#"),
+            "LOD {index}"
+        );
+        assert_eq!(
+            lod.properties(),
+            [("autocenter".to_string(), "0".to_string())],
+            "LOD {index}"
+        );
+        // the face 3 had no material, the proxy triangle has none
+        assert_eq!(
+            lod.faces[3].material,
+            collision_lods::COPY_MATERIAL,
+            "LOD {index}"
+        );
+        assert_eq!(
+            lod.faces[0].material,
+            collision_lods::MATERIAL,
+            "LOD {index}"
+        );
+        assert_eq!(lod.faces[6].material, "", "LOD {index}");
+    }
+    // the check of the result has no error and no warning
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+}
+
+#[test]
+fn edit_copies_a_box_of_the_same_call() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(
+        &world,
+        &[
+            "--add-box",
+            "geometry=visual",
+            "--copy-lod",
+            "geometry=fire-geometry",
+            "--material",
+            collision_lods::COPY_MATERIAL,
+            "--mass",
+            "10",
+        ],
+    );
+    assert_eq!(
+        out,
+        "add-box: \"Component02\" in LOD 1 (Geometry), from (0, 0, 0) to (2, 2, 2)\n\
+         copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (13 faces)\n\
+         mass: 10 kg on 19 points of LOD 1 (Geometry)\n"
+    );
+    // the copy has the box of this call, and the mass of the call does not go to it
+    let fire = &model.lods[2];
+    assert_eq!(fire.points.len(), 19);
+    assert_eq!(fire.faces.len(), 13);
+    assert!(fire.selections().contains(&"Component02"));
+    // 10 kg over 19 points, as exact as f32 can be
+    let mass = model.lods[1]
+        .total_mass()
+        .expect("mass")
+        .unwrap_or_default();
+    assert!((mass - 10.0).abs() < 1.0e-5, "{mass}");
+    assert_eq!(fire.total_mass().expect("mass"), None);
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+}
+
+#[test]
+fn edit_copies_the_geometry_lod_without_a_material() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(&world, &["--copy-lod", "geometry=fire-geometry"]);
+    assert_eq!(
+        out,
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (7 faces)\n"
+    );
+    // the face without a material stays without one, and the other faces keep theirs
+    let fire = &model.lods[2];
+    assert_eq!(fire.faces.len(), collision_lods::FACES);
+    assert_eq!(fire.faces[3].material, "");
+    assert_eq!(fire.faces[0].material, collision_lods::MATERIAL);
+    // `model check` reports the face, and the edit is no error
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("model-no-surface-material"), "{out}");
+}
+
+#[test]
+fn edit_copy_lod_refuses() {
+    let world = world_of(&collision_lods::house_model());
+    for (args, wanted) in [
+        (vec!["--material", "x.rvmat"], "--material needs --copy-lod"),
+        (vec!["--copy-lod", "geometry=geometry"], "they must differ"),
+        (
+            vec!["--copy-lod", "memory=view-geometry"],
+            "is not a collision LOD",
+        ),
+        (vec!["--copy-lod", "geometry"], "must be a source LOD"),
+        (
+            vec!["--copy-lod", "fire-geometry=view-geometry"],
+            "the model has no Fire Geometry LOD",
+        ),
+    ] {
+        let err = failed_edit(&world, &args);
+        assert!(err.contains(wanted), "{args:?}: {err}");
+    }
 }
 
 #[test]

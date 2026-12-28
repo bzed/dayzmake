@@ -10,7 +10,7 @@ use dayzmake_core::index::load::{self, SourceInfo};
 pub use dayzmake_core::index::load::{Inputs, Loaded};
 use dayzmake_core::warning::WarningSink;
 
-use super::{ApiContext, SourceId, config_lines, load_options, locate_mods};
+use super::{ApiContext, SourceId, config_lines, load_options, locate_mod_folders, locate_mods};
 
 /// A catalogue that [`load_catalogue_with_build`] read, with the build of the game and what identifies its folder.
 pub struct Catalogue {
@@ -91,6 +91,21 @@ pub fn locate_sources(ctx: &ApiContext, warnings: &mut dyn WarningSink) -> Resul
         game: found.game,
         ids: found.ids,
     })
+}
+
+/// The folders that the catalogue of `ctx` reads: the game, then the selected mods. A game or a mod that moves,
+/// and a mod that is installed later, change this list. It reads directory listings and `meta.cpp` files only,
+/// so a check of a running command opens no PBO.
+///
+/// # Errors
+///
+/// Returns an error when the install is not there, when a mod of the list is missing, and when a folder of it
+/// cannot be read.
+pub fn locate_source_folders(
+    ctx: &ApiContext,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<PathBuf>, Error> {
+    locate_mod_folders(ctx, warnings)
 }
 
 /// As [`load_catalogue`], and the branch and the build of the game, for example `stable build 123`, and what

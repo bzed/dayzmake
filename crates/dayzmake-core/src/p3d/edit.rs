@@ -4,8 +4,9 @@
 //! the memory points, the quads, the twins of the faces, the proxies and the boxes.
 //! [`LOD::without_proxies`] gives a copy of a LOD without all its proxies.
 //! [`P3D::apply_movement`] moves, turns and scales the LODs of a [`Movement`]: all of them, some of
-//! them, or the points of a selection. [`P3D::transform`] and [`P3D::convert_from_blender`] change
-//! all LODs of a model.
+//! them, or the points of a selection. [`P3D::copy_lod`] copies a collision LOD to another collision
+//! LOD, and gives its faces a material if they have none. [`P3D::transform`] and
+//! [`P3D::convert_from_blender`] change all LODs of a model.
 //!
 //! Each edit keeps the tags of the LOD correct: selections, masses, UV sets, sharp edges and
 //! animation frames follow the points, faces and corners. An edit that fails changes nothing: it
@@ -1226,6 +1227,127 @@ impl LOD {
         }
         retained(&mut copy.points, &keep);
         Ok(copy)
+    }
+}
+
+/// The name of a collision LOD kind, for the messages about a copy.
+fn collision_name(kind: LodKind) -> String {
+    kind.resolution()
+        .map_or_else(|| "collision".to_string(), super::resolution_name)
+}
+
+/// Whether a tag of the source LOD goes to a copy: no `#Mass#`, and no property `class`.
+fn kept_in_copy(tagg: &Tagg) -> bool {
+    if tagg.name == "#Mass#" {
+        return false;
+    }
+    !(tagg.name == "#Property#"
+        && tagg
+            .property()
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("class")))
+}
+
+impl P3D {
+    /// Copies the first LOD of the kind `source` to a LOD of the kind `target`, and returns the
+    /// index of the copy.
+    ///
+    /// `source` and `target` must be collision LODs (Geometry, View Geometry or Fire Geometry), and
+    /// they must differ. The copy has the points, the faces, the face normals and all tags of the
+    /// source, except each `#Mass#` tag and each property `class`: the points of the copy have no
+    /// mass, and the model does not inherit the class of the source.
+    ///
+    /// A LOD of the kind `target` that has no face takes the copy and keeps its index and its
+    /// resolution number. Without such a LOD, the copy goes to the end of the model, with the
+    /// resolution number of `target`.
+    ///
+    /// `material` gives each face of the copy a material if it has none, except the triangle of a
+    /// proxy. Without `material`, the faces keep what the source has. A Fire Geometry LOD needs a
+    /// material on each face, so [`P3D::check`](crate::p3d::P3D::check) reports the faces that the
+    /// copy leaves without one (`model-no-surface-material`). The copy can have such a finding: the
+    /// caller decides.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error of kind `InvalidInput` in these cases:
+    ///
+    /// - `source` or `target` is no collision LOD, or `source` is `target`.
+    /// - `material` contains a NUL.
+    /// - The model has no LOD of the kind `source`.
+    /// - The LOD of the kind `target` has a face.
+    pub fn copy_lod(
+        &mut self,
+        source: LodKind,
+        target: LodKind,
+        material: &str,
+    ) -> Result<usize, Error> {
+        if !source.is_collision() || !target.is_collision() {
+            return Err(refused(
+                "only a collision LOD takes part in a copy: Geometry, View Geometry or Fire \
+                 Geometry",
+            ));
+        }
+        if source == target {
+            return Err(refused(format!(
+                "the source and the target of a copy are both {}; they must differ",
+                collision_name(source)
+            )));
+        }
+        if material.contains('\0') {
+            return Err(refused(format!(
+                "the material \"{}\" contains a NUL",
+                printable(material)
+            )));
+        }
+        let missing = || refused(format!("the model has no {} LOD", collision_name(source)));
+        let source_index = self
+            .lods
+            .iter()
+            .position(|lod| lod.kind() == Some(source))
+            .ok_or_else(missing)?;
+        let existing = self.lods.iter().position(|lod| lod.kind() == Some(target));
+        let (index, resolution) = match existing {
+            Some(index) => {
+                let lod = self.lods.get(index).ok_or_else(missing)?;
+                let faces = lod.faces.len();
+                if faces > 0 {
+                    let plural = if faces == 1 { "" } else { "s" };
+                    return Err(refused(format!(
+                        "LOD {index} ({}): the target LOD has {faces} face{plural}, so it cannot \
+                         take a copy",
+                        printable(&lod.name())
+                    )));
+                }
+                (index, lod.resolution)
+            }
+            None => (
+                self.lods.len(),
+                target.resolution().ok_or_else(|| {
+                    refused(format!("{} has no resolution", collision_name(target)))
+                })?,
+            ),
+        };
+
+        let source_lod = self.lods.get(source_index).ok_or_else(missing)?;
+        let proxies = proxy_faces(source_lod);
+        let mut copy = source_lod.clone();
+        copy.resolution = resolution;
+        copy.taggs.retain(kept_in_copy);
+        if !material.is_empty() {
+            for (face_index, face) in copy.faces.iter_mut().enumerate() {
+                if face.material.is_empty() && proxies.get(face_index) != Some(&true) {
+                    face.material = material.to_string();
+                }
+            }
+        }
+
+        if index == self.lods.len() {
+            self.lods.push(copy);
+        } else if let Some(slot) = self.lods.get_mut(index) {
+            *slot = copy;
+        } else {
+            return Err(invalid(format!("LOD {index} is missing")));
+        }
+        Ok(index)
     }
 }
 
