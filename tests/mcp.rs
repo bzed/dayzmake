@@ -2641,6 +2641,126 @@ fn mcp_model_check_profile_with_a_wrong_name_is_an_error() {
     );
 }
 
+/// A box of 1 m in a Geometry LOD and in a Fire Geometry LOD, with the selection `slot` in the
+/// Fire Geometry LOD.
+fn vehicle_with_slot(slot: &str) -> Vec<u8> {
+    const SIDES: [[u32; 4]; 6] = [
+        [2, 6, 4, 0],
+        [5, 7, 3, 1],
+        [4, 5, 1, 0],
+        [3, 7, 6, 2],
+        [1, 3, 2, 0],
+        [6, 7, 5, 4],
+    ];
+    let mut lod = LOD::new(1.0e13);
+    lod.points = (0..8u32)
+        .map(|corner| {
+            let mut point = Point::new();
+            point.coords = (
+                f32::from(u8::try_from(corner & 1).expect("one bit")),
+                f32::from(u8::try_from((corner >> 1) & 1).expect("one bit")),
+                f32::from(u8::try_from((corner >> 2) & 1).expect("one bit")),
+            );
+            point
+        })
+        .collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    for side in SIDES {
+        let mut face = Face::new();
+        face.material = "m.rvmat".into();
+        face.vertices = side
+            .iter()
+            .map(|&index| {
+                let mut vertex = Vertex::new();
+                vertex.point_index = index;
+                vertex
+            })
+            .collect();
+        lod.faces.push(face);
+    }
+    let mut geometry = lod.clone();
+    geometry.resolution = 1.0e13;
+    geometry
+        .taggs
+        .push(Tagg::new(1, "Component01", vec![1; 14]));
+    let mut fire = lod;
+    fire.resolution = 7.0e15;
+    fire.taggs.push(Tagg::new(1, "Component01", vec![1; 14]));
+    fire.taggs.push(Tagg::new(1, slot, vec![1; 14]));
+    let mut model = P3D::new(0x101);
+    model.lods.push(geometry);
+    model.lods.push(fire);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A `config.cpp` with the slot `wheel_1_1`, which selects `selection`.
+fn wheel_config(selection: &str) -> String {
+    format!(
+        r#"class CfgSlots {{
+    class Slot_Wheel_1_1 {{
+        name = "wheel_1_1";
+        selection = "{selection}";
+    }};
+}};
+class CfgVehicles {{
+    class Car {{
+        class SimulationModule {{
+            class Axles {{
+                class Front {{
+                    class Left {{
+                        inventorySlot = "wheel_1_1";
+                    }};
+                }};
+            }};
+        }};
+    }};
+}};
+"#
+    )
+}
+
+#[test]
+fn mcp_model_check_reads_the_wheel_slots_of_a_config() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("car.p3d"), vehicle_with_slot("wheel_1_1")).expect("write");
+    fs::write(tmp.path().join("config.cpp"), wheel_config("wheel_1_1")).expect("write");
+    fs::write(tmp.path().join("other.cpp"), wheel_config("wheel_2_1")).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_check",
+                &json!({"paths":["car.p3d"], "profile":"vehicle", "config":"config.cpp"}),
+            ),
+            call(
+                2,
+                "model_check",
+                &json!({"paths":["car.p3d"], "profile":"vehicle", "config":"other.cpp"}),
+            ),
+            // the config needs the profile of a vehicle
+            call(
+                3,
+                "model_check",
+                &json!({"paths":["car.p3d"], "config":"config.cpp"}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let found = text(&r.replies[0]);
+    assert!(!found.contains("model-vehicle-wheel-slot"), "{found}");
+    assert!(!is_error(&r.replies[0]), "{found}");
+    let found = text(&r.replies[1]);
+    assert!(
+        found.contains("no Fire Geometry selection with a face for wheel slot \"wheel_2_1\""),
+        "{found}"
+    );
+    // A wrong use of the arguments is a usage error, before a model is read.
+    assert!(is_error(&r.replies[2]), "{}", r.stdout);
+    assert_eq!(text(&r.replies[2]), "config needs profile vehicle");
+}
+
 #[test]
 fn mcp_model_check_fails_when_a_named_path_was_not_checked() {
     let tmp = tempfile::tempdir().expect("tmp");

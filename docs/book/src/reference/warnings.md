@@ -934,20 +934,24 @@ box.p3d: error: LOD 1 (Geometry): 1 closed part is in no component; the first ha
 
 Raised by: `model check`, `build --check-models`.
 
-Severity: warning. A face of a collision LOD has a very thin triangle: its area is below 1e-4 times the square of its
-longest edge. A face with four corners counts as two triangles. A triangle below 5e-9 square metres does not count,
-and a face that `model-degenerate-face` reports does not count.
+Severity: error. A face of a collision LOD has a needle triangle. A triangle is a needle in two
+cases. Its area is below 1e-6 square metres, also when its three edges have the same length. Or its
+area is below 1e-4 times the square of its longest edge. A face with four corners counts as two
+triangles. A triangle below 5e-9 square metres does not count, and a face that `model-degenerate-face`
+reports does not count.
 
-A face with four corners and three of them in one line can raise the warning. The rounding of the coordinates
-decides this.
+The game can compute a wrong collision for a component with such a face. One report on DayZ 1.29
+says that ray casts miss the component. We did not measure this.
 
-One report on DayZ 1.29 says that ray casts miss a component with such a face. We did not measure this.
+A face with four corners and three of them in one line can raise the finding. The rounding of the
+coordinates decides this.
 
-To correct it, move the points apart, or merge the two points that are near each other. For a face with three corners
-in one line, start the face at a different corner, or split it into different triangles.
+To correct it, move the points apart, or merge the two points that are near each other. For a face
+with three corners in one line, start the face at a different corner, or split it into different
+triangles. A needle triangle of a small detail has no use: remove it.
 
 ```text
-box.p3d: warning: LOD 1 (Geometry): 1 face has a very thin triangle; the first is face 0 [model-thin-face]
+box.p3d: error: LOD 1 (Geometry): 1 face has a very thin triangle; the first is face 0 [model-thin-face]
 ```
 
 ## model-unknown-lod
@@ -1029,6 +1033,42 @@ To correct it, give the part of the seat in the View Geometry LOD the selection.
 
 ```text
 car.p3d: note: no selection "seat_codriver" in View Geometry or Geometry [model-vehicle-seat]
+```
+
+## model-vehicle-wheel-slot
+
+Raised by: `model check --profile vehicle --config <file>`.
+
+Severity: error. A slot of a wheel in the config of the vehicle names a selection. No Fire Geometry
+LOD of the model has that selection with a face. A selection with points only holds no face, so the
+wheel has no collision. The finding is about the model, so it has no LOD. One finding names all
+selections that are missing. The case of the letters does not count.
+
+The config gives the slots in the `inventorySlot` of a class `Axles`. The class `CfgSlots` gives the
+name and the selection of each slot. `--config` reads that config.
+
+To correct it, give the faces of the wheel the selection in the Fire Geometry LOD. If the config uses
+another name, correct the config.
+
+```text
+car.p3d: error: no Fire Geometry selection with a face for wheel slot "wheel_1_1" [model-vehicle-wheel-slot]
+```
+
+## model-vertex-budget
+
+Raised by: `model check`, `build --check-models`.
+
+Severity: error. A visual LOD has more vertices than 65535, the limit of its 16-bit indices. A vertex
+is a point with its normal and its UV. Two faces with the same point, normal and UV use one vertex,
+and the UVs `-0.0` and `0.0` are the same. The triangle of a proxy does not count.
+
+The game cannot draw such a LOD. It can show the model without its texture, or not at all.
+
+To correct it, split the model into more LODs, or give the model fewer points. Join the points that
+are near each other, and use one normal and one UV for them.
+
+```text
+box.p3d: error: LOD 0 (Resolution 1): the LOD has 70000 distinct vertices (point, normal and UV), more than 65535 [model-vertex-budget]
 ```
 
 ## navmesh-seed

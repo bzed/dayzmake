@@ -29,6 +29,13 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model check` treats a needle triangle of a collision LOD as an error. A needle triangle has an area below
+  1e-6 square metres, also when its three edges have the same length (#246).
+- `model check` reports a visual LOD with more than 65535 distinct vertices (`model-vertex-budget`). A vertex is a
+  point with its normal and its UV, and the game gives a visual LOD 16-bit indices (#246).
+- `model check --profile vehicle --config <file>` reads the `config.cpp` of the vehicle and tests the selections of
+  its wheel slots against the Fire Geometry LODs (`model-vehicle-wheel-slot`). The MCP tool `model_check` has the
+  argument `config` (#246).
 - `model edit` copies a collision LOD to another collision LOD (option `--copy-lod`, MCP argument `copy_lods`).
   The value names the source and the target: `geometry`, `view-geometry` or `fire-geometry`. The copy has the
   points, the faces, the normals and the tags of the source, without its mass and its property `class`, so the
@@ -689,7 +696,7 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
-    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
+    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] [--config <file>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
     dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--copy-lod <source=target>]... [--material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
@@ -826,6 +833,8 @@ Options:
                                 memory, land-contact, roadway, paths, hit-points, view-geometry or
                                 fire-geometry.
     --profile <profile>         model check: also use the rules for a kind of model: vehicle.
+    --config <file>             model check: the config.cpp of the vehicle, for the slots of its
+                                wheels. Needs --profile vehicle.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -1047,9 +1056,10 @@ Tools:
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
 - `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
-  `require_lods`, `profile`, `offset` and `length`. It fails when it checked no model, or when it did not check a file
-  or a folder that you named. A missing LOD is a finding, so it does not fail the call; a name in `require_lods` that
-  is no LOD kind, or a name in `profile` that is no profile, does.
+  `require_lods`, `profile`, `config`, `offset` and `length`. It fails when it checked no model, or when it did not
+  check a file or a folder that you named. A missing LOD is a finding, so it does not fail the call; a name in
+  `require_lods` that is no LOD kind, a name in `profile` that is no profile, and `config` without `profile` `vehicle`
+  do.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
   `scale`, `rotate`, `move`, `only_lods`, `only_selection`, `weighted`, `double_sided`, `triangulate`,
@@ -1106,11 +1116,12 @@ models, but not their textures.
 the collision components, the normals and the Memory LOD. It also tells which LODs a model does not have: a missing
 visual LOD, Geometry LOD or Memory LOD is a note. `--require-lod` names the LODs that each model must have, and a
 missing one of them is an error. `--profile vehicle` adds the rules for a vehicle: the property `class` = `vehicle`, the
-four points of a get-in, the selections of the seats, and a warning for an axle with fewer than two points. A `<model>`
-is a file, or a folder that it searches for `.p3d` files. It prints a line for each error and warning, and `-v` also
-prints the notes. The status is 1 when a model has an error, when a name of `--require-lod` is no LOD kind, when a name
-of `--profile` is no profile, when a file cannot be read, and when there is no model to check. `--json` gives all
-findings. The book describes each rule.
+four points of a get-in, the selections of the seats, and a warning for an axle with fewer than two points. With
+`--config <file>`, it reads the `config.cpp` of the vehicle and tests the selections of its wheel slots against the Fire
+Geometry LODs. A `<model>` is a file, or a folder that it searches for `.p3d` files. It prints a line for each error and
+warning, and `-v` also prints the notes. The status is 1 when a model has an error, when a name of `--require-lod` is no
+LOD kind, when a name of `--profile` is no profile, when `--config` is given without `--profile vehicle`, when a file
+cannot be read, and when there is no model to check. `--json` gives all findings. The book describes each rule.
 
 `dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference.
 `--tolerance` (0.00001 without it) applies to points, normals, UVs, masses and the points of animation frames. Two
