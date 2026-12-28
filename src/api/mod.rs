@@ -18,8 +18,9 @@ use dayzmake_core::warning::{Warning, WarningSink, Warnings};
 use model::ApiIndex;
 use query::{Query, compile_with, render_json, render_text, run_query, src_files};
 use source::{
-    InstalledMod, ModSource, ModSpec, build_mod, build_vanilla, index_entry_name, installed_mods,
-    installed_source, match_installed, parse_mods, resolve_mod, script_texts,
+    InstalledMod, ModSource, ModSpec, build_mod, build_vanilla, index_entry_name,
+    installed_mod_folders, installed_mods, installed_source, match_installed, match_mod_folder,
+    parse_mods, resolve_mod, script_texts,
 };
 use steam::{Branch, find_game, libraries, steam_roots, workshop_dir};
 
@@ -328,6 +329,102 @@ fn locate_mods(
         mods,
         ids,
     })
+}
+
+/// The folder as the file system resolves it: `path` when that fails.
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The folders that a catalogue of `ctx` reads: the game, then the mods that it selects. It reads directory
+/// listings and `meta.cpp` files only, so a check of a running command opens no PBO.
+///
+/// # Errors
+///
+/// Returns an error when the install is not there, when a mod of the list is missing, and when a folder of it
+/// cannot be read.
+pub(super) fn locate_mod_folders(
+    ctx: &ApiContext,
+    warnings: &mut dyn WarningSink,
+) -> Result<Vec<PathBuf>, Error> {
+    let libs = libraries(&steam_roots());
+    let (_scripts_pbo, _build, game) = game_files(ctx, &libs)?;
+    let mut folders = vec![canonical(&game)];
+    if ctx.mods.trim().is_empty() {
+        return Ok(folders);
+    }
+    let explicit: Vec<String> = ctx
+        .mods
+        .split(',')
+        .map(|t| t.trim().to_ascii_lowercase())
+        .collect();
+    let specs = parse_mods(&ctx.mods)?;
+    let mut reported = Reported {
+        inner: &mut *warnings,
+        bad_mods: Vec::new(),
+    };
+    let installed = if specs
+        .iter()
+        .any(|s| matches!(s, ModSpec::All | ModSpec::Name(_)))
+    {
+        installed_mod_folders(
+            ctx.branch,
+            &libs,
+            game_dir(ctx, &libs).as_deref(),
+            &mut reported,
+        )
+    } else {
+        Vec::new()
+    };
+    // the aliases that are left out, with their folder and the reason
+    let mut unread: Vec<(&str, Option<PathBuf>, Error)> = Vec::new();
+    let mut add = |dir: &Path| {
+        let dir = canonical(dir);
+        if !folders.contains(&dir) {
+            folders.push(dir);
+        }
+    };
+    for spec in specs {
+        match &spec {
+            ModSpec::All => {
+                for m in &installed {
+                    // a mod without a PBO takes nothing to the catalogue; keep its PBO paths too
+                    // so a mod that gains a config PBO after a partial install is noticed
+                    if let Ok(resolved) =
+                        resolve_mod(&ModSpec::Dir(m.dir.clone()), ctx.branch, &libs)
+                        && !resolved.pbos.is_empty()
+                    {
+                        add(&m.dir);
+                        for pbo in &resolved.pbos {
+                            add(pbo);
+                        }
+                    }
+                }
+            }
+            ModSpec::Name(token) => {
+                let m = match_mod_folder(token, &installed)?;
+                let _ = resolve_mod(&ModSpec::Dir(m.dir.clone()), ctx.branch, &libs)?;
+                add(&m.dir);
+            }
+            _ => match resolve_mod(&spec, ctx.branch, &libs) {
+                Ok(m) => add(&m.dir),
+                // `aliases` means the installed aliases; an alias that is named explicitly must be there.
+                Err(e) => match &spec {
+                    ModSpec::Alias(alias, id) if !explicit.iter().any(|x| x == alias) => {
+                        // nothing to say about an alias that is not installed
+                        if e.kind() != ErrorKind::NotFound {
+                            let dir =
+                                workshop_dir(ctx.branch, &libs).map(|w| w.join(id.to_string()));
+                            unread.push((alias, dir, e));
+                        }
+                    }
+                    _ => return Err(e),
+                },
+            },
+        }
+    }
+    reported.skipped_aliases(unread);
+    Ok(folders)
 }
 
 /// Passes the warnings on and keeps those about mods (`api-bad-mod`), so that one folder that cannot be read is

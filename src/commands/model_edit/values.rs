@@ -187,6 +187,53 @@ pub(super) fn box_edit(value: &str) -> Result<BoxEdit, Error> {
     Ok(BoxEdit { kind, corners })
 }
 
+/// The kinds of the LOD that a copy reads and of the LOD that takes the copy.
+pub(super) struct CopyEdit {
+    /// The kind of the LOD that is copied.
+    pub source: LodKind,
+    /// The kind of the LOD that takes the copy.
+    pub target: LodKind,
+}
+
+/// The error of a value of `--copy-lod` that is not two LOD kinds.
+fn copy_error(value: &str) -> Error {
+    error!(
+        "--copy-lod must be a source LOD, \"=\" and a target LOD, for example \
+         geometry=fire-geometry, not \"{}\"",
+        printable(value)
+    )
+}
+
+/// The kind of a collision LOD of `--copy-lod`.
+fn copy_kind(name: &str, which: &str) -> Result<LodKind, Error> {
+    LodKind::from_name(name.trim())
+        .filter(|kind| kind.is_collision())
+        .ok_or_else(|| {
+            error!(
+                "--copy-lod: \"{}\" is not a collision LOD, so it cannot be the {which}; give \
+                 geometry, view-geometry or fire-geometry",
+                printable(name)
+            )
+        })
+}
+
+/// `--copy-lod`: `source=target`. The value splits at the first `=`.
+pub(super) fn copy_edit(value: &str) -> Result<CopyEdit, Error> {
+    let (source, target) = value.split_once('=').ok_or_else(|| copy_error(value))?;
+    let source_kind = copy_kind(source, "source")?;
+    let target_kind = copy_kind(target, "target")?;
+    if source_kind == target_kind {
+        return Err(error!(
+            "--copy-lod: \"{}\" is the source and the target; they must differ",
+            printable(source.trim())
+        ));
+    }
+    Ok(CopyEdit {
+        source: source_kind,
+        target: target_kind,
+    })
+}
+
 /// The turn of one `--rotate`: the matrix of the turn and the line of the command for it.
 pub(super) struct Turn {
     /// The matrix of the turn, in the axes of the model.

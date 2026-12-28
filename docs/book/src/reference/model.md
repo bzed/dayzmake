@@ -41,7 +41,7 @@ check when you build a PBO, use [`build --check-models`](pbo.md#model-checks-of-
 <div class="synopsis">
 
 ```text
-dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
+dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] [--config <file>] <model>...
 ```
 
 </div>
@@ -53,6 +53,7 @@ dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>
 | `--json` | off | Print JSON. |
 | `--require-lod <lod>` | | A LOD that each model must have. A missing one is an error. Repeat the option for more LODs. |
 | `--profile <profile>` | | The kind of model, for the rules of that kind: `vehicle`. See [The profile vehicle](#the-profile-vehicle). |
+| `--config <file>` | | The `config.cpp` of the vehicle, for the slots of its wheels. Needs `--profile vehicle`. |
 
 The command checks a named file with any extension. In a folder, it checks each file with the extension `.p3d` in
 any case, also in all subfolders, in the order of the paths. It does not follow a link to a folder that it finds in
@@ -138,7 +139,7 @@ $ dayzmake model check --json mod/lamp.p3d
 ### The profile vehicle
 
 `--profile vehicle` (MCP argument `profile`) adds the rules for a model that a player can drive or sit in. They
-test the names that the vehicles of the game have. All three findings are notes, because the names depend on the
+test the names that the vehicles of the game have. Three findings are notes, because the names depend on the
 config of the vehicle: a vehicle can use other names.
 
 | Finding | The rule |
@@ -148,8 +149,34 @@ config of the vehicle: a vehicle can use other names.
 | `model-vehicle-seat` | A View Geometry LOD or the Geometry LOD has the selections `seat_driver` and `seat_codriver`. |
 
 The case of the letters does not count. A selection counts only when it has a point, and one finding names all names
-that are missing. The finding about the seats is about the model, so it has no LOD. A name in one LOD of a kind counts
-for all LODs of that kind. A model without a View Geometry LOD and without a Geometry LOD has no finding about a seat.
+that are missing. A name in one LOD of a kind counts for all LODs of that kind. A model without a View Geometry LOD and
+without a Geometry LOD has no finding about a seat.
+
+`--config <file>` (MCP argument `config`) reads the `config.cpp` of the vehicle. Then the check also tests the slots
+of its wheels, and that finding is an error. Each slot in the `inventorySlot` of a class `Axles` names a slot of
+`CfgSlots`, and the `selection` of that slot must have a face in a Fire Geometry LOD. A selection with points only
+holds no face.
+
+| Finding | The rule |
+|---|---|
+| `model-vehicle-wheel-slot` | A Fire Geometry LOD has the `selection` of each slot of a wheel with a face. |
+
+The findings about the seats and the wheels are about the model, so they have no LOD. They come after `model-no-lod`.
+
+```text
+$ dayzmake model check --profile vehicle --config config.cpp mod/offroad.p3d
+mod/offroad.p3d: error: no Fire Geometry selection with a face for wheel slot "wheel_1_1" [model-vehicle-wheel-slot]
+checked 1 model: 1 error, 0 warnings, 3 notes
+error: the check found 1 error
+```
+
+`--config` without `--profile vehicle` is a usage error, because the config gives the slots of the wheels of a
+vehicle:
+
+```text
+$ dayzmake model check --config config.cpp mod/offroad.p3d
+error: --config needs --profile vehicle
+```
 
 The profile also makes an axle `wheel_<n>_<n>_axis` with fewer than two points a warning, because the wheel turns
 around it. Without the profile, this is a note, as for each other axis.
@@ -277,7 +304,7 @@ Change an editable (MLOD) model and write the result. The command needs no DayZ 
 <div class="synopsis">
 
 ```text
-dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--copy-lod <source=target>]... [--material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
 ```
 
 </div>
@@ -301,6 +328,8 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `--property-lod <lod>` | the Geometry LOD | The LODs of `--remove-property` and `--property`, by index, name or kind. |
 | `--add-box <lod=x,y,z;x,y,z>` | | Add a box as a component to the first LOD of this kind, or to a new one at the end. |
 | `--box-material <path>` | | The material of the faces of the new boxes. |
+| `--copy-lod <source=target>` | | Copy the first LOD of the source kind to a LOD of the target kind. |
+| `--material <path>` | | The material of the faces of the copied LODs that have none. |
 | `--mass <kg>` | | The mass of the Geometry LOD. |
 | `--memory-point <name=x,y,z[;x,y,z]>` | | Set the points of a selection. |
 | `--move-proxy <name=x,y,z>` | | Move the proxy with this selection name to this position in each LOD that has it. |
@@ -309,8 +338,8 @@ dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--sca
 | `-v`, `--verbose` | off | No effect on this command. |
 
 The edits run in the order of the usage line, not in the order in which you write them. `--remove-proxy`,
-`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--memory-point`, `--move-proxy`,
-`--turn-proxy` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
+`--rotate`, `--only-lod`, `--remove-property`, `--property`, `--add-box`, `--copy-lod`, `--memory-point`,
+`--move-proxy`, `--turn-proxy` and `--add-proxy` can occur more than one time. The same options run in the order in which you write
 them. You must give at least one edit.
 
 The output has one line for each edit:
@@ -345,7 +374,9 @@ moved 17 points of 3 LODs
 The lines are singular for one point and one LOD: `moved 1 point of 1 LOD`.
 
 The exit status is 1 when an edit fails, when the source is not a readable MLOD model, and when the target exists
-without `-f`. The command then writes nothing, also when an earlier edit of the call worked.
+without `-f`. It is also 1 when the edited model has more than 256 MiB. The command then writes nothing, also when an
+earlier edit of the call worked. No reader of dayzmake accepts a model above 256 MiB, so the error gives the size of
+the model and the limit.
 
 ```text
 $ dayzmake model edit --mass 20 crate.p3d crate_blender.p3d
@@ -368,6 +399,9 @@ error: the proxy would have no clear up direction.
 `x,y,z;x,y,z`, or `visual` for the box of the faces of the first visual LOD. Without such a LOD, the command makes
 one at the end of the model. The faces of a box have no material without `--box-material`, which applies to all boxes
 of the call.
+
+`--copy-lod` splits its value at the first `=`. The part before it names the source LOD, and the part after it the
+target LOD: `geometry`, `view-geometry` or `fire-geometry`, in any case. The two kinds must differ.
 
 `--scale` takes a finite factor above 0. `--move` takes three numbers `x,y,z` in metres, like the position of
 `--memory-point` without the name. `--rotate` takes an axis, `=`, and a finite number of degrees. The axes are those
@@ -441,6 +475,18 @@ error.
   file makes flat at its distance from the zero, for example 3 mm at 1000 m.
 - `--box-material` gives each face of each new box of the call this material. Without it, the faces have no material
   and `model check` reports them (`model-no-surface-material`).
+- `--copy-lod` copies the first LOD of the kind before the `=` to a LOD of the kind after it. The copy has the
+  points, the faces, the face normals and all tags of the source, except its `#Mass#` tags and its property
+  `class`: the points of the copy have no mass, and the model does not inherit the class. The selections of the
+  copy stay, also those of the moving parts, such as `lid`, so the copy follows the animation. A LOD of the target
+  kind that has no face takes the copy, and keeps its index and its resolution number. Without such a LOD, the copy
+  goes to the end of the model, with the resolution number of the target kind. A LOD of the target kind that has
+  faces is an error. The copy adds no finding of its own to `model check`. A Fire Geometry LOD needs a material on
+  each face, so give `--material` when the source has a face without one; else `model check` reports that face
+  (`model-no-surface-material`).
+- `--material` gives each face of each copied LOD of the call this material if the face has no material. It never
+  goes on the triangle of a proxy. It needs `--copy-lod`, and a call without it leaves each face as the source has
+  it.
 - `--mass` gives each point of the Geometry LOD the same mass, so that the sum is `<kg>`. It removes the masses of
   all other LODs. It is an error without a Geometry LOD. A point of a new box has the mass 0, so `--mass` can be in
   the same call.
@@ -466,8 +512,8 @@ error.
   an error without a visual LOD. With two directions after the position, the new proxy points them, as a proxy of
   `--turn-proxy` does.
 
-`--property` and `--remove-property` run before `--add-box`. Thus a call cannot set a property of a LOD that the
-same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model
+`--property` and `--remove-property` run before `--add-box`, and `--copy-lod` runs after it: a copy has the boxes
+of the same call. Thus a call cannot set a property of a LOD that the same call makes with `--add-box`. In that case, `--property` without `--property-lod` also fails, because the model
 has no Geometry LOD yet. Use two calls: the first one for the box, and the second one for the property.
 
 An edit can fail for a tag that it cannot keep:
@@ -649,7 +695,7 @@ Give all that is known about one object.
 <div class="synopsis">
 
 ```text
-dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
+dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>]... [--json] <name>
 ```
 
 </div>
@@ -661,7 +707,10 @@ dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh]
 | `--dayz <dir>` | the Steam install | A DayZ client or server folder (`<dir>/dta/scripts.pbo`). |
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods (see [`api`](api.md)). |
 | `--refresh` | off | Read all models and configs again. |
-| `--max <n>` | 120 | Show at most `n` items of each list, and at most `n` points of one memory point name. `0` shows none. |
+| `--max <n>` | 120 | Show at most `n` items of each list, and at most `n` points of one memory point name. `0` shows none. A list that it cuts ends with `... <n> more (raise --max)`, and the number in its title is the one before the cut. |
+| `--at <x,y,z>` | none | The position of the object in the world, in metres. The answer then gives the world place of each memory point and each door. See [The world place of a value](#the-world-place-of-a-value). |
+| `--yaw <degrees>` | 0 | The turn of the object around the vertical axis, in degrees clockwise seen from above. It needs `--at`. |
+| `--only <pattern>` | all sections | Show only these sections, separated by commas. Repeat it to add sections. See [The sections of the answer](#the-sections-of-the-answer). |
 | `--json` | off | Print JSON instead of text. |
 
 `<name>` is one of these:
@@ -730,6 +779,37 @@ To place:   world file or class name (SetPosition, spawner, .dze):
               y = ground + 0.00 puts the lowest point on the ground
 ```
 
+### The sections of the answer
+
+The options `--only` (MCP argument `only`) shows some sections of the answer only. It takes one name or several,
+separated by commas. It can be given more than once, and the names add up:
+
+| Section | The lines and the lists of the answer |
+|---|---|
+| `memory-points` | The Memory points list. |
+| `animations` | The Animations list. |
+| `doors` | The Doors list, or the note that says why there are none. |
+| `proxies` | The Proxies list. |
+| `slots` | The Proxies list, with the attachment slots only. `--max` counts these. |
+| `seats` | The Proxies list, with the seats of a vehicle only. `--max` counts these. |
+| `proxy-placements` | The Proxy places list. |
+| `ground` | The `Ground:` lines. |
+| `placement` | The `To place:` lines. |
+| `parts` | The `With parts:` and `Parts:` lines. |
+| `roadway-heights` | The Roadway heights list. |
+| `classes` | The Classes list. |
+| `properties` | The Properties list. |
+
+The lines `Class:`, `Name:`, `Model:`, `Turned:`, `Size:`, `Collision:` and `Origin:` are always there, and so is
+the `World:` block of [`--at`](#the-world-place-of-a-value).
+
+A name that is no section is an error. The error lists the sections, and the command reads nothing:
+
+```text
+$ dayzmake model info --only door Land_Wall_Gate_Wood1
+error: --only: "door" is not a section; the sections are memory-points, animations, doors, proxies, slots, seats, proxy-placements, ground, placement, parts, roadway-heights, classes, properties
+```
+
 ### The lines of the answer
 
 | Line | Meaning |
@@ -743,9 +823,12 @@ To place:   world file or class name (SetPosition, spawner, .dze):
 | `Parts:` | For a model path or a file: some parts can be hidden. For a class: the start state hides all parts (see below). |
 | `Turned:` | The game turns an object of this class name, so x and z have the other sign than in the file (see [below](#turned-classes)). |
 | `Origin:` | Where the zero of the model space is, the centre of a centred model, and the box of the visible mesh in this space. [Where the object is](../guides/place-objects.md#where-the-object-is) uses them. |
+| `World:` | The position and the turn of the object, from `--at` and `--yaw`, and how a value becomes a place (see [below](#the-world-place-of-a-value)). |
 | `Ground:` | The offset between the lowest point of the whole object and the zero of the author. |
 | `To place:` | The height to write, for each way of placing the object. |
-| Lists | Roadway heights, memory points, animations (doors and other), proxies and, for a model path, classes. |
+| `No doors:` | Why a model has no doors and no openings (see [below](#the-doors-and-the-openings)). |
+| `Corrected:` | A shipped correction of the model changes its doors (see [below](#the-doors-and-the-openings)). |
+| Lists | Roadway heights, memory points, animations (doors and other), proxies, the places of the proxies, doors and, for a model path, classes and properties. |
 
 A class is measured in its start state. A model path or a file is measured as a whole, with every part.
 
@@ -841,6 +924,123 @@ Ground:     author's zero is 0.51 m above the lowest point
 …
 ```
 
+### The doors and the openings
+
+A building model gives the ways into it and the doors between its rooms, from its collision mesh. A model that is
+no building has no such list, and the answer says why:
+
+```text
+$ dayzmake model info house.p3d
+Model:      house.p3d   MLOD
+Collision:  W 10.20      H 4.20      L 6.20 m
+Origin:     author's coordinates (MLOD stores no centre)
+Doors (3):
+            positions in metres from the author's zero, along the axes of the model file; a direction points out of the building; a way in leads to a floor
+  door  x 0.00  z -3.00  dir (0.00, -1.00)  width 1.00 m  sill 0.10 m
+  opening  x 3.50  z 2.85  dir (0.00, 1.00)  width 1.00 m  sill 0.10 m
+  inner-door  x -2.00  z 1.00  across x  width 1.00 m  sill 0.10 m  top 2.10 m
+```
+
+The line under the title names the zero of the values and their axes, because they can differ from those of the
+other values: see [Turned classes](#turned-classes) and `Origin:`. It also says whether a way in leads to a floor.
+
+| Value of the line | Meaning |
+|---|---|
+| the kind | `door` leads outside, `opening` is an open side or a gap in a wall, and `inner-door` leads from one room to another. |
+| `x`, `z` | The middle of the door, in metres. |
+| `dir` | The direction out of the building. The direction of an inner door is across its leaf, and the line names only the axis of it. |
+| `width` | The width of the door. |
+| `sill` | The height of the lower edge of the door, or of the floor in an opening. It counts from the same zero as `x` and `z`, so a door and a memory point at the same height in the model give the same height in the world. |
+| `top` | The height of the upper edge of an inner door. It counts from that zero too. |
+| `steps` | The model has steps or a ramp in front of the door. It appears only with steps. |
+| `at` | The place in the world, with [`--at`](#the-world-place-of-a-value). |
+
+The doors are those of [`model plan`](#dayzmake-model-plan), which draws them on the floor plan. A building is a
+model with a body of at least 9 m2 between 0.3 and 2.5 m over the zero, which reaches 1.8 m over the zero and is at
+most 300 m long, wide and high.
+
+A model that is no building, or that has no collision mesh, has a note in place of the list. The note says what is
+missing:
+
+```text
+No doors:   no building, so doors are not searched. A building has a body of at least 9 m2 between 0.3 and 2.5 m over the zero, reaches 1.8 m over the zero and is at most 300 m long, wide and high.
+```
+
+For some models of the game, dayzmake has corrected doors. The answer then says so, as `model plan` does:
+
+```text
+Corrected:  entrances (shipped correction).
+```
+
+A correction that is for another version of the model does not change the doors, and the line says that too.
+
+### The place of the proxies
+
+The list `Proxy places` gives the place of each proxy of the model. The values are those that
+[`model edit`](#dayzmake-model-edit) takes: the name of the selection for `--move-proxy` and `--turn-proxy`, the
+position, and the two directions.
+
+```text
+Proxy places (3):
+            positions and directions in the axes of the model file, as model edit --move-proxy and --turn-proxy take them
+  proxy:t22\a.001  (3.00, 0.00, 0.00)  forward (0.00, 1.00, 0.00)  up (0.00, 0.00, 1.00)  LOD 0 (Resolution 1)
+  proxy:t22\b.001  (0.00, 2.00, 1.00)  forward (0.00, 1.00, 0.00)  up (-0.50, 0.00, 0.87)  LOD 0 (Resolution 1)
+  proxy:t22\c.001  (-1.00, 0.50, 2.00)  forward (0.35, 0.93, -0.07)  up (-0.21, 0.15, 0.97)  LOD 0 (Resolution 1)
+```
+
+The `forward` direction is the direction that the attached model looks along, and `up` is the direction that is up
+for it. Two directions are enough for `--turn-proxy`, because the third one follows from them.
+
+An item is one place, not one proxy: a selection that two LODs place differently gives one item for each place, and
+each item names the LODs that have it. A selection that every LOD places at the same spot is one item.
+
+The values have the axes of the model file, and they count from the zero of the file. A binarized model has the
+zero of its centre, so `Origin:` gives the offset of these values. `model edit` changes MLOD models only, so the
+values of a binarized model are those of the file that `binarize.exe` made it from, moved by the centre.
+
+### The world place of a value
+
+`--at <x,y,z>` and `--yaw <degrees>` (MCP arguments `at` and `yaw`) place the object in the world. The answer then
+gives the place of each memory point and of each door, in the world. `--yaw` is in degrees, clockwise seen from
+above, as the heading of an object in the game. Without `--yaw`, the turn is 0, and `--yaw` without `--at` is an
+error.
+
+```text
+$ dayzmake model info --at 1000,50,300 --yaw 90 Land_House
+World:      at (1000.00, 50.00, 300.00), yaw 90.00 degrees clockwise seen from above
+            a value v of this answer is at at + yaw(v)
+```
+
+A value `v` of the answer is at `at + yaw(v + offset)`. The offset is zero for a model that stores its centre, and
+then the position of the object is the zero of the answer. An MLOD model stores no centre: its values are those of
+the author, and the game puts the centre that `binarize.exe` computes at the position. The offset is then the other
+sign of that centre, and the second line of the block says so:
+
+```text
+World:      at (1000.00, 50.00, 300.00), yaw 90.00 degrees clockwise seen from above
+            a value v of this answer is at at + yaw(v + (-1.10, -0.18, -0.45)): an MLOD file stores
+            no centre, so v counts from the centre that binarize.exe computes
+```
+
+The values that a [turned class](#turned-classes) has are the axes of the game already, so the turn of `--at` is
+the only turn that the answer adds. A value of a memory point or a door that is at `x`, `y` and `z` of the answer
+is at these places in the world:
+
+| Place | The value |
+|---|---|
+| x | `at.x + (x + offset.x) * cos(yaw) + (z + offset.z) * sin(yaw)` |
+| y | `at.y + y + offset.y` |
+| z | `at.z - (x + offset.x) * sin(yaw) + (z + offset.z) * cos(yaw)` |
+
+A direction turns in the same way, without the position and the offset.
+
+```text
+$ dayzmake model info --at 1000,50,300 --yaw 90 --only doors Land_House
+Doors (3):
+            positions in metres from the author's zero, along the axes of the model file; a direction points out of the building; a way in leads to a floor
+  door  x 0.00  z -3.00  dir (0.00, -1.00)  width 1.00 m  sill 0.10 m  at (997.45, 49.00, 300.00)
+```
+
 ### Ground and placement
 
 `can sink up to` appears only with a sign that the model is made for the ground: a `placement` property, a Land
@@ -863,7 +1063,8 @@ knows and ends with status 0. A `.p3d` file on disk that cannot be read is an er
 ### JSON
 
 `--json` prints one line: `{"schema": 1, "entries": [...]}`. There is one entry for each class that matches. All
-lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
+lengths are unrounded, in metres. A value that dayzmake does not know is `null`. With `--only`, the fields of the
+sections that it does not name are not in the entry.
 
 | Field | Meaning |
 |---|---|
@@ -882,15 +1083,19 @@ lengths are unrounded, in metres. A value that dayzmake does not know is `null`.
 | `binarized_center` | For MLOD, the centre that `binarize.exe` computes, in the coordinates of the author; else `null`. |
 | `parts_can_be_hidden` | `true` for a model path or file with hide animations. |
 | `all_parts_hidden` | `true` when the start state of the class hides all parts. The sizes are then those of all parts. |
-| `reversed` | `true` when the game turns the class by 180 degrees. `box`, `collision_box`, `center`, `binarized_center`, `memory_points` and `with_parts.box` are then in the axes of the game. |
+| `reversed` | `true` when the game turns the class by 180 degrees. `box`, `collision_box`, `center`, `binarized_center`, `memory_points`, `doors` and `with_parts.box` are then in the axes of the game. |
+| `world` | The place of the values in the world: `at`, `yaw` and `offset` of [`--at`](#the-world-place-of-a-value); `null` without `--at`. |
 | `ground` | `offset` (zero of the author minus the lowest point of the whole object), `mesh_offset` (the same for the own mesh, or `null`), `can_sink`, `follows_slope`, `placement_property`. |
 | `placement` | A list of `{methods, anchor, y}`. `methods` has `world_file`, `class_name` or `model_path`. `anchor` is `author_zero` or `lowest_point`. `y` is the height above the ground at scale 1. Only ways with exactly equal heights share an item. The text also merges heights that show the same. |
 | `with_parts` | The whole object: `size`, `box`, `left_out` (model paths) and `cut`; `null` without proxies or for a file. The size is not complete when `left_out` has items or `cut` is `true`. |
 | `roadway_heights` | The y of the Roadway surfaces in model space. |
-| `memory_points` | A list of `{name, x, y, z, points}`. `points` is a list of `{x, y, z}` with every point of the selection, in the order of the file. `x`, `y` and `z` are the first of them, for callers that read one point. |
+| `memory_points` | A list of `{name, x, y, z, points, world}`. `points` is a list of `{x, y, z}` with every point of the selection, in the order of the file. `x`, `y` and `z` are the first of them, for callers that read one point. `world` is a list of `{x, y, z}` with the place of each point, in the same order; `null` without `--at`. |
 | `animations` | A list of `{name, source}`. |
+| `doors` | `items`, `enterable`, `zero`, `axes` and `notes`; the field is not in the entry when `--only` leaves the doors out. Each item has `kind` (`door`, `opening` or `inner-door`), `x`, `z`, `sill`, `width`, `dir` (`{x, z}`), `steps`, `top` and `world`; see [The doors and the openings](#the-doors-and-the-openings). `zero` is `author` or `centre`, and `axes` is `file` or `game`. `notes` holds the text of the lines that say why there are no doors, and what a correction changed. |
 | `proxies` | A list of `{model, count, slot, seat}`. `slot` marks an attachment slot and `seat` a seat of a vehicle. Both are `null` for a file. |
+| `proxy_placements` | `items` and `note`; the field is not in the entry when `--only` leaves the places out. Each item has `selection` (the name as `model edit` takes it, or `null`), `model`, `position`, `forward`, `up` and `lods` (a list of `{index, name}`); see [The place of the proxies](#the-place-of-the-proxies). `note` says why the model file gives no places, or which LODs it does not hold, so that some proxies are not listed. |
 | `classes` | For a model path: a list of `{class, source, placeable}`. |
+| `properties` | A list of `{name, value}`, in the order of the model. |
 | `truncated` | The number of list items that `--max` left out, the points of a memory point name included. |
 
 ## dayzmake model render
@@ -1356,8 +1561,9 @@ that a later change adds is shown, and an update without a new problem gives no 
 1. The command reads the game and the mods. It makes a first version with the pictures that are stored.
 2. It draws the other pictures. It makes a new version at most once a minute, and one when all pictures are drawn.
    A model without a picture says `Not drawn yet`.
-3. At each interval, it compares the size and the time of all PBOs. A change counts when two checks in a row see the
-   same files, because Steam writes for some time.
+3. At each interval, it makes a list of the folders of the game and of the mods. It compares the size and the time
+   of all PBOs. A change counts when two checks in a row see the same files, because Steam writes for some time. A
+   folder that is new counts in the same way.
 4. Then it starts again at step 1. It reads the list of the mods again. It draws a model again only when a file of
    its pictures changed.
 
@@ -1368,11 +1574,11 @@ in order. Examples are a game that an update removed, a full disk and a name tha
 again at the next check.
 
 The command does not start when the game or a mod of `-m` is not there. An error before the first version also ends
-the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves
-to another Steam library is found at the next check, also when its empty old folder stays. When the old folder still has
-the files of the game, start the command again. A start after a move uses the folder of the cache of the game and the
-pictures that are stored there, so it draws a picture again only when a file of it changed. A mod that you install
-later is found when another file changes, or at the next start.
+the command. A file that changes during a run ends that run, so that no version has mixed files. A game that moves to
+another Steam library is found at the second check, also when its old folder keeps all the files of the game. A mod
+that you install later is found in the same way: at the second check after its folder is there. A start after a move
+uses the folder of the cache of the game and the pictures that are stored there, so it draws a picture again only
+when a file of it changed.
 
 The pages answer 404 until the first version is there. At a start, the last version of an earlier run is served at
 once.

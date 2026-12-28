@@ -1,5 +1,5 @@
-//! `dayzmake model`: the text and JSON of the size, the ground and the placement of models, and their pictures.
-//! All that is known about a model comes from `dayzmake-core`; this module only prints it.
+//! `dayzmake model`: the text and JSON of the size, the ground, the doors, the proxies and the placement of models,
+//! and their pictures. All that is known about a model comes from `dayzmake-core`; this module only prints it.
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Error};
@@ -7,9 +7,14 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::model_info::{
+    Door, DoorKind, Doors, Meters, ProxyPlace, Section, Sections, World, WorldDoor, doors_of,
+    proxy_places, scenario,
+};
 use crate::api::ApiContext;
 use crate::api::cache::pictures;
 use crate::api::models::{Loaded, load_catalogue, source_names};
+use dayzmake_core::building::Corrections;
 use dayzmake_core::error;
 use dayzmake_core::error::printable;
 use dayzmake_core::image::ImageFormat;
@@ -62,6 +67,67 @@ pub struct FindArgs {
     pub source: Option<String>,
     /// Also the entries that are not placeable.
     pub all: bool,
+}
+
+/// The options of `info` as the user gives them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InfoArgs<'a> {
+    /// The position of the object, as `x,y,z` in metres; [`None`] without `--at`.
+    pub at: Option<&'a str>,
+    /// The turn of the object in degrees, clockwise seen from above; 0 without it.
+    pub yaw: Option<&'a str>,
+    /// The sections of the answer, separated by `,`; all of them without it.
+    pub only: Option<&'a str>,
+}
+
+/// The checked options of the answer of `info`.
+#[derive(Debug, Clone)]
+struct Request {
+    /// The sections that the answer shows.
+    sections: Sections,
+    /// The position of the object and its yaw; [`None`] without `--at`.
+    scenario: Option<(Meters, f64)>,
+}
+
+impl Request {
+    /// The checked value of [`InfoArgs`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`scenario`] and of [`Sections::parse`].
+    fn new(args: &InfoArgs<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            sections: match args.only {
+                Some(only) => Sections::parse(only)?,
+                None => Sections::all(),
+            },
+            scenario: scenario(args.at, args.yaw)?,
+        })
+    }
+
+    /// The world place of the values of a model whose centre and binarized centre are `centre` and
+    /// `binarized`; both are in the axes of the answer, the signs of the game included; [`None`] without `--at`.
+    ///
+    /// A model that stores its centre counts from it, so the position of the object is the zero of the answer. An
+    /// MLOD model stores no centre: its values are those of the author, and the game places the centre that
+    /// `binarize.exe` computes there.
+    fn world(&self, centre: Option<[f32; 3]>, binarized: Option<[f32; 3]>) -> Option<World> {
+        let (at, yaw) = self.scenario?;
+        let offset = match (centre, binarized) {
+            (Some(_), _) | (None, None) => [0.0; 3],
+            (None, Some([x, y, z])) => [0.0 - x, 0.0 - y, 0.0 - z],
+        };
+        Some(World {
+            at,
+            yaw,
+            offset: Meters::from(offset.map(f64::from)),
+        })
+    }
+
+    /// Whether the answer needs the bytes of the model file.
+    fn reads_the_file(&self) -> bool {
+        self.sections.shows(Section::Doors) || self.sections.shows(Section::ProxyPlacements)
+    }
 }
 
 #[derive(Serialize, Clone, Copy)]
@@ -135,6 +201,8 @@ struct Point {
     z: f32,
     /// All points of the selection, in the order of the file.
     points: Vec<Xyz>,
+    /// The place of each point of `points` in the world, in the same order; `null` without `--at`.
+    world: Option<Vec<Meters>>,
     /// The number of points that `--max` left out.
     #[serde(skip)]
     more: usize,
@@ -154,6 +222,21 @@ struct ProxyInfo {
     slot: Option<bool>,
     /// A seat of a vehicle, which is empty like a slot; `null` when the config is not read.
     seat: Option<bool>,
+}
+
+/// A property of a model.
+#[derive(Serialize)]
+struct Property {
+    name: String,
+    value: String,
+}
+
+/// The places of the proxies, and why they are not the whole answer.
+#[derive(Serialize)]
+struct ProxyPlaces {
+    items: Vec<ProxyPlace>,
+    /// Why the file has no places, or which LODs of it do not read; `null` when every place is there.
+    note: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -189,19 +272,27 @@ struct Info {
     center: Option<Xyz>,
     /// The centre that `binarize.exe` computes for an MLOD model.
     binarized_center: Option<Xyz>,
+    /// The centre that the file stores, in the axes of the file; `None` for a file that stores none.
+    #[serde(skip)]
+    file_center: Option<[f32; 3]>,
     parts_can_be_hidden: bool,
     /// The start state of the class hides all parts, so the sizes are those of all of them.
     all_parts_hidden: bool,
     /// The game turns the class by 180 degrees: x and z are the game's, not those of the file.
     reversed: bool,
+    /// Where the object stands in the world, from `--at`; `null` without `--at`.
+    world: Option<World>,
     ground: Option<GroundInfo>,
     placement: Vec<Place>,
     with_parts: Option<Parts>,
     roadway_heights: Vec<f32>,
     memory_points: Vec<Point>,
     animations: Vec<Animation>,
+    doors: Option<Doors>,
     proxies: Vec<ProxyInfo>,
+    proxy_placements: Option<ProxyPlaces>,
     classes: Vec<ClassUse>,
+    properties: Vec<Property>,
     /// The number of list items that `--max` left out.
     truncated: usize,
     /// The number of items of each list before the cut.
@@ -216,8 +307,11 @@ struct Totals {
     roadway: usize,
     memory: usize,
     animations: usize,
+    doors: usize,
     proxies: usize,
+    proxy_placements: usize,
     classes: usize,
+    properties: usize,
     left_out: usize,
 }
 
@@ -293,9 +387,15 @@ fn offset(measurement: &Measurement) -> Option<(f32, bool)> {
 }
 
 /// What the shape and its measurements say: `mesh` is that of the model, `whole` that of the model with its
-/// fixed parts.
+/// fixed parts. `request` gives the world place of the values.
 /// `mesh` and `whole` are in the axes of [`Info::reversed`]; the points of the shape are turned here.
-fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Measurement) {
+fn describe(
+    info: &mut Info,
+    shape: &ModelShape,
+    mesh: &Measurement,
+    whole: &Measurement,
+    request: &Request,
+) {
     let turned = info.reversed;
     let at = |point| {
         if turned { reversed_point(point) } else { point }
@@ -306,7 +406,11 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
     info.bounds = mesh.visual.map(Box3::from);
     info.collision_box = mesh.collision.map(Box3::from);
     info.center = shape.center.map(|center| at(center).into());
+    info.file_center = shape.center;
     info.binarized_center = shape.binarized_center.map(|center| at(center).into());
+    // the answer gives a turned class the sign of the game, so the centre that the position counts comes turned
+    // as well
+    info.world = request.world(shape.center, shape.binarized_center.map(at));
     info.follows_slope = shape.follows_slope();
     info.ground = offset(whole).map(|(value, can_sink)| GroundInfo {
         offset: value,
@@ -328,12 +432,21 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
             let points: Vec<Xyz> = points.iter().map(|&point| at(point).into()).collect();
             // a selection without a point is not in the list of the shape
             let first = points.first().copied()?;
+            let world = info.world.map(|world| {
+                points
+                    .iter()
+                    .map(|point| {
+                        Meters::from(world.place([point.x, point.y, point.z].map(f64::from)))
+                    })
+                    .collect()
+            });
             Some(Point {
                 name: name.clone(),
                 x: first.x,
                 y: first.y,
                 z: first.z,
                 points,
+                world,
                 more: 0,
             })
         })
@@ -344,6 +457,14 @@ fn describe(info: &mut Info, shape: &ModelShape, mesh: &Measurement, whole: &Mea
         .map(|(name, source)| Animation {
             name: name.clone(),
             source: source.clone(),
+        })
+        .collect();
+    info.properties = shape
+        .properties
+        .iter()
+        .map(|(name, value)| Property {
+            name: name.clone(),
+            value: value.clone(),
         })
         .collect();
 }
@@ -369,16 +490,43 @@ fn proxies(shape: &ModelShape, kind: impl Fn(&str) -> Option<(bool, bool)>) -> V
         .collect()
 }
 
-/// Cuts the points of each memory point name to `max`, and counts the ones that it leaves out.
+/// Cuts the points of each memory point name to `max`, with their places in the world, and counts the ones that
+/// it leaves out.
 fn cap_points(points: &mut [Point], max: usize, truncated: &mut usize) {
     for point in points {
         let total = point.points.len();
         if total > max {
             *truncated += total - max;
             point.points.truncate(max);
+            // the place of a point that is not in the answer is not either
+            if let Some(world) = &mut point.world {
+                world.truncate(max);
+            }
         }
         point.more = total - point.points.len();
     }
+}
+
+/// Whether the answer holds the list of the proxies: `proxies` asks for all of them, `slots` and `seats` for
+/// those alone.
+fn takes_proxies(sections: &Sections) -> bool {
+    sections.shows(Section::Proxies)
+        || sections.shows(Section::Slots)
+        || sections.shows(Section::Seats)
+}
+
+/// Keeps the proxies that `sections` asks for, before `--max` cuts the list: a slot or a seat that comes after a
+/// proxy that the answer leaves out is then still there, and the number of the list and its cut count its items.
+fn keep_proxies(info: &mut Info, sections: &Sections) {
+    if sections.shows(Section::Proxies) {
+        return;
+    }
+    let (slots, seats) = (
+        sections.shows(Section::Slots),
+        sections.shows(Section::Seats),
+    );
+    info.proxies
+        .retain(|proxy| (slots && proxy.slot == Some(true)) || (seats && proxy.seat == Some(true)));
 }
 
 fn cap_lists(info: &mut Info, max: usize) {
@@ -387,8 +535,17 @@ fn cap_lists(info: &mut Info, max: usize) {
         roadway: cap(&mut info.roadway_heights, max, &mut truncated),
         memory: cap(&mut info.memory_points, max, &mut truncated),
         animations: cap(&mut info.animations, max, &mut truncated),
+        doors: info
+            .doors
+            .as_mut()
+            .map_or(0, |doors| cap(&mut doors.items, max, &mut truncated)),
         proxies: cap(&mut info.proxies, max, &mut truncated),
+        proxy_placements: info
+            .proxy_placements
+            .as_mut()
+            .map_or(0, |places| cap(&mut places.items, max, &mut truncated)),
         classes: cap(&mut info.classes, max, &mut truncated),
+        properties: cap(&mut info.properties, max, &mut truncated),
         left_out: info
             .with_parts
             .as_mut()
@@ -398,8 +555,80 @@ fn cap_lists(info: &mut Info, max: usize) {
     info.truncated = truncated;
 }
 
+/// The bytes of the model file of `entry`, or why they are not there.
+fn model_file(loaded: &Loaded, model: &str) -> Result<Vec<u8>, String> {
+    match LookupAssets::new(&loaded.files, loaded.roots.clone()).read(model) {
+        Some(Ok(bytes)) => Ok(bytes),
+        Some(Err(why)) => Err(why.to_string()),
+        None => Err("model not found".to_string()),
+    }
+}
+
+/// Adds the doors and the places of the proxies that `request` asks for, from the bytes of the model file.
+/// `corrections` are the shipped corrections of the buildings of the game; a loose file has none.
+fn details(info: &mut Info, bytes: &[u8], corrections: Option<&Corrections>, request: &Request) {
+    if request.sections.shows(Section::Doors) {
+        let mut doors = doors_of(
+            bytes,
+            &info.model,
+            corrections,
+            info.file_center,
+            info.reversed,
+        );
+        if let Some(world) = &info.world {
+            for door in &mut doors.items {
+                door.world = Some(place_door(door, world));
+            }
+        }
+        info.doors = Some(doors);
+    }
+    if request.sections.shows(Section::ProxyPlacements) {
+        info.proxy_placements = Some(match proxy_places(bytes) {
+            Ok((items, note)) => ProxyPlaces { items, note },
+            Err(why) => ProxyPlaces {
+                items: Vec::new(),
+                note: Some(why.to_string()),
+            },
+        });
+    }
+}
+
+/// The notes of a model whose file cannot be read: no doors and no places of the proxies.
+fn no_file(info: &mut Info, why: &str, request: &Request) {
+    let why = printable(why);
+    if request.sections.shows(Section::Doors) {
+        info.doors = Some(Doors {
+            notes: vec![format!("No doors:   the model file does not read: {why}")],
+            enterable: false,
+            zero: if info.file_center.is_some() {
+                "centre"
+            } else {
+                "author"
+            },
+            axes: if info.reversed { "game" } else { "file" },
+            items: Vec::new(),
+        });
+    }
+    if request.sections.shows(Section::ProxyPlacements) {
+        info.proxy_placements = Some(ProxyPlaces {
+            items: Vec::new(),
+            note: Some(format!("the model file does not read: {why}")),
+        });
+    }
+}
+
+/// The place of `door` in the world: its middle at the height of its sill, and its direction.
+fn place_door(door: &Door, world: &World) -> WorldDoor {
+    let at = world.place([door.x, door.sill, door.z]);
+    let dir = world.turn([door.dir.x, 0.0, door.dir.z]);
+    WorldDoor {
+        at: at.into(),
+        dir: dir.into(),
+    }
+}
+
 /// The information of one catalogue entry.
-fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
+fn of_entry(loaded: &Loaded, entry: &CatalogueEntry, request: &Request) -> Info {
     let mut info = Info {
         class: entry.class.clone(),
         display_name: entry.display_name.clone(),
@@ -416,7 +645,22 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
     info.format = shape.map(|shape| format_name(shape.format));
     match (&entry.measurement, shape) {
         (Ok(measurement), Some(shape)) => {
-            describe(&mut info, shape, measurement, &entry.whole.measurement);
+            describe(
+                &mut info,
+                shape,
+                measurement,
+                &entry.whole.measurement,
+                request,
+            );
+            if request.reads_the_file() {
+                // the shipped corrections are a help, not a part of the answer: a fault in them must not stop it
+                let corrections = Corrections::shipped().ok();
+                // a model file that does not read has no doors and no places of the proxies
+                match model_file(loaded, &entry.model) {
+                    Ok(bytes) => details(&mut info, &bytes, corrections.as_ref(), request),
+                    Err(why) => no_file(&mut info, &why, request),
+                }
+            }
             info.parts_can_be_hidden = entry.class.is_none() && !shape.hides.is_empty();
             info.proxies = proxies(shape, |model| {
                 let seat = loaded.catalogue.seats().contains(model);
@@ -444,14 +688,18 @@ fn of_entry(loaded: &Loaded, entry: &CatalogueEntry) -> Info {
 }
 
 /// The information of a model file that is read directly.
-fn of_file(path: &str, shape: &ModelShape) -> Info {
+fn of_file(path: &str, bytes: &[u8], shape: &ModelShape, request: &Request) -> Info {
     let mut info = Info {
         model: path.to_string(),
         ..Info::default()
     };
     let measurement = measure_whole(shape);
     // a loose file has no catalogue, so its parts are not measured
-    describe(&mut info, shape, &measurement, &measurement);
+    describe(&mut info, shape, &measurement, &measurement, request);
+    if request.reads_the_file() {
+        // a loose file is no model of the game, whatever its name is
+        details(&mut info, bytes, None, request);
+    }
     if shape.proxies.is_empty() {
         info.whole_size = measurement.visual.map(|bounds| bounds.size().into());
     }
@@ -496,15 +744,18 @@ pub(super) fn resolve<'a>(
     })
 }
 
-fn lookup(loaded: &Loaded, name: &str) -> Result<Vec<Info>, Error> {
+fn lookup(loaded: &Loaded, name: &str, request: &Request) -> Result<Vec<Info>, Error> {
     let found = resolve(loaded, name)?;
     if found.iter().all(|entry| names_class(name, entry)) {
-        return Ok(found.iter().map(|entry| of_entry(loaded, entry)).collect());
+        return Ok(found
+            .iter()
+            .map(|entry| of_entry(loaded, entry, request))
+            .collect());
     }
     // a model path: the whole model, with the classes that use it
     let first = found.first().ok_or_else(|| error!("nothing found"))?;
     let entry = loaded.catalogue.model(&first.model);
-    let mut info = of_entry(loaded, entry.as_ref().unwrap_or(first));
+    let mut info = of_entry(loaded, entry.as_ref().unwrap_or(first), request);
     if entry.is_none() {
         // the model is not found, so what the first class says about it counts
         info.class = None;
@@ -530,39 +781,40 @@ pub(super) fn is_loose(name: &str) -> bool {
 ///
 /// # Errors
 ///
-/// Returns an error when the name is unknown, when a loose file does not read and when the catalogue cannot
-/// be loaded.
+/// Returns an error when the name is unknown, when a loose file does not read, when `--at`, `--yaw` or `--only`
+/// is wrong and when the catalogue cannot be loaded.
 pub fn info(
     ctx: &ApiContext,
     name: &str,
+    args: &InfoArgs<'_>,
     output: Output,
     warnings: &mut dyn WarningSink,
 ) -> Result<Vec<String>, Error> {
+    let request = Request::new(args)?;
     let loose = is_loose(name);
     let mut header = Vec::new();
     let mut entries = if loose {
-        let shape = ModelShape::open(Path::new(name))
-            .map_err(|why| error!("{}: {why}", printable(name)))?;
-        vec![of_file(name, &shape)]
+        let bytes =
+            read_model_file(Path::new(name)).map_err(|why| error!("{}: {why}", printable(name)))?;
+        let shape = ModelShape::read(&bytes).map_err(|why| error!("{}: {why}", printable(name)))?;
+        vec![of_file(name, &bytes, &shape, &request)]
     } else {
         let loaded = load_catalogue(ctx, LANGUAGE, output.verbose, &mut header, warnings)?;
-        lookup(&loaded, name)?
+        lookup(&loaded, name, &request)?
     };
     for entry in &mut entries {
+        keep_proxies(entry, &request.sections);
         cap_lists(entry, output.max);
     }
     if output.json {
-        return json(&InfoAnswer {
-            schema: SCHEMA,
-            entries: &entries,
-        });
+        return json_entries(&entries, &request.sections);
     }
     let mut lines = if output.verbose { header } else { Vec::new() };
     for (at, entry) in entries.iter().enumerate() {
         if at > 0 {
             lines.push(String::new());
         }
-        render_info(entry, output, &mut lines);
+        render_info(entry, &request.sections, output, &mut lines);
     }
     Ok(lines)
 }
@@ -818,10 +1070,42 @@ pub fn render(
     })
 }
 
+/// The JSON answer of `info`, without the fields of the sections that `--only` leaves out.
+fn json_entries(entries: &[Info], sections: &Sections) -> Result<Vec<String>, Error> {
+    let answer = InfoAnswer {
+        schema: SCHEMA,
+        entries,
+    };
+    let hidden = sections.hidden_fields();
+    if hidden.is_empty() {
+        return json(&answer);
+    }
+    let mut value =
+        serde_json::to_value(&answer).map_err(|why| error!("cannot serialize: {why}"))?;
+    let listed = value
+        .get_mut("entries")
+        .and_then(serde_json::Value::as_array_mut);
+    for entry in listed.into_iter().flatten() {
+        if let Some(fields) = entry.as_object_mut() {
+            fields.retain(|name, _| !hidden.contains(name.as_str()));
+        }
+    }
+    json(&value)
+}
+
 fn json<T: Serialize>(value: &T) -> Result<Vec<String>, Error> {
     Ok(vec![
         serde_json::to_string(value).map_err(|why| error!("cannot serialize: {why}"))?,
     ])
+}
+
+/// Two decimals, never `-0.00`.
+fn number64(value: f64) -> String {
+    let text = format!("{value:.2}");
+    match text.as_str() {
+        "-0.00" => "0.00".to_string(),
+        _ => text,
+    }
 }
 
 /// Two decimals, never `-0.00`.
@@ -1009,16 +1293,21 @@ fn render_with_parts(info: &Info, output: Output, lines: &mut Vec<String>) {
 }
 
 /// A list with its number, each item on its own line.
+/// A list with its number, each item on its own line. `note` is a line about the values, under the title.
 fn render_list(
     lines: &mut Vec<String>,
     title: &str,
     total: usize,
+    note: Option<&str>,
     items: impl Iterator<Item = String>,
 ) {
     if total == 0 {
         return;
     }
     lines.push(format!("{title} ({total}):"));
+    if let Some(note) = note {
+        lines.push(format!("{INDENT}{note}"));
+    }
     let before = lines.len();
     lines.extend(items.map(|item| format!("  {item}")));
     let shown = lines.len() - before;
@@ -1027,80 +1316,292 @@ fn render_list(
     }
 }
 
-fn render_lists(info: &Info, lines: &mut Vec<String>) {
+/// `(x, y, z)` in metres, two decimals.
+fn place3([x, y, z]: [f64; 3]) -> String {
+    format!("({}, {}, {})", number64(x), number64(y), number64(z))
+}
+
+/// One door: the kind, x, z, the direction, the width, the sill, the top of an inner door, its steps and its place
+/// in the world.
+fn door_line(door: &Door) -> String {
+    let kind = match door.kind {
+        DoorKind::Door => "door",
+        DoorKind::Opening => "opening",
+        DoorKind::InnerDoor => "inner-door",
+    };
+    // the leaf of an inner door has no outer side, so only the axis across it counts
+    let direction = match door.kind {
+        DoorKind::InnerDoor if door.dir.x.abs() >= door.dir.z.abs() => "across x".to_string(),
+        DoorKind::InnerDoor => "across z".to_string(),
+        _ => format!("dir ({}, {})", number64(door.dir.x), number64(door.dir.z)),
+    };
+    let top = door
+        .top
+        .map(|top| format!("  top {} m", number64(top)))
+        .unwrap_or_default();
+    let steps = if door.steps == Some(true) {
+        "  steps"
+    } else {
+        ""
+    };
+    let place = door.world.map_or_else(String::new, |world| {
+        format!("  at {}", place3([world.at.x, world.at.y, world.at.z]))
+    });
+    format!(
+        "{kind}  x {}  z {}  {direction}  width {} m  sill {} m{top}{steps}{place}",
+        number64(door.x),
+        number64(door.z),
+        number64(door.width),
+        number64(door.sill)
+    )
+}
+
+/// The doors and the openings of a building, or why there are none. A note about a correction is a line of its own.
+fn render_doors(info: &Info, lines: &mut Vec<String>) {
+    let Some(doors) = &info.doors else {
+        return;
+    };
+    for note in &doors.notes {
+        lines.push(note.clone());
+    }
+    let total = info.totals.doors;
+    if total == 0 {
+        return;
+    }
+    // the zero and the axes belong to the doors, because they can differ from those of the other values
+    let zero = if doors.zero == "centre" {
+        "the centre"
+    } else {
+        "the author's zero"
+    };
+    let axes = if doors.axes == "game" {
+        "the axes of the game"
+    } else {
+        "the axes of the model file"
+    };
+    let floor = if doors.enterable {
+        "a way in leads to a floor"
+    } else {
+        "no way in leads to a floor"
+    };
+    let note = format!(
+        "positions in metres from {zero}, along {axes}; a direction points out of the building; {floor}"
+    );
     render_list(
         lines,
-        "Roadway heights",
-        info.totals.roadway,
-        info.roadway_heights
-            .iter()
-            .map(|height| format!("y = {} m", number(*height))),
+        "Doors",
+        total,
+        Some(&note),
+        doors.items.iter().map(door_line),
     );
+}
+
+/// The place and the directions of each proxy, as `model edit` takes them.
+fn render_proxy_places(info: &Info, lines: &mut Vec<String>) {
+    let Some(places) = &info.proxy_placements else {
+        return;
+    };
+    // a model that reads still has a note when a LOD of it does not: the places of the others are there
+    if places.items.is_empty() {
+        if let Some(note) = &places.note {
+            lines.push(format!("No proxy places: {}", printable(note)));
+        }
+        return;
+    }
+    render_list(
+        lines,
+        "Proxy places",
+        info.totals.proxy_placements,
+        Some(
+            "positions and directions in the axes of the model file, as model edit --move-proxy and \
+             --turn-proxy take them",
+        ),
+        places.items.iter().map(proxy_line),
+    );
+    if let Some(note) = &places.note {
+        lines.push(format!("{INDENT}{}", printable(note)));
+    }
+}
+
+/// One proxy: its selection, its place, its forward and up directions and the LODs that have it.
+fn proxy_line(place: &ProxyPlace) -> String {
+    let name = match &place.selection {
+        Some(selection) => printable(selection),
+        None => format!("{} (no selection)", printable(&place.model)),
+    };
+    let lods: Vec<String> = place
+        .lods
+        .iter()
+        .map(|lod| format!("LOD {} ({})", lod.index, printable(&lod.name)))
+        .collect();
+    format!(
+        "{name}  {}  forward {}  up {}  {}",
+        place3([place.position.x, place.position.y, place.position.z]),
+        place3([place.forward.x, place.forward.y, place.forward.z]),
+        place3([place.up.x, place.up.y, place.up.z]),
+        lods.join(", ")
+    )
+}
+
+/// The lines of one memory point: each point, and its place in the world with `--at`.
+fn point_line(selection: &Point) -> String {
+    let shown = selection
+        .points
+        .iter()
+        .enumerate()
+        .map(|(at, value)| {
+            let shown = point([value.x, value.y, value.z]);
+            match selection.world.as_ref().and_then(|world| world.get(at)) {
+                Some(world) => format!("{shown} at {}", place3([world.x, world.y, world.z])),
+                None => shown,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = if selection.more > 0 {
+        format!(" ... {} more (raise --max)", selection.more)
+    } else {
+        String::new()
+    };
+    format!("{}  {shown}{more}", printable(&selection.name))
+}
+
+/// The Memory points list.
+fn render_points(info: &Info, lines: &mut Vec<String>) {
+    let note = info
+        .world
+        .map(|_| "a place after \"at\" is the value in the world, in the order of the points");
     render_list(
         lines,
         "Memory points",
         info.totals.memory,
-        info.memory_points.iter().map(|p| {
-            let shown = p
-                .points
-                .iter()
-                .map(|at| point([at.x, at.y, at.z]))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let more = if p.more > 0 {
-                format!(" ... {} more (raise --max)", p.more)
-            } else {
-                String::new()
-            };
-            format!("{}  {shown}{more}", printable(&p.name))
-        }),
+        note,
+        info.memory_points.iter().map(point_line),
     );
-    render_list(
-        lines,
-        "Animations",
-        info.totals.animations,
-        info.animations
-            .iter()
-            .map(|a| format!("{}  (source {})", printable(&a.name), printable(&a.source))),
-    );
+}
+
+/// One proxy of the Proxies list: its model, how many times it is there, and what it is.
+fn proxy_item(proxy: &ProxyInfo) -> String {
+    let mut line = printable(&proxy.model);
+    if proxy.count > 1 {
+        line = format!("{line}  x{}", proxy.count);
+    }
+    if proxy.slot == Some(true) {
+        line.push_str(" (attachment slot)");
+    }
+    if proxy.seat == Some(true) {
+        line.push_str(" (seat)");
+    }
+    line
+}
+
+/// The Proxies list. The answer holds the proxies that `sections` asks for, and its number is the one before the
+/// cut, so that `--max` says how many it left out.
+fn render_proxies(info: &Info, sections: &Sections, lines: &mut Vec<String>) {
+    if !takes_proxies(sections) {
+        return;
+    }
     render_list(
         lines,
         "Proxies",
         info.totals.proxies,
-        info.proxies.iter().map(|proxy| {
-            let mut line = printable(&proxy.model);
-            if proxy.count > 1 {
-                line = format!("{line}  x{}", proxy.count);
-            }
-            if proxy.slot == Some(true) {
-                line.push_str(" (attachment slot)");
-            }
-            if proxy.seat == Some(true) {
-                line.push_str(" (seat)");
-            }
-            line
-        }),
-    );
-    render_list(
-        lines,
-        "Classes",
-        info.totals.classes,
-        info.classes.iter().map(|class| {
-            let hidden = if class.placeable {
-                ""
-            } else {
-                ", not placeable"
-            };
-            format!(
-                "{} ({}{hidden})",
-                printable(&class.class),
-                printable(&class.source)
-            )
-        }),
+        None,
+        info.proxies.iter().map(proxy_item),
     );
 }
 
-fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
+fn render_lists(info: &Info, sections: &Sections, lines: &mut Vec<String>) {
+    if sections.shows(Section::RoadwayHeights) {
+        render_list(
+            lines,
+            "Roadway heights",
+            info.totals.roadway,
+            None,
+            info.roadway_heights
+                .iter()
+                .map(|height| format!("y = {} m", number(*height))),
+        );
+    }
+    if sections.shows(Section::MemoryPoints) {
+        render_points(info, lines);
+    }
+    if sections.shows(Section::Animations) {
+        render_list(
+            lines,
+            "Animations",
+            info.totals.animations,
+            None,
+            info.animations
+                .iter()
+                .map(|a| format!("{}  (source {})", printable(&a.name), printable(&a.source))),
+        );
+    }
+    render_proxies(info, sections, lines);
+    render_proxy_places(info, lines);
+    if sections.shows(Section::Classes) {
+        render_list(
+            lines,
+            "Classes",
+            info.totals.classes,
+            None,
+            info.classes.iter().map(|class| {
+                let hidden = if class.placeable {
+                    ""
+                } else {
+                    ", not placeable"
+                };
+                format!(
+                    "{} ({}{hidden})",
+                    printable(&class.class),
+                    printable(&class.source)
+                )
+            }),
+        );
+    }
+    if sections.shows(Section::Properties) {
+        render_list(
+            lines,
+            "Properties",
+            info.totals.properties,
+            None,
+            info.properties.iter().map(|property| {
+                format!(
+                    "{}  {}",
+                    printable(&property.name),
+                    printable(&property.value)
+                )
+            }),
+        );
+    }
+}
+
+/// Where the object stands in the world, from `--at` and `--yaw`, and how a value becomes a place.
+fn render_world(info: &Info, lines: &mut Vec<String>) {
+    let Some(world) = &info.world else {
+        return;
+    };
+    lines.push(format!(
+        "World:      at {}, yaw {} degrees clockwise seen from above",
+        place3([world.at.x, world.at.y, world.at.z]),
+        number64(world.yaw)
+    ));
+    let offset = [world.offset.x, world.offset.y, world.offset.z];
+    if offset.iter().all(|value| value.abs() <= f64::from(SHOWN)) {
+        lines.push(format!(
+            "{INDENT}a value v of this answer is at at + yaw(v)"
+        ));
+    } else {
+        lines.push(format!(
+            "{INDENT}a value v of this answer is at at + yaw(v + {}): an MLOD file stores",
+            place3(offset)
+        ));
+        lines.push(format!(
+            "{INDENT}no centre, so v counts from the centre that binarize.exe computes"
+        ));
+    }
+}
+
+fn render_info(info: &Info, sections: &Sections, output: Output, lines: &mut Vec<String>) {
     if let Some(class) = &info.class {
         let (root, name) = class.split_once('/').unwrap_or(("", class));
         let hidden = if info.placeable == Some(false) {
@@ -1131,7 +1632,7 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
     lines.push(model);
     if let Some(why) = &info.error {
         lines.push(format!("Size:       unreadable: {}", printable(why)));
-        render_lists(info, lines);
+        render_lists(info, sections, lines);
         return;
     }
     if info.reversed {
@@ -1145,24 +1646,34 @@ fn render_info(info: &Info, output: Output, lines: &mut Vec<String>) {
         Some(size) => format!("Collision:  {}", sizes(size, false)),
         None => "Collision:  none".to_string(),
     });
-    render_with_parts(info, output, lines);
-    // `--max` can cut the list, so the number before the cut counts
-    if info.class.is_none() && info.source.is_none() && info.totals.proxies > 0 {
-        lines.push("With parts: not measured for a loose file".to_string());
-    }
-    if info.parts_can_be_hidden {
-        lines.push("Parts:      some parts can be hidden".to_string());
-    }
-    if info.all_parts_hidden {
-        lines.push(
-            "Parts:      the start state hides all parts; this is the size of all of them"
-                .to_string(),
-        );
+    if sections.shows(Section::Parts) {
+        render_with_parts(info, output, lines);
+        // `--max` can cut the list, so the number before the cut counts
+        if info.class.is_none() && info.source.is_none() && info.totals.proxies > 0 {
+            lines.push("With parts: not measured for a loose file".to_string());
+        }
+        if info.parts_can_be_hidden {
+            lines.push("Parts:      some parts can be hidden".to_string());
+        }
+        if info.all_parts_hidden {
+            lines.push(
+                "Parts:      the start state hides all parts; this is the size of all of them"
+                    .to_string(),
+            );
+        }
     }
     render_origin(info, lines);
-    render_ground(info, lines);
-    render_placement(info, lines);
-    render_lists(info, lines);
+    render_world(info, lines);
+    if sections.shows(Section::Ground) {
+        render_ground(info, lines);
+    }
+    if sections.shows(Section::Placement) {
+        render_placement(info, lines);
+    }
+    if sections.shows(Section::Doors) {
+        render_doors(info, lines);
+    }
+    render_lists(info, sections, lines);
 }
 
 fn render_origin(info: &Info, lines: &mut Vec<String>) {

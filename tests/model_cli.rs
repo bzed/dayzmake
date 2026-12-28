@@ -26,6 +26,8 @@ use dayzmake_core::warning::{Warning, WarningSink};
 use image::{DynamicImage, Rgba, RgbaImage};
 use serde_json::Value;
 
+#[path = "../crates/dayzmake-core/tests/support/collision_lods.rs"]
+mod collision_lods;
 #[path = "../crates/dayzmake-core/tests/support/house.rs"]
 #[expect(clippy::unwrap_used, reason = "helpers of the tests")]
 mod house;
@@ -119,6 +121,7 @@ class CfgVehicles {
 };
 class CfgNonAIVehicles {
     class ProxySlot { model = "\dz\x\slot.p3d"; inventorySlot[] = {"Slot"}; };
+    class ProxySlotB { model = "t22\b.p3d"; inventorySlot[] = {"Slot"}; };
 };
 "#;
 
@@ -256,9 +259,12 @@ To place:   world file or class name (SetPosition, spawner, .dze):
               y = ground + 0.00 puts the author's zero on the ground
               y = ground + 1.00 puts the lowest point on the ground
             The model follows the slope, so these heights are accurate to some centimetres.
+No doors:   the Geometry LOD has no selections Component01, Component02, ... with faces, so doors are not searched.
 Animations (2):
   turn  (source door)
   vanish  (source hide)
+Properties (1):
+  placement  slopelandcontact
 ";
 
 #[test]
@@ -2488,6 +2494,160 @@ fn check_profile_names_the_kind_of_model() {
     );
 }
 
+/// [`mlod_box`] with a Fire Geometry LOD of the same box that has the selection `slot` with a
+/// face, when `faces` is true, else with its points only.
+fn mlod_vehicle(slot: &str, faces: bool) -> Vec<u8> {
+    let mut model = P3D::read(&mut std::io::Cursor::new(mlod_box(true, true))).expect("read MLOD");
+    let mut fire = model.lods[0].clone();
+    fire.resolution = 7.0e15;
+    let mut data = vec![0; fire.points.len() + fire.faces.len()];
+    for byte in data.iter_mut().take(fire.points.len()) {
+        *byte = 1;
+    }
+    if faces {
+        for byte in data.iter_mut().skip(fire.points.len()) {
+            *byte = 1;
+        }
+    }
+    fire.taggs.push(Tagg::new(1, slot, data));
+    model.lods.push(fire);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A `config.cpp` with the slot `wheel_1_1`, which selects `selection`, and one vehicle that uses
+/// it in its axles.
+fn wheel_config(selection: &str) -> String {
+    format!(
+        r#"class CfgSlots {{
+    class Slot_Wheel_1_1 {{
+        name = "wheel_1_1";
+        selection = "{selection}";
+    }};
+}};
+class CfgVehicles {{
+    class Car {{
+        class SimulationModule {{
+            class Axles {{
+                class Front {{
+                    class Left {{
+                        inventorySlot = "wheel_1_1";
+                    }};
+                }};
+            }};
+        }};
+    }};
+}};
+"#
+    )
+}
+
+#[test]
+fn check_reads_the_wheel_slots_of_a_config() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(
+        &world.home.join("config.cpp"),
+        wheel_config("wheel_1_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "-v",
+        "--profile",
+        "vehicle",
+        "--config",
+        "config.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(!out.contains("model-vehicle-wheel-slot"), "{out}");
+
+    // The selection of the slot is in the model, but it has no face.
+    write(
+        &world.home.join("half.p3d"),
+        &mlod_vehicle("wheel_1_1", false),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "config.cpp",
+        "half.p3d",
+    ]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert_eq!(
+        out,
+        "half.p3d: error: no Fire Geometry selection with a face for wheel slot \"wheel_1_1\" \
+         [model-vehicle-wheel-slot]\nchecked 1 model: 1 error, 0 warnings, 3 notes\n"
+    );
+    assert!(err.contains("the check found 1 error"), "{err}");
+
+    // The config selects another name.
+    write(
+        &world.home.join("other.cpp"),
+        wheel_config("wheel_2_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "other.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("no Fire Geometry selection with a face for wheel slot \"wheel_2_1\""),
+        "{out}"
+    );
+}
+
+#[test]
+fn check_needs_the_profile_of_a_vehicle_for_a_config() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(
+        &world.home.join("config.cpp"),
+        wheel_config("wheel_1_1").as_bytes(),
+    );
+    let (code, out, err) = world.run(&["model", "check", "--config", "config.cpp", "car.p3d"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert_eq!(err, "error: --config needs --profile vehicle\n");
+}
+
+#[test]
+fn check_with_a_config_that_does_not_parse_is_an_error() {
+    let world = World::new();
+    write(
+        &world.home.join("car.p3d"),
+        &mlod_vehicle("wheel_1_1", true),
+    );
+    write(&world.home.join("bad.cpp"), b"class { ;");
+    let (code, out, err) = world.run(&[
+        "model",
+        "check",
+        "--profile",
+        "vehicle",
+        "--config",
+        "bad.cpp",
+        "car.p3d",
+    ]);
+    assert_eq!((code, out.as_str()), (1, ""), "{out}{err}");
+    assert!(err.starts_with("error: "), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
+
 #[test]
 fn check_with_warnings_only_ends_with_0() {
     let world = World::new();
@@ -3548,6 +3708,10 @@ fn edits_run_in_the_documented_order() {
         "m=1,2,3",
         "--mass",
         "8",
+        "--material",
+        "m.rvmat",
+        "--copy-lod",
+        "geometry=view-geometry",
         "--add-box",
         "geometry=0,0,0;1,1,1",
         "--property",
@@ -3591,6 +3755,7 @@ fn edits_run_in_the_documented_order() {
             "remove-property",
             "property",
             "add-box",
+            "copy-lod",
             "mass",
             "memory point",
             "move-proxy",
@@ -3666,6 +3831,15 @@ fn collidable() -> Vec<u8> {
 fn collidable_world() -> World {
     let world = World::new();
     write(&world.home.join("a.p3d"), &collidable());
+    world
+}
+
+/// A world with the bytes of this model in `a.p3d`.
+fn world_of(model: &P3D) -> World {
+    let world = World::new();
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    write(&world.home.join("a.p3d"), &bytes);
     world
 }
 
@@ -3803,6 +3977,142 @@ fn edit_add_box_refuses() {
         ),
         "{err}"
     );
+}
+
+#[test]
+fn edit_copies_a_collision_lod() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(
+        &world,
+        &[
+            "--copy-lod",
+            "geometry=view-geometry",
+            "--copy-lod",
+            "geometry=fire-geometry",
+            "--material",
+            collision_lods::COPY_MATERIAL,
+        ],
+    );
+    assert_eq!(
+        out,
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (View Geometry) (7 faces)\n\
+         copy-lod: LOD 1 (Geometry) to LOD 3 (Fire Geometry) (7 faces)\n"
+    );
+    for index in [2, 3] {
+        let lod = &model.lods[index];
+        assert_eq!(lod.points.len(), collision_lods::POINTS, "LOD {index}");
+        assert_eq!(lod.faces.len(), collision_lods::FACES, "LOD {index}");
+        for selection in ["lid", "Component01", collision_lods::PROXY] {
+            assert!(
+                lod.selections().contains(&selection),
+                "LOD {index}: {selection}"
+            );
+        }
+        assert!(
+            !lod.taggs.iter().any(|tagg| tagg.name == "#Mass#"),
+            "LOD {index}"
+        );
+        assert_eq!(
+            lod.properties(),
+            [("autocenter".to_string(), "0".to_string())],
+            "LOD {index}"
+        );
+        // the face 3 had no material, the proxy triangle has none
+        assert_eq!(
+            lod.faces[3].material,
+            collision_lods::COPY_MATERIAL,
+            "LOD {index}"
+        );
+        assert_eq!(
+            lod.faces[0].material,
+            collision_lods::MATERIAL,
+            "LOD {index}"
+        );
+        assert_eq!(lod.faces[6].material, "", "LOD {index}");
+    }
+    // the check of the result has no error and no warning
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+}
+
+#[test]
+fn edit_copies_a_box_of_the_same_call() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(
+        &world,
+        &[
+            "--add-box",
+            "geometry=visual",
+            "--copy-lod",
+            "geometry=fire-geometry",
+            "--material",
+            collision_lods::COPY_MATERIAL,
+            "--mass",
+            "10",
+        ],
+    );
+    assert_eq!(
+        out,
+        "add-box: \"Component02\" in LOD 1 (Geometry), from (0, 0, 0) to (2, 2, 2)\n\
+         copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (13 faces)\n\
+         mass: 10 kg on 19 points of LOD 1 (Geometry)\n"
+    );
+    // the copy has the box of this call, and the mass of the call does not go to it
+    let fire = &model.lods[2];
+    assert_eq!(fire.points.len(), 19);
+    assert_eq!(fire.faces.len(), 13);
+    assert!(fire.selections().contains(&"Component02"));
+    // 10 kg over 19 points, as exact as f32 can be
+    let mass = model.lods[1]
+        .total_mass()
+        .expect("mass")
+        .unwrap_or_default();
+    assert!((mass - 10.0).abs() < 1.0e-5, "{mass}");
+    assert_eq!(fire.total_mass().expect("mass"), None);
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("0 errors, 0 warnings"), "{out}");
+}
+
+#[test]
+fn edit_copies_the_geometry_lod_without_a_material() {
+    let world = world_of(&collision_lods::house_model());
+    let (out, model) = edit_collidable(&world, &["--copy-lod", "geometry=fire-geometry"]);
+    assert_eq!(
+        out,
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (7 faces)\n"
+    );
+    // the face without a material stays without one, and the other faces keep theirs
+    let fire = &model.lods[2];
+    assert_eq!(fire.faces.len(), collision_lods::FACES);
+    assert_eq!(fire.faces[3].material, "");
+    assert_eq!(fire.faces[0].material, collision_lods::MATERIAL);
+    // `model check` reports the face, and the edit is no error
+    let (code, out, err) = world.run(&["model", "check", "b.p3d"]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("model-no-surface-material"), "{out}");
+}
+
+#[test]
+fn edit_copy_lod_refuses() {
+    let world = world_of(&collision_lods::house_model());
+    for (args, wanted) in [
+        (vec!["--material", "x.rvmat"], "--material needs --copy-lod"),
+        (vec!["--copy-lod", "geometry=geometry"], "they must differ"),
+        (
+            vec!["--copy-lod", "memory=view-geometry"],
+            "is not a collision LOD",
+        ),
+        (vec!["--copy-lod", "geometry"], "must be a source LOD"),
+        (
+            vec!["--copy-lod", "fire-geometry=view-geometry"],
+            "the model has no Fire Geometry LOD",
+        ),
+    ] {
+        let err = failed_edit(&world, &args);
+        assert!(err.contains(wanted), "{args:?}: {err}");
+    }
 }
 
 #[test]
@@ -4807,4 +5117,614 @@ fn an_existing_plan_needs_force() {
     assert_eq!(fs::read(&target).expect("read"), b"old");
     world.model("plan", &["-f", "Land_House", path]);
     svg(fs::read(&target).expect("read"));
+}
+
+/// An MLOD model with three proxies, and the same model as `binarize.exe` writes it (see
+/// `tests/fixtures/bi/README.md`).
+const PROXY_MLOD: &[u8] = include_bytes!("fixtures/bi/binarize/proxy/t22/model.p3d");
+
+#[test]
+fn info_shows_the_ways_into_a_building() {
+    let world = World::houses();
+    let out = world.model("info", &["Land_House"]);
+    // a door in the south wall, an opening to the north and two doors between the rooms
+    assert!(out.contains("Doors ("), "{out}");
+    assert!(
+        out.contains(
+            "            positions in metres from the author's zero, along the axes of the model file; \
+             a direction points out of the building; a way in leads to a floor\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("  door  x 0.00  z -3.00  dir (0.00, -1.00)  width 1.00 m  sill 0.10 m\n"),
+        "{out}"
+    );
+    assert!(out.contains("  opening  "), "{out}");
+    assert!(out.contains("  inner-door  "), "{out}");
+    assert!(out.contains("  across x"), "{out}");
+    let json = world.json("info", &["Land_House"]);
+    let doors = &json["entries"][0]["doors"];
+    assert_eq!(doors["zero"], "author");
+    assert_eq!(doors["axes"], "file");
+    assert_eq!(doors["enterable"], true);
+    let items = doors["items"].as_array().expect("items");
+    let kinds: Vec<&str> = items
+        .iter()
+        .map(|door| door["kind"].as_str().expect("kind"))
+        .collect();
+    assert!(kinds.contains(&"door"), "{kinds:?}");
+    assert!(kinds.contains(&"opening"), "{kinds:?}");
+    assert!(kinds.contains(&"inner-door"), "{kinds:?}");
+    let first = &items[0];
+    assert_eq!(first["steps"], false);
+    assert_eq!(first["z"], -3.0);
+    assert_eq!(first["width"], 1.0);
+    // the building finder works in f64 on the f32 points of the file
+    assert!((first["sill"].as_f64().expect("sill") - 0.1).abs() < 1e-6);
+    assert_eq!(first["dir"]["z"], -1.0);
+    // an inner door has a top and no steps
+    let inner = items
+        .iter()
+        .find(|door| door["kind"] == "inner-door")
+        .expect("an inner door");
+    assert!(inner["top"].as_f64().expect("a top") > 1.0, "{inner}");
+    assert_eq!(inner["steps"], serde_json::Value::Null);
+}
+
+#[test]
+fn info_at_places_the_doors_in_the_world() {
+    let world = World::houses();
+    let json = world.json(
+        "info",
+        &["--at", "1000,50,300", "--yaw", "90", "Land_House"],
+    );
+    let door = &json["entries"][0]["doors"]["items"][0];
+    let place = &door["world"];
+    let close =
+        |got: &serde_json::Value, want: f64| (got.as_f64().expect("a number") - want).abs() < 1e-3;
+    // 90 degrees takes +x to -z: the door of the south wall is at x 0, z -3, with its sill at 0.1 m.
+    // The centre of binarize.exe is 1.1 m over the author's zero and 0.45 m behind it in z.
+    assert!(close(&place["at"]["x"], 1000.0 - 3.0 + 0.45), "{place}");
+    assert!(close(&place["at"]["y"], 50.0 + 0.1 - 1.1), "{place}");
+    assert!(close(&place["at"]["z"], 300.0), "{place}");
+    // its direction out of the building turns as well
+    assert!(close(&place["dir"]["z"], 0.0), "{place}");
+    assert!(close(&place["dir"]["x"], -1.0), "{place}");
+    // the text gives the place of each door
+    let out = world.model(
+        "info",
+        &["--at", "1000,50,300", "--yaw", "90", "Land_House"],
+    );
+    assert!(
+        out.contains("sill 0.10 m  at (997.45, 49.00, 300.00)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn info_gives_the_doors_the_zero_and_the_axes_of_the_answer() {
+    let world = World::houses();
+    // the model of this class is an MLOD file, and the class is turned
+    let turned = world.json("info", &["Land_House_Turned"]);
+    let doors = &turned["entries"][0]["doors"];
+    assert_eq!(doors["axes"], "game");
+    assert_eq!(doors["zero"], "author");
+    let first = &doors["items"][0];
+    assert_eq!(first["z"], 3.0, "the game turns x and z");
+    assert_eq!(first["dir"]["z"], 1.0);
+    // the answer says so, before the list
+    let out = world.model("info", &["Land_House_Turned"]);
+    assert!(
+        out.contains("along the axes of the game; a direction points out of the building"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Turned:     placed by class name, the game turns it by 180 degrees"),
+        "{out}"
+    );
+}
+
+#[test]
+fn info_at_places_the_values_in_the_world() {
+    let world = World::new();
+    write(&world.home.join("axis.p3d"), &odol_axis());
+    let out = world.model("info", &["--at", "1000,50,300", "--yaw", "90", "axis.p3d"]);
+    assert!(
+        out.contains(
+            "World:      at (1000.00, 50.00, 300.00), yaw 90.00 degrees clockwise seen from above\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("            a value v of this answer is at at + yaw(v)\n"),
+        "{out}"
+    );
+    assert!(out.contains(" at (1003.00, 50.50, 299.75)"), "{out}");
+    let json = world.json("info", &["--at", "1000,50,300", "--yaw", "90", "axis.p3d"]);
+    let entry = &json["entries"][0];
+    let placement = &entry["world"];
+    assert_eq!(placement["yaw"], 90.0);
+    assert_eq!(
+        placement["at"],
+        serde_json::json!({"x": 1000.0, "y": 50.0, "z": 300.0})
+    );
+    // a binarized model stores its centre, so the position is the zero of the answer
+    assert_eq!(
+        placement["offset"],
+        serde_json::json!({"x": 0.0, "y": 0.0, "z": 0.0})
+    );
+    // 90 degrees clockwise seen from above takes +x to -z
+    let point = &entry["memory_points"][0];
+    let value = &point["points"][0];
+    let place = &point["world"][0];
+    let (x, y, z) = (
+        value["x"].as_f64().expect("x"),
+        value["y"].as_f64().expect("y"),
+        value["z"].as_f64().expect("z"),
+    );
+    let close =
+        |got: &serde_json::Value, want: f64| (got.as_f64().expect("a number") - want).abs() < 1e-4;
+    assert!(close(&place["x"], 1000.0 + z), "{place}");
+    assert!(close(&place["y"], 50.0 + y), "{place}");
+    assert!(close(&place["z"], 300.0 - x), "{place}");
+}
+
+#[test]
+fn info_at_subtracts_the_centre_that_binarize_gives_an_mlod_model() {
+    let world = World::new();
+    write(&world.home.join("axis.p3d"), &mlod_axis());
+    let json = world.json("info", &["--at", "1,2,3", "axis.p3d"]);
+    let entry = &json["entries"][0];
+    // the model has the points (0.25, 0.5, 3) and (0.25, 1.5, 3), so binarize.exe puts the centre
+    // at (0.25, 1, 3)
+    assert_eq!(
+        entry["binarized_center"],
+        serde_json::json!({"x": 0.25, "y": 1.0, "z": 3.0})
+    );
+    assert_eq!(
+        entry["world"]["offset"],
+        serde_json::json!({"x": -0.25, "y": -1.0, "z": -3.0})
+    );
+    // a yaw of 0 puts the value and the offset at the position: the first point is (1, 1.5, 3)
+    let place = &entry["memory_points"][0]["world"][0];
+    let close =
+        |got: &serde_json::Value, want: f64| (got.as_f64().expect("a number") - want).abs() < 1e-4;
+    assert!(close(&place["x"], 1.0), "{place}");
+    assert!(close(&place["y"], 1.5), "{place}");
+    assert!(close(&place["z"], 3.0), "{place}");
+}
+
+#[test]
+fn info_without_at_has_no_world() {
+    let world = World::houses();
+    let json = world.json("info", &["Land_House"]);
+    let entry = &json["entries"][0];
+    assert_eq!(entry["world"], serde_json::Value::Null);
+    assert_eq!(entry["doors"]["items"][0]["world"], serde_json::Value::Null);
+    assert_eq!(entry["memory_points"][0]["world"], serde_json::Value::Null);
+    let out = world.model("info", &["Land_House"]);
+    assert!(!out.contains("World:"), "{out}");
+    assert!(!out.contains(" at ("), "{out}");
+}
+
+#[test]
+fn a_yaw_without_at_and_a_value_that_is_no_number_are_errors() {
+    let world = World::houses();
+    let game = world.game.to_str().expect("utf-8");
+    for (args, message) in [
+        (
+            vec!["model", "info", "--dayz", game, "--yaw", "90", "Land_House"],
+            "--yaw needs --at",
+        ),
+        (
+            vec!["model", "info", "--dayz", game, "--at", "1,2", "Land_House"],
+            "--at must be three numbers x,y,z in metres",
+        ),
+        (
+            vec![
+                "model",
+                "info",
+                "--dayz",
+                game,
+                "--at",
+                "1,2,nan",
+                "Land_House",
+            ],
+            "--at must be three numbers",
+        ),
+        (
+            vec![
+                "model",
+                "info",
+                "--dayz",
+                game,
+                "--at",
+                "1,2,3",
+                "--yaw",
+                "half",
+                "Land_House",
+            ],
+            "--yaw must be a number of degrees",
+        ),
+    ] {
+        let (code, out, err) = world.run(&args);
+        assert_ne!(code, 0, "{out}{err}");
+        assert!(err.contains(message), "{err}");
+    }
+}
+
+#[test]
+fn only_shows_the_sections_that_it_names() {
+    let world = World::houses();
+    let out = world.model("info", &["--only", "doors", "Land_House"]);
+    // the header stays
+    assert!(out.contains("Class:      Land_House"), "{out}");
+    assert!(out.contains("Collision:  W 10.20"), "{out}");
+    assert!(out.contains("Origin:     "), "{out}");
+    assert!(out.contains("Doors ("), "{out}");
+    for left_out in ["Ground:", "To place:", "Memory points", "Animations"] {
+        assert!(!out.contains(left_out), "{left_out} in {out}");
+    }
+    let json = world.json("info", &["--only", "doors", "Land_House"]);
+    let entry = &json["entries"][0];
+    assert!(entry["doors"].is_object(), "{entry}");
+    for left_out in ["ground", "placement", "memory_points", "animations"] {
+        assert_eq!(entry[left_out], serde_json::Value::Null, "{left_out}");
+    }
+    // the header fields are always there
+    assert!(entry["collision"].is_object(), "{entry}");
+    assert!(entry["binarized_center"].is_object(), "{entry}");
+    // a name that is no section is an error that lists the sections
+    let (code, _, err) = world.run(&[
+        "model",
+        "info",
+        "--dayz",
+        world.game.to_str().expect("utf-8"),
+        "--only",
+        "door",
+        "Land_House",
+    ]);
+    assert_ne!(code, 0);
+    assert!(err.contains("\"door\" is not a section"), "{err}");
+    assert!(err.contains("proxy-placements"), "{err}");
+}
+
+#[test]
+fn only_slots_and_seats_filter_the_proxies() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/more.pbo"),
+        &support::raw_pbo(
+            &[(
+                "rack.p3d",
+                &with_proxy("\\dz\\x\\slot.p3d", [2.0, 0.0, 0.0]),
+            )],
+            &[("prefix", "dz\\y")],
+        ),
+    );
+    // the rack has one proxy, an attachment slot
+    let slots = world.model("info", &["--only", "slots", "dz/y/rack"]);
+    assert!(slots.contains("Proxies (1):\n"), "{slots}");
+    assert!(
+        slots.contains("dz\\x\\slot.p3d (attachment slot)"),
+        "{slots}"
+    );
+    let seats = world.model("info", &["--only", "seats", "dz/y/rack"]);
+    assert!(!seats.contains("Proxies"), "{seats}");
+    // the table has one proxy, a fixed part
+    let fixed = world.model("info", &["--only", "proxies", "Land_Table"]);
+    assert!(
+        fixed.contains("Proxies (1):\n  dz\\x\\chair.p3d\n"),
+        "{fixed}"
+    );
+    let none = world.model("info", &["--only", "slots", "Land_Table"]);
+    assert!(!none.contains("Proxies"), "{none}");
+}
+
+#[test]
+fn info_shows_the_place_and_the_directions_of_each_proxy() {
+    let world = World::new();
+    write(&world.home.join("t22.p3d"), PROXY_MLOD);
+    let out = world.model("info", &["t22.p3d"]);
+    assert!(out.contains("Proxy places (3):\n"), "{out}");
+    assert!(
+        out.contains(
+            "            positions and directions in the axes of the model file, as model edit \
+             --move-proxy and --turn-proxy take them\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("  proxy:t22\\a.001  "), "{out}");
+    let json = world.json("info", &["t22.p3d"]);
+    let places = json["entries"][0]["proxy_placements"]["items"]
+        .as_array()
+        .expect("items");
+    assert_eq!(places.len(), 3, "{places:?}");
+    let first = &places[0];
+    assert_eq!(first["selection"], "proxy:t22\\a.001");
+    assert_eq!(first["model"], "t22\\a");
+    assert_eq!(first["lods"][0]["index"], 0);
+    assert_eq!(first["lods"][0]["name"], "Resolution 1");
+    assert!(first["forward"]["z"].is_number(), "{first}");
+    assert!(first["up"]["y"].is_number(), "{first}");
+}
+
+/// The values of the proxy list are the ones that `model edit --move-proxy` and `--turn-proxy` take: an edit
+/// with them gives the same model again.
+#[test]
+fn the_place_of_a_proxy_round_trips_through_model_edit() {
+    let world = World::new();
+    write(&world.home.join("t22.p3d"), PROXY_MLOD);
+    let json = world.json("info", &["t22.p3d"]);
+    let place = &json["entries"][0]["proxy_placements"]["items"][0];
+    let number =
+        |value: &serde_json::Value, key: &str| value[key].as_f64().expect("a number").to_string();
+    let position = format!(
+        "{},{},{}",
+        number(&place["position"], "x"),
+        number(&place["position"], "y"),
+        number(&place["position"], "z")
+    );
+    let directions = format!(
+        "{},{},{};{},{},{}",
+        number(&place["forward"], "x"),
+        number(&place["forward"], "y"),
+        number(&place["forward"], "z"),
+        number(&place["up"], "x"),
+        number(&place["up"], "y"),
+        number(&place["up"], "z")
+    );
+    let name = place["selection"].as_str().expect("a selection");
+    let (code, out, err) = world.run(&[
+        "model",
+        "edit",
+        "--move-proxy",
+        &format!("{name}={position}"),
+        "--turn-proxy",
+        &format!("{name}={directions}"),
+        "t22.p3d",
+        "moved.p3d",
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    let after = world.json("info", &["moved.p3d"]);
+    let moved = &after["entries"][0]["proxy_placements"]["items"][0];
+    assert_eq!(moved["position"], place["position"], "{moved}");
+    assert_eq!(moved["forward"], place["forward"], "{moved}");
+    assert_eq!(moved["up"], place["up"], "{moved}");
+    // and the model keeps every proxy in every LOD
+    assert_eq!(
+        after["entries"][0]["proxy_placements"]["items"]
+            .as_array()
+            .expect("items")
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn info_says_why_a_model_has_no_doors() {
+    let world = World::houses();
+    // a house that is only 1 m high is no building
+    let low = house::model(
+        &[house::Block([-5.0, 0.0, -3.0], [5.0, 1.0, 3.0])],
+        &[],
+        &[],
+    );
+    write(&world.home.join("low.p3d"), &house_mlod::mlod(&low));
+    let out = world.model("info", &["low.p3d"]);
+    assert!(out.contains(NO_BUILDING), "{out}");
+    let json = world.json("info", &["low.p3d"]);
+    let doors = &json["entries"][0]["doors"];
+    assert_eq!(doors["items"], serde_json::Value::Array(Vec::new()));
+    assert_eq!(
+        doors["notes"][0].as_str().expect("a note"),
+        NO_BUILDING.trim_end()
+    );
+    // a model without a Geometry LOD has no doors either
+    write(
+        &world.home.join("raw.p3d"),
+        &house_mlod::mlod(&house::model(&[], &[], &[])),
+    );
+    let out = world.model("info", &["raw.p3d"]);
+    assert!(out.contains(NO_COMPONENTS), "{out}");
+}
+
+#[test]
+fn info_lists_the_properties_of_a_model() {
+    let world = World::new();
+    let out = world.model("info", &["Land_Gate"]);
+    assert!(
+        out.contains("Properties (1):\n  placement  slopelandcontact\n"),
+        "{out}"
+    );
+    let json = world.json("info", &["Land_Gate"]);
+    let properties = json["entries"][0]["properties"]
+        .as_array()
+        .expect("properties")
+        .clone();
+    assert!(!properties.is_empty(), "{properties:?}");
+    for property in &properties {
+        assert!(property["name"].is_string(), "{property}");
+        assert!(property["value"].is_string(), "{property}");
+    }
+    // a model without a property has no such list
+    let world = World::houses();
+    let out = world.model("info", &["--only", "properties", "Land_House"]);
+    assert!(!out.contains("Properties"), "{out}");
+}
+
+/// The proxies that `--only` asks for are the ones that `--max` counts and cuts, in the text and in the JSON.
+#[test]
+fn only_slots_counts_the_slots_before_the_cut() {
+    let world = World::new();
+    write(
+        &world.game.join("Addons/proxies.pbo"),
+        &support::raw_pbo(&[("bones.p3d", PROXY_MLOD)], &[("prefix", "dz\\z")]),
+    );
+    // the model has three proxies, and only the second of them is an attachment slot
+    let all = world.model("info", &["dz/z/bones"]);
+    assert!(all.contains("Proxies (3):\n"), "{all}");
+    assert!(
+        all.contains("  t22\\a.p3d\n  t22\\b.p3d (attachment slot)\n  t22\\c.p3d\n"),
+        "{all}"
+    );
+    let slots = world.model("info", &["--only", "slots", "dz/z/bones"]);
+    assert!(slots.contains("Proxies (1):\n"), "{slots}");
+    assert!(slots.contains("t22\\b.p3d (attachment slot)"), "{slots}");
+    assert!(!slots.contains("t22\\a"), "{slots}");
+    // the cut comes after the filter, so the slot is still there although a fixed proxy comes first
+    let cut = world.model("info", &["--only", "slots", "--max", "1", "dz/z/bones"]);
+    assert!(cut.contains("Proxies (1):\n"), "{cut}");
+    assert!(cut.contains("t22\\b"), "{cut}");
+    assert!(!cut.contains("more"), "{cut}");
+    // the seats alone are none of them
+    let seats = world.model("info", &["--only", "seats", "dz/z/bones"]);
+    assert!(!seats.contains("Proxies"), "{seats}");
+    // the JSON holds the slots alone as well
+    let json = world.json("info", &["--only", "slots", "dz/z/bones"]);
+    let proxies = json["entries"][0]["proxies"].as_array().expect("proxies");
+    assert_eq!(proxies.len(), 1, "{proxies:?}");
+    assert_eq!(proxies[0]["model"], "t22\\b.p3d");
+    assert_eq!(proxies[0]["slot"], true);
+}
+
+/// `--max` shows the number of the list before the cut, and says how many it left out.
+#[test]
+fn max_says_how_many_proxies_it_left_out() {
+    let world = World::new();
+    write(&world.home.join("t22.p3d"), PROXY_MLOD);
+    let out = world.model("info", &["--max", "1", "t22.p3d"]);
+    assert!(out.contains("Proxies (3):\n"), "{out}");
+    assert!(out.contains("  ... 2 more (raise --max)\n"), "{out}");
+    let json = world.json("info", &["--max", "1", "t22.p3d"]);
+    let entry = &json["entries"][0];
+    assert_eq!(entry["proxies"].as_array().expect("proxies").len(), 1);
+    // the proxies and their places are cut, so the answer names both
+    assert!(entry["truncated"].as_u64().expect("count") >= 2, "{entry}");
+}
+
+/// `--at` cuts the places of the points with the points.
+#[test]
+fn info_at_cuts_the_places_of_the_points_that_max_cuts() {
+    let world = World::new();
+    write(&world.home.join("axis.p3d"), &mlod_axis());
+    let json = world.json("info", &["--at", "1,2,3", "--max", "1", "axis.p3d"]);
+    let point = &json["entries"][0]["memory_points"][0];
+    assert_eq!(point["points"].as_array().expect("points").len(), 1);
+    assert_eq!(
+        point["world"].as_array().expect("places").len(),
+        1,
+        "{point}"
+    );
+    let text = world.model("info", &["--at", "1,2,3", "--max", "1", "axis.p3d"]);
+    assert!(
+        text.contains(
+            "  door_axis  (0.25, 0.50, 3.00) at (1.00, 1.50, 3.00) ... 1 more (raise --max)\n"
+        ),
+        "{text}"
+    );
+}
+
+/// A turned class gives the centre that `binarize.exe` computes the sign of the game, like its values.
+#[test]
+fn info_at_gives_a_turned_class_the_centre_of_the_game() {
+    let world = World::houses();
+    let plain = world.json("info", &["--at", "0,0,0", "Land_House"]);
+    let turned = world.json("info", &["--at", "0,0,0", "Land_House_Turned"]);
+    let centre = &plain["entries"][0]["binarized_center"];
+    let behind = centre["z"].as_f64().expect("z");
+    // the test would not tell a turn of the centre from none without a centre that is not at the zero
+    assert!(behind.abs() > 0.1, "{centre}");
+    assert_eq!(
+        turned["entries"][0]["binarized_center"],
+        serde_json::json!({"x": -centre["x"].as_f64().expect("x"), "y": centre["y"].as_f64().expect("y"), "z": -behind})
+    );
+    let place = |answer: &serde_json::Value| {
+        let at = &answer["entries"][0]["doors"]["items"][0]["world"]["at"];
+        (
+            at["x"].as_f64().expect("x"),
+            at["y"].as_f64().expect("y"),
+            at["z"].as_f64().expect("z"),
+        )
+    };
+    let (px, py, pz) = place(&plain);
+    let (tx, ty, tz) = place(&turned);
+    // the place of a door is the value with the offset, so the turn of the centre makes it the mirror of the place
+    // of the class that is not turned: about the position
+    assert!((px + tx).abs() < 1e-3, "x {px} {tx}");
+    assert!((py - ty).abs() < 1e-3, "y {py} {ty}");
+    assert!((pz + tz).abs() < 1e-3, "z {pz} {tz}");
+}
+
+/// `--only` can name its sections in more than one value, and they add up.
+#[test]
+fn only_can_be_given_more_than_once() {
+    let world = World::houses();
+    let once = world.model("info", &["--only", "doors,ground", "Land_House"]);
+    let twice = world.model(
+        "info",
+        &["--only", "doors", "--only", "ground", "Land_House"],
+    );
+    assert_eq!(once, twice);
+    assert!(twice.contains("Doors ("), "{twice}");
+    assert!(twice.contains("Ground:"), "{twice}");
+    assert!(!twice.contains("Animations"), "{twice}");
+    // a name of any of the values is checked
+    let (code, _, err) = world.run(&[
+        "model",
+        "info",
+        "--dayz",
+        world.game.to_str().expect("utf-8"),
+        "--only",
+        "doors",
+        "--only",
+        "door",
+        "Land_House",
+    ]);
+    assert_ne!(code, 0);
+    assert!(err.contains("\"door\" is not a section"), "{err}");
+}
+
+/// A LOD of a binarized model whose mesh does not read says so, and the places of the other LODs stay.
+#[test]
+fn info_says_which_lods_of_a_model_it_does_not_read() {
+    let world = World::new();
+    let both = Mesh {
+        positions: &[[0.0; 3], [1.0; 3], [9.0; 3]],
+        faces: &[&[0, 1, 1], &[2, 2, 2]],
+        selections: &[("proxy:x.001", &[2])],
+        proxy: Some((
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0],
+            0,
+        )),
+        proxy_model: Some("\\dz\\x\\chair.p3d"),
+        properties: Some(&[]),
+        ..Mesh::default()
+    };
+    // the position table of the second LOD announces more vertices than the reader accepts
+    let broken = Mesh {
+        position_count: Some(0x00FF_FFFF),
+        ..both
+    };
+    let knobs = Knobs {
+        empty_class_damage: true,
+        ..Knobs::default()
+    };
+    write(
+        &world.home.join("half.p3d"),
+        &build_lods_with(knobs, &[(1.0, both), (2.0, broken)]),
+    );
+    let out = world.model("info", &["half.p3d"]);
+    // the place of the proxy of the first LOD is there, and the line says why the second is not
+    assert!(out.contains("Proxy places (1):"), "{out}");
+    assert!(out.contains("  proxy:x.001  (2.00, 0.00, 0.00)  "), "{out}");
+    assert!(out.contains("not every LOD was read"), "{out}");
+    assert!(out.contains("Resolution 2 LOD:"), "{out}");
+    let json = world.json("info", &["half.p3d"]);
+    let places = &json["entries"][0]["proxy_placements"];
+    assert_eq!(places["items"].as_array().expect("items").len(), 1);
+    let note = places["note"].as_str().expect("a note");
+    assert!(note.contains("not every LOD was read"), "{note}");
+    assert!(note.contains("Resolution 2 LOD:"), "{note}");
 }

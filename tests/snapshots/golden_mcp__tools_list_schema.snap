@@ -374,9 +374,13 @@ expression: "r.result(2)[\"tools\"]"
     "name": "api_config"
   },
   {
-    "description": "Size, ground and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres of the visible mesh (size) and of the whole object with its fixed parts (whole_size, the size that model_find shows), the collision box, where the ground is, the y to write above the ground for each way of placing it, proxies, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
+    "description": "Size, ground, doors and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres of the visible mesh (size) and of the whole object with its fixed parts (whole_size, the size that model_find shows), the collision box, where the ground is, the y to write above the ground for each way of placing it, the doors and the openings of a building, the place and the directions of each proxy, the properties, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
     "inputSchema": {
       "properties": {
+        "at": {
+          "description": "The position of the object in the world, as x,y,z in metres. The answer then also gives the place of the memory points and of the doors in the world.",
+          "type": "string"
+        },
         "dayz": {
           "description": "DayZ client/server directory (uses <dir>/dta/scripts.pbo) instead of the Steam install.",
           "type": "string"
@@ -402,9 +406,20 @@ expression: "r.result(2)[\"tools\"]"
           "description": "Class name, Root/Class, model path, or a .p3d file on disk.",
           "type": "string"
         },
+        "only": {
+          "description": "Show only these sections, comma separated: memory-points, animations, doors, proxies, slots, seats, proxy-placements, ground, placement, parts, roadway-heights, classes or properties. The header (class, model, size, origin) is always there.",
+          "type": "string"
+        },
         "refresh": {
           "description": "Rebuild the cached index first.",
           "type": "boolean"
+        },
+        "yaw": {
+          "description": "The turn of the object around the vertical axis, in degrees clockwise seen from above; 0 without it. It needs at, and the game's turn of a class (reversed) counts too.",
+          "type": [
+            "number",
+            "string"
+          ]
         }
       },
       "required": [
@@ -534,6 +549,10 @@ expression: "r.result(2)[\"tools\"]"
     "description": "Find the faults of MLOD models (editable .p3d files) that DayZ does not report: broken collision components, wrong normals, missing memory points and more. Give files or folders; a folder is searched for .p3d files. The answer has a line for each error and warning, then a summary. Each line ends with the name of the rule. A missing LOD is only a note, unless require_lods names it. Binarized (ODOL) models cannot be checked. Needs no DayZ install.",
     "inputSchema": {
       "properties": {
+        "config": {
+          "description": "The config.cpp of the vehicle, to test the selections of its wheel slots against the Fire Geometry LODs. Needs profile \"vehicle\".",
+          "type": "string"
+        },
         "json": {
           "description": "Return JSON instead of text.",
           "type": "boolean"
@@ -621,7 +640,7 @@ expression: "r.result(2)[\"tools\"]"
     "name": "model_diff"
   },
   {
-    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+    "description": "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, copy collision LODs, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, copy_lods, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
     "inputSchema": {
       "properties": {
         "add_boxes": {
@@ -642,6 +661,13 @@ expression: "r.result(2)[\"tools\"]"
           "description": "The material of the faces of the new boxes, for example dz\\data\\data\\penetration\\wood.rvmat. Without it the faces have no material.",
           "type": "string"
         },
+        "copy_lods": {
+          "description": "Collision LODs to copy, each as the source kind, = and the target kind, for example geometry=fire-geometry. The source and the target are geometry, view_geometry or fire_geometry, and they differ. The copy has the points, faces, normals and tags of the source, without its mass and its class property. A target LOD that has faces is an error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "double_sided": {
           "description": "Give each face of the visual LODs a twin. A second call on its result adds twins again.",
           "type": "boolean"
@@ -660,6 +686,10 @@ expression: "r.result(2)[\"tools\"]"
             "number",
             "string"
           ]
+        },
+        "material": {
+          "description": "The material of the faces of the copied LODs that have none, for example dz\\data\\data\\penetration\\wood.rvmat. It never goes on a proxy triangle.",
+          "type": "string"
         },
         "memory_points": {
           "description": "Memory points, each as name=x,y,z or name=x,y,z;x,y,z for a selection with two points, such as a direction. Makes the Memory LOD if necessary.",

@@ -595,12 +595,29 @@ fn tools() -> Value {
         ),
         api_tool(
             "model_info",
-            "Size, ground and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres of the visible mesh (size) and of the whole object with its fixed parts (whole_size, the size that model_find shows), the collision box, where the ground is, the y to write above the ground for each way of placing it, proxies, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
-            &[(
-                "name",
-                's',
-                "Class name, Root/Class, model path, or a .p3d file on disk."
-            )],
+            "Size, ground, doors and placement of one object of DayZ: give a class name (Land_Wall_Gate_Wood1, CfgWeapons/M4A1), a model path (dz/structures/walls/wall_gate_wood1.p3d) or a .p3d file. Gives width, height and length in metres of the visible mesh (size) and of the whole object with its fixed parts (whole_size, the size that model_find shows), the collision box, where the ground is, the y to write above the ground for each way of placing it, the doors and the openings of a building, the place and the directions of each proxy, the properties, memory points and animations, and for a model path the classes that use it. Use it when the object is known; use model_find to search for one.",
+            &[
+                (
+                    "name",
+                    's',
+                    "Class name, Root/Class, model path, or a .p3d file on disk."
+                ),
+                (
+                    "at",
+                    's',
+                    "The position of the object in the world, as x,y,z in metres. The answer then also gives the place of the memory points and of the doors in the world."
+                ),
+                (
+                    "yaw",
+                    'n',
+                    "The turn of the object around the vertical axis, in degrees clockwise seen from above; 0 without it. It needs at, and the game's turn of a class (reversed) counts too."
+                ),
+                (
+                    "only",
+                    's',
+                    "Show only these sections, comma separated: memory-points, animations, doors, proxies, slots, seats, proxy-placements, ground, placement, parts, roadway-heights, classes or properties. The header (class, model, size, origin) is always there."
+                ),
+            ],
             &["name"],
             (true, true)
         ),
@@ -698,6 +715,11 @@ fn tools() -> Value {
                     's',
                     "The kind of model, to also use the rules for that kind. A missing name of a vehicle is a note; an axle of a wheel with fewer than two points is a warning. Use \"vehicle\" for a model that a player can drive or sit in."
                 ),
+                (
+                    "config",
+                    's',
+                    "The config.cpp of the vehicle, to test the selections of its wheel slots against the Fire Geometry LODs. Needs profile \"vehicle\"."
+                ),
                 OFFSET_ARG,
                 LENGTH_ARG,
             ],
@@ -722,7 +744,7 @@ fn tools() -> Value {
         ),
         tool(
             "model_edit",
-            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
+            "Change an MLOD model (editable .p3d file): convert the axes of Blender, add, remove, move and turn proxies, scale, turn and move the model or some of its LODs and selections, make the faces double-sided, split quads, remove and set named properties, add boxes as collision components, copy collision LODs, set the mass and set memory points. The edits run in this order: from_blender, remove_proxies, scale and rotate and move, double_sided, triangulate, remove_properties, properties, add_boxes, copy_lods, mass, memory_points, move_proxies, turn_proxies, add_proxies. The answer has one line for each edit. A failed call writes nothing. Binarized (ODOL) models cannot be edited. Needs no DayZ install.",
             &[
                 ("source", 's', "The model file on disk."),
                 (
@@ -801,6 +823,16 @@ fn tools() -> Value {
                     "box_material",
                     's',
                     "The material of the faces of the new boxes, for example dz\\data\\data\\penetration\\wood.rvmat. Without it the faces have no material."
+                ),
+                (
+                    "copy_lods",
+                    'a',
+                    "Collision LODs to copy, each as the source kind, = and the target kind, for example geometry=fire-geometry. The source and the target are geometry, view_geometry or fire_geometry, and they differ. The copy has the points, faces, normals and tags of the source, without its mass and its class property. A target LOD that has faces is an error."
+                ),
+                (
+                    "material",
+                    's',
+                    "The material of the faces of the copied LODs that have none, for example dz\\data\\data\\penetration\\wood.rvmat. It never goes on a proxy triangle."
                 ),
                 (
                     "mass",
@@ -1321,7 +1353,7 @@ fn call_tool(name: &str, args: &Args, warnings: &mut dyn WarningSink) -> Result<
         return model_plan_call(args, warnings);
     }
     if name == "model_check" {
-        return model_check_call(args);
+        return model_check_call(args, warnings);
     }
     text_tool_call(name, args, warnings).map(ToolOutput::from)
 }
@@ -1559,7 +1591,17 @@ fn model_tool_call(
         mcp: true,
     };
     let lines = if name == "model_info" {
-        model::info(&ctx, &str_arg(args, "name")?, output, warnings)?
+        let (at, yaw, only) = (
+            opt_str(args, "at")?,
+            num_or_str_arg(args, "yaw")?,
+            opt_str(args, "only")?,
+        );
+        let info_args = model::InfoArgs {
+            at: at.as_deref(),
+            yaw: yaw.as_deref(),
+            only: only.as_deref(),
+        };
+        model::info(&ctx, &str_arg(args, "name")?, &info_args, output, warnings)?
     } else {
         let words = opt_str(args, "words")?.unwrap_or_default();
         let query = model::FindArgs {
@@ -1578,7 +1620,7 @@ fn model_tool_call(
 /// `model_check`: the faults are the answer of the tool, so they are not a tool error. The call fails
 /// only when its answer is incomplete: no model was checked, or a path that the caller named was not
 /// checked.
-fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
+fn model_check_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOutput, Error> {
     if matches!(args.get("paths"), None | Some(Value::Null)) {
         return Err(error!("missing required argument \"paths\""));
     }
@@ -1592,11 +1634,16 @@ fn model_check_call(args: &Args) -> Result<ToolOutput, Error> {
         notes: bool_arg(args, "notes")?,
         require_lods: strs_arg(args, "require_lods")?,
         profile: opt_str(args, "profile")?,
+        config: opt_str(args, "config")?.map(PathBuf::from),
     };
     // the check names the argument of the command, so a wrong name is a usage error of the tool here
     model_check::parse_lods(&options.require_lods, "require_lods")?;
-    model_check::parse_profile(options.profile.as_deref(), "profile")?;
-    let report = model_check::cmd_check(&paths, &options)?;
+    let profile = model_check::parse_profile(options.profile.as_deref(), "profile")?;
+    // the config gives the slots of the wheels of a vehicle, so it needs the profile of a vehicle
+    if options.config.is_some() && profile.is_none() {
+        return Err(error!("config needs profile vehicle"));
+    }
+    let report = model_check::cmd_check(&paths, &options, warnings)?;
     let mut text = report.text;
     if let Some(why) = report.failed.filter(|_| !json) {
         text.push('\n');
@@ -1637,6 +1684,8 @@ fn model_edit_call(args: &Args) -> Result<String, Error> {
         property_lod: opt_str(args, "property_lod")?,
         add_boxes: strs_arg(args, "add_boxes")?,
         box_material: opt_str(args, "box_material")?,
+        copy_lods: strs_arg(args, "copy_lods")?,
+        material: opt_str(args, "material")?,
         mass: num_or_str_arg(args, "mass")?,
         memory_points: strs_arg(args, "memory_points")?,
         move_proxies: strs_arg(args, "move_proxies")?,

@@ -1,5 +1,7 @@
 //! The rules for the structure and the names of a LOD.
 
+use std::collections::BTreeSet;
+
 use super::{CheckOptions, Report, Severity};
 use crate::error::printable;
 use crate::p3d::{LOD, LodKind, TagData, Tagg};
@@ -32,6 +34,9 @@ pub(super) fn check(lod: &LOD, proxies: &[bool], options: &CheckOptions, report:
                 options.normals_budget
             ),
         );
+    }
+    if kind == Some(LodKind::Visual) {
+        vertex_budget(lod, proxies, options, report);
     }
     absolute_paths(lod, proxies, report);
     if kind == Some(LodKind::Geometry) && !has_property(lod, "autocenter") {
@@ -178,4 +183,47 @@ fn absolute_paths(lod: &LOD, proxies: &[bool], report: &mut Report<'_>) {
             printable(path)
         ),
     );
+}
+
+/// The bits of a coordinate, with the two zeros equal.
+fn without_zero_sign(value: f32) -> u32 {
+    if value == 0.0 {
+        0.0f32.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
+/// The rule `model-vertex-budget`. Only a visual LOD has it.
+///
+/// A vertex is a point with its normal and its UV. The game gives a visual LOD 16-bit indices, so
+/// a LOD with more vertices than the budget cannot be drawn. Two faces that use the same point,
+/// normal and UV use one vertex, and the UVs `-0.0` and `0.0` are the same. The triangle of a proxy
+/// does not count, because the game does not draw it.
+fn vertex_budget(lod: &LOD, proxies: &[bool], options: &CheckOptions, report: &mut Report<'_>) {
+    let mut distinct: BTreeSet<(u32, u32, u32, u32)> = BTreeSet::new();
+    for (index, face) in lod.faces.iter().enumerate() {
+        if proxies.get(index) == Some(&true) {
+            continue;
+        }
+        for vertex in &face.vertices {
+            distinct.insert((
+                vertex.point_index,
+                vertex.normal_index,
+                without_zero_sign(vertex.uv.0),
+                without_zero_sign(vertex.uv.1),
+            ));
+        }
+    }
+    if distinct.len() > options.vertex_budget {
+        report.add(
+            Severity::Error,
+            "model-vertex-budget",
+            format!(
+                "the LOD has {} distinct vertices (point, normal and UV), more than {}",
+                distinct.len(),
+                options.vertex_budget
+            ),
+        );
+    }
 }

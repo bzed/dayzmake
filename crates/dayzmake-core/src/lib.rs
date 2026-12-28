@@ -13,12 +13,14 @@
 //! - [`config`], [`preprocess`]: config parsing, rapification and derapification.
 //! - [`p3d`]: MLOD models, read and written, with the data of their tags: selections, masses, UV sets, memory points
 //!   and proxies (ODOL is only detected there). [`p3d::check`] finds the faults of an MLOD model, also while a PBO is
-//!   built ([`pbo::PackOptions::check_models`]). [`p3d::check::CheckOptions`] names the LODs that a model must have
-//!   and the kind of model, such as a vehicle. [`p3d::P3D::find_lods`] finds LODs by index, name or kind.
+//!   built ([`pbo::PackOptions::check_models`]). [`p3d::check::CheckOptions`] names the LODs that a model must have,
+//!   the budgets of the normals and the vertices of a LOD, and the kind of model, such as a vehicle.
+//!   [`p3d::check::wheel_slots_from_config`] gives the selections of the slots of the wheels of a vehicle from its
+//!   config. [`p3d::P3D::find_lods`] finds LODs by index, name or kind.
 //!   [`p3d::diff`] compares two MLOD models. Methods of [`p3d::LOD`] edit them, their proxies and their collision
 //!   boxes. A [`p3d::ProxyPlacement`] gives the place of a proxy from its axes or from two directions of the attached
-//!   model. [`p3d::P3D`] transforms models, moves them as a [`p3d::Movement`] says, and converts them from the axes
-//!   of Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again;
+//!   model. [`p3d::P3D`] transforms models, moves them as a [`p3d::Movement`] says, copies a collision LOD to
+//!   another collision LOD, and converts them from the axes of Blender. With the feature `p3d-json`, `p3d::json` writes an MLOD model as JSON and reads it again;
 //!   `p3d::json::to_json_with` writes some LODs or leaves the proxies out, and `p3d::glb` writes one LOD of
 //!   the model as a GLB file (binary glTF 2.0).
 //! - [`odol`]: binarized ODOL models of versions 53 to 56, read for what a listing needs (LODs, textures, materials,

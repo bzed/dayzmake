@@ -27,9 +27,9 @@ use dayzmake_core::warning::WarningSink;
 const MAX_CUT_M: f64 = 1000.0;
 
 /// The notes of a plan without doors. The numbers are those of `building_shape`.
-const NO_COMPONENTS: &str = "No doors:   the Geometry LOD has no selections Component01, Component02, ... with \
+pub(super) const NO_COMPONENTS: &str = "No doors:   the Geometry LOD has no selections Component01, Component02, ... with \
      faces, so doors are not searched.";
-const NO_BUILDING: &str = "No doors:   no building, so doors are not searched. A building has a body of at least \
+pub(super) const NO_BUILDING: &str = "No doors:   no building, so doors are not searched. A building has a body of at least \
      9 m2 between 0.3 and 2.5 m over the zero, reaches 1.8 m over the zero and is at most 300 m long, wide and high.";
 
 /// The options of a plan as the user gives them.
@@ -341,7 +341,7 @@ fn plan_of(
 }
 
 /// The line about the correction of a building.
-fn corrected(building: &Building) -> String {
+pub(super) fn corrected(building: &Building) -> String {
     let fields: Vec<&str> = building
         .corrected
         .iter()
@@ -417,11 +417,7 @@ pub fn plan(
 }
 
 #[cfg(test)]
-#[path = "../../crates/dayzmake-core/tests/support/house.rs"]
-mod house;
-#[cfg(test)]
-#[path = "../../crates/dayzmake-core/tests/support/house_mlod.rs"]
-mod house_mlod;
+use super::{house, house_mlod};
 
 #[cfg(test)]
 mod tests {

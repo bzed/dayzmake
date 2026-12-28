@@ -42,6 +42,38 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
   that storey, and the page of the model names the storeys and their cuts (#243).
 - dayzmake-core: `PlanOptions::storey_cuts` gives the cuts of all storeys of a model, and `ModelRecord::storeys`
   holds the plan, the number and the cut of each storey (#243).
+- `model info` (MCP tool `model_info`) lists the doors and the openings of a building. Each way in has its kind
+  (`door` or `opening`), x, z, the direction out of the building, the width, the sill and the steps; each door
+  between two rooms has its kind `inner-door`, x, z, the width, the sill and the top. A note names the zero of
+  these values and the axes that they follow, or says why the model has no doors (#241).
+- `model info` gives the place of each proxy: the name of its selection as `model edit --move-proxy` takes it, its
+  position, its forward and up directions as `model edit --turn-proxy` takes them, and the LODs that have it. Two
+  LODs that place one selection differently give two items (#245).
+- `model info` shows the properties of a model. A new list has the name and the value of each property (#244).
+- `model info` takes `--at <x,y,z>` and `--yaw <degrees>` (MCP arguments `at` and `yaw`) and then gives the world
+  place of each memory point and each door. The answer says how a value becomes a place, so a centred model and a
+  model that the game turns by 180 degrees are both correct (#242).
+- `model info` takes `--only <sections>` (MCP argument `only`) and then shows only the sections that it names, for
+  example `--only doors,memory-points`, and it can take it more than once. The class, the model, the size and the
+  origin stay. A name that is no section is an error that lists the sections (#244).
+- `model check` treats a needle triangle of a collision LOD as an error. A needle triangle has an area below
+  1e-6 square metres, also when its three edges have the same length (#246).
+- `model check` reports a visual LOD with more than 65535 distinct vertices (`model-vertex-budget`). A vertex is a
+  point with its normal and its UV, and the game gives a visual LOD 16-bit indices (#246).
+- `model check --profile vehicle --config <file>` reads the `config.cpp` of the vehicle and tests the selections of
+  its wheel slots against the Fire Geometry LODs (`model-vehicle-wheel-slot`). The MCP tool `model_check` has the
+  argument `config` (#246).
+- `model edit` copies a collision LOD to another collision LOD (option `--copy-lod`, MCP argument `copy_lods`).
+  The value names the source and the target: `geometry`, `view-geometry` or `fire-geometry`. The copy has the
+  points, the faces, the normals and the tags of the source, without its mass and its property `class`, so the
+  moving parts of a model keep their selections. Option `--material` (MCP argument `material`) gives the faces
+  that have none a material, and never a proxy triangle. A face that stays without a material is a finding of
+  `model check` in a Fire Geometry LOD, and the copy is no error (#240).
+- `model edit` fails and writes nothing when the edited model is larger than 256 MiB, the size that the readers of
+  dayzmake accept. The error gives the size of the model and the limit (#233).
+- `model serve` finds a game that moves to another Steam library, and a mod that is installed later, when it checks
+  the folders of the game and of the mods. This is true also when the old folder of the game keeps all its files. A
+  folder that is new counts at the second check in a row, like a changed file (#229).
 
 ### 3.5.0
 
@@ -691,12 +723,12 @@ Usage:
     dayzmake api config [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <path>
     dayzmake api update [-v] [--experimental] [--dayz <dir>] [-m <mods>]
     dayzmake api mods [-v] [--experimental] [--dayz <dir>] [--json]
-    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] <model>...
+    dayzmake model check [-v] [--json] [--require-lod <lod>]... [--profile <profile>] [--config <file>] <model>...
     dayzmake model diff [-v] [--json] [--tolerance <m>] <a> <b>
-    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
+    dayzmake model edit [-v] [-f] [--from-blender] [--remove-proxy <name>]... [--scale <factor>] [--rotate <axis=degrees>]... [--move <x,y,z>] [--only-lod <lod>]... [--only-selection <name>] [--weighted] [--double-sided] [--triangulate] [--remove-property <name>]... [--property <name=value>]... [--property-lod <lod>] [--add-box <lod=x,y,z;x,y,z>]... [--box-material <path>] [--copy-lod <source=target>]... [--material <path>] [--mass <kg>] [--memory-point <name=x,y,z[;x,y,z]>]... [--move-proxy <name=x,y,z>]... [--turn-proxy <name=fx,fy,fz;ux,uy,uz>]... [--add-proxy <model=x,y,z>]... <source> <target>
     dayzmake model export [-v] [-f] [--lod <lod>]... [--no-proxies] <source> [<target>]
     dayzmake model import [-v] [-f] <source> <target>
-    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] <name>
+    dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>]... [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
     dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m|all>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
@@ -765,6 +797,10 @@ Options:
     --v2                     Generate an older v2 signature.
     --use-prefix                unpack: extract into <targetfolder>/<prefix>/.
     --only <pattern>            unpack, extract: write only the entries that match a pattern (-x wins).
+                                model info: show only these sections, separated by commas: memory-points,
+                                animations, doors, proxies, slots, seats, proxy-placements, ground,
+                                placement, parts, roadway-heights, classes or properties. Repeat it to add
+                                sections.
     --derapify                  extract: write every rapified .bin as a .cpp of the same name.
     --proton-binarize           Linux: binarize .p3d/.rtm with DayZ Tools' binarize.exe under Proton.
     --tolerance <m>             model diff: the largest difference of points, normals, UVs, masses and
@@ -795,6 +831,13 @@ Options:
                                 fire-geometry, and the corners are x,y,z;x,y,z or visual for the box
                                 of the first visual LOD.
     --box-material <path>       model edit: the material of the faces of the new boxes.
+    --copy-lod <source=target>  model edit: copy the first LOD of this kind to a LOD of another kind;
+                                <source> and <target> are geometry, view-geometry or fire-geometry,
+                                and they differ. The copy has the points, faces, normals and tags of
+                                the source, without its mass and its "class" property. A target LOD
+                                that has faces is an error. It runs after --add-box.
+    --material <path>           model edit: the material of the faces of the copied LODs that have
+                                none. It never goes on a proxy triangle.
     --mass <kg>                 model edit: the mass of the Geometry LOD; removes the masses of the
                                 others.
     --memory-point <name=x,y,z[;x,y,z]>
@@ -821,6 +864,8 @@ Options:
                                 memory, land-contact, roadway, paths, hit-points, view-geometry or
                                 fire-geometry.
     --profile <profile>         model check: also use the rules for a kind of model: vehicle.
+    --config <file>             model check: the config.cpp of the vehicle, for the slots of its
+                                wheels. Needs --profile vehicle.
     --experimental              api, model: use the experimental branch instead of stable.
     --dayz <dir>                api, model: DayZ client/server directory (uses <dir>/dta/scripts.pbo).
     -m --mod <mods>             api, model: also query mods, comma separated: cf, cot, dabs, expansion, aliases
@@ -843,6 +888,10 @@ Options:
                                       part is no limit (x2x limits the height).
     --max-size <WxHxL>          model find: the largest width, height and length.
     --source <name>             model find: only vanilla or one mod.
+    --at <x,y,z>                model info: the position of the object in the world, in metres. The answer
+                                then also gives the world place of the memory points and the doors.
+    --yaw <degrees>             model info: the turn of the object around the vertical axis, in degrees
+                                clockwise seen from above. 0 without it; it needs --at.
     --view <view>               model render: one view (front, side, top or angled) in place of the
                                       sheet of all four.
     --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
@@ -1048,9 +1097,10 @@ Tools:
 - `model_info`, `model_find`: `dayzmake model info` and `find` (see above). They take `mods`, `experimental`, `dayz`,
   `refresh`, `json` and `max`.
 - `model_check`: `dayzmake model check`. It takes `paths` (files or folders), `json`, `notes`,
-  `require_lods`, `profile`, `offset` and `length`. It fails when it checked no model, or when it did not check a file
-  or a folder that you named. A missing LOD is a finding, so it does not fail the call; a name in `require_lods` that
-  is no LOD kind, or a name in `profile` that is no profile, does.
+  `require_lods`, `profile`, `config`, `offset` and `length`. It fails when it checked no model, or when it did not
+  check a file or a folder that you named. A missing LOD is a finding, so it does not fail the call; a name in
+  `require_lods` that is no LOD kind, a name in `profile` that is no profile, and `config` without `profile` `vehicle`
+  do.
 - `model_diff`: `dayzmake model diff`. It takes `a`, `b`, `tolerance`, `json`, `offset` and `length`.
 - `model_edit`: `dayzmake model edit`. It takes `source`, `target`, `force`, `from_blender`, `remove_proxies`,
   `scale`, `rotate`, `move`, `only_lods`, `only_selection`, `weighted`, `double_sided`, `triangulate`,
@@ -1107,11 +1157,12 @@ models, but not their textures.
 the collision components, the normals and the Memory LOD. It also tells which LODs a model does not have: a missing
 visual LOD, Geometry LOD or Memory LOD is a note. `--require-lod` names the LODs that each model must have, and a
 missing one of them is an error. `--profile vehicle` adds the rules for a vehicle: the property `class` = `vehicle`, the
-four points of a get-in, the selections of the seats, and a warning for an axle with fewer than two points. A `<model>`
-is a file, or a folder that it searches for `.p3d` files. It prints a line for each error and warning, and `-v` also
-prints the notes. The status is 1 when a model has an error, when a name of `--require-lod` is no LOD kind, when a name
-of `--profile` is no profile, when a file cannot be read, and when there is no model to check. `--json` gives all
-findings. The book describes each rule.
+four points of a get-in, the selections of the seats, and a warning for an axle with fewer than two points. With
+`--config <file>`, it reads the `config.cpp` of the vehicle and tests the selections of its wheel slots against the Fire
+Geometry LODs. A `<model>` is a file, or a folder that it searches for `.p3d` files. It prints a line for each error and
+warning, and `-v` also prints the notes. The status is 1 when a model has an error, when a name of `--require-lod` is no
+LOD kind, when a name of `--profile` is no profile, when `--config` is given without `--profile vehicle`, when a file
+cannot be read, and when there is no model to check. `--json` gives all findings. The book describes each rule.
 
 `dayzmake model diff <a> <b>` lists what is different between two MLOD models, one line for each difference.
 `--tolerance` (0.00001 without it) applies to points, normals, UVs, masses and the points of animation frames. Two
@@ -1122,9 +1173,9 @@ cannot be read.
 `dayzmake model edit <source> <target>` changes an MLOD model. Its options convert the axes of Blender
 (`--from-blender`), add and remove proxies (`--add-proxy`, `--remove-proxy`), make faces double-sided
 (`--double-sided`), split quads (`--triangulate`), remove and set named properties (`--remove-property`,
-`--property`), add boxes as collision components (`--add-box`, `--box-material`), and set the mass (`--mass`) and
-memory points (`--memory-point`). `--property-lod` names the LODs of the property edits. The edits run in the order
-of the usage line. A failed edit writes nothing.
+`--property`), add boxes as collision components (`--add-box`, `--box-material`), copy a collision LOD
+(`--copy-lod`, `--material`), and set the mass (`--mass`) and memory points (`--memory-point`). `--property-lod`
+names the LODs of the property edits. The edits run in the order of the usage line. A failed edit writes nothing.
 
 `dayzmake model export <source> [<target>]` writes an MLOD model as JSON, to the target or to standard output, for
 scripts in any language. `--lod` writes the named LODs only, and `--no-proxies` leaves out the proxies. Such an export

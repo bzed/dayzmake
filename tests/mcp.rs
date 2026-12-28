@@ -1,6 +1,8 @@
 //! The stdio MCP server: spawns `dayzmake mcp` and talks JSON-RPC over its pipes.
 #![expect(clippy::expect_used, reason = "a failing expect is a failing test")]
 #![expect(clippy::indexing_slicing, reason = "a failing index is a failing test")]
+#[path = "../crates/dayzmake-core/tests/support/collision_lods.rs"]
+mod collision_lods;
 #[cfg(test)]
 #[path = "../crates/dayzmake-core/tests/support/house.rs"]
 mod house;
@@ -16,7 +18,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use dayzmake_core::p3d::{Face, LOD, P3D, Point, Tagg, Vertex};
+use dayzmake_core::p3d::{Face, LOD, LodKind, P3D, Point, Tagg, Vertex};
 use dayzmake_core::pbo::{PBO, PackOptions};
 use dayzmake_core::warning::Warnings;
 use serde_json::{Value, json};
@@ -2021,6 +2023,101 @@ fn mcp_model_info_and_find() {
 }
 
 #[test]
+fn mcp_model_info_takes_at_yaw_and_only() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let game = tmp.path().join("game");
+    model_game(&game);
+    let dayz = s(&game);
+    let cache = tmp.path().join("cache");
+    let replies = run_with(
+        &[],
+        lines(&[
+            call(1, "model_info", &json!({"name": "Land_Box", "dayz": dayz})),
+            call(
+                2,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "json": true, "at": "10,20,30", "yaw": 90}),
+            ),
+            call(
+                3,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "json": true, "only": "doors,proxies"}),
+            ),
+            call(
+                4,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "only": "doors"}),
+            ),
+            call(
+                5,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "only": "door"}),
+            ),
+            call(6, "model_info", &json!({"name": "Land_Box", "dayz": dayz, "yaw": 45})),
+            call(
+                7,
+                "model_info",
+                &json!({"name": "Land_Box", "dayz": dayz, "at": "10,20"}),
+            ),
+        ]),
+        &[("DAYZMAKE_CACHE", &cache), ("HOME", tmp.path())],
+        tmp.path(),
+    )
+    .replies;
+    // the text says why the model has no doors
+    assert!(
+        text(&replies[0]).contains("No doors:"),
+        "{}",
+        text(&replies[0])
+    );
+    let json: Value = serde_json::from_str(text(&replies[1])).expect("JSON");
+    let world = &json["entries"][0]["world"];
+    assert_eq!(world["at"]["x"], 10.0);
+    assert_eq!(world["at"]["y"], 20.0);
+    assert_eq!(world["at"]["z"], 30.0);
+    assert_eq!(world["yaw"], 90.0);
+    // `only` keeps the header and the doors, and leaves the rest out
+    let only: Value = serde_json::from_str(text(&replies[2])).expect("JSON");
+    let entry = &only["entries"][0];
+    assert!(entry["doors"].is_object(), "{entry}");
+    assert!(entry["proxies"].is_array(), "{entry}");
+    assert_eq!(entry["world"], Value::Null);
+    assert_eq!(entry["ground"], Value::Null);
+    assert_eq!(entry["memory_points"], Value::Null);
+    assert!(entry["size"].is_object(), "{entry}");
+    // the text of the same answer
+    assert!(
+        text(&replies[3]).contains("No doors:"),
+        "{}",
+        text(&replies[3])
+    );
+    assert!(
+        !text(&replies[3]).contains("Ground:"),
+        "{}",
+        text(&replies[3])
+    );
+    // a wrong section, a yaw without a position and a position that is no position are tool errors
+    assert!(is_error(&replies[4]));
+    assert!(
+        text(&replies[4]).contains("is not a section"),
+        "{}",
+        text(&replies[4])
+    );
+    assert!(is_error(&replies[5]));
+    assert!(
+        text(&replies[5]).contains("--yaw needs --at"),
+        "{}",
+        text(&replies[5])
+    );
+    assert!(is_error(&replies[6]));
+    assert!(
+        text(&replies[6]).contains("--at must be three numbers"),
+        "{}",
+        text(&replies[6])
+    );
+}
+
+#[test]
 fn model_render_returns_an_image() {
     use base64::Engine as _;
     let tmp = tempfile::tempdir().expect("tmp");
@@ -2690,6 +2787,126 @@ fn mcp_model_check_profile_with_a_wrong_name_is_an_error() {
     );
 }
 
+/// A box of 1 m in a Geometry LOD and in a Fire Geometry LOD, with the selection `slot` in the
+/// Fire Geometry LOD.
+fn vehicle_with_slot(slot: &str) -> Vec<u8> {
+    const SIDES: [[u32; 4]; 6] = [
+        [2, 6, 4, 0],
+        [5, 7, 3, 1],
+        [4, 5, 1, 0],
+        [3, 7, 6, 2],
+        [1, 3, 2, 0],
+        [6, 7, 5, 4],
+    ];
+    let mut lod = LOD::new(1.0e13);
+    lod.points = (0..8u32)
+        .map(|corner| {
+            let mut point = Point::new();
+            point.coords = (
+                f32::from(u8::try_from(corner & 1).expect("one bit")),
+                f32::from(u8::try_from((corner >> 1) & 1).expect("one bit")),
+                f32::from(u8::try_from((corner >> 2) & 1).expect("one bit")),
+            );
+            point
+        })
+        .collect();
+    lod.face_normals.push((0.0, 0.0, 0.0));
+    for side in SIDES {
+        let mut face = Face::new();
+        face.material = "m.rvmat".into();
+        face.vertices = side
+            .iter()
+            .map(|&index| {
+                let mut vertex = Vertex::new();
+                vertex.point_index = index;
+                vertex
+            })
+            .collect();
+        lod.faces.push(face);
+    }
+    let mut geometry = lod.clone();
+    geometry.resolution = 1.0e13;
+    geometry
+        .taggs
+        .push(Tagg::new(1, "Component01", vec![1; 14]));
+    let mut fire = lod;
+    fire.resolution = 7.0e15;
+    fire.taggs.push(Tagg::new(1, "Component01", vec![1; 14]));
+    fire.taggs.push(Tagg::new(1, slot, vec![1; 14]));
+    let mut model = P3D::new(0x101);
+    model.lods.push(geometry);
+    model.lods.push(fire);
+    let mut bytes = Vec::new();
+    model.write(&mut bytes).expect("write MLOD");
+    bytes
+}
+
+/// A `config.cpp` with the slot `wheel_1_1`, which selects `selection`.
+fn wheel_config(selection: &str) -> String {
+    format!(
+        r#"class CfgSlots {{
+    class Slot_Wheel_1_1 {{
+        name = "wheel_1_1";
+        selection = "{selection}";
+    }};
+}};
+class CfgVehicles {{
+    class Car {{
+        class SimulationModule {{
+            class Axles {{
+                class Front {{
+                    class Left {{
+                        inventorySlot = "wheel_1_1";
+                    }};
+                }};
+            }};
+        }};
+    }};
+}};
+"#
+    )
+}
+
+#[test]
+fn mcp_model_check_reads_the_wheel_slots_of_a_config() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    fs::write(tmp.path().join("car.p3d"), vehicle_with_slot("wheel_1_1")).expect("write");
+    fs::write(tmp.path().join("config.cpp"), wheel_config("wheel_1_1")).expect("write");
+    fs::write(tmp.path().join("other.cpp"), wheel_config("wheel_2_1")).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_check",
+                &json!({"paths":["car.p3d"], "profile":"vehicle", "config":"config.cpp"}),
+            ),
+            call(
+                2,
+                "model_check",
+                &json!({"paths":["car.p3d"], "profile":"vehicle", "config":"other.cpp"}),
+            ),
+            // the config needs the profile of a vehicle
+            call(
+                3,
+                "model_check",
+                &json!({"paths":["car.p3d"], "config":"config.cpp"}),
+            ),
+        ],
+        tmp.path(),
+    );
+    let found = text(&r.replies[0]);
+    assert!(!found.contains("model-vehicle-wheel-slot"), "{found}");
+    assert!(!is_error(&r.replies[0]), "{found}");
+    let found = text(&r.replies[1]);
+    assert!(
+        found.contains("no Fire Geometry selection with a face for wheel slot \"wheel_2_1\""),
+        "{found}"
+    );
+    // A wrong use of the arguments is a usage error, before a model is read.
+    assert!(is_error(&r.replies[2]), "{}", r.stdout);
+    assert_eq!(text(&r.replies[2]), "config needs profile vehicle");
+}
+
 #[test]
 fn mcp_model_check_fails_when_a_named_path_was_not_checked() {
     let tmp = tempfile::tempdir().expect("tmp");
@@ -3065,6 +3282,87 @@ fn mcp_model_edit_adds_boxes() {
     for name in ["c.p3d", "d.p3d", "e.p3d"] {
         assert!(!tmp.path().join(name).exists(), "{name}");
     }
+}
+
+#[test]
+fn mcp_model_edit_copies_a_collision_lod() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let mut bytes = Vec::new();
+    collision_lods::house_model()
+        .write(&mut bytes)
+        .expect("write MLOD");
+    fs::write(tmp.path().join("a.p3d"), bytes).expect("write");
+    let r = run(
+        &[
+            call(
+                1,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"b.p3d",
+                    "copy_lods":["geometry=view-geometry"],
+                    "material":"dz\\data\\data\\penetration\\metal.rvmat"}),
+            ),
+            call(
+                2,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"c.p3d",
+                    "copy_lods":["geometry=fire-geometry"]}),
+            ),
+            call(
+                3,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"d.p3d","material":"x.rvmat"}),
+            ),
+            call(
+                4,
+                "model_edit",
+                &json!({"source":"a.p3d","target":"e.p3d",
+                    "copy_lods":["geometry=view-geometry"],"material":"x\u{0}.rvmat"}),
+            ),
+        ],
+        tmp.path(),
+    );
+    assert_eq!(
+        text(&r.replies[0]),
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (View Geometry) (7 faces)"
+    );
+    assert!(!is_error(&r.replies[0]), "{}", r.stdout);
+    // a copy without a material is no error: the face without one stays without one
+    assert_eq!(
+        text(&r.replies[1]),
+        "copy-lod: LOD 1 (Geometry) to LOD 2 (Fire Geometry) (7 faces)"
+    );
+    assert!(!is_error(&r.replies[1]), "{}", r.stdout);
+    for (reply, wanted) in [
+        (&r.replies[2], "--material needs --copy-lod"),
+        (&r.replies[3], "contains a NUL"),
+    ] {
+        assert!(is_error(reply), "{}", r.stdout);
+        assert!(text(reply).contains(wanted), "{wanted}: {}", text(reply));
+    }
+    for name in ["d.p3d", "e.p3d"] {
+        assert!(!tmp.path().join(name).exists(), "{name}");
+    }
+    // the copy has the tags of the source, and the material only on the face that had none
+    let bytes = fs::read(tmp.path().join("b.p3d")).expect("read b.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    assert_eq!(model.lods.len(), 3);
+    let copied = &model.lods[2];
+    assert_eq!(copied.kind(), Some(LodKind::ViewGeometry));
+    assert_eq!(copied.points.len(), collision_lods::POINTS);
+    assert_eq!(
+        copied.faces[3].material,
+        "dz\\data\\data\\penetration\\metal.rvmat"
+    );
+    assert_eq!(copied.faces[0].material, collision_lods::MATERIAL);
+    assert_eq!(copied.faces[6].material, "");
+    assert!(copied.selections().contains(&"Component01"));
+    // the copy without a material has the empty material of the source
+    let bytes = fs::read(tmp.path().join("c.p3d")).expect("read c.p3d");
+    let model = P3D::read(&mut std::io::Cursor::new(bytes)).expect("read MLOD");
+    let copied = &model.lods[2];
+    assert_eq!(copied.kind(), Some(LodKind::FireGeometry));
+    assert_eq!(copied.faces[3].material, "");
+    assert_eq!(copied.faces[0].material, collision_lods::MATERIAL);
 }
 
 /// A model with two visual LODs, each a triangle.

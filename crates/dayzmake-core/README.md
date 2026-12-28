@@ -32,16 +32,19 @@ stringtables, mod discovery and the Steam lookup, with their JSON cache. The `re
 by default too.
 
 For MLOD models, the `p3d` module also reads the data of the tags: selections, masses, UV sets, memory points and
-proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals and
-the Memory LOD of such a model, and tells which LODs it does not have. With the profile of a kind of model, it also
-tests the names of that kind. The command `dayzmake model check` uses it.
+proxies. `p3d::P3D::check` finds faults in the structure, the names, the collision geometry, the normals, the vertices
+of a visual LOD and the Memory LOD of such a model, and tells which LODs it does not have. With the profile of a kind
+of model, it also tests the names of that kind and the slots of its wheels. `p3d::check::wheel_slots_from_config` reads
+those slots from a vehicle config. The command `dayzmake model check` uses it.
 `p3d::diff::diff` lists what is different between two such models. With the tolerance 0, the list is empty only if
 both models give the same bytes.
 Methods of `p3d::LOD` edit selections, properties, masses, memory points, faces, proxies and boxes. `p3d::P3D::transform`
 turns, mirrors and scales a model, and `p3d::P3D::convert_from_blender` converts the axes of Blender to the axes of
 DayZ. `p3d::P3D::apply_movement` does what a `p3d::Movement` says: it moves, turns and scales all LODs of a model,
-some of them, or the points of a selection. An edit that fails changes nothing, and a tag that an edit does not
-change keeps its bytes. The command `dayzmake model edit` uses these methods.
+some of them, or the points of a selection. `p3d::P3D::copy_lod` copies a collision LOD to another collision LOD:
+Geometry, View Geometry or Fire Geometry. The copy has the tags of the source, without its mass and its property
+`class`. A material can go on the faces of the copy that have none. An edit that fails changes nothing, and a tag
+that an edit does not change keeps its bytes. The command `dayzmake model edit` uses these methods.
 
 With the `p3d-json` feature, `p3d::json::to_json` writes an MLOD model as JSON, for scripts in any language.
 `p3d::json::from_json` reads it again. For each model that `P3D::write` accepts and that is in the limits, the model
@@ -224,6 +227,24 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 - The floor plans of a model are one plan for each storey: `plan::PlanOptions::storey_cuts` gives their cuts, the
   lowest storey first, and `sheet::ModelRecord::storeys` holds their plans (`ModelRecord::plan` is the lowest one).
   The floors of a plan lie up to 2 m over the floor of the storey of its cut (#243).
+- `p3d::check` (#246): the new code `model-vertex-budget` finds a visual LOD with more than
+  `p3d::check::CheckOptions::vertex_budget` distinct vertices (65535 by default). A vertex is a point with its normal
+  and its UV.
+- `p3d::check` (#246): the new function `p3d::check::wheel_slots_from_config` reads the selections of the slots of the
+  wheels from a vehicle config. `p3d::check::CheckOptions::wheel_slots` adds the code `model-vehicle-wheel-slot`, which
+  finds a slot whose selection has no face in a Fire Geometry LOD.
+- `p3d::check` (#246): `model-thin-face` is an error, and a needle triangle below 1e-6 square metres is one too.
+- `p3d::P3D::copy_lod` copies a collision LOD (Geometry, View Geometry or Fire Geometry) to another collision LOD.
+  The copy has the points, the faces, the face normals and the tags of the source, except its `#Mass#` tags and its
+  property `class`. A LOD of the target kind without a face takes the copy in place; else the copy goes to the end.
+  An optional material goes on the faces that have none, except the triangle of a proxy. The copy adds no finding of
+  `p3d::P3D::check` of its own: a face that it leaves without a material is a finding of that model (#240).
+- `measure::MAX_MODEL_BYTES` is public: it is the largest size of one model file (256 MiB, stored or decompressed),
+  and the readers of dayzmake accept no larger model (#233).
+- `index::mods::installed_mod_folders` lists the folders of the installed mods, and `index::mods::ModFolder` is one
+  of them. It opens no PBO, so `model serve` can ask it at each check of the files. `index::mods::installed_mods`
+  uses it. `index::mods::match_mod_folder` finds a folder by name, as `index::mods::match_installed` finds a mod
+  (#229).
 
 ### 0.8.0
 
