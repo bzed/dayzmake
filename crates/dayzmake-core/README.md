@@ -127,6 +127,10 @@ The `plan` module draws the floor plan of a model as SVG, also without a feature
 edges and the cut walls of the collision mesh, the rectangle, the zero and your marks of doors and openings.
 `plan::marks_of` gives the marks of a building shape.
 
+One cut shows one storey. `plan::PlanOptions::storey_cuts` gives the heights of the cuts of a model, the lowest
+storey first: 1.2 m over the floor of each storey. Two floors are of one storey when the higher one is less than
+1.8 m over the lower one. The floors of a plan lie up to 2 m over the floor of the storey of its cut.
+
 The usual way is `plan::Plan::of_building`. It takes the meshes and the options, and it gives the plan with the marks
 and the rectangle, and the building shape. A model that is no building gives a plan without them.
 
@@ -142,7 +146,8 @@ The `sheet` module needs the features `index` and `render`. It gives the data of
   class, a model path or a regular expression on the model path. `SelectOptions` has the number of threads.
 - `sheet::sheet` reads each model and gives one `ModelRecord` to a callback, in the order of the paths. The record
   has the classes that use the model, the measurements, the placement heights, the proxies, the building shape and
-  kind, and the floor plan. The building shape and kind have the shipped corrections
+  kind, and the floor plan of each storey (`ModelRecord::storeys`, with `ModelRecord::plan` for the lowest one). The
+  building shape and kind have the shipped corrections
   (`SheetOptions::corrections`), and `Building::computed` has the values without them.
   `ModelRecord::is_building` says whether the model is one of the buildings.
   `SheetOptions` has the number of threads, the options of the plan and the filter of the buildings.
@@ -219,6 +224,9 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+- The floor plans of a model are one plan for each storey: `plan::PlanOptions::storey_cuts` gives their cuts, the
+  lowest storey first, and `sheet::ModelRecord::storeys` holds their plans (`ModelRecord::plan` is the lowest one).
+  The floors of a plan lie up to 2 m over the floor of the storey of its cut (#243).
 - `p3d::check` (#246): the new code `model-vertex-budget` finds a visual LOD with more than
   `p3d::check::CheckOptions::vertex_budget` distinct vertices (65535 by default). A vertex is a point with its normal
   and its UV.

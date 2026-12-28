@@ -300,7 +300,7 @@ The floor plan of one model, so that the agent can see where the doors are.
 |---|---|---|---|
 | `name` | string | yes | A class name, a model path, or a `.p3d` file on disk. |
 | `target` | string | no | Write the plan to this file. It must end in `.svg` or `.png`. |
-| `cut` | number or string | no | The height at which the walls are cut, as [`--cut`](model.md#dayzmake-model-plan). 1.2 without it. |
+| `cut` | number or string | no | The height at which the walls are cut, as [`--cut`](model.md#dayzmake-model-plan), or `all` for one plan for each storey. 1.2 m over the lowest floor without it. |
 | `background` | string | no | `light` or `dark`. `light` without it. Not with an SVG target. |
 | `size` | integer (&ge; 0) | no | Width and height of the picture, 64 to 4096 pixels; 1024 without it. Not with an SVG target. |
 | `force` | boolean | no | Replace an existing target. |
@@ -317,10 +317,15 @@ has the picture also for an SVG target. A call that fails has only the text.
 | without `target` | `plan of <model> (1024 x 1024 px)` |
 | PNG `target` | `wrote <target> (1024 x 1024 px)` |
 | SVG `target` | `wrote <target>` |
+| `cut` `all` with a `target` | one line `wrote <stem>-storey-<n>.<extension> (storey <n>, cut <m> m)` for each storey |
 
 For a turned class, two `Turned:` lines follow. For a model [without doors](model.md#models-without-doors), a `No doors:` line says why.
 For a model with a [shipped correction](model.md#shipped-corrections), a `Corrected:` line names the corrected values.
+For a model with several storeys, a `Storeys:` line names the cut of each storey.
 [`model plan`](model.md#dayzmake-model-plan) says how to read the plan.
+
+With `cut` `all`, a `target` `house.svg` writes `house-storey-1.svg`, `house-storey-2.svg` and so on. The returned
+picture is the plan of the lowest storey.
 
 For an SVG `target`, the returned picture is 1024 px and light. The call writes the file before it draws the picture.
 When it cannot draw the picture, the file stays, and the text has a `No picture:` line in place of the picture.

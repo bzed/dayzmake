@@ -25,7 +25,7 @@ pub(super) const MAX_WORK: u64 = 250_000_000;
 /// The work for one triangle or vertex of a selection.
 pub(super) const TRIANGLE_WORK: usize = 10;
 /// A triangle whose normal has at least this part upwards is level enough for a floor.
-const LEVEL_NORMAL: f64 = 0.7;
+pub(crate) const LEVEL_NORMAL: f64 = 0.7;
 
 /// How one gets in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,7 +1,8 @@
 # A catalogue of models
 
-A catalogue is a set of web pages with the floor plan, the pictures, the sizes and the doors of many models. Use it
-to choose buildings for a map. There are two commands:
+A catalogue is a set of web pages with the floor plans, the pictures, the sizes and the doors of many models. A
+building with several storeys has one floor plan for each storey. Use the catalogue to choose buildings for a map.
+There are two commands:
 
 - [`model sheet`](../reference/model.md#dayzmake-model-sheet) writes the catalogue into a folder. You can upload the
   folder to a web server.

@@ -662,7 +662,7 @@ fn tools() -> Value {
         ),
         api_tool(
             "model_plan",
-            "The floor plan of one model of DayZ, so you can see where its doors are: give a class name, a model path or a .p3d file (also MLOD, before binarize). The plan is the view from above, x to the right and z up, in the axes of the model file, with the floors, the walls cut at 1.2 m, the zero of the author (a cross) and the smallest rectangle around the body (dashed). An outside door is a solid bar with a filled arrow outwards, an opening without a door a broken bar with a hollow arrow, both with the height of the sill in metres; an inner door is a bar with a tick at each end. A model that is no building has no doors and no rectangle, and the text says so. For some models of the game, dayzmake has corrected doors; a `Corrected:` line says so. The answer is the PNG picture; a target writes it to a file, as SVG when the target ends in .svg. With an SVG target, the returned picture is 1024 px and light.",
+            "The floor plan of one model of DayZ, so you can see where its doors are: give a class name, a model path or a .p3d file (also MLOD, before binarize). The plan is the view from above, x to the right and z up, in the axes of the model file, with the floors, the walls cut 1.2 m over the floor of the storey, the zero of the author (a cross) and the smallest rectangle around the body (dashed). An outside door is a solid bar with a filled arrow outwards, an opening without a door a broken bar with a hollow arrow, both with the height of the sill in metres; an inner door is a bar with a tick at each end. A model that is no building has no doors and no rectangle, and the text says so. A model with several storeys has one plan for each of them with `cut: \"all\"`, and the text names the cut of each storey. For some models of the game, dayzmake has corrected doors; a `Corrected:` line says so. The answer is the PNG picture of the lowest storey; a target writes it to a file, as SVG when the target ends in .svg. With an SVG target, the returned picture is 1024 px and light.",
             &[
                 (
                     "name",
@@ -677,7 +677,7 @@ fn tools() -> Value {
                 (
                     "cut",
                     'n',
-                    "Height over the zero of the model at which the walls are cut, in metres, -1000 to 1000; 1.2 without it. Use it to see the walls and inner doors of another storey, or a window. The floors and the outside doors are the same at each height."
+                    "Height over the zero of the model at which the walls are cut, in metres, -1000 to 1000; 1.2 m over the lowest floor without it. Use it to see a window, or the walls and inner doors of one storey. `all` gives one plan for each storey: a target then writes <stem>-storey-<n>.<extension> for each of them."
                 ),
                 (
                     "background",
@@ -1801,38 +1801,62 @@ fn model_plan_call(args: &Args, warnings: &mut dyn WarningSink) -> Result<ToolOu
             background: background.as_deref(),
         },
     )?;
-    // the target is checked first, and a failure leaves the old file whole
-    let target = match &path {
-        Some(path) => Some(AtomicTarget::create(path, bool_arg(args, "force")?)?),
-        None => None,
-    };
     let drawn = model_plan::plan(&ctx, &name, &request, false, warnings)?;
-    let save = |target: Option<AtomicTarget>, bytes: &[u8]| -> Result<_, Error> {
-        let (Some(mut target), Some(path)) = (target, &path) else {
-            return Ok(None);
-        };
-        target
-            .write_all(bytes)
-            .prepend_error("Failed to write output:")?;
-        target.commit()?;
-        Ok(Some(format!(
-            "wrote {}",
-            printable(&path.display().to_string())
-        )))
-    };
     let pixels = format!("({side} x {side} px)", side = drawn.side());
+    // one file for each storey with `cut: "all"`, and the target itself for one plan
+    let paths: Vec<PathBuf> = match (&path, drawn.storeys()) {
+        (Some(path), storeys) => (0..storeys).map(|at| drawn.path(path, at)).collect(),
+        (None, _) => Vec::new(),
+    };
+    // the targets are checked before any of them is written, so that a failure leaves the old files whole
+    let mut files = Vec::with_capacity(paths.len());
+    if !paths.is_empty() {
+        for (at, path) in paths.iter().enumerate() {
+            let mut file = AtomicTarget::create(path, bool_arg(args, "force")?)?;
+            file.write_all(&drawn.file(at)?)
+                .prepend_error("Failed to write output:")?;
+            files.push((file, path, at));
+        }
+    }
+    let wrote = |paths: &[PathBuf]| -> String {
+        paths
+            .iter()
+            .enumerate()
+            .map(|(at, path)| {
+                let storey = match drawn.cut(at) {
+                    Some(cut) if paths.len() > 1 => {
+                        format!(" (storey {}, cut {cut:.2} m)", at.saturating_add(1))
+                    }
+                    _ => String::new(),
+                };
+                format!("wrote {}{storey}", printable(&path.display().to_string()))
+            })
+            .collect::<Vec<String>>()
+            .join("\n")
+    };
     let (mut text, image) = if drawn.is_svg() {
         // the SVG does not need the picture, so it is written first
-        let wrote = save(target, &drawn.file()?)?.unwrap_or_default();
-        match drawn.png() {
+        for (file, _, _) in files {
+            file.commit()?;
+        }
+        let wrote = if paths.is_empty() {
+            String::new()
+        } else {
+            wrote(&paths)
+        };
+        match drawn.png(0) {
             Ok(picture) => (wrote, Some(picture)),
             Err(why) => (format!("{wrote}\nNo picture: {why}"), None),
         }
     } else {
-        let picture = drawn.png()?;
-        let text = match save(target, &picture)? {
-            Some(wrote) => format!("{wrote} {pixels}"),
-            None => format!("plan of {} {pixels}", printable(&drawn.model)),
+        let picture = drawn.png(0)?;
+        for (file, _, _) in files {
+            file.commit()?;
+        }
+        let text = if paths.is_empty() {
+            format!("plan of {} {pixels}", printable(&drawn.model))
+        } else {
+            format!("{} {pixels}", wrote(&paths))
         };
         (text, Some(picture))
     };

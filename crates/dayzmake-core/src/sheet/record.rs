@@ -161,6 +161,27 @@ pub enum PictureState {
     Failed,
 }
 
+/// The floor plan of one storey of a model.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct StoreyPlan {
+    /// The number of the storey: 1 for the lowest.
+    pub number: usize,
+    /// The height over the zero of the author at which the walls of this plan are cut: 1.2 m over the floor of the
+    /// storey. See [`PlanOptions::storey_cuts`].
+    pub cut: f64,
+    /// The plan.
+    pub plan: Plan,
+}
+
+impl StoreyPlan {
+    /// The plan of storey `number`, with the walls cut at `cut`.
+    #[must_use]
+    pub fn new(number: usize, cut: f64, plan: Plan) -> Self {
+        Self { number, cut, plan }
+    }
+}
+
 /// What is known about one model, from [`sheet`].
 ///
 /// The values are those of the whole model in the axes of its file. A value that the model does not give is
@@ -195,9 +216,12 @@ pub struct ModelRecord {
     /// [`ModelRecord::building`] that is not longer than 150 m. It stays true for a model that a correction
     /// excludes: see [`Building::excluded`].
     pub is_building: bool,
-    /// The floor plan; [`None`] without a Geometry LOD, or with a problem. Its doors and openings are those of the
-    /// corrected shape.
+    /// The floor plan of the lowest storey; [`None`] without a Geometry LOD, or with a problem. Its doors and
+    /// openings are those of the corrected shape. It is the plan of the first [`ModelRecord::storeys`] entry.
     pub plan: Option<Plan>,
+    /// The plan of each storey, the lowest storey first: one for each storey of the model, each with its own cut.
+    /// Empty without a Geometry LOD, or with a problem.
+    pub storeys: Vec<StoreyPlan>,
     /// The model has no Geometry LOD, so it has no plan. Without a plan and with this false, a problem is the
     /// reason.
     pub no_collision_mesh: bool,
@@ -227,6 +251,7 @@ impl ModelRecord {
             building: None,
             is_building: false,
             plan: None,
+            storeys: Vec::new(),
             no_collision_mesh: false,
             problems: Vec::new(),
             pictures: Vec::new(),
@@ -243,7 +268,9 @@ pub struct SheetOptions {
     pub threads: usize,
     /// The filter of [`ModelRecord::is_building`].
     pub buildings: BuildingFilter,
-    /// What the floor plans show.
+    /// What the floor plans show: the layers, and the cut of a model without a floor. A model with floors has one
+    /// plan for each storey, and the cut of a plan is 1.2 m over the floor of its storey: see
+    /// [`PlanOptions::storey_cuts`].
     pub plan: PlanOptions,
     /// Draws pictures of each model, or takes the stored ones; [`None`] for records without pictures.
     pub pictures: Option<PictureOptions>,
@@ -480,6 +507,7 @@ const CHANGED: &str = "the model file changed after it was indexed";
 /// Says that the file is not the one of the index, and removes what was read from the file.
 pub(super) fn file_changed(record: &mut ModelRecord, warnings: &mut dyn WarningSink) {
     record.plan = None;
+    record.storeys.clear();
     record.building = None;
     record.is_building = false;
     record.no_collision_mesh = false;
@@ -609,9 +637,21 @@ fn draw(record: &mut ModelRecord, bytes: &[u8], options: &SheetOptions) -> Resul
         apply_correction(&record.model, shape, &applied)
     });
     let shape = building.as_ref().map(|building| &building.shape);
-    let marks = shape.map_or_else(Vec::new, |shape| marks_of(shape, options.plan.cut));
     let rect = shape.map(|shape| &shape.rect);
-    record.plan = Some(Plan::new(&meshes, rect, &marks, &options.plan)?);
+    // one plan for each storey: the cut of a plan is 1.2 m over the floor of its storey
+    for (at, cut) in options
+        .plan
+        .storey_cuts(&meshes, shape)
+        .into_iter()
+        .enumerate()
+    {
+        let marks = shape.map_or_else(Vec::new, |shape| marks_of(shape, cut));
+        let drawn = Plan::new(&meshes, rect, &marks, &options.plan.clone().with_cut(cut))?;
+        record
+            .storeys
+            .push(StoreyPlan::new(at.saturating_add(1), cut, drawn));
+    }
+    record.plan = record.storeys.first().map(|storey| storey.plan.clone());
     record.building = building;
     Ok(())
 }

@@ -29,6 +29,19 @@ Arma 3 targets are no longer the focus. This project maintains the DayZ-specific
 
 ### Unreleased
 
+- `model plan` draws one plan for each storey of a model with `--cut all` (MCP argument `cut: "all"`). A target
+  `house.svg` writes `house-storey-1.svg`, `house-storey-2.svg` and so on for a model with several storeys, and the
+  target itself for a model with one storey. The answer names each file and the cut of its storey, and it names the
+  cut of each storey also without `--cut all` (#243).
+- Without `--cut`, `model plan` cuts the walls 1.2 m over the lowest floor of the model, not 1.2 m over the zero of
+  the author. A house on a high base shows its ground floor, and a model without a floor keeps the cut of 1.2 m
+  (#243).
+- The floors of a plan lie up to 2 m over the floor of the storey of the cut, and each is one shade darker over that
+  floor. So the plan of an upper storey shows the floors of that storey, and not those of the ground floor (#243).
+- `model sheet` and `model serve` draw one plan for each storey of a building, with the cut 1.2 m over the floor of
+  that storey, and the page of the model names the storeys and their cuts (#243).
+- dayzmake-core: `PlanOptions::storey_cuts` gives the cuts of all storeys of a model, and `ModelRecord::storeys`
+  holds the plan, the number and the cut of each storey (#243).
 - `model info` (MCP tool `model_info`) lists the doors and the openings of a building. Each way in has its kind
   (`door` or `opening`), x, z, the direction out of the building, the width, the sill and the steps; each door
   between two rooms has its kind `inner-door`, x, z, the width, the sill and the top. A note names the zero of
@@ -717,7 +730,7 @@ Usage:
     dayzmake model import [-v] [-f] <source> <target>
     dayzmake model info [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--at <x,y,z>] [--yaw <degrees>] [--only <pattern>]... [--json] <name>
     dayzmake model render [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--view <view>] [--turn <degrees>] [--background <colour>] [--size <px>] <name> <target>
-    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+    dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m|all>] [--size <px>] [--background <colour>] <name> <target>
     dayzmake model sheet [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] <folder> [<name>]...
     dayzmake model serve [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--all] [--threads <n>] [--listen <address>] [--interval <s>] [<name>]...
     dayzmake model find [-v] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--max <n>] [--json] [--all] [--regex <regex>] [--min-size <WxHxL>] [--max-size <WxHxL>] [--source <name>] [<word>]...
@@ -884,8 +897,10 @@ Options:
     --turn <degrees>            model render: turn the camera around the vertical axis, clockwise seen
                                       from above. 180 shows the back. Only the angled view takes an
                                       angle that is not a multiple of 90.
-    --cut <m>                   model plan: the height over the zero of the model at which the walls
-                                      are cut, -1000 to 1000 m; 1.2 without it.
+    --cut <m|all>               model plan: the height over the zero of the model at which the walls
+                                      are cut, -1000 to 1000 m, or all for one plan for each storey.
+                                      Without it, 1.2 m over the lowest floor of the model. One plan
+                                      for each storey writes <stem>-storey-<n>.<extension>.
     --background <colour>       model render, model plan (.png only): light or dark; light without it.
                                       model render: dark gives a black page with white labels, for an
                                       object with white parts.
@@ -1021,6 +1036,7 @@ dayzmake model find wall gate wood            # search by words
 dayzmake model find --max-size x1.5x --regex fence   # search by size
 dayzmake model render Land_Wall_Gate_Wood1 gate.png  # a picture with front, side, top and angled views
 dayzmake model plan Land_House_2W03 house.svg        # the floor plan with doors and openings
+dayzmake model plan --cut all Land_House_2W03 house.svg  # one plan for each storey
 dayzmake model sheet catalogue                       # a catalogue of the buildings as web pages
 dayzmake model serve                                 # the same catalogue at http://127.0.0.1:8765/
 ```
@@ -1037,14 +1053,17 @@ of a class has the axes of the game, so a turned class is drawn turned, and the 
 empty; the command says how many attachment slots. Macro maps are not applied, so some vehicle parts look white.
 
 `model plan` draws the view from above into an SVG or PNG file, by the extension of the target. It has the floors, the
-walls cut at 1.2 m (`--cut`), the zero of the author, and for a building its doors and openings. An outside door has a
+walls cut 1.2 m over the lowest floor (`--cut`), the zero of the author, and for a building its doors and openings.
+`--cut all` draws one plan for each storey, with the cut 1.2 m over the floor of that storey, and writes
+`<stem>-storey-<n>.<extension>` for each of them. An outside door has a
 filled arrow outwards, an opening a hollow arrow, each with the height of the sill. For a model that is no building, the
 command says that it does not search doors. A model of the game can have a shipped correction of its doors, category,
-style or storeys, and the command says so in a `Corrected:` line. `--cut` changes only the cut walls and the inner doors. A `.p3d` file, editable (MLOD)
+style or storeys, and the command says so in a `Corrected:` line. `--cut` changes only the cut walls, the floors of
+the storey and the inner doors. A `.p3d` file, editable (MLOD)
 or binarized, needs no DayZ install. So you can check a house before you binarize it.
 
-`model sheet` writes a catalogue into a folder: the floor plan, six pictures, the sizes and the doors of each
-model, as web pages that work from disk. Without a name it takes the buildings; names select exactly these models,
+`model sheet` writes a catalogue into a folder: one floor plan for each storey, six pictures, the sizes and the doors
+of each model, as web pages that work from disk. Without a name it takes the buildings; names select exactly these models,
 and `--all` takes all. A folder with an earlier sheet needs `-f`, and the command then replaces and removes only the
 files of that sheet.
 

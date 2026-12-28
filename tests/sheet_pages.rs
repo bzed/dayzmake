@@ -997,7 +997,7 @@ fn an_inner_door_above_the_cut_says_that_it_is_not_on_the_plan() {
         "{page}"
     );
     assert_eq!(numbers_of(page), ["1", "2"]);
-    assert!(files["index.html"].contains("walls cut 2.5&#160;m"));
+    assert!(files["index.html"].contains("or 2.5&#160;m over the zero of a model without a floor"));
 }
 
 #[test]

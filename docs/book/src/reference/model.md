@@ -1260,7 +1260,7 @@ Draw the floor plan of one model into an SVG or PNG file. Use it to find the doo
 <div class="synopsis">
 
 ```text
-dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m>] [--size <px>] [--background <colour>] <name> <target>
+dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--refresh] [--cut <m|all>] [--size <px>] [--background <colour>] <name> <target>
 ```
 
 </div>
@@ -1273,7 +1273,7 @@ dayzmake model plan [-v] [-f] [--experimental] [--dayz <dir>] [-m <mods>] [--ref
 | `--dayz <dir>` | the Steam install | A DayZ client or server folder. |
 | `-m <mods>`, `--mod <mods>` | game only | Also read these mods, as for `model info`. |
 | `--refresh` | off | Read all models and configs again. |
-| `--cut <m>` | 1.2 | The height at which the walls are cut, -1000 to 1000 m over the zero of the author. It changes only the cut walls and the inner doors. The floors and the outside doors are the same at each height. |
+| `--cut <m\|all>` | 1.2 m over the lowest floor | The height at which the walls are cut, -1000 to 1000 m over the zero of the author, or `all` for one plan for each storey. It changes only the cut walls, the floors of the storey and the inner doors. The outside doors are the same at each height. |
 | `--size <px>` | 1024 | PNG only: the width and height, 64 to 4096 pixels. |
 | `--background <colour>` | `light` | PNG only: `light` or `dark`. |
 
@@ -1293,12 +1293,14 @@ $ dayzmake model plan barrel.p3d barrel.svg
 error: barrel.p3d has no Geometry LOD, so it has no plan
 ```
 
-Without `-v`, the command prints only three kinds of lines:
+Without `-v`, the command prints only four kinds of lines:
 
 - the `Turned:` lines of a [turned class](#turned-classes), because the plan of such a class has the axes of the model
   file, not those of the game,
 - a `No doors:` line for a model [without doors](#models-without-doors),
-- a `Corrected:` line for a model with a [shipped correction](#shipped-corrections).
+- a `Corrected:` line for a model with a [shipped correction](#shipped-corrections),
+- a `Storeys:` line for a model with several storeys. It names the cut of each storey, for `--cut all` and for one
+  storey.
 
 ```text
 $ dayzmake model plan Land_House_2W03 house.svg
@@ -1306,7 +1308,28 @@ $ dayzmake model plan OffroadHatchback car.png
 Turned:     placed by class name, the game turns it by 180 degrees (reversed = 1).
             The plan has the axes of the model file, not those of the game.
 No doors:   no building, so doors are not searched. A building has a body of at least 9 m2 between 0.3 and 2.5 m over the zero, reaches 1.8 m over the zero and is at most 300 m long, wide and high.
+$ dayzmake model plan Land_House_2W03 house.svg
+Storeys:    2, the walls cut at 1.30 m and 3.70 m
 ```
+
+Without `--cut`, the walls are cut 1.2 m over the lowest floor of the model. This is the cut of its first storey. A
+model whose lowest floor is at 1.5 m is cut at 2.7 m, so its ground floor shows its walls. A model without a floor
+is cut 1.2 m over the zero of the author.
+
+### One plan for each storey
+
+`--cut all` draws one plan for each storey. The cut of a storey is 1.2 m over its floor. A target `house.svg`
+writes `house-storey-1.svg`, `house-storey-2.svg` and so on, and the command names each file:
+
+```text
+$ dayzmake model plan --cut all Land_House_2W03 house.svg
+Storeys:    2, the walls cut at 1.30 m and 3.70 m
+Wrote:      house-storey-1.svg (storey 1, cut 1.30 m)
+Wrote:      house-storey-2.svg (storey 2, cut 3.70 m)
+```
+
+A model with one storey writes the target itself. A model with more than 20 storeys has the plans of its 20 lowest
+storeys.
 
 ### How to read a plan
 
@@ -1315,7 +1338,7 @@ at the zero of the author.
 
 | Drawing | Meaning |
 |---|---|
-| Filled areas, darker when higher | The floors (Roadway LOD) up to 2 m over the zero. |
+| Filled areas, darker when higher | The floors (Roadway LOD) up to 2 m over the floor of the storey of the cut. |
 | Thin lines | All sides of the triangles of the collision mesh. |
 | Thick lines | The walls: the collision mesh cut at `--cut`. |
 | Nothing | A triangle of a `proxy:` selection only marks where the attached model stands. It is no wall and no floor. |
@@ -1326,8 +1349,10 @@ at the zero of the author.
 | Bar with a tick across each end | An inner door. |
 
 The number at an arrow is the height of the sill in metres over the zero of the author. The plan has all outside
-doors and openings, at any height. It has an inner door only when the cut goes through its leaf. A PNG plan also has
-a bar of 10 m.
+doors and openings, at any height. It has an inner door only when the cut goes through its leaf. The floors are
+those of the storey of the cut: the storey over the cut of 1.2 m stands on the floor 1.2 m under that cut, and its
+floors lie up to 2 m over it. A shade of a floor is its height over the floor of its storey. A PNG plan also has a
+bar of 10 m.
 
 #### Shipped corrections
 
@@ -1404,8 +1429,10 @@ Without a `<name>`, the sheet has the buildings. With names, it has exactly thes
 model path or a regular expression on the model path, tried in this sequence. A name without a model is an error.
 `--all` together with a name is an error.
 
-The sheet has one list page for each group of models and one page for each model. A page of a model has the floor
-plan, six pictures of 400 px, the doors and all measurements. A model that cannot be read or drawn has a page with
+The sheet has one list page for each group of models and one page for each model. A page of a model has one floor
+plan for each storey, six pictures of 400 px, the doors and all measurements. The plan of a storey is cut 1.2 m over
+the floor of that storey, and each plan has its heading with the number of the storey and the height of its cut. The
+list pages show the plan of the lowest storey. A model that cannot be read or drawn has a page with
 the reason, and the command gives the warning [`sheet-model`](warnings.md#sheet-model). The same inputs give the
 same files. The pages have no time and no path of your computer.
 

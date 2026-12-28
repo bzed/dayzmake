@@ -458,6 +458,46 @@ fn the_first_version_comes_before_the_pictures() {
 }
 
 #[test]
+fn each_storey_of_a_model_has_a_plan_on_its_page() {
+    let Some(world) = isolated("each_storey_of_a_model_has_a_plan_on_its_page") else {
+        return;
+    };
+    let mut run = Run::open(&world, &[], Settings::default());
+    run.take();
+    run.update();
+    let index = run.page("/");
+    // the page of the first model of the side list
+    let page = index
+        .split("href=\"")
+        .find_map(|rest| rest.strip_prefix("m/"))
+        .and_then(|rest| rest.split('"').next())
+        .expect("a link to the page of a model");
+    let page = run.page(&format!("/m/{page}"));
+    assert!(
+        page.contains("<h3>Storey 1: the walls cut at 1.30&#160;m</h3>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("<h3>Storey 2: the walls cut at 3.70&#160;m</h3>"),
+        "{page}"
+    );
+    // the plan of each storey is served
+    let plans: Vec<&str> = page
+        .split("../plan/")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert_eq!(plans.len(), 4, "two plans, each with an image and a link");
+    let mut served: Vec<&str> = plans.clone();
+    served.dedup();
+    for plan in served {
+        let (status, body) = run.get(&format!("/plan/{plan}"));
+        assert_eq!(status, 200, "{plan}");
+        assert!(body.starts_with(b"<svg "), "{plan}");
+    }
+}
+
+#[test]
 fn a_version_comes_at_most_once_each_interval_while_it_draws() {
     let Some(world) = isolated("a_version_comes_at_most_once_each_interval_while_it_draws") else {
         return;
