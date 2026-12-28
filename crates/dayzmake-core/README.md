@@ -224,6 +224,8 @@ edits of MLOD models (double-sided faces, memory points and the conversion from 
 
 ### Unreleased
 
+### 0.8.1
+
 - The floor plans of a model are one plan for each storey: `plan::PlanOptions::storey_cuts` gives their cuts, the
   lowest storey first, and `sheet::ModelRecord::storeys` holds their plans (`ModelRecord::plan` is the lowest one).
   The floors of a plan lie up to 2 m over the floor of the storey of its cut (#243).
